@@ -45,7 +45,7 @@ async function callClaude(system: string, user: string, maxTokens: number) {
     const payload: any = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(`Claude API ${response.status}: ${String(payload?.error?.message || "").slice(0, 200)}`);
     const text = (Array.isArray(payload.content) ? payload.content : []).filter((b: any) => b.type === "text").map((b: any) => String(b.text || "")).join("\n").trim();
-    return { text, inputTokens: Number(payload?.usage?.input_tokens || 0), outputTokens: Number(payload?.usage?.output_tokens || 0) };
+    return { text, stopReason: String(payload?.stop_reason || ""), inputTokens: Number(payload?.usage?.input_tokens || 0), outputTokens: Number(payload?.usage?.output_tokens || 0) };
   } finally { clearTimeout(timer); }
 }
 
@@ -63,7 +63,7 @@ export async function experiencePlan() {
   return {
     items, itemsWithReviewNotes: Number(row?.notes || 0), batches, batchSize: BATCH_SIZE, batchesDone: Number(done?.n || 0),
     // rough: ~8k input + ~0.7k output tokens per batch at $2 / $10 per million tokens, plus one merge call
-    estimateUsd: Number((batches * 0.025 + 0.06).toFixed(2)),
+    estimateUsd: Number((batches * 0.03 + 0.08).toFixed(2)),
     draft: draft[0] ? { body: draft[0].body, updated_at: draft[0].updated_at } : null,
     activeUpdatedAt: active[0]?.updated_at || null,
   };
@@ -91,7 +91,9 @@ export async function runExperienceBatch(offset: number, requestedBy: string | n
     where t.is_deleted=false order by i.created_at, i.id limit ${BATCH_SIZE} offset ${off}`;
   if (!rows.length) return { done: true, nextOffset: off };
   const lines = rows.map((r, n) => strip(`${n + 1}. [${r.category} | ${r.media_kind} | ${r.status} | تعديلات:${r.revisions}] ${r.idea_name} — ${r.idea.replace(/\s+/g, " ")}${r.notes ? ` || ملاحظات المراجعة: ${r.notes.replace(/\s+/g, " ")}` : ""}`));
-  const result = await callClaude(BATCH_SYSTEM, lines.join("\n"), 1200);
+  const result = await callClaude(BATCH_SYSTEM, lines.join("\n"), 8000);
+  // Never store an empty or cut-off batch: it would silently poison the guide.
+  if (strip(result.text).length < 40) throw new Error(`الدفعة رجعت فارغة (stop_reason=${result.stopReason || "?"}). لم يُحفظ شيء، أعد المحاولة`);
   const batchNo = Math.floor(off / BATCH_SIZE);
   await sql`insert into marketing.agent_experience_batches(batch_no,items,notes,input_tokens,output_tokens) values(${batchNo},${rows.length},${strip(result.text)},${result.inputTokens},${result.outputTokens})
             on conflict (batch_no) do update set items=excluded.items, notes=excluded.notes, input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens, created_at=now()`;
@@ -114,9 +116,11 @@ export async function synthesizeExperience(requestedBy: string | null) {
   const sql = getSql();
   const batches = await sql<{ batch_no: number; items: number; notes: string }[]>`select batch_no,items,notes from marketing.agent_experience_batches order by batch_no`;
   if (!batches.length) throw new Error("لا توجد دفعات تحليل. شغّل التحليل أولًا");
+  if (batches.some((b) => b.notes.trim().length < 40)) throw new Error("فيه دفعة فارغة. أعد التحليل من الأول");
   const total = batches.reduce((a, b) => a + b.items, 0);
   const input = `عدد البنود الكلي: ${total}\n\n` + batches.map((b) => `--- دفعة ${b.batch_no + 1} (${b.items} بند) ---\n${b.notes}`).join("\n\n");
-  const result = await callClaude(MERGE_SYSTEM, input.slice(0, 60000), 3500);
+  const result = await callClaude(MERGE_SYSTEM, input.slice(0, 60000), 8000);
+  if (result.stopReason === "max_tokens") throw new Error("الدليل انقطع قبل اكتماله (حد الرد). أعد المحاولة");
   const body = strip(result.text).slice(0, 20000);
   if (!body) throw new Error("لم يخرج الدليل بنص");
   await sql`insert into marketing.agent_knowledge(key,title,body,updated_by) values('experience_guide_draft','دليل الخبرة (مسودة)',${body},${requestedBy}::uuid)

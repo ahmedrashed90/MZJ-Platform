@@ -23,7 +23,7 @@ export function agentConfig() {
     model,
     dailyCallLimit,
     maxToolRounds: 6,
-    maxOutputTokens: 2048,
+    maxOutputTokens: 4096,
     configured: Boolean(anthropicKey),
     strategyConfigured: Boolean(strategyKey),
     agentUserConfigured: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agentUserId),
