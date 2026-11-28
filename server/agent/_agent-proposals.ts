@@ -5,7 +5,7 @@ import { assertWriteAllowed } from "./_agent-date-guard.js";
  * Approvals inbox. The agent can only ADD a suggestion here; the owner approves / rejects / marks it done.
  * Nothing in this file touches any marketing business table, and no suggestion carries a date field.
  */
-export const PROPOSAL_KINDS = ["review_note", "caption_suggestion", "overdue_alert", "platform_suggestion", "stock_alert", "other"] as const;
+export const PROPOSAL_KINDS = ["review_note", "caption_suggestion", "overdue_alert", "platform_suggestion", "idea_suggestion", "stock_alert", "other"] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 export type ProposalStatus = "pending" | "approved" | "rejected" | "done";
 

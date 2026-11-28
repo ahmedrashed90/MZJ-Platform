@@ -13,7 +13,8 @@ export function AgentStrip() {
     marketingFetch<{ pending?: number }>("/api/agent").then((r) => { if (alive) setPending(Number(r.pending || 0)); }).catch(() => { if (alive) setPending(null); });
     return () => { alive = false; };
   }, [location.pathname]);
-  if (location.pathname.startsWith("/marketing/agent")) return null;
+  const path = location.pathname.replace(/\/+$/, "");
+  if (path === "/marketing" || path.startsWith("/marketing/agent")) return null;
   return (
     <Link to="/marketing/agent" className={`agent-strip${pending ? " has-pending" : ""}`}>
       <Robot size={18} weight="duotone" />

@@ -7,12 +7,16 @@ type Msg = { role: "user" | "assistant"; content: string };
 type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
 type Status = { mode: string; configured: boolean; strategyConfigured: boolean; callsToday: number; dailyCallLimit: number; pending: number; audit?: { created_at: string; kind: string; tool: string | null; result_summary: string | null; ok: boolean }[] };
 
-const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", stock_alert: "تنبيه استوك", other: "اقتراح" };
+const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", idea_suggestion: "اقتراح فكرة", stock_alert: "تنبيه استوك", other: "اقتراح" };
 const FILTERS: [string, string][] = [["pending", "بانتظار موافقتي"], ["approved", "تمت الموافقة"], ["done", "تم التنفيذ"], ["rejected", "مرفوضة"]];
 const SUGGESTIONS = ["إيه وضع التسويق النهارده؟", "إيه التاسكات المتأخرة؟ ولو فيه تأخير ضيفه للصندوق", "اعرض جدول النشر الأسبوع الجاي", "لخّص الأجندات الحالية"];
 
 export function AgentPage() {
-  const [tab, setTab] = useState<"inbox" | "chat" | "log">("inbox");
+  const [tab, setTab] = useState<"inbox" | "chat" | "knowledge" | "log">("inbox");
+  const [sections, setSections] = useState<{ key: string; title: string; chars: number }[]>([]);
+  const [kKey, setKKey] = useState("");
+  const [kBody, setKBody] = useState("");
+  const [kMsg, setKMsg] = useState("");
   const [status, setStatus] = useState<Status | null>(null);
   const [filter, setFilter] = useState("pending");
   const [items, setItems] = useState<Proposal[]>([]);
@@ -30,6 +34,20 @@ export function AgentPage() {
 
   useEffect(() => { void loadStatus(tab === "log"); }, [loadStatus, tab]);
   useEffect(() => { if (tab === "inbox") void loadInbox(); }, [tab, loadInbox]);
+  useEffect(() => { if (tab === "knowledge") marketingFetch<{ sections: typeof sections }>("/api/agent?knowledge=1").then((r) => setSections(r.sections)).catch(() => setError("تعذر تحميل المكتبة")); }, [tab]);
+  async function openSection(key: string) {
+    setKKey(key); setKMsg("");
+    const r = await marketingFetch<{ section: { body: string } | null }>(`/api/agent?knowledge=1&key=${encodeURIComponent(key)}`).catch(() => null);
+    setKBody(r?.section?.body || "");
+  }
+  async function saveSection(reset = false) {
+    setKMsg("");
+    try {
+      await marketingFetch("/api/agent", { method: "POST", body: JSON.stringify(reset ? { action: "knowledge_reset", key: kKey } : { action: "knowledge_save", key: kKey, body: kBody }) });
+      if (reset) await openSection(kKey);
+      setKMsg(reset ? "رجع للنص الأصلي" : "تم الحفظ");
+    } catch (e) { setKMsg(e instanceof Error ? e.message : "تعذر الحفظ"); }
+  }
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [messages, busy]);
 
   async function decide(id: string, decision: "approve" | "reject" | "done" | "reopen") {
@@ -55,19 +73,14 @@ export function AgentPage() {
 
   return (
     <div className="marketing-page agent-page" dir="rtl">
-      <header className="marketing-page-head">
-        <div>
-          <h1>مدير التسويق الذكي</h1>
-          <p>يقرأ ويقترح فقط · لا ينفّذ ولا يغيّر أي تاريخ · كل اقتراح ينتظر موافقتك</p>
-        </div>
-        <div className="marketing-page-actions"><button type="button" className="agent-btn" onClick={() => { void loadStatus(tab === "log"); if (tab === "inbox") void loadInbox(); }}><ArrowClockwise size={16} /> تحديث</button></div>
-      </header>
       {status && !status.configured ? <p className="agent-warn">مفتاح Claude API غير مضبوط في Vercel.</p> : null}
       {status && status.configured && !status.strategyConfigured ? <p className="agent-warn">الربط مع سيستم الاستراتيجية غير مفعّل (MZJ_STRATEGY_AGENT_KEY).</p> : null}
       <div className="agent-tabs" role="tablist">
         <button type="button" className={tab === "inbox" ? "on" : ""} onClick={() => setTab("inbox")}><Tray size={16} /> صندوق الموافقات{status?.pending ? <b>{status.pending}</b> : null}</button>
         <button type="button" className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}><Robot size={16} /> المحادثة</button>
+        <button type="button" className={tab === "knowledge" ? "on" : ""} onClick={() => setTab("knowledge")}>مكتبة المعرفة</button>
         <button type="button" className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}>سجل النشاط</button>
+        <button type="button" className="agent-refresh" onClick={() => { void loadStatus(tab === "log"); if (tab === "inbox") void loadInbox(); }} aria-label="تحديث"><ArrowClockwise size={16} /></button>
         {status ? <small>{status.callsToday} / {status.dailyCallLimit} رسالة اليوم</small> : null}
       </div>
       {error ? <p className="agent-warn">{error}</p> : null}
@@ -110,6 +123,21 @@ export function AgentPage() {
             <input value={text} onChange={(e) => setText(e.target.value)} placeholder="اكتب سؤالك…" maxLength={4000} />
             <button type="submit" disabled={busy || !text.trim()} aria-label="إرسال"><PaperPlaneRight size={18} weight="fill" /></button>
           </form>
+        </section>
+      ) : null}
+
+      {tab === "knowledge" ? (
+        <section className="agent-card">
+          <p className="agent-note">هذه تعليمات العمل اللي بيقرأها المدير قبل توليد الأفكار والكابشن والمراجعة. عدّل النص هنا والتغيير يسري فورًا بدون نشر. نصوص فقط، ولا تحتوي تواريخ أو جدولة.</p>
+          <div className="agent-filters">{sections.map((s) => <button type="button" key={s.key} className={kKey === s.key ? "on" : ""} onClick={() => void openSection(s.key)}>{s.title}</button>)}</div>
+          {kKey ? <>
+            <textarea className="agent-textarea" value={kBody} onChange={(e) => setKBody(e.target.value)} rows={18} dir="rtl" />
+            <div className="agent-proposal-actions">
+              <button type="button" className="ok" onClick={() => void saveSection()}>حفظ</button>
+              <button type="button" onClick={() => { if (window.confirm("الرجوع للنص الأصلي؟ سيُستبدل نصك الحالي.")) void saveSection(true); }}>رجوع للنص الأصلي</button>
+              {kMsg ? <small>{kMsg}</small> : null}
+            </div>
+          </> : <p className="agent-note">اختر قسمًا.</p>}
         </section>
       ) : null}
 

@@ -3,6 +3,7 @@ import { requireAdmin } from "../_auth.js";
 import { agentConfig } from "./_agent-config.js";
 import { chatCallsToday, recentAudit, writeAudit } from "./_agent-audit.js";
 import { runAgentChat } from "./_agent-claude.js";
+import { getKnowledgeFull, listKnowledge, resetKnowledge, saveKnowledge } from "./_agent-knowledge.js";
 import { decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
 
 /** /api/agent — owner (platform.superadmin) only. Phase 1: read-only chat + status + audit view. */
@@ -20,6 +21,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
         const status = String(request.query.status || "pending");
         const proposals = await listProposals(status).catch(() => []);
         return response.status(200).json({ ok: true, pending, proposals });
+      }
+      if (request.query.knowledge === "1") {
+        const key = String(request.query.key || "").slice(0, 60);
+        if (key) return response.status(200).json({ ok: true, section: await getKnowledgeFull(key) });
+        return response.status(200).json({ ok: true, sections: await listKnowledge() });
       }
       const audit = request.query.audit === "1" ? await recentAudit(20).catch(() => []) : undefined;
       return response.status(200).json({
@@ -45,6 +51,17 @@ export default async function handler(request: VercelRequest, response: VercelRe
         return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
       } catch (error) {
         return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تسجيل القرار" });
+      }
+    }
+    if (rawBody.action === "knowledge_save" || rawBody.action === "knowledge_reset") {
+      try {
+        const key = String(rawBody.key || "").slice(0, 60);
+        if (rawBody.action === "knowledge_save") await saveKnowledge(key, String(rawBody.body || ""), user.id);
+        else await resetKnowledge(key, user.id);
+        await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: String(rawBody.action), mode: cfg.mode, input: { key }, resultSummary: "ok" });
+        return response.status(200).json({ ok: true });
+      } catch (error) {
+        return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر الحفظ" });
       }
     }
     if (!cfg.configured) return response.status(503).json({ ok: false, error: "مفتاح Claude API (ANTHROPIC_API_KEY) غير مضبوط في Vercel" });

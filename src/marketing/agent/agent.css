@@ -26,3 +26,6 @@
 .agent-chat form button{border:0;border-radius:10px;background:#7a3a24;color:#fff;width:44px;cursor:pointer}.agent-chat form button:disabled{opacity:.5}
 .agent-log{display:grid;grid-template-columns:150px 200px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid #f0e8e3;font-size:13px}.agent-log.bad b{color:#b3261e}.agent-log small{color:#7b6a62}
 @media(max-width:700px){.agent-log{grid-template-columns:1fr}}
+.agent-textarea{width:100%;border:1px solid #e0d2ca;border-radius:10px;padding:10px;font:inherit;line-height:1.8;resize:vertical}
+.agent-tabs{justify-content:center;position:relative}.agent-tabs small{margin-inline-start:0;position:absolute;inset-inline-start:0}.agent-tabs .agent-refresh{padding:8px;border-radius:8px}
+@media(max-width:700px){.agent-tabs small{position:static}}

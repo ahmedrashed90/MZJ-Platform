@@ -1,6 +1,7 @@
 import { getSql } from "../_db.js";
 import { strategyRead } from "./_agent-strategy-client.js";
 import { createProposal, PROPOSAL_KINDS } from "./_agent-proposals.js";
+import { getKnowledge, listKnowledge } from "./_agent-knowledge.js";
 
 /**
  * Phase 1 tool registry: READ tools (SELECT / read-only strategy gateway) plus one "propose" tool that only adds
@@ -156,6 +157,41 @@ export const AGENT_TOOLS: AgentTool[] = [
     async run(input) { return strategyRead("agenda", { agendaId: String(input.agenda_id || "").slice(0, 120) }); },
   },
 ];
+
+AGENT_TOOLS.push(
+  {
+    name: "knowledge_get",
+    mode: "read",
+    description: "اقرأ قسمًا من مكتبة معرفة MZJ قبل العمل: brand_context (البراند والقواعد الدائمة)، ideas_generation (توليد أفكار من الملهمات)، captions (الكابشن والهاشتاج)، agenda_platform_fit (اختيار المنصات)، content_review (مراجعة المحتوى)، creative_brief (البريفات الإبداعية). مرّر key فقط، أو بدون key لقائمة الأقسام.",
+    input_schema: { type: "object", properties: { key: { type: "string" } }, additionalProperties: false },
+    async run(input) {
+      const key = String(input.key || "").trim();
+      if (!key) return { sections: await listKnowledge() };
+      const row = await getKnowledge(key.slice(0, 60));
+      return row ? { key: row.key, title: row.title, body: row.body } : { error: "قسم غير موجود", sections: await listKnowledge() };
+    },
+  },
+  {
+    name: "inspirations_list",
+    mode: "read",
+    description: "الملهمات من سيستم الاستراتيجية (قراءة فقط). الحالة الافتراضية «جديد»؛ أو «تم التوليد» أو «مؤرشف».",
+    input_schema: { type: "object", properties: { status: { type: "string", enum: ["جديد", "تم التوليد", "مؤرشف"] } }, additionalProperties: false },
+    async run(input) { return strategyRead("inspirations", input.status ? { status: String(input.status) } : {}); },
+  },
+  {
+    name: "existing_ideas",
+    mode: "read",
+    description: "الأفكار الموجودة في الاستراتيجية (كود، عنوان، نوع، تصنيف، حالة مراجعة) لتجنب التكرار ولمعرفة آخر كود MZJ. فلاتر اختيارية: category، query (جزء من العنوان)، limit.",
+    input_schema: { type: "object", properties: { category: { type: "string" }, query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 150 } }, additionalProperties: false },
+    async run(input) {
+      const params: Record<string, unknown> = {};
+      if (input.category) params.category = String(input.category).slice(0, 60);
+      if (input.query) params.query = String(input.query).slice(0, 60);
+      if (input.limit) params.limit = Math.max(1, Math.min(150, Math.floor(Number(input.limit) || 100)));
+      return strategyRead("ideas", params);
+    },
+  },
+);
 
 AGENT_TOOLS.push({
   name: "propose_action",

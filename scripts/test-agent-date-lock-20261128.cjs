@@ -44,6 +44,12 @@ const propSrc = fs.readFileSync("server/agent/_agent-proposals.ts", "utf8");
 assert.ok(!/(update|insert\s+into|delete\s+from)\s+marketing\.(work_|publish_|platforms|platform_)/i.test(propSrc), "proposals must not touch business tables");
 assert.ok(/assertWriteAllowed\(/.test(propSrc), "proposals pass through the date guard");
 assert.ok(/mode:\s*"propose"/.test(toolsSrc) && !/mode:\s*"propose"[\s\S]*publish_date/.test(toolsSrc.split("AGENT_TOOLS.push")[1] || ""), "only propose tool is non-read");
+// 5c. knowledge library: no assignment-creation or scheduling sections, and no write path to business data
+const seedSrc = fs.readFileSync("server/agent/_agent-knowledge-seed.ts", "utf8");
+assert.ok(!/"key": "(assignment|scheduling|auto_schedule)/.test(seedSrc), "no assignment/scheduling section");
+for (const bad of ["auto-schedule", "work_save_prep", "work_save_plan_post_url", "native setter", "work_dashboard"]) assert.ok(!seedSrc.includes(bad), `seed must not contain ${bad}`);
+const knowSrc = fs.readFileSync("server/agent/_agent-knowledge.ts", "utf8");
+assert.ok(!/marketing\.(work_|publish_|platforms)/i.test(knowSrc), "knowledge touches only agent_knowledge");
 // 6. route is owner-only
 assert.ok(/route === "agent"\) return req\("platform\.superadmin"/.test(fs.readFileSync("server/_api-permissions.ts", "utf8")));
 
