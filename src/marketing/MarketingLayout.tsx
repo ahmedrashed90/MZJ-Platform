@@ -21,6 +21,7 @@ import {
 import { useAuth } from "../auth/AuthContext";
 import { hasPermission } from "../systemAccess";
 import "./marketing.css";
+import { AgentPanel } from "./agent/AgentPanel";
 
 const links = [
   { to: "/marketing", label: W.dashboard, icon: CirclesFour, end: true, permission: "marketing.dashboard.view" },
@@ -52,6 +53,7 @@ export function MarketingLayout() {
         ))}
       </nav>
       <section className="marketing-content"><Outlet /></section>
+      {hasPermission(user, "platform.superadmin") ? <AgentPanel /> : null}
     </div>
   );
 }

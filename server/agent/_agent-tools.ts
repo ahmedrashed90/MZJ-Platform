@@ -1,0 +1,161 @@
+import { getSql } from "../_db.js";
+import { strategyRead } from "./_agent-strategy-client.js";
+
+/**
+ * Phase 1 tool registry: READ ONLY. Every tool is a SELECT (or a read-only strategy gateway call).
+ * Write tools do not exist in this build; the dispatcher also refuses anything not marked mode:"read".
+ */
+export type AgentTool = {
+  name: string;
+  description: string;
+  mode: "read";
+  input_schema: Record<string, unknown>;
+  run: (input: Record<string, unknown>) => Promise<unknown>;
+};
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function dateOrNull(value: unknown) { const s = String(value ?? "").trim(); return DATE_RE.test(s) ? s : null; }
+function limitOf(value: unknown, fallback = 30, max = 100) { const n = Number(value); return Number.isFinite(n) ? Math.max(1, Math.min(max, Math.floor(n))) : fallback; }
+function day(value: unknown) { if (!value) return null; const d = value instanceof Date ? value : new Date(String(value)); return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : String(value).slice(0, 10); }
+
+const TASK_STATUS = ["in_progress", "submitted", "revision", "editing", "approved", "rejected"];
+
+export const AGENT_TOOLS: AgentTool[] = [
+  {
+    name: "marketing_overview",
+    mode: "read",
+    description: "ملخص سريع لحالة سيستم التسويق: عدد التاسكات حسب الحالة، المتأخر، مواد تنتظر مراجعة، وجدول النشر القادم.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    async run() {
+      const sql = getSql();
+      const [items, overdue, publishing] = await Promise.all([
+        sql<{ status: string; n: string }[]>`
+          select i.status, count(*)::text as n from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id
+          where t.is_deleted=false group by i.status order by i.status`,
+        sql<{ n: string }[]>`
+          select count(*)::text as n from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id
+          where t.is_deleted=false and i.status in ('in_progress','revision','editing') and i.due_on < current_date`,
+        sql<{ status: string; n: string }[]>`
+          select status, count(*)::text as n from marketing.publish_schedule where publish_date >= current_date group by status order by status`,
+      ]);
+      return {
+        today: new Date().toISOString().slice(0, 10),
+        itemsByStatus: Object.fromEntries(items.map((r) => [r.status, Number(r.n)])),
+        overdueItems: Number(overdue[0]?.n || 0),
+        upcomingPublishingByStatus: Object.fromEntries(publishing.map((r) => [r.status, Number(r.n)])),
+      };
+    },
+  },
+  {
+    name: "list_work_items",
+    mode: "read",
+    description: "قائمة بنود التاسكات (الأفكار المسندة للمنفذين) مع المنفذ والحالة وموعد التسليم. فلاتر اختيارية: الحالة، متأخر فقط، مدى تواريخ التسليم.",
+    input_schema: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: TASK_STATUS },
+        overdue_only: { type: "boolean" },
+        due_from: { type: "string", description: "YYYY-MM-DD" },
+        due_to: { type: "string", description: "YYYY-MM-DD" },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+    async run(input) {
+      const sql = getSql();
+      const status = TASK_STATUS.includes(String(input.status)) ? String(input.status) : null;
+      const from = dateOrNull(input.due_from), to = dateOrNull(input.due_to), overdue = input.overdue_only === true;
+      const rows = await sql<any[]>`
+        select t.task_no, t.name as task_name, i.id::text as item_id, i.idea_name, i.media_kind, i.status, i.due_on, u.full_name as assignee, i.review_note
+        from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id join core.users u on u.id=i.assigned_to
+        where t.is_deleted=false
+          and (${status}::text is null or i.status=${status})
+          and (${overdue}::boolean = false or (i.status in ('in_progress','revision','editing') and i.due_on < current_date))
+          and (${from}::date is null or i.due_on >= ${from}::date)
+          and (${to}::date is null or i.due_on <= ${to}::date)
+        order by i.due_on asc nulls last, t.task_no limit ${limitOf(input.limit)}`;
+      return rows.map((r) => ({ ...r, due_on: day(r.due_on) }));
+    },
+  },
+  {
+    name: "list_plans",
+    mode: "read",
+    description: "الأجندات والحملات (plans) مع عدد الأفكار فيها ونطاق تواريخ النشر.",
+    input_schema: {
+      type: "object",
+      properties: { kind: { type: "string", enum: ["agenda", "campaign"] }, limit: { type: "integer", minimum: 1, maximum: 50 } },
+      additionalProperties: false,
+    },
+    async run(input) {
+      const sql = getSql();
+      const kind = input.kind === "agenda" || input.kind === "campaign" ? String(input.kind) : null;
+      const rows = await sql<any[]>`
+        select p.id::text as plan_id, p.plan_no, p.kind, p.name, p.activated_at is not null as activated,
+               count(l.id) filter (where l.is_deleted=false)::int as ideas,
+               min(l.scheduled_on) filter (where l.is_deleted=false) as first_date,
+               max(l.scheduled_on) filter (where l.is_deleted=false) as last_date
+        from marketing.work_plans p left join marketing.work_plan_items l on l.plan_id=p.id
+        where p.is_deleted=false and (${kind}::text is null or p.kind=${kind})
+        group by p.id order by p.created_at desc limit ${limitOf(input.limit, 20, 50)}`;
+      return rows.map((r) => ({ ...r, first_date: day(r.first_date), last_date: day(r.last_date) }));
+    },
+  },
+  {
+    name: "get_plan_schedule",
+    mode: "read",
+    description: "تفاصيل أجندة أو حملة: كل فكرة وتاريخ نشرها ونوع المنشور والكابشن والهاشتاجات وحالة الفكرة.",
+    input_schema: { type: "object", properties: { plan_no: { type: "string" } }, required: ["plan_no"], additionalProperties: false },
+    async run(input) {
+      const sql = getSql();
+      const planNo = String(input.plan_no || "").trim().slice(0, 40);
+      const rows = await sql<any[]>`
+        select p.plan_no, p.kind, p.name as plan_name, l.scheduled_on, i.idea_name, i.status as item_status, pt.name as post_type, pl.name as platform,
+               l.caption, l.hashtags
+        from marketing.work_plans p join marketing.work_plan_items l on l.plan_id=p.id and l.is_deleted=false
+        join marketing.work_items i on i.id=l.product_id
+        left join marketing.platform_post_types pt on pt.id=l.post_type_id left join marketing.platforms pl on pl.id=pt.platform_id
+        where p.plan_no=${planNo} and p.is_deleted=false order by l.scheduled_on asc, i.idea_name limit 200`;
+      return rows.map((r) => ({ ...r, scheduled_on: day(r.scheduled_on), caption: String(r.caption || "").slice(0, 600) }));
+    },
+  },
+  {
+    name: "publishing_queue",
+    mode: "read",
+    description: "جدول النشر: المنشورات المجدولة بحالتها (waiting/published/failed…) والمنصة والتاريخ. فلاتر اختيارية.",
+    input_schema: {
+      type: "object",
+      properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD" }, status: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } },
+      additionalProperties: false,
+    },
+    async run(input) {
+      const sql = getSql();
+      const from = dateOrNull(input.from), to = dateOrNull(input.to), status = String(input.status || "").trim().slice(0, 30) || null;
+      const rows = await sql<any[]>`
+        select s.publish_date, s.status, s.source_type, pl.name as platform, pt.name as post_type, s.caption, s.published_at
+        from marketing.publish_schedule s left join marketing.platforms pl on pl.id=s.platform_id left join marketing.platform_post_types pt on pt.id=s.post_type_id
+        where (${from}::date is null or s.publish_date >= ${from}::date) and (${to}::date is null or s.publish_date <= ${to}::date)
+          and (${status}::text is null or s.status=${status})
+          and (${from}::date is not null or s.publish_date >= current_date - 7)
+        order by s.publish_date asc, pl.name limit ${limitOf(input.limit)}`;
+      return rows.map((r) => ({ ...r, publish_date: day(r.publish_date), caption: String(r.caption || "").slice(0, 300) }));
+    },
+  },
+  {
+    name: "strategy_overview",
+    mode: "read",
+    description: "قراءة من سيستم الاستراتيجية: ملخص الخطة والأجندات وحالة الجدولة (قراءة فقط).",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    async run() { return strategyRead("overview"); },
+  },
+  {
+    name: "strategy_agenda",
+    mode: "read",
+    description: "قراءة من سيستم الاستراتيجية: أفكار وتواريخ أجندة نشر محددة (قراءة فقط).",
+    input_schema: { type: "object", properties: { agenda_id: { type: "string" } }, required: ["agenda_id"], additionalProperties: false },
+    async run(input) { return strategyRead("agenda", { agendaId: String(input.agenda_id || "").slice(0, 120) }); },
+  },
+];
+
+export function toolDefinitions() {
+  return AGENT_TOOLS.map(({ name, description, input_schema }) => ({ name, description, input_schema }));
+}

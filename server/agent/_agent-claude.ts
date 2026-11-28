@@ -1,0 +1,83 @@
+import { agentConfig } from "./_agent-config.js";
+import { AGENT_TOOLS, toolDefinitions } from "./_agent-tools.js";
+import { writeAudit } from "./_agent-audit.js";
+
+const SYSTEM_PROMPT = `أنت "مدير التسويق الذكي" لمجموعة MZJ (معارض سيارات في السعودية)، تعمل داخل سيستم التسويق وتقرأ من سيستم الاستراتيجية.
+اللغة: عربية واضحة ومختصرة، ردود قصيرة مرتبة، بدون مجاملات زائدة.
+القواعد الثابتة:
+- أنت في وضع القراءة فقط الآن: لا تنشئ ولا تعدّل ولا تنشر ولا تجدول أي شيء. اشرح ما تراه واقترح ما كنت ستفعله، والمالك هو من ينفّذ.
+- لا تغيّر أي تاريخ ولا تقترح تغييره بحجة أنك ستنفذه. التواريخ ثابتة. لو لاحظت مشكلة في تاريخ، اذكرها للمالك فقط.
+- اعتمد على نتائج الأدوات فقط. لو لم تجد المعلومة قل ذلك ولا تخمّن أرقامًا أو أسماء.
+- استخدم الأدوات المتاحة للقراءة قبل أي إجابة عن حالة النظام.`;
+
+type Block = { type: string; [key: string]: unknown };
+type Message = { role: "user" | "assistant"; content: string | Block[] };
+
+export type AgentReply = { reply: string; toolsUsed: string[]; inputTokens: number; outputTokens: number };
+
+export async function runAgentChat(input: { message: string; history: { role: "user" | "assistant"; content: string }[]; requestedBy: string | null }): Promise<AgentReply> {
+  const cfg = agentConfig();
+  const messages: Message[] = [...input.history.slice(-10), { role: "user", content: input.message }];
+  const toolsUsed: string[] = [];
+  let inputTokens = 0, outputTokens = 0;
+
+  for (let round = 0; round <= cfg.maxToolRounds; round += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
+    let payload: any;
+    try {
+      const response = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": cfg.anthropicKey, "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({ model: cfg.model, max_tokens: cfg.maxOutputTokens, system: SYSTEM_PROMPT, tools: toolDefinitions(), messages }),
+        signal: controller.signal,
+      });
+      payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = String(payload?.error?.message || response.status).slice(0, 300);
+        throw new Error(`Claude API ${response.status}: ${detail}`);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+
+    inputTokens += Number(payload?.usage?.input_tokens || 0);
+    outputTokens += Number(payload?.usage?.output_tokens || 0);
+    const content: Block[] = Array.isArray(payload?.content) ? payload.content : [];
+    const toolCalls = content.filter((block) => block.type === "tool_use");
+
+    if (payload?.stop_reason !== "tool_use" || !toolCalls.length) {
+      const text = content.filter((b) => b.type === "text").map((b) => String(b.text || "")).join("\n").trim();
+      return { reply: text || "لم أصل لإجابة. جرّب صياغة أخرى.", toolsUsed, inputTokens, outputTokens };
+    }
+
+    messages.push({ role: "assistant", content });
+    const results: Block[] = [];
+    for (const call of toolCalls) {
+      const name = String(call.name || "");
+      const args = (call.input && typeof call.input === "object" ? call.input : {}) as Record<string, unknown>;
+      const tool = AGENT_TOOLS.find((t) => t.name === name);
+      let resultText: string, ok = true;
+      if (!tool || tool.mode !== "read") {
+        ok = false;
+        resultText = "أداة غير متاحة. الـ Agent في وضع القراءة فقط.";
+        await writeAudit({ requestedBy: input.requestedBy, agentUserId: cfg.agentUserId || null, kind: "blocked", tool: name, mode: cfg.mode, input: args, resultSummary: resultText, ok: false });
+      } else {
+        try {
+          const data = await tool.run(args);
+          resultText = JSON.stringify(data).slice(0, 14000);
+          toolsUsed.push(name);
+          await writeAudit({ requestedBy: input.requestedBy, agentUserId: cfg.agentUserId || null, kind: "tool", tool: name, mode: cfg.mode, input: args, resultSummary: resultText.slice(0, 300) });
+        } catch (error) {
+          ok = false;
+          resultText = "تعذر تنفيذ الأداة";
+          console.error("Agent tool failed", name, error instanceof Error ? error.message : error);
+          await writeAudit({ requestedBy: input.requestedBy, agentUserId: cfg.agentUserId || null, kind: "error", tool: name, mode: cfg.mode, input: args, resultSummary: resultText, ok: false });
+        }
+      }
+      results.push({ type: "tool_result", tool_use_id: call.id, content: resultText, ...(ok ? {} : { is_error: true }) });
+    }
+    messages.push({ role: "user", content: results });
+  }
+  return { reply: "وصلت للحد الأقصى من خطوات القراءة. اسألني سؤالًا أضيق.", toolsUsed, inputTokens, outputTokens };
+}

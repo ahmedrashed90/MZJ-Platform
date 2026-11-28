@@ -198,6 +198,7 @@ export function resolveApiPermission(route: string, request: VercelRequest): Api
       request.method === "GET" ? "view" : "manage",
     );
   }
+  if (route === "agent") return req("platform.superadmin", "marketing", "agent", "chat");
   if (route === "website") return req("website.stock.view", "website", "stock", "view");
   if (route === "access-control" || route === "users" || route === "meta") return null;
   if (route === "dashboard") return req("platform.dashboard.view", "core", "dashboard", "view");

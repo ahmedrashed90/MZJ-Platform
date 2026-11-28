@@ -1,0 +1,15 @@
+.agent-fab{position:fixed;inset-inline-start:20px;bottom:20px;z-index:60;display:flex;align-items:center;gap:8px;padding:10px 16px;border:0;border-radius:999px;background:#7a3a24;color:#fff;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.22)}
+.agent-panel{position:fixed;inset-inline-start:20px;bottom:76px;z-index:61;width:min(400px,calc(100vw - 40px));height:min(560px,calc(100vh - 110px));display:flex;flex-direction:column;background:#fff;border:1px solid #e6d9d2;border-radius:16px;box-shadow:0 14px 40px rgba(0,0,0,.25);overflow:hidden}
+.agent-panel header{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:#f8f1ed;border-bottom:1px solid #eadfd9}
+.agent-panel header div{display:flex;flex-direction:column}.agent-panel header small{color:#7b6a62;font-size:12px}
+.agent-panel header button{border:0;background:transparent;cursor:pointer;color:#5b4a42}
+.agent-body{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.agent-msg{max-width:88%;padding:9px 12px;border-radius:12px;white-space:pre-wrap;line-height:1.7;font-size:14px}
+.agent-msg.user{align-self:flex-start;background:#7a3a24;color:#fff}.agent-msg.assistant{align-self:flex-end;background:#f3ece8;color:#2d2420}
+.agent-typing{opacity:.7}.agent-empty p{margin:0 0 10px;color:#5b4a42}
+.agent-chips{display:flex;flex-wrap:wrap;gap:6px}.agent-chips button{border:1px solid #e0d2ca;background:#fff;border-radius:999px;padding:6px 12px;cursor:pointer;font:inherit;font-size:13px}
+.agent-warn{margin:0;padding:8px 10px;border-radius:8px;background:#fff4e5;color:#8a4b00;font-size:13px}
+.agent-panel form{display:flex;gap:8px;padding:10px;border-top:1px solid #eadfd9}
+.agent-panel form input{flex:1;padding:9px 12px;border:1px solid #e0d2ca;border-radius:10px;font:inherit}
+.agent-panel form button{border:0;border-radius:10px;background:#7a3a24;color:#fff;width:42px;cursor:pointer}.agent-panel form button:disabled{opacity:.5;cursor:default}
+.agent-panel footer{padding:6px 12px;font-size:12px;color:#7b6a62;border-top:1px solid #f0e8e3;text-align:center}

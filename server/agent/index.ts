@@ -1,0 +1,53 @@
+import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { requireAdmin } from "../_auth.js";
+import { agentConfig } from "./_agent-config.js";
+import { chatCallsToday, recentAudit, writeAudit } from "./_agent-audit.js";
+import { runAgentChat } from "./_agent-claude.js";
+
+/** /api/agent — owner (platform.superadmin) only. Phase 1: read-only chat + status + audit view. */
+export default async function handler(request: VercelRequest, response: VercelResponse) {
+  response.setHeader("Cache-Control", "no-store");
+  const user = await requireAdmin(request, response);
+  if (!user) return;
+  const cfg = agentConfig();
+
+  try {
+    if (request.method === "GET") {
+      const calls = await chatCallsToday().catch(() => 0);
+      const audit = request.query.audit === "1" ? await recentAudit(20).catch(() => []) : undefined;
+      return response.status(200).json({
+        ok: true,
+        mode: cfg.mode,
+        configured: cfg.configured,
+        strategyConfigured: cfg.strategyConfigured,
+        agentUserConfigured: cfg.agentUserConfigured,
+        model: cfg.model,
+        callsToday: calls,
+        dailyCallLimit: cfg.dailyCallLimit,
+        audit,
+      });
+    }
+
+    if (request.method !== "POST") return response.status(405).json({ ok: false, error: "Method not allowed" });
+    if (!cfg.configured) return response.status(503).json({ ok: false, error: "مفتاح Claude API (ANTHROPIC_API_KEY) غير مضبوط في Vercel" });
+
+    const body = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;
+    const message = String(body.message ?? "").trim().slice(0, 4000);
+    if (!message) return response.status(400).json({ ok: false, error: "اكتب رسالة أولًا" });
+    const history = (Array.isArray(body.history) ? body.history : []).slice(-10)
+      .map((m: any) => ({ role: m?.role === "assistant" ? "assistant" as const : "user" as const, content: String(m?.content ?? "").slice(0, 4000) }))
+      .filter((m) => m.content);
+
+    if ((await chatCallsToday()) >= cfg.dailyCallLimit) {
+      return response.status(429).json({ ok: false, error: `وصلت للحد اليومي (${cfg.dailyCallLimit} رسالة). يتجدد غدًا أو ارفع MZJ_AGENT_DAILY_CALL_LIMIT.` });
+    }
+
+    const result = await runAgentChat({ message, history, requestedBy: user.id });
+    await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "chat", mode: cfg.mode, input: { message: message.slice(0, 500) }, resultSummary: result.reply.slice(0, 300), inputTokens: result.inputTokens, outputTokens: result.outputTokens });
+    return response.status(200).json({ ok: true, mode: cfg.mode, reply: result.reply, toolsUsed: result.toolsUsed });
+  } catch (error) {
+    console.error("Agent route failed", error instanceof Error ? error.message : error);
+    await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "error", mode: cfg.mode, resultSummary: error instanceof Error ? error.message.slice(0, 300) : "error", ok: false });
+    return response.status(500).json({ ok: false, error: "تعذر تنفيذ طلب الـ Agent" });
+  }
+}

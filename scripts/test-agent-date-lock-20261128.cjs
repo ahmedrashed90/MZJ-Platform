@@ -1,0 +1,45 @@
+// Agent date lock: the AI agent must never be able to change a date.
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const ts = require("typescript");
+
+function load(file) {
+  const source = fs.readFileSync(path.resolve(file), "utf8");
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+  const module_ = { exports: {} };
+  new Function("module", "exports", "require", outputText)(module_, module_.exports, require);
+  return module_.exports;
+}
+
+const guard = load("server/agent/_agent-date-guard.ts");
+
+// 1. date-mutating actions are blocked
+for (const action of ["work_reschedule_agenda_ideas", "work_update_plan_agenda_window", "work_save_plan_executor_dates", "save_publish_prep", "publish_now"]) {
+  assert.throws(() => guard.assertWriteAllowed({ action }), (e) => e.code === "DATE_LOCK", action);
+}
+// 2. payloads with date keys or date values are blocked
+assert.throws(() => guard.assertWriteAllowed({ action: "create_note", payload: { dueOn: "x" } }), (e) => e.code === "DATE_LOCK");
+assert.throws(() => guard.assertWriteAllowed({ action: "create_note", payload: { items: [{ text: "ok", when: 1 }] } }), (e) => e.code === "DATE_LOCK");
+assert.throws(() => guard.assertWriteAllowed({ action: "create_note", payload: { caption: "2026-12-01" } }), (e) => e.code === "DATE_LOCK");
+assert.throws(() => guard.assertWriteAllowed({ action: "create_note", payload: { x: "2026-12-01T10:00:00Z" } }), (e) => e.code === "DATE_LOCK");
+assert.throws(() => guard.assertWriteAllowed({ strategyOp: "reschedule" }), (e) => e.code === "DATE_LOCK");
+// 3. a harmless payload passes
+assert.doesNotThrow(() => guard.assertWriteAllowed({ action: "create_note", payload: { caption: "كابشن بدون تاريخ", hashtags: "#mzj" } }));
+// 4. snapshot diff: any change / add / remove is a violation, identical snapshots are clean
+const a = { "work_items:1:due_on": "2026-12-01", "plan_items:9:scheduled_on": "2026-12-03" };
+assert.deepEqual(guard.diffDateSnapshots(a, { ...a }), []);
+assert.equal(guard.diffDateSnapshots(a, { ...a, "work_items:1:due_on": "2026-12-02" }).length, 1);
+assert.equal(guard.diffDateSnapshots(a, { "work_items:1:due_on": "2026-12-01" }).length, 1);
+assert.equal(guard.diffDateSnapshots(a, { ...a, "new:1": "2026-12-05" }).length, 1);
+
+// 5. static: Phase 1 agent code has no write SQL and exposes only read tools
+const toolsSrc = fs.readFileSync("server/agent/_agent-tools.ts", "utf8");
+assert.ok(!/\b(insert\s+into|update\s+marketing|delete\s+from|alter\s+table)\b/i.test(toolsSrc), "agent tools must not write");
+assert.ok(!/mode:\s*"(write|supervised|auto)"/.test(toolsSrc), "no write-mode tool in Phase 1");
+const cfgSrc = fs.readFileSync("server/agent/_agent-config.ts", "utf8");
+assert.ok(/return "readonly";/.test(cfgSrc), "Phase 1 mode is locked to readonly");
+// 6. route is owner-only
+assert.ok(/route === "agent"\) return req\("platform\.superadmin"/.test(fs.readFileSync("server/_api-permissions.ts", "utf8")));
+
+console.log("agent date lock test passed");
