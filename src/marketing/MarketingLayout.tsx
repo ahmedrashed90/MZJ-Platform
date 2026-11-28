@@ -16,15 +16,17 @@ import {
   PaperPlaneTilt,
   PlusCircle,
   ClipboardText,
+  Robot,
   Target,
 } from "@phosphor-icons/react";
 import { useAuth } from "../auth/AuthContext";
 import { hasPermission } from "../systemAccess";
 import "./marketing.css";
-import { AgentPanel } from "./agent/AgentPanel";
+import { AgentStrip } from "./agent/AgentStrip";
 
 const links = [
   { to: "/marketing", label: W.dashboard, icon: CirclesFour, end: true, permission: "marketing.dashboard.view" },
+  { to: "/marketing/agent", label: "مدير التسويق الذكي", icon: Robot, permission: "platform.superadmin" },
   { to: "/marketing/database", label: W.database, icon: Database, permission: "marketing.database.view" },
   { to: "/marketing/create", label: W.create, icon: PlusCircle, permission: "marketing.create.view" },
   { to: "/marketing/marketing-tracking", label: "التراكينج", icon: Target, permission: "marketing.idea_tracking.view" },
@@ -52,8 +54,10 @@ export function MarketingLayout() {
           </NavLink>
         ))}
       </nav>
-      <section className="marketing-content"><Outlet /></section>
-      {hasPermission(user, "platform.superadmin") ? <AgentPanel /> : null}
+      <section className="marketing-content">
+        {hasPermission(user, "platform.superadmin") ? <AgentStrip /> : null}
+        <Outlet />
+      </section>
     </div>
   );
 }

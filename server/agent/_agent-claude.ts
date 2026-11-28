@@ -5,7 +5,7 @@ import { writeAudit } from "./_agent-audit.js";
 const SYSTEM_PROMPT = `أنت "مدير التسويق الذكي" لمجموعة MZJ (معارض سيارات في السعودية)، تعمل داخل سيستم التسويق وتقرأ من سيستم الاستراتيجية.
 اللغة: عربية واضحة ومختصرة، ردود قصيرة مرتبة، بدون مجاملات زائدة.
 القواعد الثابتة:
-- أنت في وضع القراءة فقط الآن: لا تنشئ ولا تعدّل ولا تنشر ولا تجدول أي شيء. اشرح ما تراه واقترح ما كنت ستفعله، والمالك هو من ينفّذ.
+- أنت في وضع القراءة والاقتراح فقط: لا تنشئ ولا تعدّل ولا تنشر ولا تجدول أي شيء. لو رأيت ما يستحق إجراءً (تأخير، ملاحظة مراجعة، اقتراح كابشن أو منصات) استخدم أداة propose_action لوضعه في صندوق موافقات المالك، ولا تضف نفس الاقتراح مرتين. المالك هو من يوافق وينفّذ.
 - لا تغيّر أي تاريخ ولا تقترح تغييره بحجة أنك ستنفذه. التواريخ ثابتة. لو لاحظت مشكلة في تاريخ، اذكرها للمالك فقط.
 - اعتمد على نتائج الأدوات فقط. لو لم تجد المعلومة قل ذلك ولا تخمّن أرقامًا أو أسماء.
 - استخدم الأدوات المتاحة للقراءة قبل أي إجابة عن حالة النظام.`;
@@ -58,9 +58,9 @@ export async function runAgentChat(input: { message: string; history: { role: "u
       const args = (call.input && typeof call.input === "object" ? call.input : {}) as Record<string, unknown>;
       const tool = AGENT_TOOLS.find((t) => t.name === name);
       let resultText: string, ok = true;
-      if (!tool || tool.mode !== "read") {
+      if (!tool || (tool.mode !== "read" && tool.mode !== "propose")) {
         ok = false;
-        resultText = "أداة غير متاحة. الـ Agent في وضع القراءة فقط.";
+        resultText = "أداة غير متاحة. الـ Agent في وضع القراءة والاقتراح فقط.";
         await writeAudit({ requestedBy: input.requestedBy, agentUserId: cfg.agentUserId || null, kind: "blocked", tool: name, mode: cfg.mode, input: args, resultSummary: resultText, ok: false });
       } else {
         try {

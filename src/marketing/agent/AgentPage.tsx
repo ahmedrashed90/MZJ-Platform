@@ -1,0 +1,125 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Robot, PaperPlaneRight, CheckCircle, XCircle, ArrowClockwise, Tray } from "@phosphor-icons/react";
+import { marketingFetch } from "../api";
+import "./agent.css";
+
+type Msg = { role: "user" | "assistant"; content: string };
+type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
+type Status = { mode: string; configured: boolean; strategyConfigured: boolean; callsToday: number; dailyCallLimit: number; pending: number; audit?: { created_at: string; kind: string; tool: string | null; result_summary: string | null; ok: boolean }[] };
+
+const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", stock_alert: "تنبيه استوك", other: "اقتراح" };
+const FILTERS: [string, string][] = [["pending", "بانتظار موافقتي"], ["approved", "تمت الموافقة"], ["done", "تم التنفيذ"], ["rejected", "مرفوضة"]];
+const SUGGESTIONS = ["إيه وضع التسويق النهارده؟", "إيه التاسكات المتأخرة؟ ولو فيه تأخير ضيفه للصندوق", "اعرض جدول النشر الأسبوع الجاي", "لخّص الأجندات الحالية"];
+
+export function AgentPage() {
+  const [tab, setTab] = useState<"inbox" | "chat" | "log">("inbox");
+  const [status, setStatus] = useState<Status | null>(null);
+  const [filter, setFilter] = useState("pending");
+  const [items, setItems] = useState<Proposal[]>([]);
+  const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState("");
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  const loadStatus = useCallback((withAudit = false) => marketingFetch<Status & { ok: boolean }>(`/api/agent${withAudit ? "?audit=1" : ""}`).then(setStatus).catch(() => setStatus(null)), []);
+  const loadInbox = useCallback(() => marketingFetch<{ proposals: Proposal[]; pending: number }>(`/api/agent?inbox=1&status=${filter}`)
+    .then((r) => { setItems(r.proposals); setStatus((s) => (s ? { ...s, pending: r.pending } : s)); setError(""); })
+    .catch((e) => setError(e instanceof Error ? e.message : "تعذر تحميل الصندوق")), [filter]);
+
+  useEffect(() => { void loadStatus(tab === "log"); }, [loadStatus, tab]);
+  useEffect(() => { if (tab === "inbox") void loadInbox(); }, [tab, loadInbox]);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [messages, busy]);
+
+  async function decide(id: string, decision: "approve" | "reject" | "done" | "reopen") {
+    setBusyId(id); setError("");
+    try { await marketingFetch("/api/agent", { method: "POST", body: JSON.stringify({ action: "decide", id, decision }) }); await loadInbox(); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذر تسجيل القرار"); }
+    finally { setBusyId(""); }
+  }
+
+  async function send(value: string) {
+    const message = value.trim();
+    if (!message || busy) return;
+    setError(""); setText(""); setBusy(true);
+    const history = messages;
+    setMessages([...history, { role: "user", content: message }]);
+    try {
+      const r = await marketingFetch<{ reply: string }>("/api/agent", { method: "POST", body: JSON.stringify({ message, history }) });
+      setMessages((c) => [...c, { role: "assistant", content: r.reply }]);
+      void loadStatus();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ الطلب"); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <div className="marketing-page agent-page" dir="rtl">
+      <header className="marketing-page-head">
+        <div>
+          <h1>مدير التسويق الذكي</h1>
+          <p>يقرأ ويقترح فقط · لا ينفّذ ولا يغيّر أي تاريخ · كل اقتراح ينتظر موافقتك</p>
+        </div>
+        <div className="marketing-page-actions"><button type="button" className="agent-btn" onClick={() => { void loadStatus(tab === "log"); if (tab === "inbox") void loadInbox(); }}><ArrowClockwise size={16} /> تحديث</button></div>
+      </header>
+      {status && !status.configured ? <p className="agent-warn">مفتاح Claude API غير مضبوط في Vercel.</p> : null}
+      {status && status.configured && !status.strategyConfigured ? <p className="agent-warn">الربط مع سيستم الاستراتيجية غير مفعّل (MZJ_STRATEGY_AGENT_KEY).</p> : null}
+      <div className="agent-tabs" role="tablist">
+        <button type="button" className={tab === "inbox" ? "on" : ""} onClick={() => setTab("inbox")}><Tray size={16} /> صندوق الموافقات{status?.pending ? <b>{status.pending}</b> : null}</button>
+        <button type="button" className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}><Robot size={16} /> المحادثة</button>
+        <button type="button" className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}>سجل النشاط</button>
+        {status ? <small>{status.callsToday} / {status.dailyCallLimit} رسالة اليوم</small> : null}
+      </div>
+      {error ? <p className="agent-warn">{error}</p> : null}
+
+      {tab === "inbox" ? (
+        <section className="agent-card">
+          <div className="agent-filters">{FILTERS.map(([k, label]) => <button type="button" key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{label}</button>)}</div>
+          {!items.length ? (
+            <div className="agent-empty"><p>{filter === "pending" ? "لا توجد اقتراحات بانتظارك. اطلب من المدير فحص التأخير أو مراجعة المحتوى من تبويب المحادثة وسيضع اقتراحاته هنا." : "لا يوجد شيء في هذه القائمة."}</p></div>
+          ) : items.map((p) => (
+            <article key={p.id} className={`agent-proposal ${p.status}`}>
+              <div className="agent-proposal-head"><span className="agent-kind">{KIND[p.kind] || KIND.other}</span>{p.target_ref ? <code>{p.target_ref}</code> : null}<small>{new Date(p.created_at).toLocaleDateString("ar-SA")}</small></div>
+              <h3>{p.title}</h3>
+              {p.body ? <p>{p.body}</p> : null}
+              <div className="agent-proposal-actions">
+                {p.status === "pending" ? <>
+                  <button type="button" className="ok" disabled={busyId === p.id} onClick={() => decide(p.id, "approve")}><CheckCircle size={16} weight="fill" /> موافقة</button>
+                  <button type="button" className="no" disabled={busyId === p.id} onClick={() => decide(p.id, "reject")}><XCircle size={16} weight="fill" /> رفض</button>
+                </> : null}
+                {p.status === "approved" ? <button type="button" className="ok" disabled={busyId === p.id} onClick={() => decide(p.id, "done")}>تم التنفيذ</button> : null}
+                {p.status === "rejected" || p.status === "approved" ? <button type="button" disabled={busyId === p.id} onClick={() => decide(p.id, "reopen")}>إعادة للانتظار</button> : null}
+              </div>
+            </article>
+          ))}
+          <p className="agent-note">الموافقة الآن تعني اعتماد الاقتراح فقط، وتنفّذه أنت يدويًا ثم تضغط "تم التنفيذ". التنفيذ الآلي بموافقتك يُفعَّل لاحقًا وظيفة بوظيفة.</p>
+        </section>
+      ) : null}
+
+      {tab === "chat" ? (
+        <section className="agent-card agent-chat">
+          <div className="agent-body">
+            {!messages.length ? (
+              <div className="agent-empty"><p>اسأل عن حالة التسويق أو اطلب فحصًا. أي إجراء يستحق أضعه في صندوق الموافقات.</p>
+                <div className="agent-chips">{SUGGESTIONS.map((s) => <button type="button" key={s} onClick={() => send(s)}>{s}</button>)}</div></div>
+            ) : messages.map((m, i) => <div key={i} className={`agent-msg ${m.role}`}>{m.content}</div>)}
+            {busy ? <div className="agent-msg assistant agent-typing">يقرأ البيانات…</div> : null}
+            <div ref={endRef} />
+          </div>
+          <form onSubmit={(e) => { e.preventDefault(); void send(text); }}>
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="اكتب سؤالك…" maxLength={4000} />
+            <button type="submit" disabled={busy || !text.trim()} aria-label="إرسال"><PaperPlaneRight size={18} weight="fill" /></button>
+          </form>
+        </section>
+      ) : null}
+
+      {tab === "log" ? (
+        <section className="agent-card">
+          {!status?.audit?.length ? <div className="agent-empty"><p>لا يوجد نشاط مسجّل بعد.</p></div> : status.audit.map((a, i) => (
+            <div key={i} className={`agent-log${a.ok ? "" : " bad"}`}><small>{new Date(a.created_at).toLocaleString("ar-SA")}</small><b>{a.kind}{a.tool ? ` · ${a.tool}` : ""}</b><span>{a.result_summary || ""}</span></div>
+          ))}
+        </section>
+      ) : null}
+    </div>
+  );
+}

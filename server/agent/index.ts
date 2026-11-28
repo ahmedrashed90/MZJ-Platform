@@ -3,6 +3,7 @@ import { requireAdmin } from "../_auth.js";
 import { agentConfig } from "./_agent-config.js";
 import { chatCallsToday, recentAudit, writeAudit } from "./_agent-audit.js";
 import { runAgentChat } from "./_agent-claude.js";
+import { decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
 
 /** /api/agent — owner (platform.superadmin) only. Phase 1: read-only chat + status + audit view. */
 export default async function handler(request: VercelRequest, response: VercelResponse) {
@@ -14,6 +15,12 @@ export default async function handler(request: VercelRequest, response: VercelRe
   try {
     if (request.method === "GET") {
       const calls = await chatCallsToday().catch(() => 0);
+      const pending = await pendingCount().catch(() => 0);
+      if (request.query.inbox === "1") {
+        const status = String(request.query.status || "pending");
+        const proposals = await listProposals(status).catch(() => []);
+        return response.status(200).json({ ok: true, pending, proposals });
+      }
       const audit = request.query.audit === "1" ? await recentAudit(20).catch(() => []) : undefined;
       return response.status(200).json({
         ok: true,
@@ -22,6 +29,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
         strategyConfigured: cfg.strategyConfigured,
         agentUserConfigured: cfg.agentUserConfigured,
         model: cfg.model,
+        pending,
         callsToday: calls,
         dailyCallLimit: cfg.dailyCallLimit,
         audit,
@@ -29,6 +37,16 @@ export default async function handler(request: VercelRequest, response: VercelRe
     }
 
     if (request.method !== "POST") return response.status(405).json({ ok: false, error: "Method not allowed" });
+    const rawBody = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;
+    if (rawBody.action === "decide") {
+      try {
+        const result = await decideProposal(String(rawBody.id || ""), String(rawBody.decision || ""), user.id, String(rawBody.note || ""));
+        await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: `decision:${rawBody.decision}`, mode: cfg.mode, input: { id: rawBody.id }, resultSummary: result.status });
+        return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
+      } catch (error) {
+        return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تسجيل القرار" });
+      }
+    }
     if (!cfg.configured) return response.status(503).json({ ok: false, error: "مفتاح Claude API (ANTHROPIC_API_KEY) غير مضبوط في Vercel" });
 
     const body = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;

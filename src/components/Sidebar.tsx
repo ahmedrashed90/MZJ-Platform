@@ -76,6 +76,7 @@ const mobileSystems = [
     icon: Megaphone,
     pages: [
       ["/marketing", "الداش بورد", "marketing.dashboard.view"],
+      ["/marketing/agent", "مدير التسويق الذكي", "platform.superadmin"],
       ["/marketing/database", "قاعدة البيانات", "marketing.database.view"],
       ["/marketing/create", "إنشاء", "marketing.create.view"],
       ["/marketing/marketing-tracking", "التراكينج", "marketing.idea_tracking.view"],

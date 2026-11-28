@@ -1,14 +1,15 @@
 import { getSql } from "../_db.js";
 import { strategyRead } from "./_agent-strategy-client.js";
+import { createProposal, PROPOSAL_KINDS } from "./_agent-proposals.js";
 
 /**
- * Phase 1 tool registry: READ ONLY. Every tool is a SELECT (or a read-only strategy gateway call).
- * Write tools do not exist in this build; the dispatcher also refuses anything not marked mode:"read".
+ * Phase 1 tool registry: READ tools (SELECT / read-only strategy gateway) plus one "propose" tool that only adds
+ * a suggestion to the approvals inbox. No tool changes marketing data; the dispatcher refuses any other mode.
  */
 export type AgentTool = {
   name: string;
   description: string;
-  mode: "read";
+  mode: "read" | "propose";
   input_schema: Record<string, unknown>;
   run: (input: Record<string, unknown>) => Promise<unknown>;
 };
@@ -155,6 +156,24 @@ export const AGENT_TOOLS: AgentTool[] = [
     async run(input) { return strategyRead("agenda", { agendaId: String(input.agenda_id || "").slice(0, 120) }); },
   },
 ];
+
+AGENT_TOOLS.push({
+  name: "propose_action",
+  mode: "propose",
+  description: "أضف اقتراحًا إلى صندوق موافقات المالك (لا ينفَّذ شيء). استخدمه لملاحظة مراجعة، اقتراح كابشن، تنبيه تأخير، اقتراح منصات، أو تنبيه استوك. ممنوع وضع أي تاريخ كحقل. اكتب المشكلة والاقتراح بنص عربي مختصر.",
+  input_schema: {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: [...PROPOSAL_KINDS] },
+      title: { type: "string", description: "عنوان قصير" },
+      body: { type: "string", description: "التفاصيل والاقتراح" },
+      target_ref: { type: "string", description: "كود التاسك أو الأجندة مثل TSK-000224-01 (اختياري)" },
+    },
+    required: ["title", "body"],
+    additionalProperties: false,
+  },
+  async run(input) { return createProposal(input); },
+});
 
 export function toolDefinitions() {
   return AGENT_TOOLS.map(({ name, description, input_schema }) => ({ name, description, input_schema }));

@@ -39,6 +39,11 @@ assert.ok(!/\b(insert\s+into|update\s+marketing|delete\s+from|alter\s+table)\b/i
 assert.ok(!/mode:\s*"(write|supervised|auto)"/.test(toolsSrc), "no write-mode tool in Phase 1");
 const cfgSrc = fs.readFileSync("server/agent/_agent-config.ts", "utf8");
 assert.ok(/return "readonly";/.test(cfgSrc), "Phase 1 mode is locked to readonly");
+// 5b. proposals inbox: writes only to its own table, never to business tables
+const propSrc = fs.readFileSync("server/agent/_agent-proposals.ts", "utf8");
+assert.ok(!/(update|insert\s+into|delete\s+from)\s+marketing\.(work_|publish_|platforms|platform_)/i.test(propSrc), "proposals must not touch business tables");
+assert.ok(/assertWriteAllowed\(/.test(propSrc), "proposals pass through the date guard");
+assert.ok(/mode:\s*"propose"/.test(toolsSrc) && !/mode:\s*"propose"[\s\S]*publish_date/.test(toolsSrc.split("AGENT_TOOLS.push")[1] || ""), "only propose tool is non-read");
 // 6. route is owner-only
 assert.ok(/route === "agent"\) return req\("platform\.superadmin"/.test(fs.readFileSync("server/_api-permissions.ts", "utf8")));
 
