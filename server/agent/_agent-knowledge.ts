@@ -27,13 +27,21 @@ export function ensureKnowledgeSchema() {
   return ready;
 }
 
+/** Agent-facing list: drafts are never offered to the agent. */
 export async function listKnowledge() {
+  await ensureKnowledgeSchema();
+  const sql = getSql();
+  return sql<{ key: string; title: string; chars: number; updated_at: string }[]>`select key,title,length(body)::int as chars,updated_at from marketing.agent_knowledge where key not like '%draft' order by key`;
+}
+
+export async function listKnowledgeAdmin() {
   await ensureKnowledgeSchema();
   const sql = getSql();
   return sql<{ key: string; title: string; chars: number; updated_at: string }[]>`select key,title,length(body)::int as chars,updated_at from marketing.agent_knowledge order by key`;
 }
 
 export async function getKnowledge(key: string) {
+  if (key.endsWith("_draft")) return null;
   await ensureKnowledgeSchema();
   const sql = getSql();
   const [row] = await sql<{ key: string; title: string; body: string }[]>`select key,title,body from marketing.agent_knowledge where key=${key}`;

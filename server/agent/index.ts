@@ -3,7 +3,8 @@ import { requireAdmin } from "../_auth.js";
 import { agentConfig } from "./_agent-config.js";
 import { chatCallsToday, recentAudit, writeAudit } from "./_agent-audit.js";
 import { runAgentChat } from "./_agent-claude.js";
-import { getKnowledgeFull, listKnowledge, resetKnowledge, saveKnowledge } from "./_agent-knowledge.js";
+import { approveExperience, experiencePlan, runExperienceBatch, synthesizeExperience } from "./_agent-experience.js";
+import { getKnowledgeFull, listKnowledgeAdmin, resetKnowledge, saveKnowledge } from "./_agent-knowledge.js";
 import { decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
 
 /** /api/agent — owner (platform.superadmin) only. Phase 1: read-only chat + status + audit view. */
@@ -22,10 +23,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
         const proposals = await listProposals(status).catch(() => []);
         return response.status(200).json({ ok: true, pending, proposals });
       }
+      if (request.query.experience === "1") return response.status(200).json({ ok: true, ...(await experiencePlan()) });
       if (request.query.knowledge === "1") {
         const key = String(request.query.key || "").slice(0, 60);
         if (key) return response.status(200).json({ ok: true, section: await getKnowledgeFull(key) });
-        return response.status(200).json({ ok: true, sections: await listKnowledge() });
+        return response.status(200).json({ ok: true, sections: await listKnowledgeAdmin() });
       }
       const audit = request.query.audit === "1" ? await recentAudit(20).catch(() => []) : undefined;
       return response.status(200).json({
@@ -51,6 +53,23 @@ export default async function handler(request: VercelRequest, response: VercelRe
         return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
       } catch (error) {
         return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تسجيل القرار" });
+      }
+    }
+    if (typeof rawBody.action === "string" && rawBody.action.startsWith("experience_")) {
+      try {
+        if (rawBody.action === "experience_batch") {
+          if (!cfg.configured) return response.status(503).json({ ok: false, error: "مفتاح Claude API غير مضبوط" });
+          return response.status(200).json({ ok: true, ...(await runExperienceBatch(Number(rawBody.offset) || 0, user.id)) });
+        }
+        if (rawBody.action === "experience_synthesize") {
+          if (!cfg.configured) return response.status(503).json({ ok: false, error: "مفتاح Claude API غير مضبوط" });
+          return response.status(200).json({ ok: true, ...(await synthesizeExperience(user.id)) });
+        }
+        if (rawBody.action === "experience_approve") { await approveExperience(user.id); return response.status(200).json({ ok: true }); }
+        return response.status(400).json({ ok: false, error: "إجراء غير معروف" });
+      } catch (error) {
+        console.error("Experience guide failed", error instanceof Error ? error.message : error);
+        return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تنفيذ التحليل" });
       }
     }
     if (rawBody.action === "knowledge_save" || rawBody.action === "knowledge_reset") {

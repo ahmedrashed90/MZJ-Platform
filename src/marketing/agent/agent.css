@@ -29,3 +29,4 @@
 .agent-textarea{width:100%;border:1px solid #e0d2ca;border-radius:10px;padding:10px;font:inherit;line-height:1.8;resize:vertical}
 .agent-tabs{justify-content:center;position:relative}.agent-tabs small{margin-inline-start:0;position:absolute;inset-inline-start:0}.agent-tabs .agent-refresh{padding:8px;border-radius:8px}
 @media(max-width:700px){.agent-tabs small{position:static}}
+.agent-experience{border:1px dashed #d9c3b8;border-radius:12px;padding:12px;display:grid;gap:6px;background:#fffaf6}.agent-experience p{margin:0;color:#4a3d36}

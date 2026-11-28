@@ -17,6 +17,11 @@ export function AgentPage() {
   const [kKey, setKKey] = useState("");
   const [kBody, setKBody] = useState("");
   const [kMsg, setKMsg] = useState("");
+  type Plan = { items: number; itemsWithReviewNotes: number; batches: number; batchesDone: number; estimateUsd: number; draft: { updated_at: string } | null; activeUpdatedAt: string | null };
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [expBusy, setExpBusy] = useState(false);
+  const [expMsg, setExpMsg] = useState("");
+  const loadPlan = useCallback(() => marketingFetch<Plan & { ok: boolean }>("/api/agent?experience=1").then(setPlan).catch(() => setPlan(null)), []);
   const [status, setStatus] = useState<Status | null>(null);
   const [filter, setFilter] = useState("pending");
   const [items, setItems] = useState<Proposal[]>([]);
@@ -34,7 +39,33 @@ export function AgentPage() {
 
   useEffect(() => { void loadStatus(tab === "log"); }, [loadStatus, tab]);
   useEffect(() => { if (tab === "inbox") void loadInbox(); }, [tab, loadInbox]);
+  useEffect(() => { if (tab === "knowledge") void loadPlan(); }, [tab, loadPlan]);
   useEffect(() => { if (tab === "knowledge") marketingFetch<{ sections: typeof sections }>("/api/agent?knowledge=1").then((r) => setSections(r.sections)).catch(() => setError("تعذر تحميل المكتبة")); }, [tab]);
+  async function runExperience() {
+    if (!plan || expBusy) return;
+    if (!window.confirm(`سيحلل ${plan.items} فكرة على ${plan.batches} دفعة، وتكلفته التقريبية ${plan.estimateUsd} دولار. نبدأ؟`)) return;
+    setExpBusy(true); setExpMsg("");
+    try {
+      let offset = 0, n = 0;
+      for (let guard = 0; guard < 40; guard += 1) {
+        n += 1; setExpMsg(`تحليل الدفعة ${n} من ${plan.batches}…`);
+        const r = await marketingFetch<{ done: boolean; nextOffset: number }>("/api/agent", { method: "POST", body: JSON.stringify({ action: "experience_batch", offset }) });
+        offset = r.nextOffset;
+        if (r.done) break;
+      }
+      setExpMsg("دمج النتائج في مسودة الدليل…");
+      await marketingFetch("/api/agent", { method: "POST", body: JSON.stringify({ action: "experience_synthesize" }) });
+      setExpMsg("المسودة جاهزة: افتح قسم «دليل الخبرة (مسودة)» وراجعها ثم اعتمدها.");
+      await loadPlan();
+      const r = await marketingFetch<{ sections: typeof sections }>("/api/agent?knowledge=1"); setSections(r.sections);
+    } catch (e) { setExpMsg(e instanceof Error ? e.message : "تعذر التحليل"); }
+    finally { setExpBusy(false); }
+  }
+  async function approveGuide() {
+    if (!window.confirm("اعتماد المسودة؟ سيبدأ المدير يقرأ دليل الخبرة في توليد الأفكار والمراجعة والكابشن.")) return;
+    try { await marketingFetch("/api/agent", { method: "POST", body: JSON.stringify({ action: "experience_approve" }) }); setExpMsg("تم اعتماد دليل الخبرة"); await loadPlan(); const r = await marketingFetch<{ sections: typeof sections }>("/api/agent?knowledge=1"); setSections(r.sections); }
+    catch (e) { setExpMsg(e instanceof Error ? e.message : "تعذر الاعتماد"); }
+  }
   async function openSection(key: string) {
     setKKey(key); setKMsg("");
     const r = await marketingFetch<{ section: { body: string } | null }>(`/api/agent?knowledge=1&key=${encodeURIComponent(key)}`).catch(() => null);
@@ -129,6 +160,16 @@ export function AgentPage() {
       {tab === "knowledge" ? (
         <section className="agent-card">
           <p className="agent-note">هذه تعليمات العمل اللي بيقرأها المدير قبل توليد الأفكار والكابشن والمراجعة. عدّل النص هنا والتغيير يسري فورًا بدون نشر. نصوص فقط، ولا تحتوي تواريخ أو جدولة.</p>
+          <div className="agent-experience">
+            <b>دليل الخبرة</b>
+            <p>{plan ? `${plan.items} فكرة في السيستم (${plan.itemsWithReviewNotes} منها عليها ملاحظات مراجعة). التحليل على ${plan.batches} دفعة، وتكلفته التقريبية ${plan.estimateUsd} دولار.` : "جاري تحميل البيانات…"}</p>
+            <div className="agent-proposal-actions">
+              <button type="button" className="ok" disabled={!plan || expBusy || !plan.items} onClick={() => void runExperience()}>{plan?.draft ? "إعادة التحليل" : "ابدأ التحليل"}</button>
+              {plan?.draft ? <button type="button" disabled={expBusy} onClick={() => void approveGuide()}>اعتماد المسودة</button> : null}
+              {plan?.activeUpdatedAt ? <small>الدليل المعتمد فعّال</small> : null}
+              {expMsg ? <small>{expMsg}</small> : null}
+            </div>
+          </div>
           <div className="agent-filters">{sections.map((s) => <button type="button" key={s.key} className={kKey === s.key ? "on" : ""} onClick={() => void openSection(s.key)}>{s.title}</button>)}</div>
           {kKey ? <>
             <textarea className="agent-textarea" value={kBody} onChange={(e) => setKBody(e.target.value)} rows={18} dir="rtl" />

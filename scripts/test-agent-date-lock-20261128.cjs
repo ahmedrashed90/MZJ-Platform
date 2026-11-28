@@ -50,6 +50,12 @@ assert.ok(!/"key": "(assignment|scheduling|auto_schedule)/.test(seedSrc), "no as
 for (const bad of ["auto-schedule", "work_save_prep", "work_save_plan_post_url", "native setter", "work_dashboard"]) assert.ok(!seedSrc.includes(bad), `seed must not contain ${bad}`);
 const knowSrc = fs.readFileSync("server/agent/_agent-knowledge.ts", "utf8");
 assert.ok(!/marketing\.(work_|publish_|platforms)/i.test(knowSrc), "knowledge touches only agent_knowledge");
+// 5d. experience builder: SELECT-only on business tables, dates stripped, draft never offered to the agent
+const expSrc = fs.readFileSync("server/agent/_agent-experience.ts", "utf8");
+assert.ok(!/(update|insert\s+into|delete\s+from)\s+marketing\.(work_|publish_|platforms|platform_)/i.test(expSrc), "experience builder must not write business tables");
+assert.ok(/const strip = /.test(expSrc) && /DATE_ANY/.test(expSrc), "dates are stripped");
+assert.ok(!/i\.due_on|scheduled_on|publish_date/.test(expSrc), "experience queries must not select dates");
+assert.ok(/endsWith\("_draft"\)/.test(knowSrc), "draft must not be readable by the agent");
 // 6. route is owner-only
 assert.ok(/route === "agent"\) return req\("platform\.superadmin"/.test(fs.readFileSync("server/_api-permissions.ts", "utf8")));
 
