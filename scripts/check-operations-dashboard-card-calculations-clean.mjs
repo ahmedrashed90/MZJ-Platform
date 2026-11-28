@@ -1,9 +1,11 @@
 import fs from "node:fs";
+import vm from "node:vm";
 
 const read = (path) => fs.readFileSync(path, "utf8");
 const metrics = read("server/_operations-inventory-metrics.ts");
 const dashboard = read("server/_dashboard-data.ts");
 const operations = read("server/operations/index.ts");
+const dashboardPage = read("src/pages/DashboardPage.tsx");
 
 const checks = [];
 function expect(label, condition) {
@@ -54,6 +56,41 @@ expect(
   "Vehicle popup does not keep a second handwritten calculation tree",
   operations.includes('const metricKey = isOperationsInventoryMetric(metric) ? metric : "active_inventory"')
     && !operations.includes('metric === "actual_total"'),
+);
+
+const inventoryCard = dashboardPage.slice(
+  dashboardPage.indexOf('draggableOperationWidget("inventory",'),
+  dashboardPage.indexOf('(operations?.locations ?? ['),
+);
+const labels = [...inventoryCard.matchAll(/<OperationMetric label="([^"]+)"/g)].map((match) => match[1]);
+expect(
+  "Actual available replaces reserved in the total inventory card and reserved moves to the end",
+  JSON.stringify(labels) === JSON.stringify(["الوكالة", "المتاح الفعلي", "المتاح للبيع", "بها ملاحظات", "مباع تحت التسليم", "حجز"]),
+);
+const expression = dashboardPage.match(/const dashboardActualAvailable = ([\s\S]*?);/)?.[1];
+function calculateActualAvailable(operations) {
+  return expression === undefined ? undefined : vm.runInNewContext(expression, { operations });
+}
+expect(
+  "Actual available is reserved plus available for sale plus notes, not agency or under-delivery totals",
+  calculateActualAvailable({ inventory: { reserved: 33, availableForSale: 87, hasNotes: 0, agency: 151, underDelivery: 50 } }) === 120
+    && calculateActualAvailable({ inventory: { reserved: 5, availableForSale: 11, hasNotes: 7, agency: 20, underDelivery: 30 } }) === 23,
+);
+expect(
+  "Actual available preserves zero and does not show a false total when any counter is missing",
+  calculateActualAvailable({ inventory: { reserved: 0, availableForSale: 0, hasNotes: 0 } }) === 0
+    && calculateActualAvailable(undefined) === null
+    && ["reserved", "availableForSale", "hasNotes"].every((key) => calculateActualAvailable({ inventory: { reserved: 5, availableForSale: 11, hasNotes: 7, [key]: null } }) === null),
+);
+expect(
+  "Actual available opens its own metric using the existing counter scopes and protected dashboard route",
+  inventoryCard.includes('label="المتاح الفعلي" value={dashboardActualAvailable}')
+    && inventoryCard.includes('metric: "actual_available", metricName: "المتاح الفعلي"')
+    && metrics.includes('if (metric === "actual_available")')
+    && metrics.includes("v.status_code='has_notes'")
+    && metrics.includes("v.status_code in ('available_for_sale','reserved') and coalesce(l.code,'')<>'agency'")
+    && operations.includes("and ${scope}")
+    && operations.includes("and ${statusScope}"),
 );
 
 const failed = checks.filter((item) => !item.ok);

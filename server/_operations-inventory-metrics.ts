@@ -6,6 +6,7 @@ export type OperationsInventoryMetric =
   | "active_inventory"
   | "agency_inventory"
   | "actual_total"
+  | "actual_available"
   | "available_for_sale"
   | "reserved"
   | "has_notes"
@@ -16,6 +17,7 @@ const inventoryMetrics = new Set<OperationsInventoryMetric>([
   "active_inventory",
   "agency_inventory",
   "actual_total",
+  "actual_available",
   "available_for_sale",
   "reserved",
   "has_notes",
@@ -29,10 +31,11 @@ export function isOperationsInventoryMetric(value: string): value is OperationsI
 
 /**
  * Canonical current-inventory predicates used by both the unified dashboard
- * counters and their drill-down rows. Keep every status bucket exclusive so
- * each number matches the same status filter in the vehicle inventory page.
+ * counters and their drill-down rows. Keep the individual status buckets
+ * exclusive, with aggregate metrics matching the corresponding counters.
  *
- * Query contract: the vehicle alias must be `v`.
+ * Query contract: the vehicle alias must be `v`; actual_available also
+ * requires the joined location alias `l`.
  */
 export function operationsInventoryMetricCondition(sql: Sql, metric: OperationsInventoryMetric) {
   const activeInventory = sql`
@@ -46,6 +49,14 @@ export function operationsInventoryMetricCondition(sql: Sql, metric: OperationsI
   }
   if (metric === "actual_total") {
     return sql`${activeInventory} and coalesce(v.status_code,'') not in ('under_delivery','delivered')`;
+  }
+  if (metric === "actual_available") {
+    // Match the three existing inventory-card counters exactly: available and
+    // reserved exclude agency, while has_notes keeps its existing scope.
+    return sql`${activeInventory} and (
+      v.status_code='has_notes'
+      or (v.status_code in ('available_for_sale','reserved') and coalesce(l.code,'')<>'agency')
+    )`;
   }
   if (metric === "available_for_sale") {
     return sql`${activeInventory} and v.status_code='available_for_sale'`;

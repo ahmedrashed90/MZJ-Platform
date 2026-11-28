@@ -623,6 +623,9 @@ export function DashboardPage() {
   const operations = current?.operations;
   const agencyUnderDelivery = operations?.locations.find((location) => location.key === "agency")?.underDelivery ?? 0;
   const dashboardActualTotal = operations?.inventory.actualTotal == null ? null : Math.max(0, operations.inventory.actualTotal - agencyUnderDelivery);
+  const dashboardActualAvailable = operations?.inventory.reserved == null || operations.inventory.availableForSale == null || operations.inventory.hasNotes == null
+    ? null
+    : operations.inventory.reserved + operations.inventory.availableForSale + operations.inventory.hasNotes;
   const rangeInvalid = !draftRange.from || !draftRange.to || draftRange.from > draftRange.to;
 
   function applyDashboardRange() {
@@ -893,10 +896,11 @@ export function DashboardPage() {
               </div>
               <div className="inventory-tags">
                 <OperationMetric label="الوكالة" value={operations?.inventory.agency ?? null} onOpen={() => setOperationsSelection({ mode: "vehicles", locationCode: "agency", locationName: "الوكالة", metric: "agency_inventory", metricName: "مخزون الوكالة" })} />
-                <OperationMetric label="حجز" value={operations?.inventory.reserved ?? null} onOpen={() => setOperationsSelection({ mode: "vehicles", locationCode: "", locationName: "كل الفروع", metric: "reserved", metricName: "حجز", branchesOnly: true })} />
+                <OperationMetric label="المتاح الفعلي" value={dashboardActualAvailable} onOpen={() => setOperationsSelection({ mode: "vehicles", locationCode: "", locationName: "كل الفروع", metric: "actual_available", metricName: "المتاح الفعلي" })} />
                 <OperationMetric label="المتاح للبيع" value={operations?.inventory.availableForSale ?? null} onOpen={() => setOperationsSelection({ mode: "vehicles", locationCode: "", locationName: "كل الفروع", metric: "available_for_sale", metricName: "متاح للبيع", branchesOnly: true })} />
                 <OperationMetric label="بها ملاحظات" value={operations?.inventory.hasNotes ?? null} onOpen={() => setOperationsSelection({ mode: "vehicles", locationCode: "", locationName: "كل الفروع", metric: "has_notes", metricName: "بها ملاحظات" })} />
                 <OperationMetric label="مباع تحت التسليم" value={operations?.inventory.underDelivery ?? null} onOpen={() => setOperationsSelection({ mode: "vehicles", locationCode: "", locationName: "كل الفروع", metric: "under_delivery", metricName: "مباع تحت التسليم" })} />
+                <OperationMetric label="حجز" value={operations?.inventory.reserved ?? null} onOpen={() => setOperationsSelection({ mode: "vehicles", locationCode: "", locationName: "كل الفروع", metric: "reserved", metricName: "حجز", branchesOnly: true })} />
               </div>
             </OperationCard>)}
 
