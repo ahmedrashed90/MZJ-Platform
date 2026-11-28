@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { requireAdmin } from "../_auth.js";
-import { agentConfig } from "./_agent-config.js";
-import { chatCallsToday, recentAudit, writeAudit } from "./_agent-audit.js";
+import { agentConfig, modelPrice } from "./_agent-config.js";
+import { chatCallsToday, recentAudit, tokenTotals, writeAudit } from "./_agent-audit.js";
 import { runAgentChat } from "./_agent-claude.js";
 import { approveExperience, experiencePlan, runExperienceBatch, synthesizeExperience } from "./_agent-experience.js";
 import { getKnowledgeFull, listKnowledgeAdmin, resetKnowledge, saveKnowledge } from "./_agent-knowledge.js";
@@ -18,6 +18,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
     if (request.method === "GET") {
       const calls = await chatCallsToday().catch(() => 0);
       const pending = await pendingCount().catch(() => 0);
+      const totals = await tokenTotals().catch(() => null);
+      const price = modelPrice(cfg.model);
+      const usd = (i: number, o: number) => Number(((i * price.input + o * price.output) / 1_000_000).toFixed(3));
       if (request.query.inbox === "1") {
         const status = String(request.query.status || "pending");
         const proposals = await listProposals(status).catch(() => []);
@@ -38,6 +41,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
         agentUserConfigured: cfg.agentUserConfigured,
         model: cfg.model,
         pending,
+        spendTodayUsd: totals ? usd(totals.dayIn, totals.dayOut) : null,
+        spendMonthUsd: totals ? usd(totals.monthIn, totals.monthOut) : null,
         callsToday: calls,
         dailyCallLimit: cfg.dailyCallLimit,
         audit,

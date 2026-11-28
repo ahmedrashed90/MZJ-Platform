@@ -72,3 +72,15 @@ export async function recentAudit(limit = 20) {
     select created_at,kind,tool,result_summary,ok from marketing.agent_audit_log order by created_at desc limit ${Math.max(1, Math.min(100, limit))}
   `;
 }
+
+/** Token totals since the start of the UTC day / month (chat + experience analysis rows). */
+export async function tokenTotals() {
+  await ensureAgentSchema();
+  const sql = getSql();
+  const [row] = await sql<{ day_in: string; day_out: string; month_in: string; month_out: string }[]>`
+    select coalesce(sum(input_tokens) filter (where created_at >= date_trunc('day', now())),0)::text as day_in,
+           coalesce(sum(output_tokens) filter (where created_at >= date_trunc('day', now())),0)::text as day_out,
+           coalesce(sum(input_tokens),0)::text as month_in, coalesce(sum(output_tokens),0)::text as month_out
+    from marketing.agent_audit_log where created_at >= date_trunc('month', now())`;
+  return { dayIn: Number(row?.day_in || 0), dayOut: Number(row?.day_out || 0), monthIn: Number(row?.month_in || 0), monthOut: Number(row?.month_out || 0) };
+}

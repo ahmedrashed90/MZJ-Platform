@@ -5,7 +5,7 @@ import "./agent.css";
 
 type Msg = { role: "user" | "assistant"; content: string };
 type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
-type Status = { mode: string; configured: boolean; strategyConfigured: boolean; callsToday: number; dailyCallLimit: number; pending: number; audit?: { created_at: string; kind: string; tool: string | null; result_summary: string | null; ok: boolean }[] };
+type Status = { mode: string; configured: boolean; strategyConfigured: boolean; callsToday: number; dailyCallLimit: number; pending: number; spendTodayUsd: number | null; spendMonthUsd: number | null; audit?: { created_at: string; kind: string; tool: string | null; result_summary: string | null; ok: boolean }[] };
 
 const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", idea_suggestion: "اقتراح فكرة", stock_alert: "تنبيه استوك", other: "اقتراح" };
 const FILTERS: [string, string][] = [["pending", "بانتظار موافقتي"], ["approved", "تمت الموافقة"], ["done", "تم التنفيذ"], ["rejected", "مرفوضة"]];
@@ -112,7 +112,7 @@ export function AgentPage() {
         <button type="button" className={tab === "knowledge" ? "on" : ""} onClick={() => setTab("knowledge")}>مكتبة المعرفة</button>
         <button type="button" className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}>سجل النشاط</button>
         <button type="button" className="agent-refresh" onClick={() => { void loadStatus(tab === "log"); if (tab === "inbox") void loadInbox(); }} aria-label="تحديث"><ArrowClockwise size={16} /></button>
-        {status ? <small>{status.callsToday} / {status.dailyCallLimit} رسالة اليوم</small> : null}
+        {status ? <small>{status.callsToday} / {status.dailyCallLimit} رسالة اليوم{status.spendTodayUsd !== null ? ` · تكلفة اليوم ≈ $${status.spendTodayUsd} · الشهر ≈ $${status.spendMonthUsd}` : ""}</small> : null}
       </div>
       {error ? <p className="agent-warn">{error}</p> : null}
 

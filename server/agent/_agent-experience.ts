@@ -53,7 +53,7 @@ export async function experiencePlan() {
   await ensureSchema();
   const sql = getSql();
   const [row] = await sql<{ n: string; notes: string }[]>`
-    select count(*)::text as n, count(distinct i.id) filter (where exists(select 1 from marketing.work_item_review_notes x where x.item_id=i.id and x.deleted_at is null))::text as notes
+    select count(distinct (i.task_id, i.idea_name))::text as n, count(distinct (i.task_id, i.idea_name)) filter (where exists(select 1 from marketing.work_item_review_notes x where x.item_id=i.id and x.deleted_at is null))::text as notes
     from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id where t.is_deleted=false`;
   const items = Math.min(MAX_ITEMS, Number(row?.n || 0));
   const batches = Math.ceil(items / BATCH_SIZE);
@@ -69,7 +69,7 @@ export async function experiencePlan() {
   };
 }
 
-const BATCH_SYSTEM = `أنت محلل محتوى لمجموعة MZJ (معارض سيارات في السعودية). أمامك دفعة من الأفكار التسويقية التي نفذها الفريق، لكل فكرة: نوع التاسك، نوع الوسائط، اسم الفكرة ونصها، حالتها الحالية، عدد مرات طلب التعديل، وملاحظات المراجعة إن وُجدت.
+const BATCH_SYSTEM = `أنت محلل محتوى لمجموعة MZJ (معارض سيارات في السعودية). أمامك دفعة من الأفكار التسويقية التي نفذها الفريق (الفكرة الواحدة تظهر مرة واحدة حتى لو أُسندت لأكثر من منفذ)، لكل فكرة: نوع التاسك، نوع الوسائط، اسم الفكرة ونصها، حالتها الحالية، عدد مرات طلب التعديل، وملاحظات المراجعة إن وُجدت.
 المطلوب: استخرج أنماطًا قصيرة فقط تفيد في توليد أفكار جديدة بنفس أسلوب الشغل ومراجعتها:
 - أنواع الأفكار وزواياها المتكررة، وأسلوب الهوك والصياغة.
 - مواضيع أو صيغ اتكررت حتى صارت مستهلكة.
@@ -81,14 +81,20 @@ export async function runExperienceBatch(offset: number, requestedBy: string | n
   const sql = getSql();
   const off = Math.max(0, Math.min(MAX_ITEMS - 1, Math.floor(offset) || 0));
   if (off === 0) await sql`delete from marketing.agent_experience_batches`;
+  // One idea can be assigned to two executors (two work_items rows). Merge them so each idea counts once.
   const rows = await sql<{ category: string; media_kind: string; idea_name: string; idea: string; status: string; revisions: number; notes: string }[]>`
-    select t.name as category, i.media_kind, i.idea_name, left(i.idea, 350) as idea, i.status,
-           (select count(*)::int from marketing.work_history h where h.item_id=i.id and h.action='revision') as revisions,
-           coalesce((select string_agg(coalesce(c.name,'بدون تصنيف')||': '||left(n.note,220), ' | ' order by n.created_at)
-                     from marketing.work_item_review_notes n left join marketing.work_review_categories c on c.id=n.category_id
-                     where n.item_id=i.id and n.deleted_at is null), '') as notes
-    from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id
-    where t.is_deleted=false order by i.created_at, i.id limit ${BATCH_SIZE} offset ${off}`;
+    with per as (
+      select i.id, t.id as task_id, t.name as category, i.media_kind, i.idea_name, left(i.idea, 350) as idea, i.status, i.created_at,
+             (select count(*)::int from marketing.work_history h where h.item_id=i.id and h.action='revision') as revisions,
+             coalesce((select string_agg(coalesce(c.name,'بدون تصنيف')||': '||left(n.note,220), ' | ' order by n.created_at)
+                       from marketing.work_item_review_notes n left join marketing.work_review_categories c on c.id=n.category_id
+                       where n.item_id=i.id and n.deleted_at is null), '') as notes
+      from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id where t.is_deleted=false
+    )
+    select category, string_agg(distinct media_kind, '+') as media_kind, idea_name, max(idea) as idea, string_agg(distinct status, '+') as status,
+           sum(revisions)::int as revisions, coalesce(string_agg(distinct nullif(notes,''), ' || '), '') as notes
+    from per group by task_id, category, idea_name
+    order by min(created_at), task_id, idea_name limit ${BATCH_SIZE} offset ${off}`;
   if (!rows.length) return { done: true, nextOffset: off };
   const lines = rows.map((r, n) => strip(`${n + 1}. [${r.category} | ${r.media_kind} | ${r.status} | تعديلات:${r.revisions}] ${r.idea_name} — ${r.idea.replace(/\s+/g, " ")}${r.notes ? ` || ملاحظات المراجعة: ${r.notes.replace(/\s+/g, " ")}` : ""}`));
   const result = await callClaude(BATCH_SYSTEM, lines.join("\n"), 8000);

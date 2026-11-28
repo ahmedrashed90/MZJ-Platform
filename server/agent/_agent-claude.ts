@@ -12,6 +12,12 @@ const SYSTEM_PROMPT = `أنت "مدير التسويق الذكي" لمجموع�
 - اعتمد على نتائج الأدوات فقط. لو لم تجد المعلومة قل ذلك ولا تخمّن أرقامًا أو أسماء.
 - استخدم الأدوات المتاحة للقراءة قبل أي إجابة عن حالة النظام.`;
 
+function cachedTools() {
+  const tools = toolDefinitions().map((t) => ({ ...t })) as Record<string, unknown>[];
+  if (tools.length) tools[tools.length - 1] = { ...tools[tools.length - 1], cache_control: { type: "ephemeral" } };
+  return tools;
+}
+
 type Block = { type: string; [key: string]: unknown };
 type Message = { role: "user" | "assistant"; content: string | Block[] };
 
@@ -31,7 +37,8 @@ export async function runAgentChat(input: { message: string; history: { role: "u
       const response = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: { "content-type": "application/json", "x-api-key": cfg.anthropicKey, "anthropic-version": "2023-06-01" },
-        body: JSON.stringify({ model: cfg.model, max_tokens: cfg.maxOutputTokens, system: SYSTEM_PROMPT, tools: toolDefinitions(), messages }),
+        // Prompt caching: the system prompt + tool list are resent on every tool round; cached reads cost ~10%.
+        body: JSON.stringify({ model: cfg.model, max_tokens: cfg.maxOutputTokens, system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }], tools: cachedTools(), messages }),
         signal: controller.signal,
       });
       payload = await response.json().catch(() => ({}));
@@ -43,14 +50,22 @@ export async function runAgentChat(input: { message: string; history: { role: "u
       clearTimeout(timer);
     }
 
-    inputTokens += Number(payload?.usage?.input_tokens || 0);
+    // Billable-equivalent input: cache writes cost 1.25x, cache reads 0.1x.
+    inputTokens += Math.round(Number(payload?.usage?.input_tokens || 0) + Number(payload?.usage?.cache_creation_input_tokens || 0) * 1.25 + Number(payload?.usage?.cache_read_input_tokens || 0) * 0.1);
     outputTokens += Number(payload?.usage?.output_tokens || 0);
     const content: Block[] = Array.isArray(payload?.content) ? payload.content : [];
     const toolCalls = content.filter((block) => block.type === "tool_use");
 
-    if (payload?.stop_reason !== "tool_use" || !toolCalls.length) {
+    const stopReason = String(payload?.stop_reason || "");
+    if (stopReason === "max_tokens") {
+      // The reply (often several long idea suggestions in one go) hit the output limit and was cut off.
+      const partial = content.filter((b) => b.type === "text").map((b) => String(b.text || "")).join("\n").trim();
+      return { reply: `${partial ? `${partial}\n\n` : ""}⚠️ الرد انقطع لأنه طويل. اطلب فكرة أو فكرتين في كل مرة.${toolsUsed.length ? "" : ""}`, toolsUsed, inputTokens, outputTokens };
+    }
+    if (stopReason !== "tool_use" || !toolCalls.length) {
       const text = content.filter((b) => b.type === "text").map((b) => String(b.text || "")).join("\n").trim();
-      return { reply: text || "لم أصل لإجابة. جرّب صياغة أخرى.", toolsUsed, inputTokens, outputTokens };
+      if (!text && toolsUsed.length) return { reply: `نفّذت: ${[...new Set(toolsUsed)].join("، ")}. افتح صندوق الموافقات لو أضفت اقتراحات.`, toolsUsed, inputTokens, outputTokens };
+      return { reply: text || `لم أصل لإجابة (${stopReason || "بدون سبب"}). جرّب صياغة أخرى.`, toolsUsed, inputTokens, outputTokens };
     }
 
     messages.push({ role: "assistant", content });
