@@ -5,7 +5,7 @@ import { chatCallsToday, recentAudit, tokenTotals, writeAudit } from "./_agent-a
 import { runAgentChat } from "./_agent-claude.js";
 import { approveExperience, experiencePlan, runExperienceBatch, synthesizeExperience } from "./_agent-experience.js";
 import { getKnowledgeFull, listKnowledgeAdmin, resetKnowledge, saveKnowledge } from "./_agent-knowledge.js";
-import { decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
+import { approveProposal, decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
 
 /** /api/agent — owner (platform.superadmin) only. Phase 1: read-only chat + status + audit view. */
 export default async function handler(request: VercelRequest, response: VercelResponse) {
@@ -53,8 +53,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const rawBody = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;
     if (rawBody.action === "decide") {
       try {
-        const result = await decideProposal(String(rawBody.id || ""), String(rawBody.decision || ""), user.id, String(rawBody.note || ""));
-        await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: `decision:${rawBody.decision}`, mode: cfg.mode, input: { id: rawBody.id }, resultSummary: result.status });
+        const decision = String(rawBody.decision || "");
+        const result = decision === "approve"
+          ? await approveProposal(String(rawBody.id || ""), user.id)
+          : await decideProposal(String(rawBody.id || ""), decision, user.id, String(rawBody.note || ""));
+        await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: `decision:${rawBody.decision}`, mode: cfg.mode, input: { id: rawBody.id }, resultSummary: [result.status, (result as { note?: string | null }).note || ""].join(" ").trim() });
         return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
       } catch (error) {
         return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تسجيل القرار" });

@@ -1,8 +1,8 @@
 import { agentConfig } from "./_agent-config.js";
 
 /**
- * Read-only client for the strategy system gateway (api/agent-gateway.js in the strategy project).
- * Phase 1 only calls operations that are on the gateway's own read allowlist.
+ * Client for the strategy system gateway (api/agent-gateway.js in the strategy project).
+ * Reads use the gateway's read allowlist; the only write is strategyPushIdea below.
  */
 export async function strategyRead(operation: string, params: Record<string, unknown> = {}) {
   const cfg = agentConfig();
@@ -26,4 +26,13 @@ export async function strategyRead(operation: string, params: Record<string, unk
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * The agent's single write to the strategy system: add ONE owner-approved idea to the idea bank.
+ * Only the "push_idea" operation is ever sent from here; the gateway re-validates everything and refuses dates.
+ */
+export async function strategyPushIdea(idea: Record<string, unknown>): Promise<{ ok: boolean; code?: string; approved?: boolean; error?: string }> {
+  const result = await strategyRead("push_idea", { idea });
+  return result as { ok: boolean; code?: string; approved?: boolean; error?: string };
 }

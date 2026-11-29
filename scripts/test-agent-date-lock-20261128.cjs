@@ -56,6 +56,19 @@ assert.ok(!/(update|insert\s+into|delete\s+from)\s+marketing\.(work_|publish_|pl
 assert.ok(/const strip = /.test(expSrc) && /DATE_ANY/.test(expSrc), "dates are stripped");
 assert.ok(!/i\.due_on|scheduled_on|publish_date/.test(expSrc), "experience queries must not select dates");
 assert.ok(/endsWith\("_draft"\)/.test(knowSrc), "draft must not be readable by the agent");
+// 5e. idea push: structured idea is validated, dates/executor/code are refused, only push_idea is ever sent
+const idea = load("server/agent/_agent-idea.ts");
+const okIdea = { type: "video", marketingCategory: "بيعي - كاش", title: "عنوان فكرة تجريبية", hook: "هوك", script: "سكربت", platforms: ["instagram", "tiktok"] };
+assert.doesNotThrow(() => idea.sanitizeIdea(okIdea));
+assert.doesNotThrow(() => guard.assertWriteAllowed({ action: "create_proposal", payload: idea.sanitizeIdea({ ...okIdea, audienceAndGoal: "ا", message: "ا", creativeTreatment: "ا", visualDescription: "ا", screenText: "ا", productionNotes: "ا", qualityNotes: "ا", executionMethod: "ا", category: "ا" }) }));
+for (const bad of [{ ...okIdea, dueDate: "2026-12-01" }, { ...okIdea, executor: "محمود" }, { ...okIdea, code: "MZJ-1" }, { ...okIdea, hook: "ينزل 2026-12-01" }, { ...okIdea, marketingCategory: "تفاعلي" }, { ...okIdea, type: "carousel" }, { ...okIdea, title: "abc" }, { ...okIdea, platforms: ["google"] }, null, []]) {
+  assert.throws(() => idea.sanitizeIdea(bad), undefined, JSON.stringify(bad));
+}
+const clientSrc = fs.readFileSync("server/agent/_agent-strategy-client.ts", "utf8");
+assert.ok((clientSrc.match(/strategyRead\("[a-z_]+"/g) || []).length === 1 && /strategyRead\("push_idea"/.test(clientSrc), "only push_idea is a write sent from the client");
+assert.ok(!/(reschedule|schedule"|update_post_date|set_due_date)/.test(clientSrc), "client never sends date operations");
+const propSrc2 = fs.readFileSync("server/agent/_agent-proposals.ts", "utf8");
+assert.ok(/status='pending' returning/.test(propSrc2) && /strategyPushIdea\(/.test(propSrc2), "approval claims the proposal before pushing");
 // 6. route is owner-only
 assert.ok(/route === "agent"\) return req\("platform\.superadmin"/.test(fs.readFileSync("server/_api-permissions.ts", "utf8")));
 

@@ -4,10 +4,11 @@ import { marketingFetch } from "../api";
 import "./agent.css";
 
 type Msg = { role: "user" | "assistant"; content: string };
-type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
+type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { idea?: Record<string, string | number | string[]> } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
 type Status = { mode: string; configured: boolean; strategyConfigured: boolean; callsToday: number; dailyCallLimit: number; pending: number; spendTodayUsd: number | null; spendMonthUsd: number | null; audit?: { created_at: string; kind: string; tool: string | null; result_summary: string | null; ok: boolean }[] };
 
 const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", idea_suggestion: "اقتراح فكرة", stock_alert: "تنبيه استوك", other: "اقتراح" };
+const IDEA_LABELS: [string, string][] = [["marketingCategory", "التصنيف"], ["type", "النوع"], ["hook", "الهوك"], ["audienceAndGoal", "الجمهور والهدف"], ["message", "الرسالة"], ["creativeTreatment", "المعالجة"], ["visualDescription", "الوصف البصري"], ["screenText", "نص الشاشة"], ["script", "السكربت"], ["executionMethod", "أسلوب التنفيذ"], ["productionNotes", "تنبيهات التنفيذ"]];
 const FILTERS: [string, string][] = [["pending", "بانتظار موافقتي"], ["approved", "تمت الموافقة"], ["done", "تم التنفيذ"], ["rejected", "مرفوضة"]];
 const SUGGESTIONS = ["إيه وضع التسويق النهارده؟", "إيه التاسكات المتأخرة؟ ولو فيه تأخير ضيفه للصندوق", "اعرض جدول النشر الأسبوع الجاي", "لخّص الأجندات الحالية"];
 
@@ -126,9 +127,16 @@ export function AgentPage() {
               <div className="agent-proposal-head"><span className="agent-kind">{KIND[p.kind] || KIND.other}</span>{p.target_ref ? <code>{p.target_ref}</code> : null}<small>{new Date(p.created_at).toLocaleDateString("ar-SA")}</small></div>
               <h3>{p.title}</h3>
               {p.body ? <p>{p.body}</p> : null}
+              {p.kind === "idea_suggestion" && p.payload?.idea ? (
+                <details className="agent-idea" open={p.status === "pending"}>
+                  <summary>تفاصيل الفكرة (ستُرفع لأفكار الاستراتيجية عند الموافقة)</summary>
+                  {IDEA_LABELS.filter(([k]) => p.payload?.idea?.[k]).map(([k, label]) => <div key={k}><b>{label}:</b> {k === "type" ? (p.payload?.idea?.[k] === "video" ? "فيديو" : "صورة") : String(p.payload?.idea?.[k])}</div>)}
+                </details>
+              ) : null}
+              {p.decision_note ? <p className="agent-note">{p.decision_note}</p> : null}
               <div className="agent-proposal-actions">
                 {p.status === "pending" ? <>
-                  <button type="button" className="ok" disabled={busyId === p.id} onClick={() => decide(p.id, "approve")}><CheckCircle size={16} weight="fill" /> موافقة</button>
+                  <button type="button" className="ok" disabled={busyId === p.id} onClick={() => decide(p.id, "approve")}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : "موافقة"}</button>
                   <button type="button" className="no" disabled={busyId === p.id} onClick={() => decide(p.id, "reject")}><XCircle size={16} weight="fill" /> رفض</button>
                 </> : null}
                 {p.status === "approved" ? <button type="button" className="ok" disabled={busyId === p.id} onClick={() => decide(p.id, "done")}>تم التنفيذ</button> : null}
