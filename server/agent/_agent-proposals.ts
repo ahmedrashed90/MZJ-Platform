@@ -53,7 +53,7 @@ export async function createProposal(input: Record<string, unknown>) {
   const [{ n }] = await sql<{ n: string }[]>`select count(*)::text as n from marketing.agent_proposals where status='pending'`;
   if (Number(n) >= 50) throw new Error("صندوق الموافقات ممتلئ (50 اقتراح معلّق). على المالك المراجعة أولًا");
   const [row] = await sql<{ id: string }[]>`
-    insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : null}::jsonb) returning id`;
+    insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : null}::text::jsonb) returning id`;
   return { id: row.id, status: "pending" as const };
 }
 
@@ -64,13 +64,23 @@ export async function pendingCount() {
   return Number(row?.n || 0);
 }
 
+/** Older rows were stored as a JSON string inside jsonb; unwrap them so payload.idea is always an object. */
+export function normalizePayload(raw: unknown): { idea?: Record<string, unknown> } | null {
+  let value: unknown = raw;
+  for (let i = 0; i < 2 && typeof value === "string"; i++) {
+    try { value = JSON.parse(value); } catch { return null; }
+  }
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as { idea?: Record<string, unknown> }) : null;
+}
+
 export async function listProposals(status: string, limit = 60) {
   await ensureProposalSchema();
   const sql = getSql();
   const filter = ["pending", "approved", "rejected", "done"].includes(status) ? status : null;
-  return sql<{ id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload: unknown; status: ProposalStatus; decided_at: string | null; decision_note: string | null }[]>`
+  const rows = await sql<{ id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload: unknown; status: ProposalStatus; decided_at: string | null; decision_note: string | null }[]>`
     select id,created_at,kind,title,body,target_ref,payload,status,decided_at,decision_note from marketing.agent_proposals
     where (${filter}::text is null or status=${filter}) order by (status='pending') desc, created_at desc limit ${Math.max(1, Math.min(200, limit))}`;
+  return rows.map((row) => ({ ...row, payload: normalizePayload(row.payload) }));
 }
 
 const ALLOWED_DECISIONS: Record<string, { from: string[]; to: ProposalStatus }> = {
@@ -104,7 +114,7 @@ export async function approveProposal(id: string, userId: string | null) {
     where id=${id}::uuid and status='pending' returning id,kind,payload`;
   if (!claimed.length) throw new Error("الاقتراح غير موجود أو تم البت فيه");
   const row = claimed[0];
-  const idea = row.kind === "idea_suggestion" ? row.payload?.idea : null;
+  const idea = row.kind === "idea_suggestion" ? normalizePayload(row.payload)?.idea : null;
   if (!idea) return { status: "approved" as const, note: null as string | null, code: null as string | null };
   try {
     const clean = sanitizeIdea(idea);
