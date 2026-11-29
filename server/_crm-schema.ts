@@ -1443,7 +1443,9 @@ where id='default';
 with final_requests as (
   update crm.service_requests r set request_state='closed',closed_at=now(),
     closure_reason=r.status_label,
-    metadata=coalesce(r.metadata,'{}'::jsonb)||jsonb_build_object('finalStatusPolicyReconciled',true,'finalFollowUpAt',l.follow_up_at),updated_at=now()
+    metadata=coalesce(r.metadata,'{}'::jsonb)||jsonb_build_object(
+      'finalStatusPolicyReconciled',true,'finalFollowUpAt',l.follow_up_at,
+      'preReconciliationLeadUpdatedAt',l.updated_at),updated_at=now()
   from crm.leads l
   where l.current_request_id=r.id and l.id=r.lead_id and l.contact_id=r.contact_id
     and l.is_deleted=false and r.request_state='open'
@@ -1451,7 +1453,9 @@ with final_requests as (
     and r.status_label in ('تم البيع','غير مؤهل') and l.status_label=r.status_label
   returning r.id,r.lead_id,r.closed_at
 ), detached_leads as (
-  update crm.leads l set current_request_id=null,updated_at=now()
+  -- Detaching a request during schema maintenance is not customer activity.
+  -- Keep the existing lead timestamp: the CRM database sorts by updated_at.
+  update crm.leads l set current_request_id=null
   from final_requests r where l.id=r.lead_id and l.current_request_id=r.id
   returning l.id
 )
