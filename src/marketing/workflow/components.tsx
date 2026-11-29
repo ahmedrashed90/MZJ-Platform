@@ -1,5 +1,5 @@
 import { cloneElement, isValidElement, useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { ArrowClockwise, Eye, FileArrowDown, FilmStrip, ImageSquare, MagnifyingGlass, X, XCircle } from '@phosphor-icons/react';
+import { ArrowClockwise, Eye, FileArrowDown, FilmStrip, ImageSquare, MagnifyingGlass, PlayCircle, X, XCircle } from '@phosphor-icons/react';
 import { Modal } from '../../components/Modal';
 import type { WorkFile, WorkFormat, WorkMediaKind, WorkProduct } from '../../../shared/marketing-workflow';
 import { W } from '../../../shared/marketing-workflow-labels';
@@ -77,7 +77,6 @@ function MediaFilePreview({ file, format }: { file: WorkFile; format?: WorkForma
     return () => window.clearTimeout(timeout);
   }, [video, started, loaded, failed, attempt]);
   const retry = () => { setLoaded(false); setFailed(false); setStarted(true); setAttempt(n => n + 1); };
-  const mismatch = actual && expected && (actual.width !== expected.width || actual.height !== expected.height);
   const url = fileUrl(file.id);
   return <article className="mkw-preview-file">
     {format && <strong className="mkw-preview-dimensions" dir="ltr">{workFormatDisplay(format)}</strong>}
@@ -86,9 +85,9 @@ function MediaFilePreview({ file, format }: { file: WorkFile; format?: WorkForma
       maxWidth: `${420 * dimensions.width / dimensions.height}px`,
     } : undefined}>
       {failed ? <div className="mkw-preview-notice" role="alert">
-        <span>\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0645\u0639\u0627\u064a\u0646\u0629. \u064a\u0645\u0643\u0646\u0643 \u0641\u062a\u062d \u0623\u0648 \u062a\u0646\u0632\u064a\u0644 \u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0623\u0635\u0644\u064a.</span>
-        <button type="button" className="secondary" onClick={retry}>\u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629</button>
-      </div> : video ? (!started ? <button type="button" className="mkw-preview-play" onClick={() => setStarted(true)}><FilmStrip size={30}/><span>\u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0641\u064a\u062f\u064a\u0648</span></button> : <>
+        <span>تعذر تحميل المعاينة. يمكنك فتح أو تنزيل الملف الأصلي.</span>
+        <button type="button" className="secondary" onClick={retry}>إعادة المحاولة</button>
+      </div> : video ? (!started ? <button type="button" className="mkw-preview-play" onClick={() => setStarted(true)}><PlayCircle size={36} weight="fill" aria-hidden="true"/><span>تشغيل الفيديو</span></button> : <>
         <video key={attempt} controls playsInline autoPlay preload="metadata" src={url}
           onLoadedMetadata={event => setActual(mediaDimensions({width:event.currentTarget.videoWidth,height:event.currentTarget.videoHeight}))}
           onLoadedData={() => setLoaded(true)} onPlaying={() => setLoaded(true)} onError={() => setFailed(true)}/>
@@ -97,8 +96,10 @@ function MediaFilePreview({ file, format }: { file: WorkFile; format?: WorkForma
         setActual(mediaDimensions({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})); setLoaded(true);
       }} onError={() => setFailed(true)}/>}
     </div>
-    {actual && <small className={mismatch ? 'mkw-preview-size-warning' : 'mkw-muted'}>
-      {mismatch ? '\u0645\u0642\u0627\u0633 \u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0641\u0639\u0644\u064a (\u064a\u062e\u062a\u0644\u0641 \u0639\u0646 \u0627\u0644\u0645\u0637\u0644\u0648\u0628): ' : '\u0645\u0642\u0627\u0633 \u0627\u0644\u0645\u0644\u0641: '}<b dir="ltr">{actual.width} x {actual.height}</b>
+    {/* Preview is read-only. Historical files may use different pixel counts;
+        the strict dimension check belongs to the new-final-file upload flow. */}
+    {actual && <small className="mkw-preview-actual-dimensions mkw-muted">
+      مقاس الملف الأصلي: <b dir="ltr">{actual.width} × {actual.height}</b>
     </small>}
     <FileLink file={file}/><a href={url} target="_blank" rel="noreferrer">{W.newWindow}</a>
   </article>;

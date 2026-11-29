@@ -78,10 +78,11 @@
 .mkw-preview-dimensions { text-align:center; color:var(--brand); font-size:.9rem; }
 .mkw-preview-stage { position:relative; width:100%; aspect-ratio:16 / 9; margin-inline:auto; display:grid; place-items:center; background:var(--bg); border-radius:8px; overflow:hidden; }
 .mkw-preview-stage>img,.mkw-preview-stage>video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; border-radius:inherit; }
-.mkw-preview-play { display:grid; place-items:center; gap:8px; width:100%; height:100%; border:0; background:var(--surface-soft); color:var(--brand); font-weight:700; }
+.mkw .mkw-preview-play { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; width:100%; height:100%; border:0; background:var(--surface-soft); color:var(--brand); font-weight:700; padding:12px; cursor:pointer; text-align:center; }
+.mkw .mkw-preview-play:hover,.mkw .mkw-preview-play:focus-visible { background:var(--peach); }
 .mkw-preview-notice { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:9px; padding:10px; text-align:center; overflow:auto; font-size:.8rem; }
 .mkw-preview-loading { position:absolute; top:8px; inset-inline-start:8px; background:var(--surface); color:var(--ink); padding:4px 8px; border-radius:6px; pointer-events:none; }
-.mkw-preview-size-warning { color:var(--red); font-weight:700; }.mkw-preview-file>a { font-size:12px; color:var(--brand); text-align:center; }
+.mkw-preview-actual-dimensions { text-align:center; font-size:.75rem; font-weight:400; }.mkw-preview-file>a { font-size:12px; color:var(--brand); text-align:center; }
 .mkw-review-controls { border-top:1px solid var(--line); display:grid; gap:12px; padding-top:16px; }.mkw-history { font-size:13px; }.mkw-history summary { cursor:pointer; color:var(--brand); font-weight:700; }.mkw-history article { border-bottom:1px solid var(--line); padding:10px 0; display:grid; gap:6px; }.mkw-history p { white-space:pre-wrap; }
 .mkw-calendar-layout { display:grid; grid-template-columns:minmax(320px,1fr) minmax(0,1fr); gap:20px; align-items:start; }
 .mkw-calendar-sidebar { display:grid; gap:20px; align-content:start; min-width:0; }

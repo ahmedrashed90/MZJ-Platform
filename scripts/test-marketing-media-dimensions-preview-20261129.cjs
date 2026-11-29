@@ -81,4 +81,58 @@ test('Workflow calls dimension validation before staging any selected final file
  assert(preview.includes('aspectRatio: `${dimensions.width} / ${dimensions.height}`'));
  assert(preview.includes('file.format_id'));assert(preview.includes('onLoadedMetadata'));assert(preview.includes('onError'));assert(preview.includes('!started ? <button'));assert(preview.includes('25000'));
 });
+// Exercise the transpiled preview component with deterministic hook and JSX
+// stand-ins. No browser, database or Drive connection is needed for this UI contract.
+function previewHarness(file,format){
+ const states=[];let cursor=0;
+ const element=(type,props,key)=>({type,props:props||{},key});
+ const previewLoad=createLoader(root,{
+  react:{useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],next=>{states[i]=typeof next==='function'?next(states[i]):next;}];},useEffect(){},cloneElement(){},isValidElement(){return false;}},
+  'react/jsx-runtime':{jsx:element,jsxs:element,Fragment:'fragment'},
+  '@phosphor-icons/react':new Proxy({},{get:(_target,name)=>String(name)}),
+  'src/components/Modal.tsx':{Modal:'Modal'},
+  'src/marketing/workflow/api.ts':{fileUrl:(id,download)=>`/test/${id}${download?'?download=1':''}`,useWorkQuery(){}}
+ },{'src/marketing/workflow/components.tsx':'\nexport { MediaFilePreview };'});
+ const {MediaFilePreview}=previewLoad('src/marketing/workflow/components.tsx');
+ const render=()=>{cursor=0;return MediaFilePreview({file,format});};
+ return render;
+}
+function descendants(node){
+ if(Array.isArray(node))return node.flatMap(descendants);
+ if(!node||typeof node!=='object')return [];
+ return [node,...descendants(node.props?.children)];
+}
+function visibleText(node){
+ if(Array.isArray(node))return node.map(visibleText).join('');
+ if(node==null||typeof node==='boolean')return '';
+ if(typeof node==='object')return visibleText(node.props?.children);
+ return String(node);
+}
+const findNode=(tree,predicate)=>descendants(tree).find(predicate);
+test('Video controls render real Arabic and allow play, error and retry',()=>{
+ const render=previewHarness({id:'old-video',name:'clip.mp4',mime_type:'video/mp4'},portrait);
+ let tree=render();const play=findNode(tree,n=>n.props.className==='mkw-preview-play');
+ assert.equal(visibleText(play),'تشغيل الفيديو');assert(!findNode(tree,n=>n.type==='video'));
+ assert(!/\\u[0-9a-f]{4}/i.test(visibleText(tree)));
+ play.props.onClick();tree=render();let video=findNode(tree,n=>n.type==='video');
+ assert.equal(video.props.src,'/test/old-video');assert.equal(video.props.controls,true);
+ video.props.onLoadedMetadata({currentTarget:{videoWidth:1600,videoHeight:2844}});
+ video.props.onLoadedData();tree=render();assert(!findNode(tree,n=>n.props.role==='status'));
+ assert.match(visibleText(tree),/1600 × 2844/);assert(!findNode(tree,n=>n.props.role==='alert'));
+ video=findNode(tree,n=>n.type==='video');video.props.onError();tree=render();
+ const notice=findNode(tree,n=>n.props.role==='alert');assert.match(visibleText(notice),/تعذر تحميل المعاينة/);
+ const retry=findNode(notice,n=>n.type==='button');assert.equal(visibleText(retry),'إعادة المحاولة');
+ retry.props.onClick();tree=render();video=findNode(tree,n=>n.type==='video');assert.equal(video.key,1);
+ assert(!findNode(tree,n=>n.props.role==='alert'));
+});
+test('Historical images keep their natural aspect ratio and neutral original dimensions',()=>{
+ for(const [format,width,height] of [[square,1600,1600],[portrait,1600,2844],[landscape,2844,1600],[{...portrait,width:1080,height:1350},1600,2000]]){
+  const render=previewHarness({id:'old-image',name:'design.png',mime_type:'image/png'},format);
+  let tree=render();findNode(tree,n=>n.type==='img').props.onLoad({currentTarget:{naturalWidth:width,naturalHeight:height}});tree=render();
+  const stage=findNode(tree,n=>n.props.className==='mkw-preview-stage');assert.equal(stage.props.style.aspectRatio,`${width} / ${height}`);
+  const label=findNode(tree,n=>n.props.className==='mkw-preview-actual-dimensions mkw-muted');assert.match(visibleText(label),new RegExp(`${width} × ${height}`));
+  assert(!visibleText(tree).includes('يختلف عن المطلوب'));assert(!findNode(tree,n=>n.props.role==='alert'));
+  assert.throws(()=>assertFinalMediaDimensions({width,height},[format]));
+ }
+});
 (async()=>{let passed=0;for(const [name,fn] of checks){try{await fn();console.log('PASS:',name);passed++;}catch(e){console.error('FAIL:',name,e);process.exitCode=1;}}console.log(`${passed}/${checks.length} final media size and preview checks passed`);})().catch(e=>{console.error(e);process.exitCode=1;});
