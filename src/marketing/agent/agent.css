@@ -31,3 +31,15 @@
 @media(max-width:700px){.agent-tabs small{position:static}}
 .agent-experience{border:1px dashed #d9c3b8;border-radius:12px;padding:12px;display:grid;gap:6px;background:#fffaf6}.agent-experience p{margin:0;color:#4a3d36}
 .agent-idea{background:#fff;border:1px solid #eadfd9;border-radius:10px;padding:8px 12px;display:grid;gap:4px;font-size:14px;line-height:1.8}.agent-idea summary{cursor:pointer;font-weight:700;color:#7a3a24}.agent-idea div{white-space:pre-wrap}
+
+.agent-ideas { display: grid; gap: 10px; margin-bottom: 14px; }
+.agent-ideas h3 { margin: 0; font-size: 1rem; }
+.agent-ideas label { display: grid; gap: 4px; font-size: .85rem; }
+.agent-ideas input:not([type="checkbox"]), .agent-ideas select { padding: 8px 10px; border: 1px solid #e0d4c4; border-radius: 8px; background: #fff; font: inherit; }
+.agent-ideas-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.agent-ideas fieldset { border: 1px solid #e0d4c4; border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
+.agent-ideas .agent-check { display: flex; align-items: center; gap: 8px; }
+.agent-ideas-go { padding: 10px 14px; border: 0; border-radius: 10px; background: #4a211c; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.agent-ideas-go:disabled { opacity: .6; cursor: progress; }
+
+.agent-idea-block { margin: 6px 0; padding: 8px 10px; border: 1px solid #e0d4c4; border-radius: 8px; background: #fffaf3; display: grid; gap: 2px; }

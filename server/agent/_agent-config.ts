@@ -27,7 +27,7 @@ export function agentConfig() {
     strategyBase,
     model,
     dailyCallLimit,
-    maxToolRounds: 8,
+    maxToolRounds: 10,
     maxOutputTokens: 12000,
     configured: Boolean(anthropicKey),
     strategyConfigured: Boolean(strategyKey),

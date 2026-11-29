@@ -4,12 +4,14 @@ import { marketingFetch } from "../api";
 import "./agent.css";
 
 type Msg = { role: "user" | "assistant"; content: string };
-type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { idea?: Record<string, string | number | string[]> } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
+type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { idea?: Record<string, unknown> } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
 type Status = { mode: string; configured: boolean; strategyConfigured: boolean; callsToday: number; dailyCallLimit: number; pending: number; spendTodayUsd: number | null; spendMonthUsd: number | null; audit?: { created_at: string; kind: string; tool: string | null; result_summary: string | null; ok: boolean }[] };
 
 const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", idea_suggestion: "اقتراح فكرة", stock_alert: "تنبيه استوك", other: "اقتراح" };
-const IDEA_LABELS: [string, string][] = [["marketingCategory", "التصنيف"], ["type", "النوع"], ["hook", "الهوك"], ["audienceAndGoal", "الجمهور والهدف"], ["message", "الرسالة"], ["creativeTreatment", "المعالجة"], ["visualDescription", "الوصف البصري"], ["screenText", "نص الشاشة"], ["script", "السكربت"], ["executionMethod", "أسلوب التنفيذ"], ["productionNotes", "تنبيهات التنفيذ"]];
+const IDEA_LABELS: [string, string][] = [["marketingCategory", "التصنيف"], ["type", "النوع"], ["hook", "الهوك"], ["audienceAndGoal", "الجمهور والهدف"], ["message", "الرسالة"], ["creativeTreatment", "المعالجة"], ["visualDescription", "الوصف البصري"], ["screenText", "نص الشاشة"], ["script", "السكربت"], ["executionMethod", "أسلوب التنفيذ"], ["productionNotes", "تنبيهات التنفيذ"], ["shootingAssets", "مطلوبات التصوير"]];
 const FILTERS: [string, string][] = [["pending", "بانتظار موافقتي"], ["approved", "تمت الموافقة"], ["done", "تم التنفيذ"], ["rejected", "مرفوضة"]];
+const IDEA_CATEGORIES = ["تعريفي - بالبراند", "تعريفي - بالويب سايت", "تعريفي - مواصفات السيارات", "بيعي - قسط", "بيعي - كاش"];
+const IDEA_TYPES: [string, string][] = [["any", "يختار المدير"], ["image", "صور"], ["video", "فيديو"]];
 const SUGGESTIONS = ["إيه وضع التسويق النهارده؟", "إيه التاسكات المتأخرة؟ ولو فيه تأخير ضيفه للصندوق", "اعرض جدول النشر الأسبوع الجاي", "لخّص الأجندات الحالية"];
 
 export function AgentPage() {
@@ -32,6 +34,13 @@ export function AgentPage() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const [ideaTopic, setIdeaTopic] = useState("");
+  const [ideaCount, setIdeaCount] = useState(3);
+  const [ideaCats, setIdeaCats] = useState<string[]>([]);
+  const [ideaType, setIdeaType] = useState("any");
+  const [ideaNotes, setIdeaNotes] = useState("");
+  const [ideaBusy, setIdeaBusy] = useState(false);
+  const [ideaMsg, setIdeaMsg] = useState("");
 
   const loadStatus = useCallback((withAudit = false) => marketingFetch<Status & { ok: boolean }>(`/api/agent${withAudit ? "?audit=1" : ""}`).then(setStatus).catch(() => setStatus(null)), []);
   const loadInbox = useCallback(() => marketingFetch<{ proposals: Proposal[]; pending: number }>(`/api/agent?inbox=1&status=${filter}`)
@@ -89,6 +98,24 @@ export function AgentPage() {
     finally { setBusyId(""); }
   }
 
+  async function requestIdeas() {
+    const topic = ideaTopic.trim();
+    if (ideaBusy) return;
+    if (!topic) { setIdeaMsg("اكتب الفكرة أو الموضوع المطلوب"); return; }
+    if (!ideaCats.length) { setIdeaMsg("اختر تصنيفًا واحدًا على الأقل"); return; }
+    const cats = IDEA_CATEGORIES.filter((c) => ideaCats.includes(c));
+    const typeLabel = ideaType === "image" ? " - النوع: صورة" : ideaType === "video" ? " - النوع: فيديو" : "";
+    const lines = Array.from({ length: ideaCount }, (_, i) => `${i + 1}) التصنيف: ${cats[i % cats.length]}${typeLabel}`).join("\n");
+    const message = `اقترح ${ideaCount} ${ideaCount === 1 ? "فكرة" : "أفكار"} عن: ${topic}\n\n${lines}\n${ideaNotes.trim() ? `\nملاحظات المالك: ${ideaNotes.trim()}\n` : ""}\nقبل ما تكتب: اقرأ brand_context و experience_guide، واسحب إلهام من الملهمات، وراجع existing_ideas عشان ما تتكررش.\n\nأضف كل فكرة كاقتراح idea_suggestion في استدعاء propose_action منفصل بحقل idea كامل، والتصنيف والنوع (لو محدد) بالظبط زي ما كتبتهم. بدون تواريخ ولا منفذين ولا أكواد، وبدون أي سعر أو قسط أو نسبة غير مؤكدة.`;
+    setIdeaBusy(true); setIdeaMsg(""); setError("");
+    try {
+      await marketingFetch<{ reply: string }>("/api/agent", { method: "POST", body: JSON.stringify({ message, history: [] }) });
+      setIdeaMsg("تمت إضافة الأفكار للصندوق. راجعها بالأسفل.");
+      setFilter("pending"); await loadInbox(); void loadStatus();
+    } catch (e) { setIdeaMsg(e instanceof Error ? e.message : "تعذر توليد الأفكار"); }
+    finally { setIdeaBusy(false); }
+  }
+
   async function send(value: string) {
     const message = value.trim();
     if (!message || busy) return;
@@ -118,6 +145,30 @@ export function AgentPage() {
       {error ? <p className="agent-warn">{error}</p> : null}
 
       {tab === "inbox" ? (
+        <>
+        <section className="agent-card agent-ideas">
+          <h3>أفكار جديدة</h3>
+          <label>الفكرة أو الموضوع المطلوب
+            <input value={ideaTopic} onChange={(e) => setIdeaTopic(e.target.value)} placeholder="مثال: عيد الأم" disabled={ideaBusy} />
+          </label>
+          <div className="agent-ideas-row">
+            <label>عدد الأفكار
+              <select value={ideaCount} onChange={(e) => setIdeaCount(Number(e.target.value))} disabled={ideaBusy}>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}</select>
+            </label>
+            <label>النوع
+              <select value={ideaType} onChange={(e) => setIdeaType(e.target.value)} disabled={ideaBusy}>{IDEA_TYPES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select>
+            </label>
+          </div>
+          <fieldset disabled={ideaBusy}><legend>التصنيف (اختر واحدًا أو أكثر)</legend>
+            {IDEA_CATEGORIES.map((c) => <label key={c} className="agent-check"><input type="checkbox" checked={ideaCats.includes(c)} onChange={(e) => setIdeaCats((cur) => e.target.checked ? [...cur, c] : cur.filter((x) => x !== c))} /> {c}</label>)}
+          </fieldset>
+          <label>ملاحظات (اختياري)
+            <input value={ideaNotes} onChange={(e) => setIdeaNotes(e.target.value)} placeholder="مثال: نبرة عاطفية بدون مبالغة" disabled={ideaBusy} />
+          </label>
+          <button type="button" className="agent-ideas-go" onClick={() => void requestIdeas()} disabled={ideaBusy}>{ideaBusy ? "جارٍ توليد الأفكار… قد يستغرق دقيقة" : "هات الأفكار"}</button>
+          {ideaMsg ? <p className="agent-note">{ideaMsg}</p> : null}
+          {ideaCats.length > 1 ? <p className="agent-note">الأفكار توزَّع على التصنيفات المختارة بالتناوب.</p> : null}
+        </section>
         <section className="agent-card">
           <div className="agent-filters">{FILTERS.map(([k, label]) => <button type="button" key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{label}</button>)}</div>
           {!items.length ? (
@@ -131,6 +182,9 @@ export function AgentPage() {
                 <details className="agent-idea" open={p.status === "pending"}>
                   <summary>تفاصيل الفكرة (ستُرفع لأفكار الاستراتيجية عند الموافقة)</summary>
                   {IDEA_LABELS.filter(([k]) => p.payload?.idea?.[k]).map(([k, label]) => <div key={k}><b>{label}:</b> {k === "type" ? (p.payload?.idea?.[k] === "video" ? "فيديو" : "صورة") : String(p.payload?.idea?.[k])}</div>)}
+                  {Array.isArray(p.payload?.idea?.imageSlides) ? (p.payload.idea.imageSlides as Record<string, string>[]).map((sl, i) => <div key={`s${i}`} className="agent-idea-block"><b>الصورة {i + 1}{sl.title ? ` – ${sl.title}` : ""}</b><div>النص: {sl.screenText}</div><div>التصور: {sl.visualDescription}</div>{sl.supportingText ? <div>المساند: {sl.supportingText}</div> : null}{sl.notes ? <div>ملاحظات: {sl.notes}</div> : null}</div>) : null}
+                  {Array.isArray(p.payload?.idea?.scenes) ? (p.payload.idea.scenes as Record<string, string | number>[]).map((sc, i) => <div key={`c${i}`} className="agent-idea-block"><b>المشهد {i + 1}{sc.title ? ` – ${sc.title}` : ""}{sc.startSecond != null ? ` (${sc.startSecond}–${sc.endSecond ?? ""} ث)` : ""}</b><div>المرئي: {sc.visual}</div>{sc.voiceOver ? <div>الفويس أوفر: {sc.voiceOver}</div> : null}{sc.screenText ? <div>النص: {sc.screenText}</div> : null}{sc.camera ? <div>الكاميرا: {sc.camera}</div> : null}</div>) : null}
+                  {p.payload?.idea?.captionsByPlatform ? <div><b>كابشن لكل منصة:</b> {Object.keys(p.payload.idea.captionsByPlatform as object).join("، ")}</div> : null}
                 </details>
               ) : null}
               {p.decision_note ? <p className="agent-note">{p.decision_note}</p> : null}
@@ -146,6 +200,7 @@ export function AgentPage() {
           ))}
           <p className="agent-note">الموافقة الآن تعني اعتماد الاقتراح فقط، وتنفّذه أنت يدويًا ثم تضغط "تم التنفيذ". التنفيذ الآلي بموافقتك يُفعَّل لاحقًا وظيفة بوظيفة.</p>
         </section>
+        </>
       ) : null}
 
       {tab === "chat" ? (

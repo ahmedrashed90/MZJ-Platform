@@ -58,7 +58,15 @@ assert.ok(!/i\.due_on|scheduled_on|publish_date/.test(expSrc), "experience queri
 assert.ok(/endsWith\("_draft"\)/.test(knowSrc), "draft must not be readable by the agent");
 // 5e. idea push: structured idea is validated, dates/executor/code are refused, only push_idea is ever sent
 const idea = load("server/agent/_agent-idea.ts");
-const okIdea = { type: "video", marketingCategory: "بيعي - كاش", title: "عنوان فكرة تجريبية", hook: "هوك", script: "سكربت", platforms: ["instagram", "tiktok"] };
+const okIdea = { type: "video", marketingCategory: "بيعي - كاش", title: "عنوان فكرة تجريبية", hook: "هوك", script: "سكربت", platforms: ["instagram", "tiktok"], scenes: [{ title: "الافتتاح", visual: "لقطة", voiceOver: "صوت", screenText: "نص", camera: "قريبة", sound: "موسيقى", transition: "cut", startSecond: 0, endSecond: 4 }], shootingAssets: "سيارة من المعرض", captionsByPlatform: { instagram: "كابشن" }, hashtagsByPlatform: { instagram: "#مثال" } };
+const okImage = { type: "image", marketingCategory: "تعريفي - بالبراند", title: "عنوان صور تجريبي", imageSlides: [{ title: "الغلاف", screenText: "نص", visualDescription: "تصور" }, { screenText: "نص ٢", visualDescription: "تصور ٢", supportingText: "مساند", notes: "ملاحظة" }] };
+assert.equal(idea.sanitizeIdea(okImage).imageCount, 2);
+assert.equal(idea.sanitizeIdea(okIdea).scenes[0].number, 1);
+assert.doesNotThrow(() => guard.assertWriteAllowed({ action: "create_proposal", payload: idea.sanitizeIdea(okImage) }));
+assert.doesNotThrow(() => guard.assertWriteAllowed({ action: "create_proposal", payload: idea.sanitizeIdea(okIdea) }));
+for (const bad of [{ ...okImage, imageSlides: undefined }, { ...okImage, imageSlides: [{ screenText: "x" }] }, { ...okImage, imageCount: 5 }, { ...okImage, imageSlides: [{ screenText: "x", visualDescription: "y", date: "z" }] }, { ...okImage, imageSlides: [{ screenText: "ينزل 2026-12-01", visualDescription: "y" }] }, { ...okIdea, scenes: undefined }, { ...okIdea, scenes: [{ visual: "x", publishAt: "y" }] }, { ...okIdea, scenes: [{ visual: "x" }] }, { ...okIdea, scenes: [{ visual: "x", startSecond: 9999 }] }, { ...okIdea, captionsByPlatform: { google: "x" } }]) {
+  assert.throws(() => idea.sanitizeIdea(bad), undefined, JSON.stringify(bad));
+}
 assert.doesNotThrow(() => idea.sanitizeIdea(okIdea));
 assert.doesNotThrow(() => guard.assertWriteAllowed({ action: "create_proposal", payload: idea.sanitizeIdea({ ...okIdea, audienceAndGoal: "ا", message: "ا", creativeTreatment: "ا", visualDescription: "ا", screenText: "ا", productionNotes: "ا", qualityNotes: "ا", executionMethod: "ا", category: "ا" }) }));
 for (const bad of [{ ...okIdea, dueDate: "2026-12-01" }, { ...okIdea, executor: "محمود" }, { ...okIdea, code: "MZJ-1" }, { ...okIdea, hook: "ينزل 2026-12-01" }, { ...okIdea, marketingCategory: "تفاعلي" }, { ...okIdea, type: "carousel" }, { ...okIdea, title: "abc" }, { ...okIdea, platforms: ["google"] }, null, []]) {
