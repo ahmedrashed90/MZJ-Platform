@@ -274,7 +274,35 @@ export default function AssignmentsPage() {
                 <div className="asg-history"><b>تاسكات سابقة لهذه الفكرة</b>{history[idea.code].map((t, k) => <span key={k}>#{t.taskNo} — {t.name}{t.isDeleted ? " (محذوف)" : ""} · {t.assignees.map((a) => `${a.name} ${a.dueOn || ""}`).join("، ")}</span>)}</div>
               ) : null}
 
-              <section className="asg-card"><h3>السيارات</h3>
+              <section className="asg-card"><h3>١. نوع التاسك في التسويق</h3>
+                <div className="asg-row"><label>نوع التاسك<select value={typeId} onChange={(e) => setTypeId(e.target.value)}><option value="">اختر النوع</option>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label></div>
+                <p className="asg-note">اسم التاسك: <b>{taskName}</b></p>
+              </section>
+              <section className="asg-card"><h3>٢. وجهة الفكرة في قسم النشر</h3>
+                <label>نوع الوجهة<select value={cfg.placement.kind} onChange={(e) => setPl({ ...emptyPlacement(), kind: e.target.value as Placement["kind"] })}>
+                  <option value="">اختر</option><option value="shared">مشتركة (نشر + تمويل)</option><option value="agenda">أجندة (نشر فقط)</option><option value="campaign">حملة (تمويل فقط)</option><option value="none">تاسك فقط</option></select></label>
+                <div className="asg-pl">
+                  {cfg.placement.kind === "shared" ? <>{draftPicker("الأجندة (تاريخ النشر)", "agenda", { draft: "agendaDraftId", name: "agendaName", date: "agendaDate" })}{draftPicker("الحملة (تاريخ التمويل)", "campaign", { draft: "campaignDraftId", name: "campaignName", date: "campaignDate" })}</> : null}
+                  {cfg.placement.kind === "agenda" ? draftPicker("الأجندة (تاريخ النشر)", "agenda", { draft: "draftId", name: "name", date: "date" }) : null}
+                  {cfg.placement.kind === "campaign" ? draftPicker("الحملة (تاريخ التمويل)", "campaign", { draft: "draftId", name: "name", date: "date" }) : null}
+                </div>
+              </section>
+              <section className="asg-card"><h3>٣. المنفذون ومواعيد التسليم</h3>
+                {cfg.rows.map((r, idx) => {
+                  const person = executors.find((x) => x.user_id + "|" + x.department_id === r.assignee);
+                  const bad = Boolean(r.assignee) && !validAssignmentDate(person, r.dueOn, today);
+                  return (
+                    <div className="asg-row" key={idx}>
+                      <label>المنفذ<select value={r.assignee} onChange={(e) => patch(idea.code, (c) => ({ ...c, rows: c.rows.map((x, k) => (k === idx ? { ...x, assignee: e.target.value } : x)) }))}>
+                        <option value="">اختر المنفذ</option>{executors.map((x) => <option key={x.user_id + x.department_id} value={x.user_id + "|" + x.department_id}>{x.full_name} — {x.department_name}</option>)}</select></label>
+                      <label>تاريخ التسليم{optionalDate(person) ? " (اختياري)" : ""}<input type="date" min={today} value={r.dueOn} className={bad ? "is-bad" : ""} onChange={(e) => patch(idea.code, (c) => ({ ...c, rows: c.rows.map((x, k) => (k === idx ? { ...x, dueOn: e.target.value } : x)) }))} /></label>
+                      {cfg.rows.length > 1 ? <button type="button" className="asg-link danger" onClick={() => patch(idea.code, (c) => ({ ...c, rows: c.rows.filter((_, k) => k !== idx) }))}>حذف</button> : null}
+                    </div>);
+                })}
+                <button type="button" className="asg-btn" disabled={cfg.rows.length >= 10} onClick={() => patch(idea.code, (c) => ({ ...c, rows: [...c.rows, { assignee: "", dueOn: today }] }))}>+ إضافة منفذ لهذه الفكرة</button>
+              </section>
+
+              <section className="asg-card"><h3>٤. السيارات</h3>
                 <div className="asg-row">
                   <label>نوع اختيار السيارات<select value={cfg.mode} onChange={(e) => patch(idea.code, (c) => ({ ...c, mode: e.target.value as IdeaCfg["mode"], cars: e.target.value === "none" ? [] : c.cars }))}>
                     <option value="none">لا تحتاج سيارة محددة</option><option value="single">سيارة واحدة أو أكثر</option><option value="compare">مقارنة بين سيارتين أو أكثر</option></select></label>
@@ -293,22 +321,7 @@ export default function AssignmentsPage() {
                   {confirmed(idea.code) ? "حفظ تأكيد السيارات" : "تأكيد سيارات هذه الفكرة"}</button>
               </section>
 
-              <section className="asg-card"><h3>المنفذون ومواعيد التسليم</h3>
-                {cfg.rows.map((r, idx) => {
-                  const person = executors.find((x) => x.user_id + "|" + x.department_id === r.assignee);
-                  const bad = Boolean(r.assignee) && !validAssignmentDate(person, r.dueOn, today);
-                  return (
-                    <div className="asg-row" key={idx}>
-                      <label>المنفذ<select value={r.assignee} onChange={(e) => patch(idea.code, (c) => ({ ...c, rows: c.rows.map((x, k) => (k === idx ? { ...x, assignee: e.target.value } : x)) }))}>
-                        <option value="">اختر المنفذ</option>{executors.map((x) => <option key={x.user_id + x.department_id} value={x.user_id + "|" + x.department_id}>{x.full_name} — {x.department_name}</option>)}</select></label>
-                      <label>تاريخ التسليم{optionalDate(person) ? " (اختياري)" : ""}<input type="date" min={today} value={r.dueOn} className={bad ? "is-bad" : ""} onChange={(e) => patch(idea.code, (c) => ({ ...c, rows: c.rows.map((x, k) => (k === idx ? { ...x, dueOn: e.target.value } : x)) }))} /></label>
-                      {cfg.rows.length > 1 ? <button type="button" className="asg-link danger" onClick={() => patch(idea.code, (c) => ({ ...c, rows: c.rows.filter((_, k) => k !== idx) }))}>حذف</button> : null}
-                    </div>);
-                })}
-                <button type="button" className="asg-btn" disabled={cfg.rows.length >= 10} onClick={() => patch(idea.code, (c) => ({ ...c, rows: [...c.rows, { assignee: "", dueOn: today }] }))}>+ إضافة منفذ لهذه الفكرة</button>
-              </section>
-
-              <section className="asg-card"><h3>مقاسات {kind === "video" ? "الفيديو" : "الصور"}</h3>
+              <section className="asg-card"><h3>٥. مقاسات {kind === "video" ? "الفيديو" : "الصور"}</h3>
                 <div className="asg-sizes">{sizes.map((s) => (
                   <label key={s.key} className="asg-size"><input type="checkbox" checked={s.ids.some((id) => cfg.formatIds.includes(id))}
                     onChange={(e) => patch(idea.code, (c) => ({ ...c, formatIds: e.target.checked ? [...c.formatIds.filter((x) => !s.ids.includes(x)), s.rep] : c.formatIds.filter((x) => !s.ids.includes(x)) }))} />
@@ -316,15 +329,6 @@ export default function AssignmentsPage() {
                   {!sizes.length ? <p className="asg-note">لا توجد مقاسات.</p> : null}</div>
               </section>
 
-              <section className="asg-card"><h3>وجهة الفكرة في قسم النشر</h3>
-                <label>نوع الوجهة<select value={cfg.placement.kind} onChange={(e) => setPl({ ...emptyPlacement(), kind: e.target.value as Placement["kind"] })}>
-                  <option value="">اختر</option><option value="shared">مشتركة (نشر + تمويل)</option><option value="agenda">أجندة (نشر فقط)</option><option value="campaign">حملة (تمويل فقط)</option><option value="none">تاسك فقط</option></select></label>
-                <div className="asg-pl">
-                  {cfg.placement.kind === "shared" ? <>{draftPicker("الأجندة (تاريخ النشر)", "agenda", { draft: "agendaDraftId", name: "agendaName", date: "agendaDate" })}{draftPicker("الحملة (تاريخ التمويل)", "campaign", { draft: "campaignDraftId", name: "campaignName", date: "campaignDate" })}</> : null}
-                  {cfg.placement.kind === "agenda" ? draftPicker("الأجندة (تاريخ النشر)", "agenda", { draft: "draftId", name: "name", date: "date" }) : null}
-                  {cfg.placement.kind === "campaign" ? draftPicker("الحملة (تاريخ التمويل)", "campaign", { draft: "draftId", name: "name", date: "date" }) : null}
-                </div>
-              </section>
               {detail ? null : <p className="asg-note">جارٍ تحميل بريف الفكرة…</p>}
             </>
           )}
@@ -332,8 +336,6 @@ export default function AssignmentsPage() {
           {selected.length ? (
             <section className="asg-card asg-submit">
               <h3>إنشاء التاسك ({selected.length} فكرة)</h3>
-              <label>نوع التاسك في التسويق<select value={typeId} onChange={(e) => setTypeId(e.target.value)}><option value="">اختر النوع</option>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-              <p className="asg-note">اسم التاسك: <b>{taskName}</b></p>
               {allMissing.length || !typeOk ? <div className="asg-missing"><b>أكمل المطلوب:</b>{!typeOk ? <span>نوع التاسك</span> : null}{allMissing.map((m, k) => <span key={k}>{m}</span>)}</div> : <div className="asg-ready">كل الأفكار جاهزة للتكليف.</div>}
               <button type="button" className="asg-btn primary big" disabled={!canSubmit} onClick={() => void submit()}>{busy ? "جارٍ التنفيذ…" : `إنشاء تاسك واحد يحتوي ${selected.length} فكرة`}</button>
             </section>

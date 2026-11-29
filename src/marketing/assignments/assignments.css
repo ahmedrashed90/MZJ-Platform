@@ -1,11 +1,12 @@
 .asg-page{display:grid;gap:14px;align-content:start}
 .asg-layout{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:16px;align-items:start}
-.asg-ideas{position:sticky;top:8px;max-height:calc(100vh - 24px);display:flex;flex-direction:column;gap:10px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:14px;box-shadow:0 2px 8px rgba(0,0,0,.04)}
+.asg-ideas{position:sticky;top:8px;height:calc(100vh - 24px);max-height:760px;display:flex;flex-direction:column;gap:10px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:14px;box-shadow:0 2px 8px rgba(0,0,0,.04)}
 .asg-ideas h2{margin:0;font-size:1.05rem;font-weight:900;color:var(--ink)}.asg-ideas h2 small{margin-inline-start:6px;padding:1px 9px;border-radius:999px;background:#f4ece6;color:var(--brand)}
 .asg-filters{display:grid;gap:8px}
 .asg-filters input,.asg-filters select,.asg-card select,.asg-card input[type=date],.asg-card input:not([type]),.asg-card input[type=text]{height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:#faf8f7;font:inherit;font-weight:700;color:var(--ink);width:100%;min-width:0}
-.asg-idea-list{overflow:auto;display:grid;gap:8px;align-content:start;padding-inline-end:2px}
-.asg-idea{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:#fff;position:relative;overflow:hidden;transition:all .15s}
+.asg-idea-list{overflow:auto;display:flex;flex-direction:column;gap:8px;flex:1 1 auto;min-height:0;padding:2px}
+.asg-idea-list>*{flex:none}
+.asg-idea{min-height:76px;display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:#fff;position:relative;overflow:hidden;transition:all .15s}
 .asg-idea::before{content:"";position:absolute;inset-block:0;inset-inline-start:0;width:4px;background:var(--brand-2)}
 .asg-idea[data-cat="بيعي - قسط"]::before,.asg-idea[data-cat="بيعي - كاش"]::before{background:#c0392b}
 .asg-idea[data-cat="تعريفي - بالبراند"]::before{background:#6c3fb5}
@@ -55,5 +56,5 @@
 .asg-missing{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:10px 12px;border-radius:12px;background:#fff4de;border:1px solid #f1dba8;color:#8a5a00;font-size:.82rem}
 .asg-missing span{padding:2px 9px;border-radius:7px;background:#fff;font-weight:800}
 .asg-ready{padding:10px 12px;border-radius:12px;background:#e6f5ed;border:1px solid #bfe3cf;color:#1f7a4d;font-weight:800}
-.asg-submit{position:sticky;bottom:8px;box-shadow:0 -6px 24px rgba(0,0,0,.1)}
+.asg-submit{border-color:var(--brand);box-shadow:0 8px 24px rgba(74,33,28,.12)}
 @media(max-width:900px){.asg-layout{grid-template-columns:1fr}.asg-ideas{position:static;max-height:420px}}
