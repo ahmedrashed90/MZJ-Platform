@@ -8,7 +8,7 @@ import { deliverConversationMessage, deliverDirectWhatsapp } from "./_crm-messag
 // automatically. Historical rows remain available for manual review or dismissal.
 // ---------------------------------------------------------------------------
 import { randomUUID } from "node:crypto";
-import { classifyConversationService } from "./_crm-lifecycle.js";
+import { classifyConversationService, findLatestServiceRequest, canStartNewServiceRequest } from "./_crm-lifecycle.js";
 
 type InferredService = 'cash' | 'finance' | 'service';
 type SelectedRep = { assignedTo: string; assignedName?: string; branchCode?: string; ruleId?: string | null };
@@ -135,7 +135,10 @@ export async function runAutoAssign(): Promise<{ assigned: number; skipped: numb
           where contact_id=${current.contact_id || null}::uuid and request_state='open'
           order by opened_at desc limit 1
         `;
-        const existingOwner=clean(current.assigned_to || openRequest?.assigned_to || current.lead_assigned_to);
+        const previous = !openRequest && current.contact_id ? await findLatestServiceRequest(current.contact_id, sql) : null;
+        const returning = Boolean(previous && canStartNewServiceRequest(previous, current.last_customer_message_at));
+        if (previous && !returning) return null;
+        const existingOwner=returning ? '' : clean(current.assigned_to || openRequest?.assigned_to || current.lead_assigned_to);
         let rep: SelectedRep | null=null;
         let routeSource: InferredService | null=null;
         if (existingOwner) {
@@ -153,7 +156,7 @@ export async function runAutoAssign(): Promise<{ assigned: number; skipped: numb
             || serviceFromKnownCode(current.lead_service_key || current.lead_department_code);
           const options: InferredService[] = known ? [known] : ['cash','finance'];
           const branch=clean(current.branch_code || current.lead_branch_code);
-          const requestedBranch=['online','website'].includes(branch)?'':branch;
+          const requestedBranch=returning || ['online','website'].includes(branch)?'':branch;
           for(const serviceKey of options) {
             const selected=await chooseAssignment(serviceKey,requestedBranch,clean(current.channel_code));
             if (selected.assignedTo) {
@@ -196,7 +199,7 @@ export async function runAutoAssign(): Promise<{ assigned: number; skipped: numb
           return null;
         }
         return {rep,serviceKey:routeSource,channel:clean(current.channel_code),
-          ruleId:rep.ruleId||null,routeSource,customerName:current.customer_name,
+          ruleId:rep.ruleId||null,routeSource,customerName:current.customer_name,occurredAt:current.last_customer_message_at,
           branchCode:rep.branchCode||current.branch_code};
       });
       if(!selection.acquired){skipped+=1;continue;}
@@ -209,12 +212,14 @@ export async function runAutoAssign(): Promise<{ assigned: number; skipped: numb
         serviceKey:chosen.serviceKey,
         sourceCode:chosen.channel,
         classificationMethod:'unclassified_auto_assignment',
-        eventKey:`unclassified-auto:${candidate.id}`,
+        eventKey:`unclassified-auto:${candidate.id}:${new Date(chosen.occurredAt).toISOString()}`,
+        eventOccurredAt:chosen.occurredAt,
         assignmentOverride:chosen.rep,
         requestedBranchCode:chosen.rep.branchCode,
         requirePrimaryAssignment:true,
         skipAutomaticTemplate:true,
       });
+      if (result.blocked) { skipped+=1; continue; }
       assigned+=1;
       await addLog({conversationId:candidate.id,leadId:result?.leadId||candidate.lead_id,
         customerName:chosen.customerName,branchCode:chosen.branchCode,

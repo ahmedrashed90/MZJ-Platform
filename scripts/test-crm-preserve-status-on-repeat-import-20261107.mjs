@@ -13,7 +13,7 @@ assert.ok(importer.indexOf('const phoneKey = data.phoneNormalized.slice(-9);') <
 
 // Repeated lead imports NEVER classify or auto-complete an existing finance
 // request's missing owner, even if the new form has a different purchase type.
-assert.match(importer, /const shouldClassifyForDistribution = !lead \|\| Boolean\(recoverLeadId\);/);
+assert.match(importer, /const shouldClassifyForDistribution = !lead \|\| Boolean\(recoverLeadId\) \|\| returning;/);
 assert.match(importer, /await isRecoverableMarketingFormLead\(sql, String\(lead.id\), eventId, sourceCode\)/);
 assert.doesNotMatch(importer, /requestNeedsFinanceDistribution/);
 
@@ -47,6 +47,6 @@ assert.match(transfer, /'bulk_transfer',\$\{old\.status_label\},\$\{old\.status_
 // The publishing form keeps its duplicate fast path and, on a cross-channel
 // race, trusts the locked processor's existedBefore result.
 assert.match(formBridge, /processLeadImportEvent\('marketing-form', eventId, payload\)/);
-assert.match(formBridge, /const crmStatus = result\.existedBefore \? 'existing' : 'linked';/);
+assert.match(formBridge, /const crmStatus = result\.existedBefore && !savedForOriginalSubmission \? 'existing' : 'linked';/);
 assert.match(lifecycle, /if \(existing && existingServiceKey === serviceKey\)/);
 console.log('PASS: repeat lead import preserves state, source, ownership and request; phone lock covers all import sources');

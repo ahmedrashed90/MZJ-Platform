@@ -22,7 +22,7 @@ const uuid = {
   financeOwner: '66666666-6666-4666-8666-666666666666',
 };
 
-function harness({ initialService = 'cash', customerStatus = 'مؤهل', initialRequest = true, initialLead = true, failOnRequest = false, orphanRequest = false, recovery = false, recoverable = false, noOwner = false } = {}) {
+function harness({ initialService = 'cash', customerStatus = 'مؤهل', initialRequest = true, initialLead = true, previousClosed = false, previousStatus = customerStatus, closedAt = "2026-11-28T10:00:00Z", failOnRequest = false, orphanRequest = false, recovery = false, recoverable = false, noOwner = false } = {}) {
   let state = {
     lead: initialLead ? {
       id: uuid.lead, contact_id: uuid.contact, status_label: customerStatus,
@@ -42,6 +42,10 @@ function harness({ initialService = 'cash', customerStatus = 'مؤهل', initial
       assigned_name: 'المندوب القديم', call_center_assigned_to: null }] : [],
     events: [], ownership: [], allocationWrites: 0,
   };
+  if (previousClosed) state.requests.push({id:uuid.request,lead_id:uuid.lead,contact_id:uuid.contact,
+    service_key:initialService,department_code:initialService==='finance'?'finance_sales':'cash_sales',
+    branch_code:'hall',status_label:previousStatus,request_state:'closed',closed_at:closedAt,
+    assigned_to:initialService==='finance'?uuid.financeOwner:uuid.cashOwner,metadata:{eventKey:'previous-event'}});
   if (orphanRequest) state.requests.push({ id: uuid.request, lead_id: "99999999-9999-4999-8999-999999999999", contact_id: uuid.contact, request_state: "open", deletedLead: true });
   if (recovery && state.lead) Object.assign(state.lead, {service_key:"cash",department_code:"cash_sales",payment_type:"كاش",status_label:"عميل جديد",status_code:null,assigned_to:null,current_request_id:null,source_code:"facebook",source_name:"facebook",extra_data:{contactModel:true}});
   let txActive = false;
@@ -65,6 +69,11 @@ function harness({ initialService = 'cash', customerStatus = 'مؤهل', initial
       return [];
     }
     const val = index => values[index];
+    if (q.startsWith('select contact_id::text from crm.leads')) return state.lead ? [{contact_id:state.lead.contact_id}] : [];
+    if (q.includes('from crm.crm_runtime_settings')) return [{closed_statuses:{cash:['تم البيع'],finance:['تم البيع'],service:['تم الانتهاء']}}];
+    if (q.startsWith('select *,id::text,current_request_id::text from crm.leads')) return state.lead ? [{...state.lead}] : [];
+    if (q.startsWith('select *,id::text from crm.service_requests')) return state.requests.filter(r=>r.id===values[0] && r.request_state==='open');
+    if (q.startsWith('update crm.leads set current_request_id=null')) { state.lead.current_request_id=null;return []; }
     if (q.includes('from crm.conversations c join crm.contacts ct')) return [{ ...state.conversation }];
     if (q.includes('from crm.leads') && q.includes('where contact_id=') && !q.startsWith('update')) return state.lead ? [{ ...state.lead }] : [];
     if (q.startsWith('select status_label,source_code,source_name,source_history,registered_at,created_at from crm.leads')) return state.lead ? [{ ...state.lead }] : [];
@@ -81,8 +90,8 @@ function harness({ initialService = 'cash', customerStatus = 'مؤهل', initial
       sqlWrites++;
       const row = state.requests.find(r => r.id === val(values.length - 1) && r.request_state === 'open');
       if (!row) return [];
-      row.request_state = 'closed';
-      return [{ id: row.id }];
+      row.request_state = 'closed';row.status_label=values[0];row.closed_at='2026-11-29T09:00:00Z';
+      return [{ ...row }];
     }
     if (q.startsWith('insert into crm.service_requests')) {
       sqlWrites++;
@@ -94,6 +103,11 @@ function harness({ initialService = 'cash', customerStatus = 'مؤهل', initial
         source_code: val(6), classification_method: val(7), assigned_to: val(8), call_center_assigned_to: val(9) };
       state.requests.push(request);
       return [{ ...request }];
+    }
+    if (q.startsWith("update crm.leads set status_label='عميل جديد'")) {
+      assert.equal(txActive,true);
+      Object.assign(state.lead,{status_label:'عميل جديد',status_code:null,follow_up_at:null});
+      return [];
     }
     if (q.startsWith('update crm.leads set')) {
       sqlWrites++;
@@ -108,6 +122,7 @@ function harness({ initialService = 'cash', customerStatus = 'مؤهل', initial
       };
       return [];
     }
+    if (q.startsWith('update crm.conversations c set') || q.includes('service_request_id=null,')) { state.conversation.service_request_id=null; return []; }
     if (q.startsWith('update crm.conversations set')) {
       sqlWrites++;
       // The non-explicit reuse branch begins with service_request_id; the creation
@@ -123,8 +138,7 @@ function harness({ initialService = 'cash', customerStatus = 'مؤهل', initial
     if (q.startsWith('insert into crm.lead_events')) {
       sqlWrites++;
       const eventType = q.includes('service_request_reclassified') ? 'service_request_reclassified' : 'service_request_created';
-      const status = q.startsWith('insert into crm.lead_events')
-        ? val(1) : null;
+      const status = val(2);
       // historical new_status cannot be the new request status for existing leads
       assert.equal(status, state.lead.status_label);
       if (eventType === 'service_request_reclassified') assert.equal(val(2), state.lead.status_label);
@@ -132,7 +146,10 @@ function harness({ initialService = 'cash', customerStatus = 'مؤهل', initial
       return [];
     }
     if (q.startsWith('insert into crm.ownership_events')) { state.ownership.push(q); return []; }
-    if (q.startsWith('select') && q.includes('from crm.service_requests')) return state.requests.filter(r => r.request_state === 'open' && !r.deletedLead);
+    if (q.startsWith('select') && q.includes('from crm.service_requests')) {
+      if (q.includes("order by (r.request_state='open')")) return state.requests.filter(r=>!r.deletedLead).sort((a,b)=>Number(b.request_state==='open')-Number(a.request_state==='open')).slice(0,1);
+      return state.requests.filter(r => r.request_state === 'open' && !r.deletedLead);
+    }
     throw Error(`Unmocked SQL: ${q.slice(0, 280)}`);
   }
   sql.json = value => value;
@@ -190,34 +207,30 @@ function harness({ initialService = 'cash', customerStatus = 'مؤهل', initial
   // Database lookups are intercepted so there is no dependency on the real schema.
   // The module uses its own named export findOpenServiceRequest, so its SQL
   // lookup must also be modeled with a query rule above (already included).
-  return { classify: module.exports.classifyConversationService, snapshot: () => structuredClone(state), metrics: () => ({ sqlWrites, maximumLocks, lockedKeys }) };
+  return { classify: module.exports.classifyConversationService, close: module.exports.closeCurrentServiceRequest, snapshot: () => structuredClone(state), metrics: () => ({ sqlWrites, maximumLocks, lockedKeys }) };
 }
 
 const input = (serviceKey, method = 'customer_service_selection') => ({
   conversationId: uuid.conversation, serviceKey, sourceCode: 'facebook', classificationMethod: method,
-  skipAutomaticTemplate: true, assignCallCenter: false, eventKey: `test:${method}:${serviceKey}`,
+  skipAutomaticTemplate: true, assignCallCenter: false, eventKey: `test:${method}:${serviceKey}`, eventOccurredAt:'2026-11-29T10:00:00Z',
 });
 
-// 1. Explicit service transfer: preserve the customer while creating a new request.
-const transferred = harness();
-const transferResult = await transferred.classify(input('finance'));
-const afterTransfer = transferred.snapshot();
-assert.equal(transferResult.reclassified, true);
-assert.equal(afterTransfer.lead.status_label, 'مؤهل');
-assert.equal(afterTransfer.lead.status_code, 'qualified');
-assert.equal(afterTransfer.lead.source_code, 'other_website');
-assert.equal(afterTransfer.lead.source_name, 'السوق المفتوح');
-assert.equal(afterTransfer.lead.platform_code, 'other_website');
-assert.equal(afterTransfer.lead.service_key, 'finance');
-assert.equal(afterTransfer.lead.assigned_to, uuid.financeOwner);
-assert.equal(afterTransfer.requests.filter(x => x.request_state === 'open').length, 1);
-assert.equal(afterTransfer.requests[0].request_state, 'closed');
-assert.equal(afterTransfer.requests[1].status_label, 'عميل جديد');
-assert.equal(afterTransfer.lead.current_request_id, afterTransfer.requests[1].id);
-assert.equal(afterTransfer.events.length, 2);
-assert.deepEqual(afterTransfer.events.map(e => e.status), ['مؤهل', 'مؤهل']);
-assert.deepEqual(new Set(afterTransfer.lead.source_history.map(x => x.sourceCode)), new Set(['other_website', 'facebook']));
-console.log('PASS: explicit finance transfer preserves customer status/code/original source and creates an independent new request');
+// Active requests cannot be closed or reclassified by incoming choices, even
+// if the lead status looks final: actual closed request is mandatory.
+let blockedCases=0;
+for(const status of ['عميل جديد','مؤجل','لم يتم الرد','مؤهل','تم رفع الطلب الى جهة التمويل','غير مؤهل','تم البيع']) {
+  for(const method of ['customer_service_selection','automation_flow','source_mapping','manual','lead_import']) {
+    const h=harness({initialService:'finance',customerStatus:status});
+    const result=await h.classify(input('service',method));
+    const state=h.snapshot();
+    assert.equal(result.reused,true);assert.equal(result.reclassified,false);
+    assert.equal(state.requests.length,1);assert.equal(state.requests[0].request_state,'open');
+    assert.equal(state.lead.status_label,status);assert.equal(state.lead.assigned_to,uuid.financeOwner);
+    assert.equal(state.lead.service_key,'finance');assert.equal(state.events.length,0);assert.equal(state.ownership.length,0);
+    blockedCases++;
+  }
+}
+console.log(`PASS: ${blockedCases} open request cases preserve status, request, department and owner`);
 
 // 2. New social interactions cannot move an existing finance request to cash.
 const social = harness({ initialService: 'finance', customerStatus: 'غير مؤهل' });
@@ -233,14 +246,34 @@ assert.equal(afterSocial.lead.source_code, 'other_website');
 assert.equal(afterSocial.events.length, 0);
 console.log('PASS: a comment/like/source mapping cannot reclassify a finance customer into cash');
 
-// 3. A customer with a closed request keeps status when another request is opened.
-const reopening = harness({ initialRequest: false, customerStatus: 'مؤجل' });
-await reopening.classify(input('cash', 'source_mapping'));
-assert.equal(reopening.snapshot().lead.status_label, 'مؤجل');
-assert.equal(reopening.snapshot().requests.length, 1);
-assert.equal(reopening.snapshot().requests[0].status_label, 'عميل جديد');
-assert.equal(reopening.snapshot().events.at(-1).status, 'مؤجل');
-console.log('PASS: existing customers without an open request keep status when a new request starts');
+// Real closure is required; only the latest closed terminal request permits a
+// new request, including same-service return. History and customer ID survive.
+for (const status of ['غير مؤهل','تم البيع']) {
+  for (const service of ['cash','finance','service']) {
+    const h=harness({initialRequest:false,previousClosed:true,previousStatus:status,customerStatus:status});
+    const result=await h.classify(input(service,'lead_import'));
+    const state=h.snapshot();
+    assert.equal(result.returning,true);assert.equal(result.reused,false);
+    assert.equal(state.requests.length,2);assert.equal(state.requests[0].request_state,'closed');
+    assert.equal(state.requests[0].status_label,status);assert.equal(state.requests[0].assigned_to,uuid.cashOwner);
+    assert.equal(state.requests[1].status_label,'عميل جديد');assert.equal(state.lead.status_label,'عميل جديد');
+    assert.equal(state.lead.id,uuid.lead);assert.equal(state.lead.source_code,'other_website');
+    assert.equal(state.lead.current_request_id,state.requests[1].id);
+  }
+}
+for (const status of ['مؤجل','عميل جديد','مؤهل','تم الانتهاء']) {
+  const h=harness({initialRequest:false,previousClosed:true,previousStatus:status,customerStatus:status});
+  const result=await h.classify(input('finance','customer_service_selection'));
+  assert.equal(result.blocked,true);assert.equal(h.snapshot().requests.length,1);assert.equal(h.snapshot().lead.assigned_to,uuid.cashOwner);
+}
+for (const arrival of [{eventOccurredAt:'2026-11-27T10:00:00Z'},{eventOccurredAt:'2026-11-28T10:00:00Z'},{eventKey:'previous-event'}]) {
+  const h=harness({initialRequest:false,previousClosed:true,previousStatus:'غير مؤهل'});
+  const result=await h.classify({...input('finance'),...arrival});assert.equal(result.blocked,true);assert.equal(h.snapshot().requests.length,1);
+}
+const legacy=harness({initialRequest:false,customerStatus:'مؤجل'});
+assert.equal((await legacy.classify(input('finance'))).blocked,true);
+assert.equal(legacy.snapshot().requests.length,0);
+console.log('PASS: 6 genuine terminal returns; 4 non-terminal closures, 3 stale/replayed arrivals and missing legacy request blocked');
 
 // 4. New customer starts as new with the usual distribution and source.
 const fresh = harness({ initialRequest: false, initialLead: false });
@@ -260,20 +293,21 @@ assert.equal(same.snapshot().lead.assigned_to, uuid.cashOwner);
 console.log('PASS: selecting the same service reuses the active request');
 
 // 6. Rollback protects the original open request on a failed insertion.
-const failing = harness({ failOnRequest: true });
+const failing = harness({ initialRequest:false, previousClosed:true, previousStatus:'غير مؤهل',customerStatus:'غير مؤهل',failOnRequest: true });
 await assert.rejects(failing.classify(input('finance')), /Simulated request insert failure/);
-assert.equal(failing.snapshot().requests[0].request_state, 'open');
+assert.equal(failing.snapshot().requests[0].request_state, 'closed');
 assert.equal(failing.snapshot().requests.length, 1);
-assert.equal(failing.snapshot().lead.status_label, 'مؤهل');
+assert.equal(failing.snapshot().lead.status_label, 'غير مؤهل');
 assert.equal(failing.snapshot().events.length, 0);
-console.log('PASS: failure between closing old and creating new request rolls back all database changes');
+console.log('PASS: failed new request insertion keeps the previous final request and customer unchanged');
 
 // 7. Concurrent selections for a contact use the same advisory-lock key.
-const concurrent = harness();
+const concurrent = harness({initialRequest:false,previousClosed:true,previousStatus:'تم البيع',customerStatus:'تم البيع'});
 await Promise.all([concurrent.classify(input('finance')), concurrent.classify(input('finance'))]);
 assert.equal(concurrent.metrics().maximumLocks, 1);
 assert.equal(new Set(concurrent.metrics().lockedKeys).size, 1);
 assert.equal(concurrent.snapshot().requests.filter(r => r.request_state === 'open').length, 1);
+assert.equal(concurrent.snapshot().requests.length,2);
 console.log('PASS: simultaneous service selections serialize per contact and keep one open request');
 
 // 8. Reproduce a soft-deleted lead leaving an open request, exactly as in 23505.
@@ -312,3 +346,24 @@ assert.equal((await realCash.classify(formInput)).reused,true);
 assert.equal(realCash.snapshot().lead.department_code,'cash_sales');
 assert.equal(realCash.snapshot().allocationWrites,0);
 console.log('PASS: exact partial record repaired; unproven records and real cash requests preserved');
+
+// A normal status save may close only the appropriate terminal request. The
+// lifecycle helper never changes a normal/non-final customer status itself.
+for (const service of ['cash','finance']) {
+  for (const status of ['عميل جديد','مؤجل','مؤهل','لم يتم الرد','تم البيع','غير مؤهل']) {
+    const h=harness({initialService:service,customerStatus:status});
+    const terminal=['تم البيع','غير مؤهل'].includes(status);
+    const result=await h.close({leadId:uuid.lead,statusLabel:status,expectedRequestId:uuid.request});
+    const state=h.snapshot();
+    assert.equal(result.closed,terminal);assert.equal(state.lead.status_label,status);
+    assert.equal(state.requests[0].request_state,terminal?'closed':'open');
+    assert.equal(state.lead.current_request_id,terminal?null:uuid.request);
+    assert.equal(state.requests.length,1);
+    assert.equal(state.lead.assigned_to,service==='finance'?uuid.financeOwner:uuid.cashOwner);
+  }
+}
+const mismatch=harness({customerStatus:'مؤجل'});
+assert.equal((await mismatch.close({leadId:uuid.lead,statusLabel:'غير مؤهل',expectedRequestId:uuid.request})).closed,false);
+const wrong=harness({customerStatus:'غير مؤهل'});
+assert.equal((await wrong.close({leadId:uuid.lead,statusLabel:'غير مؤهل',expectedRequestId:'other'})).closed,false);
+console.log('PASS: 12 ordinary status/closure cases plus mismatched status and changed request rejected; closure never creates a request');

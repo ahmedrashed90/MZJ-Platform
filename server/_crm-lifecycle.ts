@@ -15,7 +15,6 @@ import {
 } from "./_crm-utils.js";
 import { getSql, withDatabaseAdvisoryLock } from "./_db.js";
 import { dispatchAutomaticEntryTemplate } from "./_crm-auto-template.js";
-import { canTransferServiceRequest, SERVICE_TRANSFER_FINAL_STATUSES } from "../shared/crm-service-transfer.js";
 
 export type ContactIdentityInput = {
   channelCode: string;
@@ -51,7 +50,7 @@ export async function mergeDuplicateContacts(tx: any, targetId: string, duplicat
     select id::text,contact_id::text,lead_id::text,conversation_id::text,service_key,department_code,opened_at,updated_at
     from crm.service_requests
     where contact_id=any(${allIds}::uuid[]) and request_state='open'
-    order by opened_at desc,updated_at desc
+    order by (contact_id=${targetId}::uuid) desc,opened_at asc,updated_at desc
   `;
   const keepOpen = openRequests[0] || null;
   const closeIds = openRequests.slice(1).map((row: any) => row.id);
@@ -163,17 +162,6 @@ export async function ensureContactIdentity(input: ContactIdentityInput) {
   });
 }
 
-/** Manual department changes share the same active-request policy as inbound classification. */
-export async function departmentTransferBlocked(db: any, lead: { id: string; contact_id?: string | null; department_code?: string | null }, targetDepartment: string, lock = false) {
-  if (clean(lead.department_code) === clean(targetDepartment)) return false;
-  const rows = await db`
-    select r.status_label from crm.service_requests r
-    where r.request_state='open' and (r.lead_id=${lead.id}::uuid or r.contact_id=${lead.contact_id || null}::uuid)
-    order by r.id ${lock ? db`for update` : db``}
-  `;
-  return rows.some((request: any) => !canTransferServiceRequest(request.status_label));
-}
-
 export async function findOpenServiceRequest(contactId: string) {
   const sql = getSql();
   const [row] = await sql<any[]>`
@@ -185,6 +173,33 @@ export async function findOpenServiceRequest(contactId: string) {
     left join core.users cc on cc.id=r.call_center_assigned_to
     where r.contact_id=${contactId}::uuid and r.request_state='open'
     order by r.opened_at desc limit 1
+  `;
+  return row || null;
+}
+
+/** Request state, not the customer's historical/display status, is the authority.
+ * Never let an incoming choice close a request or make an old event a new inquiry. */
+export function canStartNewServiceRequest(previous: any, eventOccurredAt?: string | Date) {
+  if (!previous || previous.request_state !== "closed" || !previous.closed_at) return false;
+  if (!["تم البيع", "غير مؤهل"].includes(clean(previous.status_label))) return false;
+  const closedAt = new Date(previous.closed_at).getTime();
+  if (!Number.isFinite(closedAt)) return false;
+  if (eventOccurredAt == null) return true;
+  const eventAt = eventOccurredAt instanceof Date ? eventOccurredAt.getTime() : new Date(eventOccurredAt).getTime();
+  return Number.isFinite(eventAt) && eventAt > closedAt;
+}
+
+export async function findLatestServiceRequest(contactId: string, sql: any = getSql()) {
+  const [row] = await sql`
+    select r.*,r.id::text,r.contact_id::text,r.lead_id::text,r.conversation_id::text,
+      r.assigned_to::text,r.call_center_assigned_to::text,
+      sales.full_name as assigned_name,cc.full_name as call_center_name
+    from crm.service_requests r
+    join crm.leads l on l.id=r.lead_id and l.is_deleted=false
+    left join core.users sales on sales.id=r.assigned_to
+    left join core.users cc on cc.id=r.call_center_assigned_to
+    where r.contact_id=${contactId}::uuid
+    order by (r.request_state='open') desc,r.opened_at desc,r.created_at desc,r.id desc limit 1
   `;
   return row || null;
 }
@@ -241,19 +256,20 @@ export async function closeDeletedLeadRequests(tx: any, contactId: string) {
 async function ensureLeadForContact(sql: any, input: {
   contactId: string; displayName: string; phone: string; phoneNormalized: string;
   sourceCode: string; sourceName: string; platformCode: string; serviceKey: string; departmentCode: string;
-  newMarketingForm?: boolean; recoverLeadId?: string;
+  newMarketingForm?: boolean; recoverLeadId?: string; returningLeadId?: string;
 }) {
   const [existing] = await sql`
     select *,id::text,assigned_to::text,call_center_assigned_to::text from crm.leads
-    where contact_id=${input.contactId}::uuid and is_deleted=false order by created_at limit 1 for update
+    where contact_id=${input.contactId}::uuid and is_deleted=false
+    order by (id=${input.returningLeadId || null}::uuid) desc,created_at limit 1 for update
   `;
   if (existing) {
-    if (input.newMarketingForm && String(existing.id) !== input.recoverLeadId) {
+    if (input.newMarketingForm && String(existing.id) !== input.recoverLeadId && String(existing.id) !== input.returningLeadId) {
       throw new Error("ظهر عميل آخر أثناء استيراد الفورم؛ يرجى إعادة المحاولة دون تغيير العميل الموجود");
     }
     return existing;
   }
-  if (input.recoverLeadId) throw new Error("لم يعد سجل الفورم الجزئي متاحًا للمراجعة");
+  if (input.recoverLeadId || input.returningLeadId) throw new Error("لم يعد سجل العميل السابق متاحًا للمراجعة");
   const [lead] = await sql`
     insert into crm.leads(
       contact_id,customer_name,phone,phone_normalized,source_code,source_name,platform_code,source_history,service_key,department_code,
@@ -291,7 +307,7 @@ export async function recordOwnershipEvent(input: {
 
 export async function classifyConversationService(input: {
   conversationId: string; serviceKey: string; sourceCode?: string; classificationMethod: string;
-  actor?: SessionUser | null; eventKey?: string; skipAutomaticTemplate?: boolean;
+  actor?: SessionUser | null; eventKey?: string; eventOccurredAt?: string | Date; skipAutomaticTemplate?: boolean;
   assignPrimary?: boolean; assignCallCenter?: boolean; requestedBranchCode?: string;
   financeImportRouting?: boolean;
   marketingFormImportRouting?: boolean;
@@ -317,12 +333,9 @@ export async function classifyConversationService(input: {
     const existing = await findOpenServiceRequest(conversation.contact_id);
     const existingServiceKey = existing ? departmentKey(existing.service_key || existing.department_code) : "";
 
-    // An explicit choice is necessary, but is NOT enough to replace an active
-    // request. Use the current REQUEST status, never the historical lead status
-    // or a provider's forceServiceReclassification flag.
-    const explicitServiceChange = ["customer_service_selection", "automation_flow", "manual"].includes(input.classificationMethod);
-    const transferBlocked = Boolean(existing && existingServiceKey !== serviceKey && !canTransferServiceRequest(existing.status_label));
-    if (existing && (input.marketingFormImportRouting || (existingServiceKey !== serviceKey && (!explicitServiceChange || transferBlocked)))) {
+    // All intake paths, including trusted/forced selections, retain an open request.
+    // A customer cannot close their own sales request by selecting another department.
+    if (existing && (input.marketingFormImportRouting || existingServiceKey !== serviceKey)) {
       await sql`
         update crm.conversations set service_request_id=${existing.id}::uuid,lead_id=${existing.lead_id||null}::uuid,
           service_key=${existing.service_key},department_code=${existing.department_code},branch_code=${existing.branch_code},
@@ -330,7 +343,7 @@ export async function classifyConversationService(input: {
           classification_state='classified',closed_at=null,updated_at=now()
         where id=${conversation.id}::uuid
       `;
-      return { request: existing, leadId: existing.lead_id, reused: true, reclassified: false, transferBlocked };
+      return { request: existing, leadId: existing.lead_id, reused: true, reclassified: false };
     }
 
     // Selecting the same service must not create another request. It only completes a
@@ -391,6 +404,41 @@ export async function classifyConversationService(input: {
       return { request: activeRequest, leadId: activeRequest.lead_id, reused: true, reclassified: false };
     }
 
+    const previous = await findLatestServiceRequest(conversation.contact_id, sql);
+    // A delayed/replayed intake must never start another request after closure.
+    const replayed = Boolean(previous && input.eventKey && previous.metadata?.eventKey === input.eventKey);
+    const returning = Boolean(previous && !replayed && canStartNewServiceRequest(previous, input.eventOccurredAt));
+    if (previous && !returning) {
+      // Historical non-final closure is not permission to redistribute. Keep the
+      // current customer routing and the historical request closed/unchanged.
+      await sql`
+        update crm.conversations c set lead_id=l.id,service_request_id=null,
+          service_key=l.service_key,department_code=l.department_code,branch_code=l.branch_code,
+          assigned_to=l.assigned_to,call_center_assigned_to=l.call_center_assigned_to,
+          classification_state='classified',updated_at=now()
+        from crm.leads l where l.id=${previous.lead_id}::uuid and c.id=${conversation.id}::uuid
+      `;
+      return { request: null, leadId: previous.lead_id, reused: true, reclassified: false, blocked: true, reason: "previous_request_not_eligible" };
+    }
+
+    if (!previous && !input.recoverMarketingFormLeadId) {
+      const [legacy] = await sql<any[]>`
+        select id::text,service_key,department_code,branch_code,assigned_to::text,call_center_assigned_to::text
+        from crm.leads where contact_id=${conversation.contact_id}::uuid and is_deleted=false
+        order by created_at limit 1
+      `;
+      if (legacy) {
+        await sql`
+          update crm.conversations set lead_id=${legacy.id}::uuid,service_request_id=null,
+            service_key=${legacy.service_key},department_code=${legacy.department_code},branch_code=${legacy.branch_code},
+            assigned_to=${legacy.assigned_to||null}::uuid,call_center_assigned_to=${legacy.call_center_assigned_to||null}::uuid,
+            classification_state='classified',updated_at=now()
+          where id=${conversation.id}::uuid
+        `;
+        return { request: null, leadId: legacy.id, reused: true, reclassified: false, blocked: true, reason: "legacy_customer_without_request" };
+      }
+    }
+
     const sourceCode = clean(input.sourceCode || conversation.channel_code || "whatsapp");
     const sourceName = await resolveSourceName(sourceCode);
     const requestedBranchCode = clean(input.requestedBranchCode || input.assignmentOverride?.branchCode) || branchForDepartment(serviceKey);
@@ -433,8 +481,9 @@ export async function classifyConversationService(input: {
         phone: conversation.primary_phone || "", phoneNormalized: conversation.primary_phone_normalized || "",
         sourceCode, sourceName, platformCode: conversation.channel_code || sourceCode,
         serviceKey, departmentCode, newMarketingForm: input.marketingFormImportRouting,
-        recoverLeadId: input.recoverMarketingFormLeadId,
+        recoverLeadId: input.recoverMarketingFormLeadId, returningLeadId: returning ? previous.lead_id : undefined,
       });
+      if (returning && String(lead.id) !== String(previous.lead_id)) throw new Error("تغير سجل العميل السابق أثناء الاستقبال");
       const [lockedLead] = await tx<any[]>`
         select status_label,source_code,source_name,source_history,registered_at,created_at from crm.leads
         where id=${lead.id}::uuid and is_deleted=false for update
@@ -449,35 +498,13 @@ export async function classifyConversationService(input: {
         : (Array.isArray(lockedLead.source_history) ? lockedLead.source_history : []);
       const nextSourceHistory = appendCrmSourceHistory(previousSources, sourceCode, sourceName, new Date().toISOString());
 
-      if (existing && existingServiceKey !== serviceKey) {
-        const closed = await tx<any[]>`
-          update crm.service_requests set request_state='closed',closed_at=now(),closed_by=${input.actor?.id||null}::uuid,
-            closure_reason='العميل اختار قسمًا آخر',
-            metadata=coalesce(metadata,'{}'::jsonb)||${tx.json({
-              reclassifiedTo: serviceKey,
-              reclassifiedToDepartment: departmentCode,
-              reclassificationEventKey: input.eventKey || null,
-            })}::jsonb,
-            updated_at=now()
-          where id=${existing.id}::uuid and request_state='open'
-            and trim(coalesce(status_label,''))=any(${[...SERVICE_TRANSFER_FINAL_STATUSES]}::text[])
-          returning id::text
-        `;
-        if (closed.length !== 1) throw new Error("طلب الخدمة تغيّر أثناء إعادة التصنيف؛ لم يتم حفظ طلب جديد");
-        await tx`
-          insert into crm.lead_events(lead_id,event_type,old_status,new_status,old_department,new_department,old_branch,new_branch,actor_id,actor_name,note,details)
-          values (${lead.id}::uuid,'service_request_reclassified',${customerStatus},${customerStatus},${existing.department_code||null},${departmentCode},
-            ${existing.branch_code||null},${branchCode},${input.actor?.id||null}::uuid,${input.actor?.fullName||"Automation Engine"},
-            'غيّر العميل القسم المطلوب وتم إغلاق الطلب السابق وإعادة التوزيع مع الحفاظ على حالة العميل',${tx.json({
-              previousRequestId: existing.id,
-              previousServiceKey: existingServiceKey,
-              newServiceKey: serviceKey,
-              previousRequestStatus: existing.status_label || "عميل جديد",
-              newRequestStatus: "عميل جديد",
-              customerStatusPreserved: true,
-              eventKey: input.eventKey || null,
-            })})
-        `;
+      // Verify the latest request again while the lead is locked. No intake path
+      // is permitted to close an open request in order to manufacture eligibility.
+      if (returning) {
+        const latest = await findLatestServiceRequest(conversation.contact_id, tx);
+        if (!latest || latest.id !== previous.id || !canStartNewServiceRequest(latest, input.eventOccurredAt)) {
+          throw new Error("تغيّر الطلب السابق أثناء استقبال العميل؛ يرجى إعادة المحاولة");
+        }
       }
 
       const [createdRequest] = await tx<any[]>`
@@ -488,8 +515,9 @@ export async function classifyConversationService(input: {
           ${conversation.contact_id}::uuid,${lead.id}::uuid,${conversation.id}::uuid,${serviceKey},${departmentCode},${branchCode},'عميل جديد','open',
           ${sourceCode},${input.classificationMethod},${assignment.assignedTo}::uuid,${callCenter.assignedTo}::uuid,${tx.json({
             eventKey: input.eventKey || null,
-            previousRequestId: existing?.id || null,
-            reclassifiedFrom: existingServiceKey || null,
+            previousRequestId: previous?.id || null,
+            previousRequestStatus: previous?.status_label || null,
+            reclassifiedFrom: previous ? departmentKey(previous.service_key || previous.department_code) : null,
           })}
         ) returning *,id::text,contact_id::text,lead_id::text,conversation_id::text,assigned_to::text,call_center_assigned_to::text
       `;
@@ -514,26 +542,33 @@ export async function classifyConversationService(input: {
           call_center_assigned_to=${callCenter.assignedTo}::uuid,classification_state='classified',closed_at=null,updated_at=now()
         where id=${conversation.id}::uuid
       `;
-      // Historical status reporting reads lead_events.new_status. Log the lead's
-      // unchanged status here; the fresh REQUEST status belongs in details.
+      // Only an actually completed previous request allows the active lead view
+      // to begin a new lifecycle. Its old state is preserved on the closed request
+      // and in the audit event; never change the original source or sales ledger.
+      if (returning) {
+        await tx`
+          update crm.leads set status_label='عميل جديد',status_code=null,follow_up_at=null,updated_at=now()
+          where id=${lead.id}::uuid and current_request_id=${createdRequest.id}::uuid
+        `;
+      }
       await tx`
-        insert into crm.lead_events(lead_id,event_type,new_status,new_department,new_branch,actor_id,actor_name,note,details)
-        values (${lead.id}::uuid,'service_request_created',${customerStatus},${departmentCode},${branchCode},${input.actor?.id||null}::uuid,
-          ${input.actor?.fullName||"Automation Engine"},${existing ? 'تم إنشاء طلب خدمة جديد بعد تغيير القسم مع الحفاظ على حالة العميل' : 'تم إنشاء طلب خدمة وتصنيف المحادثة'},
-          ${tx.json({ requestId: createdRequest.id, requestStatus: "عميل جديد", customerStatusPreserved: true, classificationMethod: input.classificationMethod, eventKey: input.eventKey || null, previousRequestId: existing?.id || null, recoveredPartialFormLead: Boolean(input.recoverMarketingFormLeadId) })})
+        insert into crm.lead_events(lead_id,event_type,old_status,new_status,new_department,new_branch,actor_id,actor_name,note,details)
+        values (${lead.id}::uuid,'service_request_created',${returning ? customerStatus : null},${returning ? 'عميل جديد' : customerStatus},${departmentCode},${branchCode},${input.actor?.id||null}::uuid,
+          ${input.actor?.fullName||"Automation Engine"},${returning ? 'تم إنشاء طلب جديد بعد انتهاء الطلب السابق وعودة العميل' : 'تم إنشاء طلب خدمة وتصنيف المحادثة'},
+          ${tx.json({ requestId: createdRequest.id, requestStatus: "عميل جديد", previousRequestStatus: previous?.status_label || null, classificationMethod: input.classificationMethod, eventKey: input.eventKey || null, previousRequestId: previous?.id || null, recoveredPartialFormLead: Boolean(input.recoverMarketingFormLeadId) })})
       `;
       await recordOwnershipEvent({
         contactId: conversation.contact_id, requestId: createdRequest.id, leadId: lead.id,
-        previousAssignedTo: existing?.assigned_to || null, previousAssignedName: existing?.assigned_name || null,
+        previousAssignedTo: previous?.assigned_to || null, previousAssignedName: previous?.assigned_name || null,
         newAssignedTo: assignment.assignedTo, newAssignedName: assignment.assignedName,
-        previousDepartmentCode: existing?.department_code || null, newDepartmentCode: departmentCode,
-        previousBranchCode: existing?.branch_code || null, newBranchCode: branchCode,
+        previousDepartmentCode: previous?.department_code || null, newDepartmentCode: departmentCode,
+        previousBranchCode: previous?.branch_code || null, newBranchCode: branchCode,
         actor: input.actor, actorType: input.actor ? "user" : "automation",
-        reason: existing ? "إعادة توزيع بعد اختيار قسم جديد" : "توزيع طلب خدمة جديد",
+        reason: returning ? "توزيع طلب جديد بعد انتهاء الطلب السابق" : "توزيع طلب خدمة جديد",
         metadata: {
           classificationMethod: input.classificationMethod,
-          previousRequestId: existing?.id || null,
-          previousServiceKey: existingServiceKey || null,
+          previousRequestId: previous?.id || null,
+          previousServiceKey: previous?.service_key || null,
           callCenterAssignedTo: callCenter.assignedTo,
           callCenterName: callCenter.assignedName,
         },
@@ -550,7 +585,7 @@ export async function classifyConversationService(input: {
           serviceKey,
           callCenterAssignedTo: request.call_center_assigned_to || callCenter.assignedTo || null,
         });
-    return { request, leadId: lead.id, reused: false, reclassified: Boolean(existing), assignment, callCenter, automaticTemplate };
+    return { request, leadId: lead.id, reused: false, reclassified: Boolean(returning && departmentKey(previous.service_key || previous.department_code) !== serviceKey), returning, assignment, callCenter, automaticTemplate };
   });
 }
 
@@ -595,26 +630,37 @@ export async function syncLeadConversationContext(sql: any, leadId: string) {
   return lead;
 }
 
-export async function closeCurrentServiceRequest(input: { leadId: string; statusLabel: string; actor?: SessionUser | null; reason?: string }) {
+export async function closeCurrentServiceRequest(input: { leadId: string; statusLabel: string; actor?: SessionUser | null; reason?: string; expectedRequestId?: string | null }) {
   const sql = getSql();
-  const [settings] = await sql<any[]>`select closed_statuses from crm.crm_runtime_settings where id='default'`;
-  const [lead] = await sql<any[]>`select *,id::text,current_request_id::text from crm.leads where id=${input.leadId}::uuid`;
-  if (!lead?.current_request_id) return { closed: false, reason: "no_open_request" };
-  const key = departmentKey(lead.service_key || lead.department_code);
-  const closedStatuses = Array.isArray(settings?.closed_statuses?.[key]) ? settings.closed_statuses[key].map(clean) : [];
-  if (!closedStatuses.includes(clean(input.statusLabel))) return { closed: false, reason: "status_not_final" };
-  const [request] = await sql<any[]>`
-    update crm.service_requests set request_state='closed',status_label=${input.statusLabel},closed_at=now(),closed_by=${input.actor?.id||null}::uuid,
-      closure_reason=${input.reason||input.statusLabel},updated_at=now()
-    where id=${lead.current_request_id}::uuid and request_state='open' returning *,id::text,contact_id::text,lead_id::text
-  `;
-  if (!request) return { closed: false, reason: "already_closed" };
-  await sql`update crm.leads set current_request_id=null,updated_at=now() where id=${lead.id}::uuid`;
-  await sql`
-    update crm.conversations set service_request_id=null,classification_state='closed',service_selection_sent_at=null,closed_at=now(),updated_at=now()
-    where service_request_id=${request.id}::uuid
-  `;
-  return { closed: true, request };
+  const [owner] = await sql<any[]>`select contact_id::text from crm.leads where id=${input.leadId}::uuid`;
+  if (!owner?.contact_id) return { closed: false, reason: "no_contact" };
+  return withDatabaseAdvisoryLock(`mzj:crm:service-classification:${owner.contact_id}`, () => sql.begin(async (tx) => {
+    const [settings] = await tx<any[]>`select closed_statuses from crm.crm_runtime_settings where id='default'`;
+    const [lead] = await tx<any[]>`select *,id::text,current_request_id::text from crm.leads where id=${input.leadId}::uuid and is_deleted=false for update`;
+    if (!lead?.current_request_id) return { closed: false, reason: "no_open_request" };
+    if (input.expectedRequestId && lead.current_request_id !== input.expectedRequestId) return { closed: false, reason: "request_changed" };
+    const [current] = await tx<any[]>`select *,id::text from crm.service_requests where id=${lead.current_request_id}::uuid and lead_id=${lead.id}::uuid and request_state='open' for update`;
+    if (!current) return { closed: false, reason: "already_closed" };
+    const key = departmentKey(current.service_key || current.department_code);
+    const closedStatuses = key === "cash" || key === "finance"
+      ? ["تم البيع", "غير مؤهل"]
+      : Array.isArray(settings?.closed_statuses?.[key]) ? settings.closed_statuses[key].map(clean) : [];
+    if (!closedStatuses.includes(clean(input.statusLabel))) return { closed: false, reason: "status_not_final" };
+    // Status must have been saved by the normal status workflow, not a selection.
+    if (clean(lead.status_label) !== clean(input.statusLabel) || clean(current.status_label) !== clean(input.statusLabel)) return { closed: false, reason: "status_changed" };
+    const [request] = await tx<any[]>`
+      update crm.service_requests set request_state='closed',status_label=${input.statusLabel},closed_at=now(),closed_by=${input.actor?.id||null}::uuid,
+        closure_reason=${input.reason||input.statusLabel},metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('finalFollowUpAt',${lead.follow_up_at || null}::timestamptz),updated_at=now()
+      where id=${current.id}::uuid and request_state='open' returning *,id::text,contact_id::text,lead_id::text
+    `;
+    if (!request) return { closed: false, reason: "already_closed" };
+    await tx`update crm.leads set current_request_id=null,updated_at=now() where id=${lead.id}::uuid and current_request_id=${request.id}::uuid`;
+    await tx`
+      update crm.conversations set service_request_id=null,classification_state='closed',service_selection_sent_at=null,closed_at=now(),updated_at=now()
+      where service_request_id=${request.id}::uuid
+    `;
+    return { closed: true, request };
+  }));
 }
 
 export async function attachLeadToContactAndOpenRequest(input: { leadId: string; actor?: SessionUser | null; classificationMethod?: string }) {

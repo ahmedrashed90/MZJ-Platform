@@ -14,14 +14,14 @@ assert.ok(transactionalUpdate, 'Find the core lead update in the reclassificatio
 assert.doesNotMatch(transactionalUpdate, /\bstatus_label\s*=|\bstatus_code\s*=/);
 assert.match(transactionalUpdate, /source_code=coalesce\(nullif\(source_code,''\),\$\{sourceCode\}\)/);
 assert.match(transactionalUpdate, /source_name=coalesce\(nullif\(source_name,''\),\$\{originalSource \?/);
-assert.match(lifecycle, /service_request_created',\$\{customerStatus\}/);
-assert.match(lifecycle, /service_request_reclassified',\$\{customerStatus\},\$\{customerStatus\}/);
+assert.match(lifecycle, /service_request_created',\$\{returning \? customerStatus : null\}/);
+assert.doesNotMatch(lifecycle, /closure_reason='العميل اختار قسمًا آخر'/);
 assert.match(lifecycle, /\$\{branchCode\},'عميل جديد','open'/);
-assert.match(lifecycle, /customerStatusPreserved: true/);
+assert.match(lifecycle, /if \(returning\) \{/);
 assert.match(lifecycle, /sql\.begin\(async \(tx\) =>/);
 assert.match(lifecycle, /withDatabaseAdvisoryLock\(`mzj:crm:service-classification:\$\{conversation\.contact_id\}`/);
-assert.match(lifecycle, /const explicitServiceChange = \["customer_service_selection", "automation_flow", "manual"\]/);
-assert.match(lifecycle, /if \(existing && \(input\.marketingFormImportRouting \|\| \(existingServiceKey !== serviceKey && \(!explicitServiceChange \|\| transferBlocked\)\)\)\)/);
+assert.match(lifecycle, /canStartNewServiceRequest\(previous, input.eventOccurredAt\)/);
+assert.match(lifecycle, /if \(existing && \(input\.marketingFormImportRouting \|\| existingServiceKey !== serviceKey\)\)/);
 console.log('PASS: lifecycle preserves lead status/source and prevents implicit reclassification, with atomic request writes');
 
 // The manual transfer handler and both customer-drawer options previously

@@ -1,5 +1,3 @@
-import { departmentTransferBlocked } from "../_crm-lifecycle.js";
-import { SERVICE_TRANSFER_BLOCKED_MESSAGE } from "../../shared/crm-service-transfer.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { clean, normalizePhone, parseBody, requireCrmUser, userScope, currentCrmLeadBranchSql, type Scope } from "../_crm-utils.js";
 import { getSql } from "../_db.js";
@@ -157,7 +155,6 @@ async function validateCorrections(rows: unknown[], sql: ReturnType<typeof getSq
     } else if (item.field === "department_code") {
       const department = departmentByValue.get(item.newValue);
       if (!department || !["cash_sales", "finance_sales", "customer_service"].includes(department.code)) correction.error = "القسم غير صحيح";
-      else if (await departmentTransferBlocked(sql, lead, department.code)) correction.error = SERVICE_TRANSFER_BLOCKED_MESSAGE;
       else { correction.valid = true; correction.resolvedValue = department.code; correction.resolvedLabel = department.name; }
     } else if (item.field === "branch_code") {
       const branch = branchByValue.get(item.newValue);
@@ -232,7 +229,6 @@ export default async function handler(request: VercelRequest, response: VercelRe
           await tx`update crm.leads set phone=${item.newValue},phone_normalized=${item.resolvedValue},updated_by=${user.id}::uuid,updated_at=now() where id=${item.leadId}::uuid`;
           await tx`update crm.manual_lead_requests set phone=${item.newValue},phone_normalized=${item.resolvedValue},updated_at=now() where created_lead_id=${item.leadId}::uuid`;
         } else if (item.field === "department_code") {
-          if (await departmentTransferBlocked(tx, before, item.resolvedValue, true)) throw new Error(SERVICE_TRANSFER_BLOCKED_MESSAGE);
           const serviceKey = item.resolvedValue === "finance_sales" ? "finance" : item.resolvedValue === "customer_service" ? "service" : "cash";
           await tx`update crm.leads set department_code=${item.resolvedValue},service_key=${serviceKey},updated_by=${user.id}::uuid,updated_at=now() where id=${item.leadId}::uuid`;
           await tx`update crm.manual_lead_requests set department_code=${item.resolvedValue},service_key=${serviceKey},updated_at=now() where created_lead_id=${item.leadId}::uuid`;

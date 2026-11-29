@@ -55,7 +55,7 @@ function bed({eligible='cash',history=false,assigned=false,ambiguous=false,busy=
   './_db.js':{getSql:()=>sql,tryWithDatabaseAdvisoryLock:async(k,cb)=>{lockCalls.push(k);return busy?{acquired:false}:{acquired:true,result:await cb()}}},
   './_crm-utils.js':{clean:x=>String(x??'').trim(),normalizePhone:x=>String(x??''),sourceLabel:x=>x,chooseAssignment:async(svc,branch,source)=>{selected.push({svc,branch,source});return {assignedTo:eligible===svc?repId:null,assignedName:'Sales Rep',branchCode:'hall',ruleId:id};}},
   './_crm-messaging.js':{deliverConversationMessage:async()=>{},deliverDirectWhatsapp:async x=>{alerts.push(x)}},
-  './_crm-lifecycle.js':{classifyConversationService:async x=>{auto.push(x);return {leadId:id,request:{id}}}},
+  './_crm-lifecycle.js':{findLatestServiceRequest:async()=>null,canStartNewServiceRequest:()=>false,classifyConversationService:async x=>{auto.push(x);return {leadId:id,request:{id}}}},
   'node:crypto':{randomUUID:()=>id},
  };
  const mod={exports:{}};

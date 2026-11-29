@@ -6,21 +6,20 @@ const worker = fs.readFileSync(new URL("../mersal-worker/src/index.js", import.m
 
 const requiredLifecycle = [
   "existingServiceKey === serviceKey",
-  "existingServiceKey !== serviceKey",
-  "request_state='closed'",
-  "العميل اختار قسمًا آخر",
-  "service_request_reclassified",
-  "customerStatusPreserved: true",
-  'newRequestStatus: "عميل جديد"',
+  "if (existing && (input.marketingFormImportRouting || existingServiceKey !== serviceKey))",
+  "canStartNewServiceRequest(previous, input.eventOccurredAt)",
+  'previous.request_state !== "closed"',
+  '["تم البيع", "غير مؤهل"].includes(clean(previous.status_label))',
+  'eventAt > closedAt',
+  'previousRequestId: previous?.id || null',
   "withDatabaseAdvisoryLock(`mzj:crm:service-classification:",
-  'const customerStatus = clean(lockedLead.status_label) || "عميل جديد";',
   "source_code=coalesce(nullif(source_code,''),${sourceCode})",
   "sql.begin(async (tx) => {",
-  "إعادة توزيع بعد اختيار قسم جديد",
 ];
 for (const token of requiredLifecycle) {
-  if (!lifecycle.includes(token)) throw new Error(`Missing lifecycle reclassification token: ${token}`);
+  if (!lifecycle.includes(token)) throw new Error(`Missing lifecycle protection: ${token}`);
 }
+if (lifecycle.includes("closure_reason='العميل اختار قسمًا آخر'")) throw new Error('Inbound classification can still close an active request');
 
 const requiredProcessor = [
   "forceServiceReclassification",

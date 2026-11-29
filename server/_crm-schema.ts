@@ -1428,6 +1428,41 @@ on conflict(version) do nothing;
 commit;
 `;
 
+// Supersedes the old sold-only closure policy without replaying old migrations.
+// Final statuses already saved by the normal sales workflow are reconciled only
+// when both the active lead and its linked open request agree on the final status.
+const CRM_FINAL_SALES_REQUEST_LIFECYCLE_20261129_SQL = String.raw`
+begin;
+alter table crm.crm_runtime_settings
+  alter column closed_statuses set default '{"cash":["تم البيع","غير مؤهل"],"finance":["تم البيع","غير مؤهل"],"service":["تم الانتهاء"]}'::jsonb;
+update crm.crm_runtime_settings set closed_statuses=jsonb_set(
+  jsonb_set(coalesce(closed_statuses,'{}'::jsonb),'{cash}','["تم البيع","غير مؤهل"]'::jsonb,true),
+  '{finance}','["تم البيع","غير مؤهل"]'::jsonb,true),updated_at=now()
+where id='default';
+
+with final_requests as (
+  update crm.service_requests r set request_state='closed',closed_at=now(),
+    closure_reason=r.status_label,
+    metadata=coalesce(r.metadata,'{}'::jsonb)||jsonb_build_object('finalStatusPolicyReconciled',true,'finalFollowUpAt',l.follow_up_at),updated_at=now()
+  from crm.leads l
+  where l.current_request_id=r.id and l.id=r.lead_id and l.contact_id=r.contact_id
+    and l.is_deleted=false and r.request_state='open'
+    and r.service_key in ('cash','finance') and l.service_key=r.service_key
+    and r.status_label in ('تم البيع','غير مؤهل') and l.status_label=r.status_label
+  returning r.id,r.lead_id,r.closed_at
+), detached_leads as (
+  update crm.leads l set current_request_id=null,updated_at=now()
+  from final_requests r where l.id=r.lead_id and l.current_request_id=r.id
+  returning l.id
+)
+update crm.conversations c set service_request_id=null,classification_state='closed',
+  service_selection_sent_at=null,closed_at=r.closed_at,updated_at=now()
+from final_requests r where c.service_request_id=r.id;
+
+insert into core.schema_migrations(version) values('crm-final-sales-request-lifecycle-20261129') on conflict(version) do nothing;
+commit;
+`;
+
 const CRM_SOLD_AT_20260803_SQL = String.raw`
 begin;
 
@@ -1835,6 +1870,11 @@ export async function ensureCrmSchema() {
         select version from core.schema_migrations where version = 'crm-percentage-distribution-20260901'
       `;
       if (!percentageDistributionMigration) await runSqlScript(CRM_PERCENTAGE_DISTRIBUTION_20260901_SQL);
+      const [finalSalesLifecycleMigration] = await sql<{ version: string }[]>`
+        select version from core.schema_migrations where version = 'crm-final-sales-request-lifecycle-20261129'
+      `;
+      if (!finalSalesLifecycleMigration) await runSqlScript(CRM_FINAL_SALES_REQUEST_LIFECYCLE_20261129_SQL);
+
 
       // Keep the dedicated Website source/branch/user available for confirmed online
       // checkout Sales Orders. Public cash-register / QR registrations are distributed

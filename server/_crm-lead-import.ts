@@ -6,6 +6,8 @@ import {
   classifyConversationService,
   ensureContactIdentity,
   findOpenServiceRequest,
+  findLatestServiceRequest,
+  canStartNewServiceRequest,
   isRecoverableMarketingFormLead,
 } from "./_crm-lifecycle.js";
 
@@ -300,10 +302,11 @@ async function processLeadImportEventForPhone(
   }
 
   let createdLead = false;
-  // Only classify a truly new customer or the exact, evidence-checked partial
-  // record left by this form submission. All genuine returning customers keep
-  // their original department, branch, representative and status.
-  const shouldClassifyForDistribution = !lead || Boolean(recoverLeadId);
+  // New contacts, proven partial imports, and genuine arrivals after a final
+  // closed request may enter distribution. All active requests are preserved.
+  const previous = lead && !request && !recoverLeadId ? await findLatestServiceRequest(contact.id) : null;
+  const returning = Boolean(previous && canStartNewServiceRequest(previous, occurredAt) && previous.metadata?.eventKey !== eventId);
+  const shouldClassifyForDistribution = !lead || Boolean(recoverLeadId) || returning;
 
   if (shouldClassifyForDistribution) {
     const classified = await classifyConversationService({
@@ -312,13 +315,14 @@ async function processLeadImportEventForPhone(
       sourceCode,
       classificationMethod: "lead_import",
       eventKey: eventId,
+      eventOccurredAt: occurredAt,
       skipAutomaticTemplate: true,
       financeImportRouting: true,
       marketingFormImportRouting: isMarketingForm,
       recoverMarketingFormLeadId: recoverLeadId,
     });
     if (classified.reused) existedBefore = true;
-    createdLead = !existedBefore && classified.reused !== true;
+    createdLead = (!existedBefore || classified.returning === true) && classified.reused !== true;
     request = classified.request;
     [lead] = await sql<any[]>`
       select l.*,l.id::text,l.contact_id::text,l.current_request_id::text,l.assigned_to::text,l.call_center_assigned_to::text,

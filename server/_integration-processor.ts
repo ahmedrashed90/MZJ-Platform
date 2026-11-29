@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { clean, departmentKey, normalizePhone } from "./_crm-utils.js";
 import { getSql } from "./_db.js";
-import { ensureContactIdentity, findOpenServiceRequest, classifyConversationService } from "./_crm-lifecycle.js";
+import { ensureContactIdentity, findOpenServiceRequest, classifyConversationService, findLatestServiceRequest, canStartNewServiceRequest } from "./_crm-lifecycle.js";
 import { publishBackgroundEvent } from "./_crm-background-jobs.js";
 import { handleAutomationInbound } from "./_crm-flow-engine.js";
 import { markCrmLeadUnread } from "./_crm-unread-state.js";
@@ -290,6 +290,7 @@ async function applyMersalNoSelectionFinanceFallback(input: {
   messageId: string;
   existingLeadAssignedTo?: string | null;
   eventId: string;
+  occurredAt?: string;
 }) {
   if (input.routeSource !== "whatsapp" || input.source !== "whatsapp" || input.direction !== "in") return null;
   if (!bool(input.payload.providerEntryFlowHandled ?? input.payload.provider_entry_flow_handled)) return null;
@@ -299,7 +300,7 @@ async function applyMersalNoSelectionFinanceFallback(input: {
 
   const sql = getSql();
   const [pending] = await sql<any[]>`
-    select c.id::text,c.classification_state,c.service_request_id::text,
+    select c.id::text,c.contact_id::text,c.classification_state,c.service_request_id::text,
       c.assigned_to::text as conversation_assigned_to,
       l.assigned_to::text as lead_assigned_to,
       exists(
@@ -310,10 +311,12 @@ async function applyMersalNoSelectionFinanceFallback(input: {
         select 1 from crm.messages m
         where m.conversation_id=c.id and m.direction='in' and m.sender_type='customer'
           and m.id<>${input.messageId}::uuid
+          and m.created_at>coalesce(c.closed_at,'epoch'::timestamptz)
       ) as has_previous_customer_message,
       exists(
         select 1 from crm.automation_sessions s
         where s.conversation_id=c.id and s.selected_choice_id is not null
+          and s.started_at>coalesce(c.closed_at,'epoch'::timestamptz)
       ) as has_automation_selected_choice
     from crm.conversations c
     left join crm.leads l on l.id=c.lead_id and l.is_deleted=false
@@ -321,7 +324,10 @@ async function applyMersalNoSelectionFinanceFallback(input: {
   `;
   if (!pending || !["new", "awaiting_service"].includes(clean(pending.classification_state))) return null;
   if (!pending.has_previous_customer_message || pending.has_open_request || pending.service_request_id || pending.has_automation_selected_choice) return null;
-  if (pending.conversation_assigned_to || pending.lead_assigned_to || input.existingLeadAssignedTo) return null;
+  const previous = pending.contact_id ? await findLatestServiceRequest(pending.contact_id, sql) : null;
+  const returning = Boolean(previous && canStartNewServiceRequest(previous, input.occurredAt));
+  if (previous && !returning) return null;
+  if (!returning && (pending.conversation_assigned_to || pending.lead_assigned_to || input.existingLeadAssignedTo)) return null;
 
   const classified = await classifyConversationService({
     conversationId: input.conversationId,
@@ -329,6 +335,7 @@ async function applyMersalNoSelectionFinanceFallback(input: {
     sourceCode: "whatsapp",
     classificationMethod: "mersal_no_selection_default",
     eventKey: `mersal:no-selection:${input.eventId}`,
+    eventOccurredAt: input.occurredAt,
     skipAutomaticTemplate: true,
     assignPrimary: true,
     assignCallCenter: true,
@@ -697,7 +704,7 @@ export async function processIntegrationEvent(routeSource: string, eventId: stri
         assigned_to=coalesce(${openRequest?.assigned_to || null}::uuid,assigned_to),
         call_center_assigned_to=coalesce(${openRequest?.call_center_assigned_to || null}::uuid,call_center_assigned_to),
         provider=coalesce(nullif(${first(payload.provider, routeSource)},''),provider),
-        classification_state=case when ${Boolean(openRequest)} then 'classified' when classification_state='closed' then 'new' else classification_state end,
+        classification_state=case when ${Boolean(openRequest)} then 'classified' when classification_state='closed' and ${direction === "in"} and ${occurredAt}::timestamptz>coalesce(closed_at,'epoch'::timestamptz) then 'new' else classification_state end,
         last_customer_message_at=case when ${direction === "in"} then ${occurredAt}::timestamptz else last_customer_message_at end,
         last_human_reply_at=case when ${direction === "out" && senderType === "human"} then ${occurredAt}::timestamptz else last_human_reply_at end,
         metadata=coalesce(metadata,'{}'::jsonb)||${sql.json({ ...messagingIdentityMetadata, providerConversationId: identity.conversationExternalId, commentId: socialReference.commentId || undefined, replyToProviderMessageId: socialReference.replyToProviderMessageId || undefined })}::jsonb,
@@ -749,20 +756,19 @@ export async function processIntegrationEvent(routeSource: string, eventId: stri
   });
   let createdByKnownSource = false;
   let automaticTemplate: any = null;
-  let serviceTransferBlocked = false;
   const selectionAccepted = knownService && explicitServiceSelection
     ? await claimLatestServiceSelection({ conversationId: conversation.id, eventKey: eventId, occurredAt: serviceSelectionOccurredAt, serviceKey: knownService })
     : true;
-  if (knownService && selectionAccepted && (!openRequest || explicitServiceSelection)) {
+  if (direction === "in" && knownService && selectionAccepted && (!openRequest || explicitServiceSelection)) {
     const classified = await classifyConversationService({
       conversationId: conversation.id,
       serviceKey: knownService,
       sourceCode: source,
       classificationMethod: explicitServiceSelection ? "customer_service_selection" : "source_mapping",
       eventKey: eventId,
+      eventOccurredAt: serviceSelectionOccurredAt,
     });
     openRequest = classified.request;
-    serviceTransferBlocked = classified.transferBlocked === true;
     createdByKnownSource = classified.reused !== true;
     [conversation] = await sql<any[]>`select *,id::text,lead_id::text,contact_id::text,service_request_id::text from crm.conversations where id=${conversation.id}::uuid`;
     matchedLead = await syncCapturedLeadData(sql, contact.id, payload, identity) || matchedLead;
@@ -795,9 +801,7 @@ export async function processIntegrationEvent(routeSource: string, eventId: stri
   // and unrelated delayed background jobs are independent secondary effects.
   let automation: any = null;
   const automationErrors: string[] = [];
-  if (direction === "in" && serviceTransferBlocked) {
-    automation = { ok: true, result: { action: "service_transfer_blocked_active_request" } };
-  } else if (direction === "in") {
+  if (direction === "in") {
     try {
       automation = await handleAutomationInbound({
         eventKey: `${source}:${eventId}:customer-flow`,
@@ -839,6 +843,7 @@ export async function processIntegrationEvent(routeSource: string, eventId: stri
         messageId: message.id,
         existingLeadAssignedTo: matchedLead?.assigned_to || null,
         eventId,
+        occurredAt,
       })
     : null;
   if (defaultFinanceFallback) {
@@ -884,7 +889,7 @@ export async function processIntegrationEvent(routeSource: string, eventId: stri
     automation,
     automationError: automationError || null,
     automaticTemplate,
-    serviceSelectionAccepted: explicitServiceSelection ? selectionAccepted && !serviceTransferBlocked : null,
+    serviceSelectionAccepted: explicitServiceSelection ? selectionAccepted : null,
     defaultFinanceFallback: defaultFinanceFallback
       ? { applied: true, serviceKey: "finance", assignedTo: defaultFinanceFallback.request.assigned_to, branchCode: defaultFinanceFallback.request.branch_code }
       : null,

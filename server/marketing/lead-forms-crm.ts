@@ -35,7 +35,8 @@ export function crmSourceForForm(utmSource: unknown) {
 
 /**
  * Idempotent per submitted form lead and customer phone. Existing CRM customers
- * are linked, never re-created, reallocated, or reset to "عميل جديد".
+ * retain the same customer ID. The shared CRM lifecycle alone may create a
+ * new request on a fresh submission after a final closed request.
  */
 export async function syncMarketingFormLeadToCrm(formLeadId: string, reviewExisting = false) {
   const sql = getSql();
@@ -68,7 +69,7 @@ export async function syncMarketingFormLeadToCrm(formLeadId: string, reviewExist
     }
 
     try {
-      // Never change the status, source, department or representative of a previous lead.
+      // The shared lifecycle preserves every active request; only a final closed request can admit a new one.
       const [prior] = await sql<{ id: string }[]>`
         select id::text from crm.leads where is_deleted=false and
           (phone_normalized=${phone} or right(regexp_replace(coalesce(phone_normalized,phone,''),'\\D','','g'),9)=right(${phone},9))
@@ -76,7 +77,7 @@ export async function syncMarketingFormLeadToCrm(formLeadId: string, reviewExist
       `;
       // Existing CRM customers still pass through the protected import handler
       // so their NEW platform appears in source_history and lead_events.
-      // They bypass team eligibility and never enter the classification branch.
+      // Initial team validation is for new customers; the shared lifecycle validates returning allocations.
       const sourceCode = crmSourceForForm(row.source);
       const carName = formCrmAnswers(row.answers,row.answer_labels,row.answer_crm_fields)
         .find(answer => answer.field==='car_type' && typeof answer.profileValue==='string')?.profileValue || '';

@@ -13,7 +13,7 @@ const code = ts.transpileModule(source, {
 });
 assert.equal((code.diagnostics || []).filter(d => d.category === ts.DiagnosticCategory.Error).length, 0);
 
-function makeHarness(existingCustomer) {
+function makeHarness(existingCustomer, previousClosedStatus = null) {
   const customerId = '11111111-1111-4111-8111-111111111111';
   const contactId = '22222222-2222-4222-8222-222222222222';
   const conversationId = '33333333-3333-4333-8333-333333333333';
@@ -43,6 +43,8 @@ function makeHarness(existingCustomer) {
     call_center_assigned_to: null, department_code: 'finance_sales',
     branch_code: 'hall', service_key: 'finance',
   } : null;
+  const previous = previousClosedStatus ? {...request,request_state:'closed',status_label:previousClosedStatus,closed_at:'2026-11-28T10:00:00Z',metadata:{eventKey:'old-import'}} : null;
+  if(previous) {request=null;lead.current_request_id=null;lead.status_label=previousClosedStatus;conversation.service_request_id=null;}
   let classifyCalls = 0;
   let maxActive = 0;
   let active = 0;
@@ -57,7 +59,7 @@ function makeHarness(existingCustomer) {
     if (query.includes('from core.sources')) return [{ code: 'meta_lead' }];
     if (query.includes('from crm.leads l') && query.includes('where l.is_deleted=false')) return lead ? [{ ...lead }] : [];
     if (query.includes('from crm.leads l') && query.includes('where l.id=')) return lead ? [{ ...lead }] : [];
-    if (query.includes('from crm.conversations where id=')) return conversation ? [{ ...conversation }] : [];
+    if (query.includes('from crm.conversations where id=') || query.includes('from crm.conversations where lead_id=')) return conversation ? [{ ...conversation }] : [];
     if (query.startsWith('insert into crm.conversations')) {
       conversation = { id: conversationId, contact_id: contactId, lead_id: lead?.id || null, service_request_id: request?.id || null };
       return [{ ...conversation }];
@@ -128,18 +130,20 @@ function makeHarness(existingCustomer) {
         return { contact: { id: contactId } };
       },
       findOpenServiceRequest: async () => request,
+      findLatestServiceRequest:async()=>request||previous,
+      canStartNewServiceRequest:(p,t)=>p?.request_state==='closed' && ['غير مؤهل','تم البيع'].includes(p.status_label) && new Date(t)>new Date(p.closed_at),
       classifyConversationService: async input => {
         classifyCalls++;
-        assert.ok(!existingCustomer, 'No existing customer may be reclassified');
+        assert.ok(!existingCustomer || previousClosedStatus && ['غير مؤهل','تم البيع'].includes(previousClosedStatus), 'Only terminal closed customers may enter new distribution');
         request = { id: requestId, conversation_id: conversationId, lead_id: customerId,
           service_key: 'finance', department_code: 'finance_sales', branch_code: 'hall', assigned_to: 'REP_NEW' };
-        lead = { id: customerId, contact_id: contactId, status_label: 'عميل جديد',
+        if(previous) {lead={...lead,status_label:'عميل جديد',status_code:null,current_request_id:requestId,assigned_to:'REP_NEW'};} else lead = { id: customerId, contact_id: contactId, status_label: 'عميل جديد',
           source_code: input.sourceCode, service_key: input.serviceKey,
           department_code: 'finance_sales', branch_code: 'hall',
           current_request_id: requestId, assigned_to: 'REP_NEW',
           source_history: [], extra_data: {}, phone_normalized: '966505050000' };
         conversation = { id: conversationId, lead_id: customerId, contact_id: contactId, service_request_id: requestId };
-        return { request, leadId: customerId, reused: false };
+        return { request, leadId: customerId, reused: false, returning:Boolean(previous) };
       },
     },
   };
@@ -190,3 +194,18 @@ assert.equal(freshState.lead.status_label, 'عميل جديد');
 assert.equal(freshState.lead.assigned_to, 'REP_NEW');
 assert.equal(freshState.lead.current_request_id, '44444444-4444-4444-8444-444444444444');
 console.log('PASS: genuinely new customer keeps the existing classification/distribution flow');
+
+for (const status of ['تم البيع','غير مؤهل','مؤجل']) {
+  const h=makeHarness(true,status);
+  const result=await h.process('tiktok-snapchat','fresh-submission',{phone:'0505050000',source:'snapchat',createdAt:'2026-11-29T10:00:00Z'});
+  const eligible=['تم البيع','غير مؤهل'].includes(status);
+  assert.equal(h.snapshot().classifyCalls,eligible?1:0);assert.equal(result.createLead,eligible);
+  assert.equal(result.existedBefore,true);assert.equal(h.snapshot().lead.source_code,'other_website');
+  assert.equal(h.snapshot().lead.assigned_to,eligible?'REP_NEW':'55555555-5555-4555-8555-555555555555');
+}
+for (const [eventId,createdAt] of [['delayed','2026-11-27T10:00:00Z'],['old-import','2026-11-29T10:00:00Z']]) {
+  const h=makeHarness(true,'غير مؤهل');
+  assert.equal((await h.process('tiktok-snapchat',eventId,{phone:'0505050000',source:'snapchat',createdAt})).createLead,false);
+  assert.equal(h.snapshot().classifyCalls,0);
+}
+console.log('PASS: real import processor classifies only fresh terminal returns and keeps original source; rejects delayed/replayed imports');
