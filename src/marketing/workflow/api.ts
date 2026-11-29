@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { marketingFetch, marketingQuery } from '../api';
 import type { MarketingMeta } from '../types';
 import type { WorkCapabilities } from '../../../shared/marketing-workflow';
+import type { MediaDimensions } from '../../../shared/marketing-media-dimensions';
 import { W } from '../../../shared/marketing-workflow-labels';
 
 export type WorkMeta = MarketingMeta & { capabilities: WorkCapabilities; userId: string };
@@ -108,7 +109,7 @@ export function showDate(value: unknown, time = false) {
 export function showRange(from: string | null, to: string | null) {
   return from && to && from !== to ? `${showDate(from)} \u2190 ${showDate(to)}` : showDate(to || from);
 }
-export type WorkUploadInput = { reservationId?: string; itemId?: string; category: 'idea' | 'final'; formatIds?: string[] };
+export type WorkUploadInput = { reservationId?: string; itemId?: string; category: 'idea' | 'final'; formatIds?: string[]; dimensions?: MediaDimensions };
 export async function uploadWorkFile(file: File, input: WorkUploadInput, onProgress: (percent: number) => void, signal?: AbortSignal, autoSubmit = false) {
   const prepared = await workPost<{ fileId: string; uploadUrl: string; storageProvider: string }>('prepare_upload', {
     ...input, fileName: file.name, mimeType: file.type || 'application/octet-stream', fileSize: file.size,

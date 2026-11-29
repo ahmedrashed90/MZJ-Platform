@@ -1,3 +1,4 @@
+import { inlineMediaMime, mediaResponseRange } from './media-range.js';
 import { consolidatedCampaignReport, saveCampaignReportManager } from '../_marketing-campaign-report.js';
 import { handleMarketingWorkflow, assertWorkflowFileAccess, workflowScheduleFiles, assertLegacyMarketingTarget, runDueWorkflowPublications } from './workflow.js';
 import { assertMarketingWorkflowReady } from '../_marketing-workflow-schema.js';
@@ -3053,6 +3054,14 @@ function marketingFileDisposition(fileName:unknown,forceDownload=false){
   return `${mode}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(original)}`;
 }
 async function pipeMarketingFileResponse(response:VercelResponse,upstream:Response,file:any,forceDownload:boolean,providerLabel:string){
+  const range = mediaResponseRange(upstream);
+  if(range.status === 416){
+    response.setHeader("Cache-Control","private, no-store");
+    if(range.contentRange)response.setHeader("Content-Range",range.contentRange);
+    if(range.acceptRanges)response.setHeader("Accept-Ranges",range.acceptRanges);
+    await upstream.body?.cancel().catch(()=>undefined);
+    return response.status(416).end();
+  }
   if(!upstream.ok){
     const message=clean(await upstream.text().catch(()=>''));
     throw new Error(message||`تعذر تنزيل ملف ${providerLabel} (${upstream.status})`);
@@ -3062,9 +3071,12 @@ async function pipeMarketingFileResponse(response:VercelResponse,upstream:Respon
     throw new Error(`${providerLabel} لم يرجع محتوى الملف الفعلي`);
   }
   if(!upstream.body)throw new Error(`${providerLabel} لم يرجع محتوى الملف`);
-  const mimeType=clean(file.mime_type)||contentType||'application/octet-stream';
-  const contentLength=clean(upstream.headers.get('content-length'));
-  response.status(200);
+  const storedType=clean(file.mime_type);
+  const mimeType=forceDownload ? (storedType||contentType||'application/octet-stream') : inlineMediaMime(storedType,contentType,clean(file.original_name));
+  const contentLength=upstream.headers.get('content-encoding') ? '' : clean(upstream.headers.get('content-length'));
+  response.status(range.status);
+  if(range.contentRange)response.setHeader("Content-Range",range.contentRange);
+  if(range.acceptRanges)response.setHeader("Accept-Ranges",range.acceptRanges);
   response.setHeader("Cache-Control","private, no-store");
   response.setHeader("Content-Type",mimeType);
   response.setHeader("Content-Disposition",marketingFileDisposition(file.original_name,forceDownload));
@@ -3072,13 +3084,13 @@ async function pipeMarketingFileResponse(response:VercelResponse,upstream:Respon
   await pipeline(Readable.fromWeb(upstream.body as any),response);
   return response;
 }
-async function streamMarketingFileDownload(sql:ReturnType<typeof getSql>,id:string,user:SessionUser,response:VercelResponse,forceDownload=false){
+async function streamMarketingFileDownload(sql:ReturnType<typeof getSql>,id:string,user:SessionUser,response:VercelResponse,forceDownload=false,range?:string){
   const file=await downloadableMarketingFile(sql,id,user);
   const provider=clean(file.storage_provider);
   if(provider==='google-drive'){
     const externalId=clean(file.external_id);
     if(!externalId)throw new Error("معرف ملف Google Drive غير موجود");
-    const upstream=await openGoogleDriveFile(sql,externalId,'application/octet-stream,*/*');
+    const upstream=await openGoogleDriveFile(sql,externalId,'application/octet-stream,*/*',forceDownload ? undefined : range);
     return pipeMarketingFileResponse(response,upstream,file,forceDownload,"Google Drive");
   }
   if(provider!=='zoho'){
@@ -3099,7 +3111,7 @@ async function streamMarketingFileDownload(sql:ReturnType<typeof getSql>,id:stri
   const downloadUrl=clean(info.downloadUrl)||`${runtime.uploadDomain}/v1/workdrive/download/${encodeURIComponent(externalId)}`;
   const upstream=await fetch(downloadUrl,{
     redirect:'follow',
-    headers:{Authorization:`Zoho-oauthtoken ${runtime.accessToken}`,Accept:'application/octet-stream,*/*'},
+    headers:{Authorization:`Zoho-oauthtoken ${runtime.accessToken}`,Accept:'application/octet-stream,*/*',...(!forceDownload && range ? {Range:range,'Accept-Encoding':'identity'} : {})},
   });
   return pipeMarketingFileResponse(response,upstream,file,forceDownload,"Zoho");
 }

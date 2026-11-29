@@ -15,6 +15,8 @@ import { normalizeMarketingPublishFormat } from '../../shared/marketing-publishi
 import { normalizeYouTubePublishOptions } from '../../shared/youtube-publishing.js';
 import { finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
+import { assertFinalMediaDimensions } from '../../shared/marketing-media-dimensions.js';
+import { mediaByteRange } from './media-range.js';
 import { classifyWorkPublicationTiming, saudiCalendarDay } from '../../shared/marketing-publication-timing.js';
 import { buildCalendarPlanEvents, type CalendarPlanRow } from '../../shared/marketing-plan-calendar.js';
 import { evaluationSettings, manageEvaluationSetting, saveItemRating, manageItemReviewNote, ratingsReport, canGradeWorkItem, saveRejectedItemRating } from './evaluations.js';
@@ -29,7 +31,7 @@ type Sql = ReturnType<typeof getSql>;
 type Row = Record<string, any>;
 export type WorkflowServices = {
   meta: (sql: Sql, user: SessionUser, synchronize?: boolean) => Promise<any>;
-  streamFile: (sql: Sql, id: string, user: SessionUser, response: VercelResponse, download: boolean) => Promise<any>;
+  streamFile: (sql: Sql, id: string, user: SessionUser, response: VercelResponse, download: boolean, range?: string) => Promise<any>;
   publishItem: (sql: Sql, schedule: any, user: SessionUser) => Promise<any>;
   validatePublishItem: (sql: Sql, schedule: any) => Promise<void>;
   youtubeDefaults: (sql: Sql) => Promise<any>;
@@ -1168,6 +1170,7 @@ async function prepareUpload(sql: Sql, body: Row, user: SessionUser) {
         if (!workFileMatches(item.media_kind, fileName, mimeType)) throw new Error(W.fileInvalid);
         formats = [...new Set(list(body.formatIds).map(id))];
         if (!formats.length || formats.some(formatId => !list(item.formats).some(f => f.id === formatId))) throw new Error(W.selectFormats);
+        assertFinalMediaDimensions(body.dimensions, list(item.formats).filter(f => formats.includes(f.id)));
         const lockedFormats = await tx<any[]>`select format_id from marketing.work_format_reviews
           where item_id=${itemId}::uuid and status in ('approved','submitted') and format_id=any(${formats}::text[])`;
         if (lockedFormats.length) throw new Error('لا يمكن استبدال مقاس معتمد أو قيد المراجعة');
@@ -3260,7 +3263,7 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
       result = { ok: true, products: visibleProducts, lines, drafts, capabilities: workflowCapabilities(user) };
     } else if (resource === 'work_prep') result = await preparationDetail(sql, user, id(request.query.id), services);
     else if (resource === 'work_file') {
-      await services.streamFile(sql, id(request.query.id), user, response, text(request.query.download) === '1'); return true;
+      await services.streamFile(sql, id(request.query.id), user, response, text(request.query.download) === '1', mediaByteRange(request.headers.range)); return true;
     } else { response.status(404).json({ ok: false, error: W.notFound }); return true; }
   } else if (request.method === 'POST') {
     if (action === 'work_reserve') result = await reserveTask(sql, body, user);

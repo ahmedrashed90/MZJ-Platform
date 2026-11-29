@@ -15,6 +15,7 @@
 .mkw-copy-state-button:hover { background:var(--surface-soft); }
 .mkw-strategy-copy { display:grid; gap:12px; min-width:min(640px,90vw); }
 .mkw-strategy-copy textarea { width:100%; }
+.mkw-product-rating { display:inline-flex; flex-direction:column; align-items:center; gap:4px; white-space:nowrap; }
 .mkw-sp-readiness { min-width:110px; }
 .mkw-sp-readiness span { display:block; height:7px; border-radius:99px; background:var(--surface-soft); border:1px solid var(--line); overflow:hidden; }
 .mkw-sp-readiness b { display:block; height:100%; background:var(--brand); }

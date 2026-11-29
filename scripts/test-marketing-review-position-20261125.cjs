@@ -38,6 +38,7 @@ let selection=null;
 const fixture={itemStatus:'approved',ratingPercentage:92.5,itemId:'requirement-1',taskId:'task-1',assignmentNo:'TSK-001-02',taskNo:'TSK-001',ideaName:'Example',mediaKind:'image',readiness:50,publishOn:'2026-11-25',category:'Example'};
 const element=(type,props)=>({type,props:props||{}});
 const detail=()=>null;
+const stars=()=>null;
 const status=()=>null;
 let productRows=[fixture];
 const productOrder=load('src/marketing/workflow/strategyProductOrder.ts',{});
@@ -46,7 +47,7 @@ const {StrategyProductsTab}=load('src/marketing/workflow/StrategyDrafts.tsx',{
  'react/jsx-runtime':{jsx:element,jsxs:element},
  './api':{useWorkQuery:()=>({data:{rows:productRows},reload:async()=>{}}),showDate:String},
  './components':{W:{noData:'empty'},WorkAlert:()=>null,Empty:()=>null,Status:status},
- './strategyProductOrder':productOrder,'./TaskDetail':{TaskDetail:detail},
+ './strategyProductOrder':productOrder,'./TaskDetail':{TaskDetail:detail,RatingStars:stars},
 });
 function find(node, predicate) {
  if(Array.isArray(node))return node.flatMap(n=>find(n,predicate));
@@ -59,9 +60,11 @@ const headers=find(view,n=>n.type==='th').map(nodeText);
 assert.deepEqual(headers.slice(headers.indexOf('اسم الفكرة'),headers.indexOf('اسم الفكرة')+4),['اسم الفكرة','الحالة','الجاهزية','التقييم']);
 assert.equal(find(view,n=>n.type===status)[0].props.value,'approved');
 assert.ok(find(view,n=>n.type==='strong').some(n=>nodeText(n)==='92.5%'));
+assert.equal(find(view,n=>n.type===stars)[0].props.percentage,92.5);
 productRows=[{...fixture,ratingPercentage:0},{...fixture,itemId:'unrated',ratingPercentage:null,itemStatus:'submitted'}];
 const mixed=StrategyProductsTab({search:''});
 assert.ok(find(mixed,n=>n.type==='strong').some(n=>nodeText(n)==='0%'));
+assert.deepEqual(find(mixed,n=>n.type===stars).map(n=>n.props.percentage),[0]);
 assert.equal(find(mixed,n=>n.type==='tr').length,4);
 const bodyRows=find(mixed,n=>n.type==='tbody').flatMap(n=>find(n,n=>n.type==='tr'));
 assert.equal(nodeText(find(bodyRows[1],n=>n.type==='td')[11]),'—');

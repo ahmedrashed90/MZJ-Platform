@@ -10,6 +10,7 @@ import { filterDashboardExecutorItems } from './dashboardSearch';
 import { parseReviewNote } from '../../../shared/marketing-review-note-format';
 import { downloadCreativeTreatmentDocx } from './creativeDocx';
 import { STRATEGY_TASK_CATEGORIES, taskCategoryLabel, taskIdeaGroups, taskIdeaTitles } from './taskPresentation';
+import { inspectFinalSelection } from './mediaDimensions';
 
 function submittedDayInRiyadh(value: string | null | undefined) {
   if (!value) return '—';
@@ -258,7 +259,7 @@ export function TaskDetail({ id, onClose, onChanged, onlyItems, searchAssigneeNa
             {'idea' in selectedRatingItem && selectedRatingItem.idea?.trim() && <p>{selectedRatingItem.idea}</p>}
             {!!ratingFinalFiles.length && <details open={Boolean(focusItemId && openRatingOnLoad)}>
               <summary>معاينة الملفات النهائية ({ratingFinalFiles.length})</summary>
-              <FilesPreview files={ratingFinalFiles} />
+              <FilesPreview files={ratingFinalFiles} formats={'formats' in selectedRatingItem ? selectedRatingItem.formats : []} />
             </details>}
           </section>}
           <div className="mkw-rating-criteria-grid">
@@ -505,14 +506,22 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
     const selected = Array.from(files);
     if (selected.some(file => category === 'idea' ? !ideaFileAllowed(file.name) : !workFileMatches(item.media_kind, file.name, file.type))) { setError(W.fileInvalid); return; }
     await run(async () => {
-      await persist(); controller.current = new AbortController();
+      const uploadController = new AbortController(); controller.current = uploadController;
       try {
+        const formats = item.formats.filter(format => formatIds.includes(format.id));
+        const dimensions = category === 'final'
+          ? await inspectFinalSelection(selected, item.media_kind, formats, uploadController.signal,
+            file => setProgress({ name: `\u062c\u0627\u0631\u064a \u0627\u0644\u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0645\u0642\u0627\u0633: ${file.name}`, percent: 0 })) : [];
+        if (uploadController.signal.aborted) throw new DOMException(W.cancel, 'AbortError');
+        await persist();
         // Notify the server only with the final file of this selection: a
         // multi-file image upload must not submit after the first image.
-        for (const [index, file] of selected.entries())
-          await uploadWorkFile(file, { itemId: item.id, category, formatIds },
-            percent => setProgress({ name: file.name, percent }), controller.current.signal,
+        for (const [index, file] of selected.entries()) {
+          if (uploadController.signal.aborted) throw new DOMException(W.cancel, 'AbortError');
+          await uploadWorkFile(file, { itemId: item.id, category, formatIds, dimensions: dimensions[index] },
+            percent => setProgress({ name: file.name, percent }), uploadController.signal,
             category === 'final' && index === selected.length - 1);
+        }
       }
       finally { setProgress(null); controller.current = null; }
     });
@@ -683,7 +692,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
           {canUpload && <p className="mkw-auto-review-hint">عند اكتمال رفع جميع المقاسات المطلوبة، سيتم إرسال المطلوب للمراجعة تلقائيًا مع آخر ملف. المقاسات المعتمدة تظل معتمدة.</p>}
           {item.pending_uploads?.map(file => <div className="mkw-file-link" key={file.id}><span>{file.name}</span><span className="mkw-muted">{W.loading}</span>{canUpload && <button type="button" className="icon-button" aria-label={W.cancel} disabled={busy} onClick={() => void run(() => workPost('remove_upload', { itemId: item.id, fileId: file.id }))}><X size={15} /></button>}</div>)}
           {progress && <div className="mkw-upload-format"><span>{progress.name} {progress.percent}%</span><progress max={100} value={progress.percent} /><button type="button" className="secondary" onClick={() => controller.current?.abort()}>{W.cancel}</button></div>}
-          {!!finals.length && <details><summary><FileArrowDown size={17} />{item.status === 'rejected' ? 'معاينة الملفات المرفوضة' : W.viewProduct}</summary><FilesPreview files={finals} /></details>}
+          {!!finals.length && <details><summary><FileArrowDown size={17} />{item.status === 'rejected' ? 'معاينة الملفات المرفوضة' : W.viewProduct}</summary><FilesPreview files={finals} formats={item.formats} /></details>}
         </section>
       </div>
       {(editable || canSubmit) && <footer className="mkw-actions">{canSubmit && <><button type="button" className="primary" disabled={busy || !readyToSubmit || !!item.pending_uploads?.length} onClick={() => void run(async () => { const nextVersion = await persist(); await workPost('submit', { itemId: item.id, version: nextVersion }); })}><PaperPlaneTilt size={18} />{W.submit}</button>{item.status === 'submitted' && lateForSubmission && item.deadline_exception?.status !== 'approved' && item.deadline_exception?.status !== 'pending' && <button type="button" className="secondary" disabled={busy} onClick={() => void requestDeadlineException()}>{W.deadlineException}</button>}</>}</footer>}

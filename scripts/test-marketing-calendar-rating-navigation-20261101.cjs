@@ -111,6 +111,7 @@ const taskModule=loadTsx('src/marketing/workflow/TaskDetail.tsx',{
   '../../../shared/marketing-review-note-format':{parseReviewNote:()=>[]},
   './creativeDocx':{downloadCreativeTreatmentDocx:()=>{}},
   './taskPresentation':taskPresentation,
+  './mediaDimensions':{inspectFinalSelection:async()=>{throw Error('Unexpected media upload in rating test');}},
   './dashboardSearch':{filterDashboardExecutorItems:(items,names)=>!names?.length ? items : items.filter(item=>names.includes(item.assignee_name))},
 });
 function renderTask(){hooks.next();const tree=taskModule.TaskDetail({id:'task-1',onlyItems:['missing-other-date'],focusItemId:'missing-other-date',openRatingOnLoad:true,onClose:()=>{},onChanged:()=>{}});hooks.commit();return tree;}
@@ -153,6 +154,7 @@ function scenario(status, permission){
     '../../../shared/marketing-review-note-format':{parseReviewNote:()=>[]},
   './creativeDocx':{downloadCreativeTreatmentDocx:()=>{}},
   './taskPresentation':taskPresentation,
+  './mediaDimensions':{inspectFinalSelection:async()=>{throw Error('Unexpected media upload in rating test');}},
   './dashboardSearch':{filterDashboardExecutorItems:(items,names)=>!names?.length ? items : items.filter(item=>names.includes(item.assignee_name))},
   });
   const render=()=>{freshHooks.next();const tree=freshTaskModule.TaskDetail({id:'task-1',onlyItems:[item.id],focusItemId:item.id,openRatingOnLoad:true,onClose:()=>{}});freshHooks.commit();return tree;};

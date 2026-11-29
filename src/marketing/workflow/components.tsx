@@ -1,8 +1,9 @@
-import { cloneElement, isValidElement, useState, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, isValidElement, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { ArrowClockwise, Eye, FileArrowDown, FilmStrip, ImageSquare, MagnifyingGlass, X, XCircle } from '@phosphor-icons/react';
 import { Modal } from '../../components/Modal';
 import type { WorkFile, WorkFormat, WorkMediaKind, WorkProduct } from '../../../shared/marketing-workflow';
 import { W } from '../../../shared/marketing-workflow-labels';
+import { mediaDimensions, type MediaDimensions } from '../../../shared/marketing-media-dimensions';
 import { fileUrl, useWorkQuery } from './api';
 export { W };
 
@@ -59,12 +60,57 @@ export function FormatSelector({ formats, selected, onChange, disabled }: { form
   </details>;
 }
 export function FileLink({ file, onRemove }: { file: WorkFile; onRemove?: () => void }) { return <div className="mkw-file-link"><FileArrowDown size={20} /><a href={fileUrl(file.id, true)} target="_blank" rel="noreferrer">{file.name}</a><small>{(Number(file.file_size || 0) / 1024 / 1024).toFixed(1)} MB</small>{onRemove && <button type="button" className="icon-button" aria-label={W.remove} onClick={onRemove}><X size={16} /></button>}</div>; }
-export function FilesPreview({ files }: { files: WorkFile[] }) {
-  const unique = files.filter((file, index) => files.findIndex(other => other.id === file.id) === index);
-  return <div className="mkw-preview-grid">{unique.map(file => <article key={file.id} className="mkw-preview-file">{file.mime_type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(file.name) ? <video controls preload="metadata" src={fileUrl(file.id)} /> : <img src={fileUrl(file.id)} alt={file.name} loading="lazy" />}<FileLink file={file} /><a href={fileUrl(file.id)} target="_blank" rel="noreferrer">{W.newWindow}</a></article>)}</div>;
+/** Only start a video when requested. Keep the preview's intrinsic aspect
+ * ratio, and let users retry or open/download the original if decoding fails. */
+function MediaFilePreview({ file, format }: { file: WorkFile; format?: WorkFormat }) {
+  const video = file.mime_type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(file.name);
+  const expected = mediaDimensions(format);
+  const [actual, setActual] = useState<MediaDimensions | null>(null);
+  const [started, setStarted] = useState(!video);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const dimensions = actual || expected;
+  useEffect(() => {
+    if (!video || !started || loaded || failed) return;
+    const timeout = window.setTimeout(() => setFailed(true), 25000);
+    return () => window.clearTimeout(timeout);
+  }, [video, started, loaded, failed, attempt]);
+  const retry = () => { setLoaded(false); setFailed(false); setStarted(true); setAttempt(n => n + 1); };
+  const mismatch = actual && expected && (actual.width !== expected.width || actual.height !== expected.height);
+  const url = fileUrl(file.id);
+  return <article className="mkw-preview-file">
+    {format && <strong className="mkw-preview-dimensions" dir="ltr">{workFormatDisplay(format)}</strong>}
+    <div className="mkw-preview-stage" style={dimensions ? {
+      aspectRatio: `${dimensions.width} / ${dimensions.height}`,
+      maxWidth: `${420 * dimensions.width / dimensions.height}px`,
+    } : undefined}>
+      {failed ? <div className="mkw-preview-notice" role="alert">
+        <span>\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0645\u0639\u0627\u064a\u0646\u0629. \u064a\u0645\u0643\u0646\u0643 \u0641\u062a\u062d \u0623\u0648 \u062a\u0646\u0632\u064a\u0644 \u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0623\u0635\u0644\u064a.</span>
+        <button type="button" className="secondary" onClick={retry}>\u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629</button>
+      </div> : video ? (!started ? <button type="button" className="mkw-preview-play" onClick={() => setStarted(true)}><FilmStrip size={30}/><span>\u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0641\u064a\u062f\u064a\u0648</span></button> : <>
+        <video key={attempt} controls playsInline autoPlay preload="metadata" src={url}
+          onLoadedMetadata={event => setActual(mediaDimensions({width:event.currentTarget.videoWidth,height:event.currentTarget.videoHeight}))}
+          onLoadedData={() => setLoaded(true)} onPlaying={() => setLoaded(true)} onError={() => setFailed(true)}/>
+        {!loaded && <span className="mkw-preview-loading" role="status">{W.loading}</span>}
+      </>) : <img key={attempt} src={url} alt={file.name} loading="lazy" onLoad={event => {
+        setActual(mediaDimensions({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})); setLoaded(true);
+      }} onError={() => setFailed(true)}/>}
+    </div>
+    {actual && <small className={mismatch ? 'mkw-preview-size-warning' : 'mkw-muted'}>
+      {mismatch ? '\u0645\u0642\u0627\u0633 \u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0641\u0639\u0644\u064a (\u064a\u062e\u062a\u0644\u0641 \u0639\u0646 \u0627\u0644\u0645\u0637\u0644\u0648\u0628): ' : '\u0645\u0642\u0627\u0633 \u0627\u0644\u0645\u0644\u0641: '}<b dir="ltr">{actual.width} x {actual.height}</b>
+    </small>}
+    <FileLink file={file}/><a href={url} target="_blank" rel="noreferrer">{W.newWindow}</a>
+  </article>;
+}
+export function FilesPreview({ files, formats = [] }: { files: WorkFile[]; formats?: WorkFormat[] }) {
+  // Keep one card per file AND required format. A historical file can be
+  // linked to more than one format; do not silently hide those assignments.
+  const unique = [...new Map(files.map(file => [`${file.id}:${file.format_id}`,file])).values()];
+  return <div className="mkw-preview-grid">{unique.map(file => <MediaFilePreview key={`${file.id}:${file.format_id}`} file={file} format={formats.find(format => format.id === file.format_id)}/>)}</div>;
 }
 export function ProductPreview({ id, onClose }: { id: string; onClose: () => void }) {
   const { data, error, loading } = useWorkQuery<{ product: WorkProduct }>('product', { id });
-  return <Modal open title={W.viewProduct} onClose={onClose} level={2} className="mkw-modal"><div className="mkw"><WorkAlert>{error}</WorkAlert>{loading && !data ? <Empty>{W.loading}</Empty> : data ? <><h3>{data.product.idea_name}</h3><div className="mkw-muted">{data.product.manual_product ? 'منتج يدوي' : `${data.product.task_no} — ${data.product.task_name}`}</div><Formats formats={data.product.formats} />{!data.product.manual_product && <FilesPreview files={data.product.files.filter(file => file.category === 'final')} />}</> : null}</div></Modal>;
+  return <Modal open title={W.viewProduct} onClose={onClose} level={2} className="mkw-modal"><div className="mkw"><WorkAlert>{error}</WorkAlert>{loading && !data ? <Empty>{W.loading}</Empty> : data ? <><h3>{data.product.idea_name}</h3><div className="mkw-muted">{data.product.manual_product ? 'منتج يدوي' : `${data.product.task_no} — ${data.product.task_name}`}</div><Formats formats={data.product.formats} />{!data.product.manual_product && <FilesPreview files={data.product.files.filter(file => file.category === 'final')} formats={data.product.formats} />}</> : null}</div></Modal>;
 }
 export function ProductViewButton({ id }: { id: string }) { const [open, setOpen] = useState(false); return <><button type="button" className="secondary" onClick={() => setOpen(true)}><Eye size={17} />{W.viewProduct}</button>{open && <ProductPreview id={id} onClose={() => setOpen(false)} />}</>; }

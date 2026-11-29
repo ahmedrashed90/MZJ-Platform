@@ -390,11 +390,11 @@ export async function verifyGoogleDriveUploadedFile(sql: Sql, input: { externalI
   return info;
 }
 
-export async function openGoogleDriveFile(sql: Sql, externalId: string, accept = "application/octet-stream,*/*") {
+export async function openGoogleDriveFile(sql: Sql, externalId: string, accept = "application/octet-stream,*/*", range?: string) {
   const runtime = await getGoogleDriveRuntime(sql);
   return fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(clean(externalId))}?alt=media`, {
     redirect: "follow",
-    headers: { Authorization: `Bearer ${runtime.accessToken}`, Accept: accept },
+    headers: { Authorization: `Bearer ${runtime.accessToken}`, Accept: accept, ...(range ? { Range: range, "Accept-Encoding": "identity" } : {}) },
   });
 }
 
