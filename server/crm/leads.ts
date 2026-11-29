@@ -1,8 +1,9 @@
+import { SERVICE_TRANSFER_BLOCKED_MESSAGE } from "../../shared/crm-service-transfer.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { audit, branchForDepartment, calculateCreditLimit, calculateLeadCompletion, chooseAssignment, chooseCallCenterAssignment, clean, departmentCodeFromKey, departmentKey, isCrmManager, normalizePhone, parseBody, positiveInt, requireCrmUser, resolveSourceName, sourceLabel, userScope, crmLeadScopeSql, currentCrmLeadBranchSql } from "../_crm-utils.js";
 import { getSql, withDatabaseAdvisoryLock } from "../_db.js";
 import { getCustomerFieldDefinitions, missingRequiredCustomerFields, sanitizeCustomFieldValues } from "../_crm-customer-fields.js";
-import { attachLeadToContactAndOpenRequest, closeCurrentServiceRequest, recordOwnershipEvent, syncLeadConversationContext } from "../_crm-lifecycle.js";
+import { attachLeadToContactAndOpenRequest, closeCurrentServiceRequest, recordOwnershipEvent, syncLeadConversationContext, departmentTransferBlocked } from "../_crm-lifecycle.js";
 import { emitCrmLeadNotification } from "../_notifications.js";
 import { requirePermissionForUser } from "../_access-control.js";
 import { correctLatestCanonicalSaleDate } from "../_crm-sales-history.js";
@@ -537,6 +538,10 @@ async function update(request: VercelRequest, response: VercelResponse, user: an
     }
   }
 
+  if (departmentChanged && await departmentTransferBlocked(sql, before, input.departmentCode)) {
+    return response.status(409).json({ ok: false, error: SERVICE_TRANSFER_BLOCKED_MESSAGE });
+  }
+
   if (departmentChanged && !databaseEdit) {
     const assignment = await chooseAssignment(input.serviceKey, input.branchCode, input.sourceCode);
     input.branchCode = assignment.branchCode || branchForDepartment(input.serviceKey);
@@ -573,6 +578,14 @@ async function update(request: VercelRequest, response: VercelResponse, user: an
 
   const soldQuantityChangeRequested = changedNumber(body, ["soldQuantity", "sold_quantity"], previousSoldQuantity);
   const updateResult = await sql.begin(async (tx: any) => {
+    // Recheck under locks: an old UI snapshot must not bypass the policy.
+    const [currentLead] = await tx`select id::text,contact_id::text,department_code from crm.leads where id=${id}::uuid and is_deleted=false for update`;
+    if (!currentLead || clean(currentLead.department_code) !== clean(before.department_code)) {
+      return { error: "تغيرت بيانات القسم أثناء التعديل؛ حدّث بيانات العميل وحاول مجددًا" };
+    }
+    if (departmentChanged && await departmentTransferBlocked(tx, currentLead, input.departmentCode, true)) {
+      return { error: SERVICE_TRANSFER_BLOCKED_MESSAGE };
+    }
     const correctedSale = soldDateChangeRequested
       ? await correctLatestCanonicalSaleDate(tx, {
         leadId: id,
@@ -685,7 +698,7 @@ async function update(request: VercelRequest, response: VercelResponse, user: an
 
     if (before.current_request_id) {
       await sql`
-        update crm.service_requests set status_label=${input.statusLabel},service_key=${input.serviceKey},department_code=${input.departmentCode},
+        update crm.service_requests set status_label=case when ${statusChanged}::boolean then ${input.statusLabel} else status_label end,service_key=${input.serviceKey},department_code=${input.departmentCode},
           branch_code=${input.branchCode || null},assigned_to=${assignedTo}::uuid,call_center_assigned_to=${callCenterAssignedTo}::uuid,updated_at=now()
         where id=${before.current_request_id}::uuid and request_state='open'
       `;

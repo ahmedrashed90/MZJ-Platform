@@ -749,6 +749,7 @@ export async function processIntegrationEvent(routeSource: string, eventId: stri
   });
   let createdByKnownSource = false;
   let automaticTemplate: any = null;
+  let serviceTransferBlocked = false;
   const selectionAccepted = knownService && explicitServiceSelection
     ? await claimLatestServiceSelection({ conversationId: conversation.id, eventKey: eventId, occurredAt: serviceSelectionOccurredAt, serviceKey: knownService })
     : true;
@@ -761,6 +762,7 @@ export async function processIntegrationEvent(routeSource: string, eventId: stri
       eventKey: eventId,
     });
     openRequest = classified.request;
+    serviceTransferBlocked = classified.transferBlocked === true;
     createdByKnownSource = classified.reused !== true;
     [conversation] = await sql<any[]>`select *,id::text,lead_id::text,contact_id::text,service_request_id::text from crm.conversations where id=${conversation.id}::uuid`;
     matchedLead = await syncCapturedLeadData(sql, contact.id, payload, identity) || matchedLead;
@@ -793,7 +795,9 @@ export async function processIntegrationEvent(routeSource: string, eventId: stri
   // and unrelated delayed background jobs are independent secondary effects.
   let automation: any = null;
   const automationErrors: string[] = [];
-  if (direction === "in") {
+  if (direction === "in" && serviceTransferBlocked) {
+    automation = { ok: true, result: { action: "service_transfer_blocked_active_request" } };
+  } else if (direction === "in") {
     try {
       automation = await handleAutomationInbound({
         eventKey: `${source}:${eventId}:customer-flow`,
@@ -880,7 +884,7 @@ export async function processIntegrationEvent(routeSource: string, eventId: stri
     automation,
     automationError: automationError || null,
     automaticTemplate,
-    serviceSelectionAccepted: explicitServiceSelection ? selectionAccepted : null,
+    serviceSelectionAccepted: explicitServiceSelection ? selectionAccepted && !serviceTransferBlocked : null,
     defaultFinanceFallback: defaultFinanceFallback
       ? { applied: true, serviceKey: "finance", assignedTo: defaultFinanceFallback.request.assigned_to, branchCode: defaultFinanceFallback.request.branch_code }
       : null,

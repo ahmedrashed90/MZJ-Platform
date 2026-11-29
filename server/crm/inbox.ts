@@ -1,3 +1,4 @@
+import { SERVICE_TRANSFER_BLOCKED_MESSAGE } from "../../shared/crm-service-transfer.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { audit, clean, isCrmManager, parseBody, requireCrmUser, userScope, crmLeadScopeSql } from "../_crm-utils.js";
 import { classifyConversationService } from "../_crm-lifecycle.js";
@@ -143,6 +144,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       actor: user,
       eventKey: `manual-classification:${conversationId}:${Date.now()}`,
     });
+    if (result.transferBlocked) return response.status(409).json({ ok: false, error: SERVICE_TRANSFER_BLOCKED_MESSAGE });
     return response.status(200).json({ ok: true, result });
   }
 

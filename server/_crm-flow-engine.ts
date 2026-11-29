@@ -33,6 +33,7 @@ type FinalClassificationResult = {
   leadId?: string | null;
   reused?: boolean;
   reclassified?: boolean;
+  transferBlocked?: boolean;
   assignment?: any;
   callCenter?: any;
   automaticTemplate?: any;
@@ -394,6 +395,13 @@ async function completeFinalAction(context: FlowContext, choice: any) {
           requestedBranchCode: choice.branch_policy === "fixed" ? clean(choice.branch_code) : undefined,
         })
       : { skipped: true, reason: "final_action_disabled" };
+    if (classification.transferBlocked) {
+      const blocked = { action: "service_transfer_blocked_active_request", sessionId: session.id, leadId: classification.leadId, requestId: classification.request?.id };
+      await tx`update crm.automation_final_actions set status='completed',lead_id=${classification.leadId || null}::uuid,
+        service_request_id=${classification.request?.id || null}::uuid,assignment_result=${tx.json(blocked)},completed_at=now(),error_message=null where id=${action.id}::uuid`;
+      await tx`update crm.automation_sessions set status='completed',current_step_id=null,last_activity_at=now(),completed_at=now(),final_action_result=${tx.json(blocked)},error_message=null where id=${session.id}::uuid`;
+      return blocked;
+    }
     const answers = await sessionAnswerMap(tx, session.id);
     const pendingTargetContactId = clean(session?.metadata?.pendingTargetContactId);
     const leadId = clean(classification?.leadId || classification?.request?.lead_id);
@@ -717,7 +725,13 @@ async function acceptChoice(context: FlowContext, choice: any) {
   context.session.selected_choice_id = choice.id;
   context.session.current_step_id = null;
   context.session.status = "sending";
-  await classifyOnChoiceSelection(context, choice);
+  const classification = await classifyOnChoiceSelection(context, choice);
+  if (classification?.transferBlocked) {
+    const blocked = { action: "service_transfer_blocked_active_request", sessionId: context.session.id, leadId: classification.leadId, requestId: classification.request?.id };
+    await context.tx`update crm.automation_sessions set status='completed',current_step_id=null,last_activity_at=now(),completed_at=now(),final_action_result=${context.tx.json(blocked)},error_message=null where id=${context.session.id}::uuid`;
+    context.session.status = "completed";
+    return blocked;
+  }
   return advanceChoiceFlow(context, choice);
 }
 
@@ -739,7 +753,7 @@ async function classifyOnChoiceSelection(context: FlowContext, choice: any) {
     : finalAction.assignSales !== false);
   const assignCallCenter = distributionEnabled && serviceKey === "finance" && finalAction.assignCallCenter !== false;
   try {
-    await classifyConversationService({
+    return await classifyConversationService({
       conversationId: session.conversation_id,
       serviceKey,
       sourceCode: input.platformCode,

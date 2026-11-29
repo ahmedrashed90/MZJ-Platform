@@ -15,6 +15,7 @@ import {
 } from "./_crm-utils.js";
 import { getSql, withDatabaseAdvisoryLock } from "./_db.js";
 import { dispatchAutomaticEntryTemplate } from "./_crm-auto-template.js";
+import { canTransferServiceRequest, SERVICE_TRANSFER_FINAL_STATUSES } from "../shared/crm-service-transfer.js";
 
 export type ContactIdentityInput = {
   channelCode: string;
@@ -162,6 +163,17 @@ export async function ensureContactIdentity(input: ContactIdentityInput) {
   });
 }
 
+/** Manual department changes share the same active-request policy as inbound classification. */
+export async function departmentTransferBlocked(db: any, lead: { id: string; contact_id?: string | null; department_code?: string | null }, targetDepartment: string, lock = false) {
+  if (clean(lead.department_code) === clean(targetDepartment)) return false;
+  const rows = await db`
+    select r.status_label from crm.service_requests r
+    where r.request_state='open' and (r.lead_id=${lead.id}::uuid or r.contact_id=${lead.contact_id || null}::uuid)
+    order by r.id ${lock ? db`for update` : db``}
+  `;
+  return rows.some((request: any) => !canTransferServiceRequest(request.status_label));
+}
+
 export async function findOpenServiceRequest(contactId: string) {
   const sql = getSql();
   const [row] = await sql<any[]>`
@@ -305,11 +317,12 @@ export async function classifyConversationService(input: {
     const existing = await findOpenServiceRequest(conversation.contact_id);
     const existingServiceKey = existing ? departmentKey(existing.service_key || existing.department_code) : "";
 
-    // An ad, message, social interaction, or source mapping is NOT the customer
-    // selecting a new department. Only an explicit user/agent/automation-flow
-    // service choice can close the current request and redistribute it.
+    // An explicit choice is necessary, but is NOT enough to replace an active
+    // request. Use the current REQUEST status, never the historical lead status
+    // or a provider's forceServiceReclassification flag.
     const explicitServiceChange = ["customer_service_selection", "automation_flow", "manual"].includes(input.classificationMethod);
-    if (existing && (input.marketingFormImportRouting || (existingServiceKey !== serviceKey && !explicitServiceChange))) {
+    const transferBlocked = Boolean(existing && existingServiceKey !== serviceKey && !canTransferServiceRequest(existing.status_label));
+    if (existing && (input.marketingFormImportRouting || (existingServiceKey !== serviceKey && (!explicitServiceChange || transferBlocked)))) {
       await sql`
         update crm.conversations set service_request_id=${existing.id}::uuid,lead_id=${existing.lead_id||null}::uuid,
           service_key=${existing.service_key},department_code=${existing.department_code},branch_code=${existing.branch_code},
@@ -317,7 +330,7 @@ export async function classifyConversationService(input: {
           classification_state='classified',closed_at=null,updated_at=now()
         where id=${conversation.id}::uuid
       `;
-      return { request: existing, leadId: existing.lead_id, reused: true, reclassified: false };
+      return { request: existing, leadId: existing.lead_id, reused: true, reclassified: false, transferBlocked };
     }
 
     // Selecting the same service must not create another request. It only completes a
@@ -447,6 +460,7 @@ export async function classifyConversationService(input: {
             })}::jsonb,
             updated_at=now()
           where id=${existing.id}::uuid and request_state='open'
+            and trim(coalesce(status_label,''))=any(${[...SERVICE_TRANSFER_FINAL_STATUSES]}::text[])
           returning id::text
         `;
         if (closed.length !== 1) throw new Error("طلب الخدمة تغيّر أثناء إعادة التصنيف؛ لم يتم حفظ طلب جديد");
