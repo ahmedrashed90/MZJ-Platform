@@ -28,8 +28,8 @@ function ItemList({ items, mode }: { items: Item[]; mode: "wait" | "late" | "soo
         <li key={i.itemId}>
           <b>{i.idea || "—"}</b>
           <span>{i.taskNo} · {i.assignee} · {KIND(i.kind)}{mode === "late" ? ` · ${STATUS[i.status] || i.status}` : ""}</span>
-          <em className={mode === "soon" ? "soon" : "bad"}>
-            {mode === "wait" ? (i.waitingDays ? `ينتظر ${i.waitingDays} يوم` : "اليوم") : mode === "late" ? `متأخر ${i.lateDays} يوم` : `التسليم ${i.dueOn}`}
+          <em className={mode === "wait" || (mode === "late" && (i.lateDays ?? 0) > 0) ? "bad" : "soon"}>
+            {mode === "wait" ? (i.waitingDays ? `ينتظر ${i.waitingDays} يوم` : "اليوم") : (mode === "late" && (i.lateDays ?? 0) > 0) ? `متأخر ${i.lateDays} يوم` : `التسليم ${i.dueOn}`}
           </em>
         </li>
       ))}
