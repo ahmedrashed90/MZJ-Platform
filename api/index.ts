@@ -66,6 +66,7 @@ import marketingHandler from "../server/marketing/index.js";
 import strategyIntegrationHandler from "../server/strategy-integration.js";
 import agentHandler from "../server/agent/index.js";
 import strategyIdeasHandler from "../server/strategy-ideas.js";
+import strategyAssignmentsHandler from "../server/strategy-assignments.js";
 import marketingLeadFormsHandler from "../server/marketing/lead-forms.js";
 import platformConnectionsHandler from "../server/marketing/platform-connections.js";
 import instagramMediaHandler from "../server/marketing/instagram-media.js";
@@ -157,6 +158,7 @@ const routes = new Map<string, ApiHandler>([
   ["marketing", marketingHandler],
   ["agent", agentHandler],
   ["strategy-ideas", strategyIdeasHandler],
+  ["strategy-assignments", strategyAssignmentsHandler],
   ["marketing/lead-forms", marketingLeadFormsHandler],
   ["marketing/instagram-media", instagramMediaHandler],
   ["marketing/google-drive-media", googleDriveMediaHandler],

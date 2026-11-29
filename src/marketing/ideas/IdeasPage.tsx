@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowClockwise, X } from "@phosphor-icons/react";
+import { X } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
 import { IdeaRow, DEFAULT_FILTERS, IdeaFilters, SourceTab, applyFilters, executorOf, isApproved, isLinked, mediaType, reviewCounts, reviewStatusOf, sourceCounts, sourceTabIdeas, visibleIdeas, wasUsed } from "./ideasLogic";
 import { IdeaBrief, IdeaFull } from "./IdeaBrief";
 import "./ideas.css";
 
-/** The assignment module is the next release; until then the button stays hidden so nothing points to a missing page. */
-const ASSIGNMENTS_READY = false;
+const ASSIGNMENTS_READY = true;
 const SOURCE_TABS: [string, SourceTab][] = [["الكل", "all"], ["أفكار مستخدمة", "used"], ["Claude", "claude"], ["يدوي", "manual"]];
 const CATEGORIES: [string, string][] = [["all", "كل التصنيفات"], ["تعريفي - بالبراند", "تعريفي - بالبراند"], ["تعريفي - بالويب سايت", "تعريفي - بالويب سايت"], ["تعريفي - مواصفات السيارات", "تعريفي - مواصفات السيارات"], ["بيعي", "بيعي (قسط وكاش)"], ["بيعي - قسط", "بيعي - قسط"], ["بيعي - كاش", "بيعي - كاش"]];
 const shorten = (text: string, count = 150) => (text.length > count ? `${text.slice(0, count)}…` : text);
@@ -42,6 +41,13 @@ export function IdeasPage() {
       .catch((e) => setDetailError(e instanceof Error ? e.message : "تعذر فتح البريف"));
   }, [openCode]);
 
+  useEffect(() => {
+    if (!openCode) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpenCode(""); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openCode]);
+
   async function decide(decision: "معتمد" | "مرفوض") {
     if (!detail || deciding) return;
     if (decision === "مرفوض" && !window.confirm("رفض الفكرة ونقلها إلى أرشيف الأفكار في الاستراتيجية؟")) return;
@@ -64,11 +70,6 @@ export function IdeasPage() {
 
   return (
     <div className="marketing-page ideas-page" dir="rtl">
-      <div className="ideas-head">
-        <h2>الأفكار</h2>
-        <button type="button" className="ideas-refresh" onClick={() => void load()} aria-label="تحديث"><ArrowClockwise size={16} /></button>
-        <small>المصدر: سيستم الاستراتيجية (قراءة فقط)</small>
-      </div>
       {error ? <p className="ideas-warn">{error}</p> : null}
 
       <div className="ideas-source-tabs" aria-label="مصدر الأفكار">
@@ -94,7 +95,7 @@ export function IdeasPage() {
           const linked = isLinked(idea);
           const media = mediaType(idea);
           return (
-            <article key={idea.code} className={`ideas-card${idea.source === "claude" ? " claude" : ""}`} data-cat={idea.marketingCategory || ""} data-status={status}>
+            <article key={idea.code} className={`ideas-card${idea.source === "claude" ? " claude" : ""}`} data-cat={idea.marketingCategory || ""} data-status={status} role="button" tabIndex={0} onClick={() => setOpenCode(idea.code)} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) setOpenCode(idea.code); }}>
               <div className="ideas-card-head">
                 {idea.source === "claude" ? <span className="ideas-badge">Claude</span> : null}
                 {idea.marketingCategory ? <span className="ideas-cat">{idea.marketingCategory}</span> : null}
@@ -111,7 +112,7 @@ export function IdeasPage() {
                 <div><dt>المنفذ</dt><dd>{executorOf(idea)}</dd></div>
                 <div><dt>التسليم</dt><dd>{dateLabel(idea.dueDate)}</dd></div>
               </dl>
-              <div className="ideas-foot">
+              <div className="ideas-foot" onClick={(e) => e.stopPropagation()}>
                 <span>{linked ? `مرتبط بتاسك ${idea.marketingTaskNo || ""}` : status === "معتمد" ? "جاهز للتكليف بعد اختيار السيارات" : "بانتظار قرار المراجعة"}</span>
                 <div>
                   <button type="button" className="ideas-btn small" onClick={() => setOpenCode(idea.code)}>{status === "معتمد" ? "عرض البريف" : "مراجعة الفكرة"}</button>

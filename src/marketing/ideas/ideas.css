@@ -6,7 +6,7 @@
 .ideas-refresh:hover{background:rgba(255,255,255,.28)}
 .ideas-warn{background:#fdecea;border:1px solid #f1b5af;color:#8a1f17;padding:10px 14px;border-radius:12px;margin:0;font-weight:700}
 .ideas-note{color:#6f5f57;margin:0;padding:24px;text-align:center;grid-column:1/-1;border:1px dashed var(--line);border-radius:14px;background:#fff}
-.ideas-source-tabs{display:flex;gap:6px;flex-wrap:wrap;padding:5px;background:#fff;border:1px solid var(--line);border-radius:14px;width:fit-content;max-width:100%;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.ideas-source-tabs{display:flex;justify-content:center;margin-inline:auto;gap:6px;flex-wrap:wrap;padding:5px;background:#fff;border:1px solid var(--line);border-radius:14px;width:fit-content;max-width:100%;box-shadow:0 1px 3px rgba(0,0,0,.04)}
 .ideas-source-tabs button{border:0;background:transparent;border-radius:10px;padding:8px 16px;font:inherit;font-weight:800;color:#665a55;cursor:pointer;transition:all .15s}
 .ideas-source-tabs button:hover{background:#f6f1ee}
 .ideas-source-tabs button.is-active{background:var(--brand);color:#fff;box-shadow:0 4px 12px rgba(74,33,28,.28)}
@@ -35,7 +35,7 @@
 .ideas-card[data-cat="براند"]::before{background:#6c3fb5}
 .ideas-card[data-cat="مواصفات"]::before{background:#1d5fa3}
 .ideas-card[data-cat="ويب سايت"]::before{background:#1f7a4d}
-.ideas-card:hover{transform:translateY(-3px);box-shadow:0 14px 30px rgba(60,20,15,.12)}
+.ideas-card{cursor:pointer}.ideas-card:hover{transform:translateY(-3px);box-shadow:0 14px 30px rgba(60,20,15,.12)}
 .ideas-card.claude{background:linear-gradient(180deg,#fffaf3,#fff 60%)}
 .ideas-card h3{margin:0;font-size:1.05rem;line-height:1.5;font-weight:900;color:var(--ink)}
 .ideas-card p{margin:0;color:#5b4b43;font-size:.9rem;line-height:1.75;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

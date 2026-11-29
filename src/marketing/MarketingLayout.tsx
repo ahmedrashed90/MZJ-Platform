@@ -28,6 +28,7 @@ import { AgentStrip } from "./agent/AgentStrip";
 const links = [
   { to: "/marketing", label: W.dashboard, icon: CirclesFour, end: true, permission: "marketing.dashboard.view" },
   { to: "/marketing/agent", label: "مدير التسويق الذكي", icon: Robot, permission: "platform.superadmin" },
+  { to: "/marketing/assignments", label: "إنشاء التكليفات", icon: ClipboardText, permission: "platform.superadmin" },
   { to: "/marketing/ideas", label: "الأفكار", icon: Lightbulb, permission: "platform.superadmin" },
   { to: "/marketing/database", label: W.database, icon: Database, permission: "marketing.database.view" },
   { to: "/marketing/create", label: W.create, icon: PlusCircle, permission: "marketing.create.view" },
