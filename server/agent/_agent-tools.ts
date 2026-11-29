@@ -3,6 +3,7 @@ import { strategyRead } from "./_agent-strategy-client.js";
 import { createProposal, PROPOSAL_KINDS } from "./_agent-proposals.js";
 import { attentionLines, liveSnapshot } from "./_agent-live.js";
 import { najiDates, planDates } from "./_agent-calendar.js";
+import { buildTaskPlan, type StrategyIdea } from "./_agent-taskplan.js";
 import { getKnowledge, listKnowledge } from "./_agent-knowledge.js";
 
 /**
@@ -25,6 +26,22 @@ function day(value: unknown) { if (!value) return null; const d = value instance
 const TASK_STATUS = ["in_progress", "submitted", "revision", "editing", "approved", "rejected"];
 
 export const AGENT_TOOLS: AgentTool[] = [
+  {
+    name: "propose_task_plan",
+    mode: "read",
+    description: "يبني جدول اقتراح لـ4 تكليفات × 9 أفكار (بيعي، براند، مواصفات، ويب سايت) لشهر الأجندة: الأفكار المعتمدة غير المستخدمة (4 فيديو + 5 صور لكل تكليف)، المنفذ لكل فكرة بقاعدة أحمد (محمود 2 فيديو+1 صورة، بلال 2 فيديو+1 صورة، عبدالله 3 صور، وناجي على الكل)، وتواريخ التسليم من الحاسبة. اقتراح للعرض فقط: لا ينشئ شيئًا ولا تُمرَّر تواريخه لأي أداة كتابة. اعرضه على أحمد كجدول لكل تكليف ونبّهه لأي نقص.",
+    input_schema: {
+      type: "object",
+      properties: { year: { type: "integer", minimum: 2026, maximum: 2040 }, month: { type: "integer", minimum: 1, maximum: 12 }, najiStart: { type: "string", description: "YYYY-MM-DD أول يوم تصوير لناجي (اختياري)" } },
+      required: ["year", "month"],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const res = (await strategyRead("ideas_list", {})) as { ok?: boolean; error?: string; ideas?: StrategyIdea[] };
+      if (!res.ok || !res.ideas) return { ok: false, error: res.error || "تعذر قراءة الأفكار" };
+      return buildTaskPlan(res.ideas, Number(input.year), Number(input.month), dateOrNull(input.najiStart) || undefined);
+    },
+  },
   {
     name: "plan_dates",
     mode: "read",

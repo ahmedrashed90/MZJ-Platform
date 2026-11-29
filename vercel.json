@@ -50,6 +50,10 @@
     {
       "path": "/api/internal/inbox-auto-assign-tick",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/internal/agent-alerts-tick",
+      "schedule": "0 * * * *"
     }
   ]
 }

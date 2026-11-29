@@ -46,6 +46,7 @@ import internalMetaEngagementSyncHandler from "../server/internal/meta-engagemen
 import internalMarketingPublishTickHandler from "../server/internal/marketing-publish-tick.js";
 import internalInboxAgentTickHandler from "../server/internal/inbox-agent-tick.js";
 import internalInboxAutoAssignTickHandler from "../server/internal/inbox-auto-assign-tick.js";
+import internalAgentAlertsTickHandler from "../server/internal/agent-alerts-tick.js";
 import internalCrmWindowReminderTickHandler from "../server/internal/crm-window-reminder-tick.js";
 import attendanceHandler from "../server/attendance.js";
 import deviceAgentHandler from "../server/device-agent.js";
@@ -141,6 +142,7 @@ const routes = new Map<string, ApiHandler>([
   ["internal/marketing-publish-tick", internalMarketingPublishTickHandler],
   ["internal/crm-window-reminder-tick", internalCrmWindowReminderTickHandler],
   ["internal/inbox-agent-tick", internalInboxAgentTickHandler],
+  ["internal/agent-alerts-tick", internalAgentAlertsTickHandler],
   ["internal/inbox-auto-assign-tick", internalInboxAutoAssignTickHandler],
   ["attendance", attendanceHandler],
   ["device-agent", deviceAgentHandler],
