@@ -1,6 +1,8 @@
 import { getSql } from "../_db.js";
 import { strategyRead } from "./_agent-strategy-client.js";
 import { createProposal, PROPOSAL_KINDS } from "./_agent-proposals.js";
+import { attentionLines, liveSnapshot } from "./_agent-live.js";
+import { najiDates, planDates } from "./_agent-calendar.js";
 import { getKnowledge, listKnowledge } from "./_agent-knowledge.js";
 
 /**
@@ -23,6 +25,35 @@ function day(value: unknown) { if (!value) return null; const d = value instance
 const TASK_STATUS = ["in_progress", "submitted", "revision", "editing", "approved", "rejected"];
 
 export const AGENT_TOOLS: AgentTool[] = [
+  {
+    name: "plan_dates",
+    mode: "read",
+    description: "حاسبة تواريخ MZJ بالكود حسب القالب الشهري المعتمد (مرجع شهر 2 2027 + 28 يوم لكل شهر): تواريخ التسليم (أحد/ثلاثاء/خميس، 3 أفكار لكل يوم) للبلوكات الأربعة، نافذة النشر (من يوم 4، 33 يوم)، تواريخ التمويل، وانتهاء الحملة. اختياري: najiStart + najiCount لتواريخ تصوير ناجي يومًا بيوم بتخطي الجمعة. للمناقشة والتحقق فقط: لا تمرّر هذه التواريخ في أي أداة كتابة، وأحمد هو من يعتمدها.",
+    input_schema: {
+      type: "object",
+      properties: {
+        year: { type: "integer", minimum: 2026, maximum: 2040 },
+        month: { type: "integer", minimum: 1, maximum: 12, description: "رقم شهر الأجندة (شهر العمل)" },
+        najiStart: { type: "string", description: "YYYY-MM-DD" },
+        najiCount: { type: "integer", minimum: 1, maximum: 60 },
+      },
+      required: ["year", "month"],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const result: Record<string, unknown> = { ...planDates(Number(input.year), Number(input.month)) };
+      const start = dateOrNull(input.najiStart);
+      if (start) result.naji = najiDates(start, Number(input.najiCount) || 9);
+      return result;
+    },
+  },
+  {
+    name: "live_dashboard",
+    mode: "read",
+    description: "اللوحة الحية الكاملة الآن (بتوقيت الرياض): بنود مرفوعة ملفاتها وبانتظار المراجعة وكم يوم تنتظر، المتأخر، عند المنفذين للتعديل، المستحق خلال 3 أيام، حمل كل منفذ، نشر اليوم وبكرة والفاشل، أفكار الأجندة القريبة بلا كابشن، رصيد الأفكار مقابل تاسك كامل، والاقتراحات المعلقة. ابدأ بها في أي سؤال عن (إيه الجديد / وضع الشغل) وبلّغ أحمد بكل ما يحتاج انتباهه دون أن يسأل.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    async run() { const snap = await liveSnapshot(); return { attention: attentionLines(snap), ...snap }; },
+  },
   {
     name: "marketing_overview",
     mode: "read",
