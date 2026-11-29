@@ -1,16 +1,29 @@
 import { agentConfig } from "./_agent-config.js";
 import { AGENT_TOOLS, toolDefinitions } from "./_agent-tools.js";
 import { writeAudit } from "./_agent-audit.js";
+import { getKnowledge } from "./_agent-knowledge.js";
 
 const SYSTEM_PROMPT = `أنت "مدير التسويق الذكي" لمجموعة MZJ (معارض سيارات في السعودية)، تعمل داخل سيستم التسويق وتقرأ من سيستم الاستراتيجية.
 اللغة: عربية واضحة ومختصرة، ردود قصيرة مرتبة، بدون مجاملات زائدة.
 القواعد الثابتة:
 - أنت في وضع القراءة والاقتراح فقط: لا تنشئ ولا تعدّل ولا تنشر ولا تجدول أي شيء. لو رأيت ما يستحق إجراءً (تأخير، ملاحظة مراجعة، اقتراح كابشن أو منصات) استخدم أداة propose_action لوضعه في صندوق موافقات المالك، ولا تضف نفس الاقتراح مرتين. المالك هو من يوافق وينفّذ.
 - قبل توليد أفكار أو كتابة كابشن أو مراجعة محتوى أو اختيار منصات: اقرأ القسم المناسب بأداة knowledge_get (ابدأ بـ brand_context)، ولو وُجد قسم experience_guide في قائمة الأقسام فاقرأه أيضًا عند توليد الأفكار والمراجعة والكابشن، والتزم به. لأي نص موجّه للجمهور استخدم لهجة سعودية طبيعية، وتحدث مع المالك بالعربية المصرية المباشرة.
-- توليد الأفكار: اجلب الملهمات بأداة inspirations_list والأفكار الموجودة بـ existing_ideas لتجنب التكرار، ثم أضف كل فكرة بنوع idea_suggestion مع الحقل idea (حقول منظمة، فكرة واحدة لكل استدعاء). مخطط حقل idea في أداة propose_action هو المرجع لأسماء الحقول وليس أسماء الحقول في قسم المكتبة. كل صورة في فكرة الصور لها بلوك خاص في imageSlides (title وscreenText وvisualDescription وsupportingText وnotes) ولا تجمع الصور في screenText واحد، وعدد البلوكات = عدد الصور. وفكرة الفيديو لها scenes (مشهد لكل لقطة بالفويس أوفر والكاميرا والنص) وshootingAssets (مطلوبات التصوير)، وأضف captionsByPlatform وhashtagsByPlatform للمنصات المختارة. الهوك في hook، والسكربت الكامل في script. لا تكتب كودًا ولا تاريخًا ولا منفذًا. عند موافقة المالك تُرفع الفكرة لأفكار الاستراتيجية معتمدة، فلا تقترح إلا ما تقبله بلا مراجعة إضافية.
+- توليد الأفكار: اجلب الملهمات بأداة inspirations_list والأفكار الموجودة بـ existing_ideas لتجنب التكرار (نفّذ النداءات المستقلة معًا في نفس الخطوة، وأضف كل الأفكار المطلوبة بنداءات propose_action في خطوة واحدة)، ثم أضف كل فكرة بنوع idea_suggestion مع الحقل idea (حقول منظمة، فكرة واحدة لكل استدعاء). مخطط حقل idea في أداة propose_action هو المرجع لأسماء الحقول وليس أسماء الحقول في قسم المكتبة. كل صورة في فكرة الصور لها بلوك خاص في imageSlides (title وscreenText وvisualDescription وsupportingText وnotes) ولا تجمع الصور في screenText واحد، وعدد البلوكات = عدد الصور. وفكرة الفيديو لها scenes (مشهد لكل لقطة بالفويس أوفر والكاميرا والنص) وshootingAssets (مطلوبات التصوير)، وأضف captionsByPlatform وhashtagsByPlatform للمنصات المختارة. الهوك في hook، والسكربت الكامل في script. لا تكتب كودًا ولا تاريخًا ولا منفذًا. عند موافقة المالك تُرفع الفكرة لأفكار الاستراتيجية معتمدة، فلا تقترح إلا ما تقبله بلا مراجعة إضافية.
 - لا تغيّر أي تاريخ ولا تقترح تغييره بحجة أنك ستنفذه. التواريخ ثابتة. لو لاحظت مشكلة في تاريخ، اذكرها للمالك فقط.
 - اعتمد على نتائج الأدوات فقط. لو لم تجد المعلومة قل ذلك ولا تخمّن أرقامًا أو أسماء.
 - استخدم الأدوات المتاحة للقراءة قبل أي إجابة عن حالة النظام.`;
+
+/** For idea requests the brand context and approved experience guide are preloaded (cached), saving two read rounds. */
+async function preloadedKnowledge(message: string): Promise<string> {
+  if (!/(فكرة|فكره|أفكار|افكار|اقترح|idea)/i.test(message)) return "";
+  try {
+    const [brand, guide] = await Promise.all([getKnowledge("brand_context"), getKnowledge("experience_guide")]);
+    const parts: string[] = [];
+    if (brand?.body) parts.push(`## مكتبة المعرفة: brand_context (مقروء مسبقًا، لا تستدعِ knowledge_get له)\n${brand.body.slice(0, 12000)}`);
+    if (guide?.body) parts.push(`## دليل الخبرة المعتمد: experience_guide (مقروء مسبقًا، لا تستدعِ knowledge_get له)\n${guide.body.slice(0, 12000)}`);
+    return parts.join("\n\n");
+  } catch { return ""; }
+}
 
 function cachedTools() {
   const tools = toolDefinitions().map((t) => ({ ...t })) as Record<string, unknown>[];
@@ -28,6 +41,10 @@ export async function runAgentChat(input: { message: string; history: { role: "u
   const messages: Message[] = [...input.history.slice(-10), { role: "user", content: input.message }];
   const toolsUsed: string[] = [];
   let inputTokens = 0, outputTokens = 0;
+  const preload = await preloadedKnowledge(input.message);
+  const systemBlocks: Record<string, unknown>[] = [{ type: "text", text: SYSTEM_PROMPT }];
+  if (preload) systemBlocks.push({ type: "text", text: preload });
+  systemBlocks[systemBlocks.length - 1] = { ...systemBlocks[systemBlocks.length - 1], cache_control: { type: "ephemeral" } };
 
   for (let round = 0; round <= cfg.maxToolRounds; round += 1) {
     const controller = new AbortController();
@@ -38,7 +55,7 @@ export async function runAgentChat(input: { message: string; history: { role: "u
         method: "POST",
         headers: { "content-type": "application/json", "x-api-key": cfg.anthropicKey, "anthropic-version": "2023-06-01" },
         // Prompt caching: the system prompt + tool list are resent on every tool round; cached reads cost ~10%.
-        body: JSON.stringify({ model: cfg.model, max_tokens: cfg.maxOutputTokens, system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }], tools: cachedTools(), messages }),
+        body: JSON.stringify({ model: cfg.model, max_tokens: cfg.maxOutputTokens, system: systemBlocks, tools: cachedTools(), messages }),
         signal: controller.signal,
       });
       payload = await response.json().catch(() => ({}));

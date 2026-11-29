@@ -106,12 +106,16 @@ export function AgentPage() {
     if (!ideaTypes.length) { setIdeaMsg("اختر النوع: صور أو فيديو أو الاثنين"); return; }
     const cats = IDEA_CATEGORIES.filter((c) => ideaCats.includes(c));
     const types = IDEA_TYPES.map(([k]) => k).filter((k) => ideaTypes.includes(k));
-    const lines = Array.from({ length: ideaCount }, (_, i) => `${i + 1}) التصنيف: ${cats[i % cats.length]} - النوع: ${types[Math.floor(i / cats.length) % types.length] === "video" ? "فيديو" : "صورة"}`).join("\n");
-    const message = `اقترح ${ideaCount} ${ideaCount === 1 ? "فكرة" : "أفكار"} عن: ${topic}\n\n${lines}\n${ideaNotes.trim() ? `\nملاحظات المالك: ${ideaNotes.trim()}\n` : ""}\nقبل ما تكتب: اقرأ brand_context و experience_guide، واسحب إلهام من الملهمات، وراجع existing_ideas عشان ما تتكررش.\n\nأضف كل فكرة كاقتراح idea_suggestion في استدعاء propose_action منفصل بحقل idea كامل، والتصنيف والنوع (لو محدد) بالظبط زي ما كتبتهم. بدون تواريخ ولا منفذين ولا أكواد، وبدون أي سعر أو قسط أو نسبة غير مؤكدة.`;
+    const requests = Array.from({ length: ideaCount }, (_, i) => {
+      const category = cats[i % cats.length];
+      const typeLabel = types[Math.floor(i / cats.length) % types.length] === "video" ? "فيديو" : "صورة";
+      return `اقترح فكرة واحدة عن: ${topic}\n\nالتصنيف: ${category}\nالنوع: ${typeLabel}\n${ideaNotes.trim() ? `\nملاحظات المالك: ${ideaNotes.trim()}\n` : ""}\nهذه الفكرة رقم ${i + 1} من ${ideaCount} في نفس الطلب وتُكتب بالتوازي مع الباقي، فاختر زاوية مميزة (مثل: عاطفية، معلوماتية، عرض، سؤال وجواب، قصة قصيرة) ولا تتكرر مع باقي الزوايا. راجع existing_ideas عشان ما تتكررش مع فكرة موجودة، واسحب إلهام من الملهمات.\n\nأضفها كاقتراح idea_suggestion في استدعاء propose_action واحد بحقل idea كامل، والتصنيف والنوع بالظبط زي ما كتبتهم. بدون تواريخ ولا منفذين ولا أكواد، وبدون أي سعر أو قسط أو نسبة غير مؤكدة.`;
+    });
     setIdeaBusy(true); setIdeaMsg(""); setError("");
     try {
-      await marketingFetch<{ reply: string }>("/api/agent", { method: "POST", body: JSON.stringify({ message, history: [] }) });
-      setIdeaMsg("تمت إضافة الأفكار للصندوق. راجعها بالأسفل.");
+      const results = await Promise.allSettled(requests.map((message) => marketingFetch<{ reply: string }>("/api/agent", { method: "POST", body: JSON.stringify({ message, history: [] }) })));
+      const failed = results.filter((r) => r.status === "rejected").length;
+      setIdeaMsg(failed ? `اكتمل ${results.length - failed} من ${results.length}. ${failed} فشلت، جرّب "هات الأفكار" مرة تانية للباقي.` : "تمت إضافة الأفكار للصندوق. راجعها بالأسفل.");
       setFilter("pending"); await loadInbox(); void loadStatus();
     } catch (e) { setIdeaMsg(e instanceof Error ? e.message : "تعذر توليد الأفكار"); }
     finally { setIdeaBusy(false); }
