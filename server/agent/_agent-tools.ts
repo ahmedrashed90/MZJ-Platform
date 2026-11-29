@@ -179,6 +179,13 @@ AGENT_TOOLS.push(
     async run(input) { return strategyRead("inspirations", input.status ? { status: String(input.status) } : {}); },
   },
   {
+    name: "idea_stock",
+    mode: "read",
+    description: "رصيد الأفكار المعتمدة التي لم تُستخدم في كل تصنيف (بيعي قسط/كاش، براند، مواصفات، ويب سايت) مع عدد الفيديو والصور، مقابل المطلوب لكل تكليف: 9 أفكار (4 فيديو و5 صور). قراءة فقط.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    async run() { return strategyRead("idea_stock", {}); },
+  },
+  {
     name: "existing_ideas",
     mode: "read",
     description: "الأفكار الموجودة في الاستراتيجية (كود، عنوان، نوع، تصنيف، حالة مراجعة) لتجنب التكرار ولمعرفة آخر كود MZJ. فلاتر اختيارية: category، query (جزء من العنوان)، limit.",

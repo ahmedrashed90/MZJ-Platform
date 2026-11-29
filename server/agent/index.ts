@@ -5,6 +5,7 @@ import { chatCallsToday, recentAudit, tokenTotals, writeAudit } from "./_agent-a
 import { runAgentChat } from "./_agent-claude.js";
 import { approveExperience, experiencePlan, runExperienceBatch, synthesizeExperience } from "./_agent-experience.js";
 import { getKnowledgeFull, listKnowledgeAdmin, resetKnowledge, saveKnowledge } from "./_agent-knowledge.js";
+import { strategyRead } from "./_agent-strategy-client.js";
 import { approveProposal, decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
 
 /** /api/agent — owner (platform.superadmin) only. Phase 1: read-only chat + status + audit view. */
@@ -25,6 +26,10 @@ export default async function handler(request: VercelRequest, response: VercelRe
         const status = String(request.query.status || "pending");
         const proposals = await listProposals(status).catch(() => []);
         return response.status(200).json({ ok: true, pending, proposals });
+      }
+      if (request.query.stock === "1") {
+        try { return response.status(200).json(await strategyRead("idea_stock", {})); }
+        catch (error) { return response.status(200).json({ ok: false, error: error instanceof Error ? error.message : "تعذر قراءة رصيد الأفكار" }); }
       }
       if (request.query.experience === "1") return response.status(200).json({ ok: true, ...(await experiencePlan()) });
       if (request.query.knowledge === "1") {

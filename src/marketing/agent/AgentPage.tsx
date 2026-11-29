@@ -41,6 +41,12 @@ export function AgentPage() {
   const [ideaNotes, setIdeaNotes] = useState("");
   const [ideaBusy, setIdeaBusy] = useState(false);
   const [ideaMsg, setIdeaMsg] = useState("");
+  type StockRow = { approvedUnused: number; approvedUsed: number; pendingReview: number; video: number; image: number };
+  const [stock, setStock] = useState<{ stock: Record<string, StockRow>; salesCombined: { approvedUnused: number; video: number; image: number } } | null>(null);
+  const [stockErr, setStockErr] = useState("");
+  const loadStock = useCallback(() => marketingFetch<{ ok: boolean; error?: string; stock?: Record<string, StockRow>; salesCombined?: { approvedUnused: number; video: number; image: number } }>("/api/agent?stock=1")
+    .then((r) => { if (r.ok && r.stock && r.salesCombined) { setStock({ stock: r.stock, salesCombined: r.salesCombined }); setStockErr(""); } else setStockErr(r.error || "تعذر قراءة الرصيد"); })
+    .catch((e) => setStockErr(e instanceof Error ? e.message : "تعذر قراءة الرصيد")), []);
 
   const loadStatus = useCallback((withAudit = false) => marketingFetch<Status & { ok: boolean }>(`/api/agent${withAudit ? "?audit=1" : ""}`).then(setStatus).catch(() => setStatus(null)), []);
   const loadInbox = useCallback(() => marketingFetch<{ proposals: Proposal[]; pending: number }>(`/api/agent?inbox=1&status=${filter}`)
@@ -49,6 +55,7 @@ export function AgentPage() {
 
   useEffect(() => { void loadStatus(tab === "log"); }, [loadStatus, tab]);
   useEffect(() => { if (tab === "inbox") void loadInbox(); }, [tab, loadInbox]);
+  useEffect(() => { if (tab === "inbox") void loadStock(); }, [tab, loadStock]);
   useEffect(() => { if (tab === "knowledge") void loadPlan(); }, [tab, loadPlan]);
   useEffect(() => { if (tab === "knowledge") marketingFetch<{ sections: typeof sections }>("/api/agent?knowledge=1").then((r) => setSections(r.sections)).catch(() => setError("تعذر تحميل المكتبة")); }, [tab]);
   async function runExperience() {
@@ -151,6 +158,20 @@ export function AgentPage() {
 
       {tab === "inbox" ? (
         <>
+        <section className="agent-card agent-stock">
+          <h3>رصيد الأفكار (معتمدة ولم تُستخدم) <button type="button" className="agent-refresh" onClick={() => void loadStock()} aria-label="تحديث الرصيد"><ArrowClockwise size={14} /></button></h3>
+          {stockErr ? <p className="agent-note">{stockErr}</p> : null}
+          {stock ? (
+            <table>
+              <thead><tr><th>التصنيف</th><th>المتاح</th><th>فيديو</th><th>صور</th><th>الناقص عن 9</th></tr></thead>
+              <tbody>
+                {([["بيعي (قسط + كاش)", stock.salesCombined.approvedUnused, stock.salesCombined.video, stock.salesCombined.image], ...["تعريفي - بالبراند", "تعريفي - مواصفات السيارات", "تعريفي - بالويب سايت"].map((c): [string, number, number, number] => [c, stock.stock[c]?.approvedUnused ?? 0, stock.stock[c]?.video ?? 0, stock.stock[c]?.image ?? 0])] as [string, number, number, number][]).map(([label, n, v, im]) => (
+                  <tr key={label}><td>{label}</td><td>{n}</td><td>{v} / 4</td><td>{im} / 5</td><td className={n >= 9 && v >= 4 && im >= 5 ? "ok" : "bad"}>{Math.max(0, 9 - n)}{n >= 9 && (v < 4 || im < 5) ? " (النوع ناقص)" : ""}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          ) : !stockErr ? <p className="agent-note">جارٍ القراءة…</p> : null}
+        </section>
         <section className="agent-card agent-ideas">
           <h3>أفكار جديدة</h3>
           <label>الفكرة أو الموضوع المطلوب

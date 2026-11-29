@@ -43,3 +43,10 @@
 .agent-ideas-go:disabled { opacity: .6; cursor: progress; }
 
 .agent-idea-block { margin: 6px 0; padding: 8px 10px; border: 1px solid #e0d4c4; border-radius: 8px; background: #fffaf3; display: grid; gap: 2px; }
+
+.agent-stock { margin-bottom: 14px; }
+.agent-stock h3 { margin: 0 0 8px; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
+.agent-stock table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.agent-stock th, .agent-stock td { padding: 6px 8px; text-align: right; border-bottom: 1px solid #efe4d4; }
+.agent-stock td.ok { color: #1f7a4d; font-weight: 700; }
+.agent-stock td.bad { color: #a53030; font-weight: 700; }
