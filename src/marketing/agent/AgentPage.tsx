@@ -11,7 +11,7 @@ const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة",
 const IDEA_LABELS: [string, string][] = [["marketingCategory", "التصنيف"], ["type", "النوع"], ["hook", "الهوك"], ["audienceAndGoal", "الجمهور والهدف"], ["message", "الرسالة"], ["creativeTreatment", "المعالجة"], ["visualDescription", "الوصف البصري"], ["screenText", "نص الشاشة"], ["script", "السكربت"], ["executionMethod", "أسلوب التنفيذ"], ["productionNotes", "تنبيهات التنفيذ"], ["shootingAssets", "مطلوبات التصوير"]];
 const FILTERS: [string, string][] = [["pending", "بانتظار موافقتي"], ["approved", "تمت الموافقة"], ["done", "تم التنفيذ"], ["rejected", "مرفوضة"]];
 const IDEA_CATEGORIES = ["تعريفي - بالبراند", "تعريفي - بالويب سايت", "تعريفي - مواصفات السيارات", "بيعي - قسط", "بيعي - كاش"];
-const IDEA_TYPES: [string, string][] = [["any", "يختار المدير"], ["image", "صور"], ["video", "فيديو"]];
+const IDEA_TYPES: [string, string][] = [["image", "صور"], ["video", "فيديو"]];
 const SUGGESTIONS = ["إيه وضع التسويق النهارده؟", "إيه التاسكات المتأخرة؟ ولو فيه تأخير ضيفه للصندوق", "اعرض جدول النشر الأسبوع الجاي", "لخّص الأجندات الحالية"];
 
 export function AgentPage() {
@@ -37,7 +37,7 @@ export function AgentPage() {
   const [ideaTopic, setIdeaTopic] = useState("");
   const [ideaCount, setIdeaCount] = useState(3);
   const [ideaCats, setIdeaCats] = useState<string[]>([]);
-  const [ideaType, setIdeaType] = useState("any");
+  const [ideaTypes, setIdeaTypes] = useState<string[]>(["image", "video"]);
   const [ideaNotes, setIdeaNotes] = useState("");
   const [ideaBusy, setIdeaBusy] = useState(false);
   const [ideaMsg, setIdeaMsg] = useState("");
@@ -103,9 +103,10 @@ export function AgentPage() {
     if (ideaBusy) return;
     if (!topic) { setIdeaMsg("اكتب الفكرة أو الموضوع المطلوب"); return; }
     if (!ideaCats.length) { setIdeaMsg("اختر تصنيفًا واحدًا على الأقل"); return; }
+    if (!ideaTypes.length) { setIdeaMsg("اختر النوع: صور أو فيديو أو الاثنين"); return; }
     const cats = IDEA_CATEGORIES.filter((c) => ideaCats.includes(c));
-    const typeLabel = ideaType === "image" ? " - النوع: صورة" : ideaType === "video" ? " - النوع: فيديو" : "";
-    const lines = Array.from({ length: ideaCount }, (_, i) => `${i + 1}) التصنيف: ${cats[i % cats.length]}${typeLabel}`).join("\n");
+    const types = IDEA_TYPES.map(([k]) => k).filter((k) => ideaTypes.includes(k));
+    const lines = Array.from({ length: ideaCount }, (_, i) => `${i + 1}) التصنيف: ${cats[i % cats.length]} - النوع: ${types[Math.floor(i / cats.length) % types.length] === "video" ? "فيديو" : "صورة"}`).join("\n");
     const message = `اقترح ${ideaCount} ${ideaCount === 1 ? "فكرة" : "أفكار"} عن: ${topic}\n\n${lines}\n${ideaNotes.trim() ? `\nملاحظات المالك: ${ideaNotes.trim()}\n` : ""}\nقبل ما تكتب: اقرأ brand_context و experience_guide، واسحب إلهام من الملهمات، وراجع existing_ideas عشان ما تتكررش.\n\nأضف كل فكرة كاقتراح idea_suggestion في استدعاء propose_action منفصل بحقل idea كامل، والتصنيف والنوع (لو محدد) بالظبط زي ما كتبتهم. بدون تواريخ ولا منفذين ولا أكواد، وبدون أي سعر أو قسط أو نسبة غير مؤكدة.`;
     setIdeaBusy(true); setIdeaMsg(""); setError("");
     try {
@@ -155,9 +156,9 @@ export function AgentPage() {
             <label>عدد الأفكار
               <select value={ideaCount} onChange={(e) => setIdeaCount(Number(e.target.value))} disabled={ideaBusy}>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}</select>
             </label>
-            <label>النوع
-              <select value={ideaType} onChange={(e) => setIdeaType(e.target.value)} disabled={ideaBusy}>{IDEA_TYPES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select>
-            </label>
+            <fieldset disabled={ideaBusy} className="agent-types"><legend>النوع (اختر واحدًا أو الاثنين)</legend>
+              {IDEA_TYPES.map(([k, label]) => <label key={k} className="agent-check"><input type="checkbox" checked={ideaTypes.includes(k)} onChange={(e) => setIdeaTypes((cur) => e.target.checked ? [...cur, k] : cur.filter((x) => x !== k))} /> {label}</label>)}
+            </fieldset>
           </div>
           <fieldset disabled={ideaBusy}><legend>التصنيف (اختر واحدًا أو أكثر)</legend>
             {IDEA_CATEGORIES.map((c) => <label key={c} className="agent-check"><input type="checkbox" checked={ideaCats.includes(c)} onChange={(e) => setIdeaCats((cur) => e.target.checked ? [...cur, c] : cur.filter((x) => x !== c))} /> {c}</label>)}
@@ -167,7 +168,7 @@ export function AgentPage() {
           </label>
           <button type="button" className="agent-ideas-go" onClick={() => void requestIdeas()} disabled={ideaBusy}>{ideaBusy ? "جارٍ توليد الأفكار… قد يستغرق دقيقة" : "هات الأفكار"}</button>
           {ideaMsg ? <p className="agent-note">{ideaMsg}</p> : null}
-          {ideaCats.length > 1 ? <p className="agent-note">الأفكار توزَّع على التصنيفات المختارة بالتناوب.</p> : null}
+          {ideaCats.length > 1 || ideaTypes.length > 1 ? <p className="agent-note">الأفكار توزَّع على التصنيفات والأنواع المختارة بالتناوب.</p> : null}
         </section>
         <section className="agent-card">
           <div className="agent-filters">{FILTERS.map(([k, label]) => <button type="button" key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{label}</button>)}</div>
