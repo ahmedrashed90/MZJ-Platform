@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowClockwise } from "@phosphor-icons/react";
+import { ArrowClockwise, Pulse, ClipboardText, WarningCircle, PencilSimple, CalendarBlank, PaperPlaneRight, CalendarCheck, UsersThree, Stack, ChatCircleDots } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
 import "./live-dashboard.css";
 
@@ -62,7 +62,7 @@ export function LiveDashboard() {
   return (
     <section className="agent-card ld-root">
       <div className="ld-head">
-        <h3>اللوحة الحية — إيه اللي محتاج انتباهك دلوقتي</h3>
+        <div className="ld-heading"><span className="agent-section-icon"><Pulse size={24} /></span><div><h3>اللوحة الحية</h3><p>إيه اللي محتاج انتباهك دلوقتي</p></div></div>
         <small>{data ? `تحديث ${new Date(data.generatedAt).toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })} · تلقائي كل دقيقة` : ""}</small>
         <button type="button" className="agent-refresh" onClick={() => void load()} disabled={loading} aria-label="تحديث اللوحة"><ArrowClockwise size={14} /></button>
       </div>
@@ -70,45 +70,45 @@ export function LiveDashboard() {
       {!data && !err ? <p className="agent-note">جارٍ القراءة…</p> : null}
       {data ? (
         <>
-          <ul className="ld-brief">{data.attention.map((l) => <li key={l}>{l}</li>)}</ul>
+          <div className="ld-attention"><h4><WarningCircle size={21} /> أولويات المتابعة</h4><ul className="ld-brief">{data.attention.map((l) => <li key={l}>{l}</li>)}</ul></div>
           <div className="ld-kpis">
-            <div className={data.waitingReview.count ? "hot" : ""}><b>{data.waitingReview.count}</b><span>بانتظار المراجعة</span></div>
-            <div className={data.overdue.count ? "hot" : ""}><b>{data.overdue.count}</b><span>متأخر</span></div>
-            <div><b>{data.atExecutorRevisions.length}</b><span>عند المنفذين للتعديل</span></div>
-            <div><b>{data.dueSoon.length}</b><span>يُسلَّم خلال 3 أيام</span></div>
-            <div><b>{pt?.today.total ?? 0}</b><span>نشر اليوم</span></div>
-            <div><b>{pt?.tomorrow.total ?? 0}</b><span>نشر بكرة</span></div>
+            <div className={data.waitingReview.count ? "hot" : ""}><span className="ld-kpi-icon"><ClipboardText size={21} /></span><b>{data.waitingReview.count}</b><span>بانتظار المراجعة</span></div>
+            <div className={data.overdue.count ? "hot" : ""}><span className="ld-kpi-icon"><WarningCircle size={21} /></span><b>{data.overdue.count}</b><span>متأخر</span></div>
+            <div className="ld-revision"><span className="ld-kpi-icon"><PencilSimple size={21} /></span><b>{data.atExecutorRevisions.length}</b><span>عند المنفذين للتعديل</span></div>
+            <div className="ld-due"><span className="ld-kpi-icon"><CalendarBlank size={21} /></span><b>{data.dueSoon.length}</b><span>يُسلَّم خلال 3 أيام</span></div>
+            <div><span className="ld-kpi-icon"><PaperPlaneRight size={21} /></span><b>{pt?.today.total ?? 0}</b><span>نشر اليوم</span></div>
+            <div><span className="ld-kpi-icon"><CalendarCheck size={21} /></span><b>{pt?.tomorrow.total ?? 0}</b><span>نشر بكرة</span></div>
           </div>
           <div className="ld-grid">
-            <div><h4>ملفات مرفوعة وبانتظار مراجعتك</h4><ItemList items={data.waitingReview.items} mode="wait" /></div>
-            <div><h4>متأخر عن موعد التسليم</h4><ItemList items={data.overdue.items} mode="late" /></div>
-            <div><h4>عند المنفذين للتعديل</h4><ItemList items={data.atExecutorRevisions} mode="late" /></div>
-            <div><h4>مستحق خلال 3 أيام</h4><ItemList items={data.dueSoon} mode="soon" /></div>
-            <div>
-              <h4>النشر اليوم وبكرة</h4>
+            <div className="ld-panel ld-review-panel"><h4><ClipboardText size={19} /> ملفات مرفوعة وبانتظار مراجعتك</h4><ItemList items={data.waitingReview.items} mode="wait" /></div>
+            <div className="ld-panel ld-overdue-panel"><h4><WarningCircle size={19} /> متأخر عن موعد التسليم</h4><ItemList items={data.overdue.items} mode="late" /></div>
+            <div className="ld-panel"><h4><PencilSimple size={19} /> عند المنفذين للتعديل</h4><ItemList items={data.atExecutorRevisions} mode="late" /></div>
+            <div className="ld-panel"><h4><CalendarBlank size={19} /> مستحق خلال 3 أيام</h4><ItemList items={data.dueSoon} mode="soon" /></div>
+            <div className="ld-panel">
+              <h4><PaperPlaneRight size={19} /> النشر اليوم وبكرة</h4>
               {[["اليوم", data.publishing.today], ["بكرة", data.publishing.tomorrow]].map(([label, rows]) => (
                 <p className="ld-pub" key={String(label)}><b>{String(label)}:</b> {(rows as PubRow[]).length ? (rows as PubRow[]).map((r) => `${r.platform} · ${r.postType} · ${r.status} (${r.count})`).join(" — ") : "لا يوجد"}</p>
               ))}
               {data.publishing.failedLast7Days.length ? <p className="ld-pub bad">فشل خلال 7 أيام: {data.publishing.failedLast7Days.map((f) => `${f.date} ${f.platform}`).join("، ")}</p> : null}
             </div>
-            <div>
-              <h4>أجندة تُنشر خلال 7 أيام بدون كابشن</h4>
+            <div className="ld-panel">
+              <h4><ChatCircleDots size={19} /> أجندة تُنشر خلال 7 أيام بدون كابشن</h4>
               {data.agendaMissingCaption.length ? (
                 <ul className="ld-list">{data.agendaMissingCaption.slice(0, 10).map((a, i) => <li key={`${a.planNo}${a.date}${i}`}><b>{a.idea}</b><span>{a.planNo}</span><em className="soon">{a.date}</em></li>)}</ul>
               ) : <p className="ld-empty">كل القريب له كابشن.</p>}
             </div>
-            <div>
-              <h4>حمل المنفذين</h4>
+            <div className="ld-panel ld-wide">
+              <h4><UsersThree size={19} /> حمل المنفذين</h4>
               {data.assignees.length ? (
-                <table className="ld-table"><thead><tr><th>المنفذ</th><th>تنفيذ</th><th>مراجعة</th><th>تعديل</th></tr></thead>
-                  <tbody>{data.assignees.map((a) => <tr key={a.name}><td>{a.name}</td><td>{a.inProgress}</td><td className={a.submitted ? "bad" : ""}>{a.submitted}</td><td>{a.revision}</td></tr>)}</tbody></table>
+                <div className="agent-table-scroll"><table className="ld-table"><thead><tr><th>المنفذ</th><th>تنفيذ</th><th>مراجعة</th><th>تعديل</th></tr></thead>
+                  <tbody>{data.assignees.map((a) => <tr key={a.name}><td>{a.name}</td><td>{a.inProgress}</td><td className={a.submitted ? "bad" : ""}>{a.submitted}</td><td>{a.revision}</td></tr>)}</tbody></table></div>
               ) : <p className="ld-empty">لا يوجد.</p>}
             </div>
-            <div>
-              <h4>رصيد الأفكار مقابل تاسك كامل (4 فيديو + 5 صور)</h4>
+            <div className="ld-panel ld-wide">
+              <h4><Stack size={19} /> رصيد الأفكار مقابل تاسك كامل (4 فيديو + 5 صور)</h4>
               {data.ideaStock.ok && data.ideaStock.rows ? (
-                <table className="ld-table"><thead><tr><th>التصنيف</th><th>فيديو</th><th>صور</th><th></th></tr></thead>
-                  <tbody>{data.ideaStock.rows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{r.video}</td><td>{r.image}</td><td className={r.enough ? "ok" : "bad"}>{r.enough ? "كافٍ" : `ناقص ${r.videoGap ? `${r.videoGap} فيديو ` : ""}${r.imageGap ? `${r.imageGap} صور` : ""}`}</td></tr>)}</tbody></table>
+                <div className="agent-table-scroll"><table className="ld-table"><thead><tr><th>التصنيف</th><th>فيديو</th><th>صور</th><th></th></tr></thead>
+                  <tbody>{data.ideaStock.rows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{r.video}</td><td>{r.image}</td><td className={r.enough ? "ok" : "bad"}>{r.enough ? "كافٍ" : `ناقص ${r.videoGap ? `${r.videoGap} فيديو ` : ""}${r.imageGap ? `${r.imageGap} صور` : ""}`}</td></tr>)}</tbody></table></div>
               ) : <p className="agent-note">{data.ideaStock.error || "تعذر القراءة"}</p>}
             </div>
           </div>

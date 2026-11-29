@@ -1,5 +1,8 @@
 import type { WorkFormat } from './marketing-workflow.js';
 
+/** Shared client/server rollout switch. Re-enable only after production sizes are agreed. */
+export const ENFORCE_FINAL_MEDIA_DIMENSIONS: boolean = false;
+
 export type MediaDimensions = { width: number; height: number };
 
 export function mediaDimensions(value: unknown): MediaDimensions | null {

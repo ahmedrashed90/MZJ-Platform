@@ -87,7 +87,7 @@ function captureTest() {
     '@phosphor-icons/react': {}, '../../components/Modal': {},
     '../../../shared/marketing-workflow': {}, '../../systemAccess': {},
     './dashboardSearch': {}, '../../../shared/marketing-review-note-format': {},
-    './creativeDocx': {}, './taskPresentation': {}, './mediaDimensions': {inspectFinalSelection:async()=>{throw Error('Unexpected media upload in capture test');}},
+    './creativeDocx': {}, './taskPresentation': {}, '../../../shared/marketing-media-dimensions': { ENFORCE_FINAL_MEDIA_DIMENSIONS: false }, './mediaDimensions': {inspectFinalSelection:async()=>{throw Error('Unexpected media upload in capture test');}},
   };
   const module = { exports: {} };
   new Function('require', 'module', 'exports', compiled.outputText)(name => {

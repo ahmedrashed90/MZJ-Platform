@@ -7,7 +7,7 @@ const { pipeline } = require('node:stream/promises');
 const { createLoader } = require('./marketing-workflow-test-support.cjs');
 const root = path.resolve(__dirname,'..');
 const load = createLoader(root);
-const {assertFinalMediaDimensions,mediaDimensions}=load('shared/marketing-media-dimensions.ts');
+const {assertFinalMediaDimensions,mediaDimensions,ENFORCE_FINAL_MEDIA_DIMENSIONS}=load('shared/marketing-media-dimensions.ts');
 const {mediaByteRange,mediaResponseRange,inlineMediaMime}=load('server/marketing/media-range.ts');
 const format=(width,height)=>({id:`${width}x${height}`,name:'target',width,height});
 const square=format(1080,1080),portrait=format(1080,1920),landscape=format(1920,1080);
@@ -68,13 +68,16 @@ test('Google Drive receives the same range without exposing its token',async()=>
  assert.equal(request.init.headers.Range,'bytes=0-1023');assert.equal(request.init.headers.Authorization,'Bearer private-token');assert.equal(request.init.headers['Accept-Encoding'],'identity');
  await openGoogleDriveFile({},'drive-file','*/*');assert.equal(request.init.headers.Range,undefined);
 });
-test('Workflow calls dimension validation before staging any selected final file; preview keeps format identity',()=>{
+test('Shared rollout switch gates both upload checks; strict validation precedes staging when enabled; preview keeps format identity',()=>{
+ assert.equal(typeof ENFORCE_FINAL_MEDIA_DIMENSIONS,'boolean');
  const task=fs.readFileSync(path.join(root,'src/marketing/workflow/TaskDetail.tsx'),'utf8');
  const upload=task.slice(task.indexOf('async function upload(files:'),task.indexOf('function beginRevision'));
+ assert.match(upload,/category === 'final' && ENFORCE_FINAL_MEDIA_DIMENSIONS\s*\? await inspectFinalSelection/);
  assert(upload.indexOf('await inspectFinalSelection')<upload.indexOf('await persist()'));
  assert(upload.indexOf('await inspectFinalSelection')<upload.indexOf('await uploadWorkFile'));
  assert(upload.includes('dimensions: dimensions[index]'));
  const server=fs.readFileSync(path.join(root,'server/marketing/workflow.ts'),'utf8');
+ assert.match(server,/if \(ENFORCE_FINAL_MEDIA_DIMENSIONS\) \{\s*assertFinalMediaDimensions\(body.dimensions/);
  assert(server.indexOf('assertFinalMediaDimensions(body.dimensions')<server.indexOf('insert into marketing.files',server.indexOf('async function prepareUpload')));
  assert(server.includes('mediaByteRange(request.headers.range)'));
  const preview=fs.readFileSync(path.join(root,'src/marketing/workflow/components.tsx'),'utf8');

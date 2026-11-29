@@ -15,7 +15,7 @@ import { normalizeMarketingPublishFormat } from '../../shared/marketing-publishi
 import { normalizeYouTubePublishOptions } from '../../shared/youtube-publishing.js';
 import { finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
-import { assertFinalMediaDimensions } from '../../shared/marketing-media-dimensions.js';
+import { assertFinalMediaDimensions, ENFORCE_FINAL_MEDIA_DIMENSIONS } from '../../shared/marketing-media-dimensions.js';
 import { mediaByteRange } from './media-range.js';
 import { classifyWorkPublicationTiming, saudiCalendarDay } from '../../shared/marketing-publication-timing.js';
 import { buildCalendarPlanEvents, type CalendarPlanRow } from '../../shared/marketing-plan-calendar.js';
@@ -1170,7 +1170,9 @@ async function prepareUpload(sql: Sql, body: Row, user: SessionUser) {
         if (!workFileMatches(item.media_kind, fileName, mimeType)) throw new Error(W.fileInvalid);
         formats = [...new Set(list(body.formatIds).map(id))];
         if (!formats.length || formats.some(formatId => !list(item.formats).some(f => f.id === formatId))) throw new Error(W.selectFormats);
-        assertFinalMediaDimensions(body.dimensions, list(item.formats).filter(f => formats.includes(f.id)));
+        if (ENFORCE_FINAL_MEDIA_DIMENSIONS) {
+          assertFinalMediaDimensions(body.dimensions, list(item.formats).filter(f => formats.includes(f.id)));
+        }
         const lockedFormats = await tx<any[]>`select format_id from marketing.work_format_reviews
           where item_id=${itemId}::uuid and status in ('approved','submitted') and format_id=any(${formats}::text[])`;
         if (lockedFormats.length) throw new Error('لا يمكن استبدال مقاس معتمد أو قيد المراجعة');

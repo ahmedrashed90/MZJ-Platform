@@ -11,6 +11,7 @@ import { parseReviewNote } from '../../../shared/marketing-review-note-format';
 import { downloadCreativeTreatmentDocx } from './creativeDocx';
 import { STRATEGY_TASK_CATEGORIES, taskCategoryLabel, taskIdeaGroups, taskIdeaTitles } from './taskPresentation';
 import { inspectFinalSelection } from './mediaDimensions';
+import { ENFORCE_FINAL_MEDIA_DIMENSIONS } from '../../../shared/marketing-media-dimensions';
 
 function submittedDayInRiyadh(value: string | null | undefined) {
   if (!value) return '—';
@@ -509,7 +510,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
       const uploadController = new AbortController(); controller.current = uploadController;
       try {
         const formats = item.formats.filter(format => formatIds.includes(format.id));
-        const dimensions = category === 'final'
+        const dimensions = category === 'final' && ENFORCE_FINAL_MEDIA_DIMENSIONS
           ? await inspectFinalSelection(selected, item.media_kind, formats, uploadController.signal,
             file => setProgress({ name: `\u062c\u0627\u0631\u064a \u0627\u0644\u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0645\u0642\u0627\u0633: ${file.name}`, percent: 0 })) : [];
         if (uploadController.signal.aborted) throw new DOMException(W.cancel, 'AbortError');

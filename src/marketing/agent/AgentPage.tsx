@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Robot, PaperPlaneRight, CheckCircle, XCircle, ArrowClockwise, Tray } from "@phosphor-icons/react";
+import { Robot, PaperPlaneRight, CheckCircle, XCircle, ArrowClockwise, Tray, BookOpen, ClockCounterClockwise, ChartBar, Sparkle } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
 import { LiveDashboard } from "./LiveDashboard";
 import "./agent.css";
@@ -147,13 +147,22 @@ export function AgentPage() {
     <div className="marketing-page agent-page" dir="rtl">
       {status && !status.configured ? <p className="agent-warn">مفتاح Claude API غير مضبوط في Vercel.</p> : null}
       {status && status.configured && !status.strategyConfigured ? <p className="agent-warn">الربط مع سيستم الاستراتيجية غير مفعّل (MZJ_STRATEGY_AGENT_KEY).</p> : null}
-      <div className="agent-tabs" role="tablist">
-        <button type="button" className={tab === "inbox" ? "on" : ""} onClick={() => setTab("inbox")}><Tray size={16} /> صندوق الموافقات{status?.pending ? <b>{status.pending}</b> : null}</button>
-        <button type="button" className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}><Robot size={16} /> المحادثة</button>
-        <button type="button" className={tab === "knowledge" ? "on" : ""} onClick={() => setTab("knowledge")}>مكتبة المعرفة</button>
-        <button type="button" className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}>سجل النشاط</button>
+      <header className="agent-hero">
+        <div className="agent-hero-main">
+          <span className="agent-hero-icon"><Robot size={32} weight="duotone" /></span>
+          <div><span className="agent-eyebrow">MZJ · MARKETING INTELLIGENCE</span><h1>مدير التسويق الذكي</h1><p>مركز متابعة الأداء والأفكار والموافقات</p></div>
+        </div>
+        {status ? <div className="agent-hero-metrics" aria-label="استخدام المدير الذكي">
+          <div><span>رسائل اليوم</span><strong dir="ltr">{status.callsToday} <small>/ {status.dailyCallLimit}</small></strong></div>
+          {status.spendTodayUsd !== null ? <><div><span>تكلفة اليوم (تقريبية)</span><strong dir="ltr">${status.spendTodayUsd}</strong></div><div><span>تكلفة الشهر (تقريبية)</span><strong dir="ltr">${status.spendMonthUsd}</strong></div></> : null}
+        </div> : null}
+      </header>
+      <div className="agent-tabs" role="tablist" aria-label="أقسام مدير التسويق الذكي">
+        <button type="button" role="tab" aria-selected={tab === "inbox"} className={tab === "inbox" ? "on" : ""} onClick={() => setTab("inbox")}><Tray size={16} /> صندوق الموافقات{status?.pending ? <b>{status.pending}</b> : null}</button>
+        <button type="button" role="tab" aria-selected={tab === "chat"} className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}><Robot size={16} /> المحادثة</button>
+        <button type="button" role="tab" aria-selected={tab === "knowledge"} className={tab === "knowledge" ? "on" : ""} onClick={() => setTab("knowledge")}><BookOpen size={18} /> مكتبة المعرفة</button>
+        <button type="button" role="tab" aria-selected={tab === "log"} className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}><ClockCounterClockwise size={18} /> سجل النشاط</button>
         <button type="button" className="agent-refresh" onClick={() => { void loadStatus(tab === "log"); if (tab === "inbox") void loadInbox(); }} aria-label="تحديث"><ArrowClockwise size={16} /></button>
-        {status ? <small>{status.callsToday} / {status.dailyCallLimit} رسالة اليوم{status.spendTodayUsd !== null ? ` · تكلفة اليوم ≈ $${status.spendTodayUsd} · الشهر ≈ $${status.spendMonthUsd}` : ""}</small> : null}
       </div>
       {error ? <p className="agent-warn">{error}</p> : null}
 
@@ -162,21 +171,21 @@ export function AgentPage() {
       {tab === "inbox" ? (
         <>
         <section className="agent-card agent-stock">
-          <h3>رصيد الأفكار (معتمدة ولم تُستخدم) <button type="button" className="agent-refresh" onClick={() => void loadStock()} aria-label="تحديث الرصيد"><ArrowClockwise size={14} /></button></h3>
+          <h3><ChartBar size={21} /> رصيد الأفكار (معتمدة ولم تُستخدم) <button type="button" className="agent-refresh" onClick={() => void loadStock()} aria-label="تحديث الرصيد"><ArrowClockwise size={14} /></button></h3>
           {stockErr ? <p className="agent-note">{stockErr}</p> : null}
           {stock ? (
-            <table>
+            <div className="agent-table-scroll"><table>
               <thead><tr><th>التصنيف</th><th>المتاح</th><th>فيديو</th><th>صور</th><th>الناقص عن 9</th></tr></thead>
               <tbody>
                 {([["بيعي (قسط + كاش)", stock.salesCombined.approvedUnused, stock.salesCombined.video, stock.salesCombined.image], ...["تعريفي - بالبراند", "تعريفي - مواصفات السيارات", "تعريفي - بالويب سايت"].map((c): [string, number, number, number] => [c, stock.stock[c]?.approvedUnused ?? 0, stock.stock[c]?.video ?? 0, stock.stock[c]?.image ?? 0])] as [string, number, number, number][]).map(([label, n, v, im]) => (
                   <tr key={label}><td>{label}</td><td>{n}</td><td>{v} / 4</td><td>{im} / 5</td><td className={n >= 9 && v >= 4 && im >= 5 ? "ok" : "bad"}>{Math.max(0, 9 - n)}{n >= 9 && (v < 4 || im < 5) ? " (النوع ناقص)" : ""}</td></tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           ) : !stockErr ? <p className="agent-note">جارٍ القراءة…</p> : null}
         </section>
         <section className="agent-card agent-ideas">
-          <h3>أفكار جديدة</h3>
+          <div className="agent-section-heading"><span className="agent-section-icon"><Sparkle size={23} /></span><div><h3>أفكار جديدة</h3><p>حدد الموضوع والتصنيف ونوع المحتوى</p></div></div>
           <label>الفكرة أو الموضوع المطلوب
             <input value={ideaTopic} onChange={(e) => setIdeaTopic(e.target.value)} placeholder="مثال: عيد الأم" disabled={ideaBusy} />
           </label>
@@ -198,7 +207,8 @@ export function AgentPage() {
           {ideaMsg ? <p className="agent-note">{ideaMsg}</p> : null}
           {ideaCats.length > 1 || ideaTypes.length > 1 ? <p className="agent-note">الأفكار توزَّع على التصنيفات والأنواع المختارة بالتناوب.</p> : null}
         </section>
-        <section className="agent-card">
+        <section className="agent-card agent-inbox">
+          <div className="agent-section-heading"><span className="agent-section-icon"><Tray size={23} /></span><div><h3>صندوق الموافقات</h3><p>مراجعة الاقتراحات والقرارات</p></div></div>
           <div className="agent-filters">{FILTERS.map(([k, label]) => <button type="button" key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{label}</button>)}</div>
           {!items.length ? (
             <div className="agent-empty"><p>{filter === "pending" ? "لا توجد اقتراحات بانتظارك. اطلب من المدير فحص التأخير أو مراجعة المحتوى من تبويب المحادثة وسيضع اقتراحاته هنا." : "لا يوجد شيء في هذه القائمة."}</p></div>
@@ -234,11 +244,12 @@ export function AgentPage() {
 
       {tab === "chat" ? (
         <section className="agent-card agent-chat">
+          <div className="agent-section-heading"><span className="agent-section-icon"><Robot size={25} weight="duotone" /></span><div><h3>المحادثة مع مدير التسويق</h3><p>تحليل ومتابعة واقتراحات مبنية على بيانات السيستم</p></div></div>
           <div className="agent-body">
             {!messages.length ? (
-              <div className="agent-empty"><p>اسأل عن حالة التسويق أو اطلب فحصًا. أي إجراء يستحق أضعه في صندوق الموافقات.</p>
+              <div className="agent-empty"><Robot size={38} weight="duotone" /><h3>كيف أقدر أساعدك اليوم؟</h3><p>اسأل عن حالة التسويق أو اطلب فحصًا. أي إجراء يستحق أضعه في صندوق الموافقات.</p>
                 <div className="agent-chips">{SUGGESTIONS.map((s) => <button type="button" key={s} onClick={() => send(s)}>{s}</button>)}</div></div>
-            ) : messages.map((m, i) => <div key={i} className={`agent-msg ${m.role}`}>{m.content}</div>)}
+            ) : messages.map((m, i) => <div key={i} className={`agent-msg ${m.role}`}><span className="agent-msg-name">{m.role === "user" ? "أنت" : "مدير التسويق الذكي"}</span>{m.content}</div>)}
             {busy ? <div className="agent-msg assistant agent-typing">يقرأ البيانات…</div> : null}
             <div ref={endRef} />
           </div>
@@ -250,7 +261,8 @@ export function AgentPage() {
       ) : null}
 
       {tab === "knowledge" ? (
-        <section className="agent-card">
+        <section className="agent-card agent-knowledge">
+          <div className="agent-section-heading"><span className="agent-section-icon"><BookOpen size={23} /></span><div><h3>مكتبة المعرفة</h3><p>تعليمات العمل ودليل الخبرة</p></div></div>
           <p className="agent-note">هذه تعليمات العمل اللي بيقرأها المدير قبل توليد الأفكار والكابشن والمراجعة. عدّل النص هنا والتغيير يسري فورًا بدون نشر. نصوص فقط، ولا تحتوي تواريخ أو جدولة.</p>
           <div className="agent-experience">
             <b>دليل الخبرة</b>
@@ -275,7 +287,8 @@ export function AgentPage() {
       ) : null}
 
       {tab === "log" ? (
-        <section className="agent-card">
+        <section className="agent-card agent-audit">
+          <div className="agent-section-heading"><span className="agent-section-icon"><ClockCounterClockwise size={23} /></span><div><h3>سجل النشاط</h3><p>متابعة العمليات المسجّلة</p></div></div>
           {!status?.audit?.length ? <div className="agent-empty"><p>لا يوجد نشاط مسجّل بعد.</p></div> : status.audit.map((a, i) => (
             <div key={i} className={`agent-log${a.ok ? "" : " bad"}`}><small>{new Date(a.created_at).toLocaleString("ar-SA")}</small><b>{a.kind}{a.tool ? ` · ${a.tool}` : ""}</b><span>{a.result_summary || ""}</span></div>
           ))}
