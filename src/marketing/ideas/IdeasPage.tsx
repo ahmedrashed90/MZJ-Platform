@@ -22,6 +22,8 @@ export function IdeasPage() {
   const [openCode, setOpenCode] = useState("");
   const [detail, setDetail] = useState<IdeaFull | null>(null);
   const [detailError, setDetailError] = useState("");
+  const [deciding, setDeciding] = useState(false);
+  const [decideMsg, setDecideMsg] = useState("");
 
   const load = useCallback(() => {
     setLoading(true);
@@ -39,6 +41,19 @@ export function IdeasPage() {
       .then((r) => setDetail(r.idea))
       .catch((e) => setDetailError(e instanceof Error ? e.message : "تعذر فتح البريف"));
   }, [openCode]);
+
+  async function decide(decision: "معتمد" | "مرفوض") {
+    if (!detail || deciding) return;
+    if (decision === "مرفوض" && !window.confirm("رفض الفكرة ونقلها إلى أرشيف الأفكار في الاستراتيجية؟")) return;
+    setDeciding(true); setDecideMsg("");
+    try {
+      await marketingFetch("/api/strategy-ideas", { method: "POST", body: JSON.stringify({ action: "review", code: detail.code, decision }) });
+      await load();
+      setOpenCode("");
+    } catch (e) { setDecideMsg(e instanceof Error ? e.message : "تعذر تسجيل القرار"); }
+    finally { setDeciding(false); }
+  }
+  const detailPending = detail ? (detail.reviewStatus !== "معتمد" && detail.reviewStatus !== "مرفوض") : false;
 
   const raw = useMemo(() => visibleIdeas(ideas), [ideas]);
   const counts = useMemo(() => sourceCounts(raw), [raw]);
@@ -79,7 +94,7 @@ export function IdeasPage() {
           const linked = isLinked(idea);
           const media = mediaType(idea);
           return (
-            <article key={idea.code} className={`ideas-card${idea.source === "claude" ? " claude" : ""}`}>
+            <article key={idea.code} className={`ideas-card${idea.source === "claude" ? " claude" : ""}`} data-cat={idea.marketingCategory || ""} data-status={status}>
               <div className="ideas-card-head">
                 {idea.source === "claude" ? <span className="ideas-badge">Claude</span> : null}
                 {idea.marketingCategory ? <span className="ideas-cat">{idea.marketingCategory}</span> : null}
@@ -88,11 +103,14 @@ export function IdeasPage() {
               </div>
               <h3>{idea.title}</h3>
               <p>{shorten(idea.message || idea.audienceAndGoal || idea.hook || "")}</p>
-              <div className="ideas-meta">
-                <span>المراجعة: <b className={status === "معتمد" ? "ok" : ""}>{status}</b> <b className={wasUsed(idea) ? "used" : "unused"}>{wasUsed(idea) ? "تم الاستخدام" : "لم يتم الاستخدام"}</b></span>
-                <span>المنفذ: <strong>{executorOf(idea)}</strong></span>
-                <span>التسليم: <strong>{dateLabel(idea.dueDate)}</strong></span>
+              <div className="ideas-tags">
+                <b className={`ideas-tag ${status === "معتمد" ? "ok" : status === "مرفوض" ? "bad" : "wait"}`}>{status}</b>
+                <b className={`ideas-tag ${wasUsed(idea) ? "used" : "unused"}`}>{wasUsed(idea) ? "تم الاستخدام" : "لم يتم الاستخدام"}</b>
               </div>
+              <dl className="ideas-meta">
+                <div><dt>المنفذ</dt><dd>{executorOf(idea)}</dd></div>
+                <div><dt>التسليم</dt><dd>{dateLabel(idea.dueDate)}</dd></div>
+              </dl>
               <div className="ideas-foot">
                 <span>{linked ? `مرتبط بتاسك ${idea.marketingTaskNo || ""}` : status === "معتمد" ? "جاهز للتكليف بعد اختيار السيارات" : "بانتظار قرار المراجعة"}</span>
                 <div>
@@ -109,7 +127,19 @@ export function IdeasPage() {
       {openCode ? (
         <div className="ideas-drawer" role="dialog" aria-modal="true">
           <div className="ideas-drawer-bar"><b>{openCode}</b><button type="button" onClick={() => setOpenCode("")} aria-label="إغلاق"><X size={18} /></button></div>
-          {detailError ? <p className="ideas-warn">{detailError}</p> : detail ? <IdeaBrief idea={detail} /> : <p className="ideas-note">جارٍ فتح البريف…</p>}
+          {detailError ? <p className="ideas-warn">{detailError}</p> : detail ? (
+            <>
+              {detailPending ? (
+                <div className="ideas-decision">
+                  <b>قرار الفكرة</b>
+                  <button type="button" className="ideas-btn primary" disabled={deciding} onClick={() => void decide("معتمد")}>اعتماد الفكرة</button>
+                  <button type="button" className="ideas-btn" disabled={deciding} onClick={() => void decide("مرفوض")}>رفض ونقل للأرشيف</button>
+                  {decideMsg ? <p className="ideas-warn">{decideMsg}</p> : null}
+                </div>
+              ) : <div className="ideas-decision"><b>قرار الفكرة:</b> {detail.reviewStatus}</div>}
+              <IdeaBrief idea={detail} />
+            </>
+          ) : <p className="ideas-note">جارٍ فتح البريف…</p>}
         </div>
       ) : null}
     </div>
