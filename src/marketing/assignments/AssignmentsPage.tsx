@@ -274,6 +274,8 @@ export default function AssignmentsPage() {
                 <div className="asg-history"><b>تاسكات سابقة لهذه الفكرة</b>{history[idea.code].map((t, k) => <span key={k}>#{t.taskNo} — {t.name}{t.isDeleted ? " (محذوف)" : ""} · {t.assignees.map((a) => `${a.name} ${a.dueOn || ""}`).join("، ")}</span>)}</div>
               ) : null}
 
+              <div className="asg-top">
+                <div className="asg-col">
               <section className="asg-card"><h3>١. نوع التاسك في التسويق</h3>
                 <div className="asg-row"><label>نوع التاسك<select value={typeId} onChange={(e) => setTypeId(e.target.value)}><option value="">اختر النوع</option>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label></div>
                 <p className="asg-note">اسم التاسك: <b>{taskName}</b></p>
@@ -287,6 +289,8 @@ export default function AssignmentsPage() {
                   {cfg.placement.kind === "campaign" ? draftPicker("الحملة (تاريخ التمويل)", "campaign", { draft: "draftId", name: "name", date: "date" }) : null}
                 </div>
               </section>
+                </div>
+                <div className="asg-col">
               <section className="asg-card"><h3>٣. المنفذون ومواعيد التسليم</h3>
                 {cfg.rows.map((r, idx) => {
                   const person = executors.find((x) => x.user_id + "|" + x.department_id === r.assignee);
@@ -302,6 +306,9 @@ export default function AssignmentsPage() {
                 <button type="button" className="asg-btn" disabled={cfg.rows.length >= 10} onClick={() => patch(idea.code, (c) => ({ ...c, rows: [...c.rows, { assignee: "", dueOn: today }] }))}>+ إضافة منفذ لهذه الفكرة</button>
               </section>
 
+                </div>
+              </div>
+              <div className="asg-bottom">
               <section className="asg-card"><h3>٤. السيارات</h3>
                 <div className="asg-row">
                   <label>نوع اختيار السيارات<select value={cfg.mode} onChange={(e) => patch(idea.code, (c) => ({ ...c, mode: e.target.value as IdeaCfg["mode"], cars: e.target.value === "none" ? [] : c.cars }))}>
@@ -329,6 +336,7 @@ export default function AssignmentsPage() {
                   {!sizes.length ? <p className="asg-note">لا توجد مقاسات.</p> : null}</div>
               </section>
 
+              </div>
               {detail ? null : <p className="asg-note">جارٍ تحميل بريف الفكرة…</p>}
             </>
           )}
