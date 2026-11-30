@@ -59,7 +59,9 @@ export function sanitizeIdea(raw: unknown): AgentIdea {
     idea.scenes = input.scenes.map((scene, i) => {
       if (!scene || typeof scene !== "object" || Array.isArray(scene)) throw new Error(`المشهد ${i + 1} غير صالح`);
       const row = scene as Record<string, unknown>;
-      const okKeys = new Set<string>([...SCENE_TEXT_KEYS, "startSecond", "endSecond"]);
+      // Saved proposals already contain the generated scene number. Accept it on re-validation,
+      // but always derive the canonical number from the array order instead of trusting the input.
+      const okKeys = new Set<string>([...SCENE_TEXT_KEYS, "number", "startSecond", "endSecond"]);
       for (const key of Object.keys(row)) if (!okKeys.has(key)) throw new Error(`الحقل ${key} غير مسموح داخل scenes`);
       const out: Record<string, unknown> = { number: i + 1 };
       for (const key of SCENE_TEXT_KEYS) { const v = cleanText(row[key], 4000, `scenes[${i + 1}].${key}`); if (v) out[key] = v; }

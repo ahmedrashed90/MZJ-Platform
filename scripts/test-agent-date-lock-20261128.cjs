@@ -62,6 +62,18 @@ const okIdea = { type: "video", marketingCategory: "بيعي - كاش", title: "
 const okImage = { type: "image", marketingCategory: "تعريفي - بالبراند", title: "عنوان صور تجريبي", imageSlides: [{ title: "الغلاف", screenText: "نص", visualDescription: "تصور" }, { screenText: "نص ٢", visualDescription: "تصور ٢", supportingText: "مساند", notes: "ملاحظة" }] };
 assert.equal(idea.sanitizeIdea(okImage).imageCount, 2);
 assert.equal(idea.sanitizeIdea(okIdea).scenes[0].number, 1);
+// The approvals inbox persists sanitized JSON, then sanitizes it again before push_idea.
+// That round-trip must accept the server-generated scene numbers and preserve the brief.
+const videoWithScenes = { ...okIdea, scenes: [okIdea.scenes[0], { ...okIdea.scenes[0], title: "الختام", goal: "دعوة للتواصل", location: "المعرض", startSecond: 4, endSecond: 9 }] };
+const savedIdea = JSON.parse(JSON.stringify(idea.sanitizeIdea(videoWithScenes)));
+assert.deepEqual(savedIdea.scenes.map((scene) => scene.number), [1, 2]);
+assert.deepEqual(idea.sanitizeIdea(savedIdea), savedIdea);
+assert.deepEqual(idea.sanitizeIdea({ ...savedIdea, scenes: savedIdea.scenes.map((scene) => ({ ...scene, number: 99 })) }), savedIdea);
+assert.deepEqual(idea.sanitizeIdea(idea.sanitizeIdea(okImage)), idea.sanitizeIdea(okImage));
+assert.doesNotThrow(() => guard.assertWriteAllowed({ action: "create_proposal", payload: idea.sanitizeIdea(savedIdea) }));
+for (const extra of [{ executor: "محمود" }, { publishAt: "2026-12-01" }, { code: "MZJ-1" }, { unexpected: "x" }, { startSecond: 601 }, { screenText: "" }]) {
+  assert.throws(() => idea.sanitizeIdea({ ...savedIdea, scenes: [{ ...savedIdea.scenes[0], ...extra }] }));
+}
 assert.doesNotThrow(() => guard.assertWriteAllowed({ action: "create_proposal", payload: idea.sanitizeIdea(okImage) }));
 assert.doesNotThrow(() => guard.assertWriteAllowed({ action: "create_proposal", payload: idea.sanitizeIdea(okIdea) }));
 for (const bad of [{ ...okImage, imageSlides: undefined }, { ...okImage, imageSlides: [{ screenText: "x" }] }, { ...okImage, imageCount: 5 }, { ...okImage, imageSlides: [{ screenText: "x", visualDescription: "y", date: "z" }] }, { ...okImage, imageSlides: [{ screenText: "ينزل 2026-12-01", visualDescription: "y" }] }, { ...okIdea, scenes: undefined }, { ...okIdea, scenes: [{ visual: "x", publishAt: "y" }] }, { ...okIdea, scenes: [{ visual: "x" }] }, { ...okIdea, scenes: [{ visual: "x", startSecond: 9999 }] }, { ...okIdea, captionsByPlatform: { google: "x" } }]) {
