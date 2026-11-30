@@ -111,7 +111,7 @@ check(styles.includes('marketing-meta-ads-chart-tooltip') && styles.includes('ma
 check(front.includes('aria-pressed={activeCampaignKey === point.key}') && front.includes('onClick={() => setActiveCampaignKey(') && front.includes('role="group"'), 'Every chart column is an accessible click target with independent active state');
 check(front.includes('مدير الحملة:') && front.includes('CampaignManagerEditor') && front.includes('save_meta_ads_campaign_manager'), 'Campaign manager is editable and displayed beside each chart campaign');
 check(front.includes('type="date"') && front.includes('dateFrom:') && front.includes('dateTo:'), 'Date From/To filters are wired to campaign report query');
-check(schema.includes('create table if not exists marketing.meta_ads_campaign_managers') && schema.includes('MARKETING_SCHEMA_VERSION = 4'), 'Dedicated additive schema migration persists manager names');
+check(schema.includes('create table if not exists marketing.meta_ads_campaign_managers') && schema.includes('MARKETING_SCHEMA_VERSION = 5'), 'Dedicated additive schema migration persists manager names');
 check(route.includes("action==='save_meta_ads_campaign_manager'") && route.includes("hasPermission(user,'marketing.engagement.view')") && route.includes("hasPermission(user,'marketing.campaign.edit')"), 'Server requires authenticated marketing permissions before save');
 
 const schemaCompiled = ts.transpileModule(schema, { fileName: '_marketing-schema.ts', compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -135,34 +135,42 @@ async function simulatedSchemaSetup(initialVersion) {
   await exports.ensureMarketingSchema();
   return migrations;
 }
-// The schema is now v4: existing installs must run only the missing *additive*
+// The schema is now v5: existing installs must run only the missing *additive*
 // migrations, and a fresh install must bootstrap v3 before adding v4 sizes.
 // Verify each historical starting version rather than assuming v3 is current.
 const upgradeV1 = await simulatedSchemaSetup(1);
-check(upgradeV1.length === 3
+check(upgradeV1.length === 4
+  && upgradeV1[3].includes('add column if not exists media_type')
   && upgradeV1[0].includes('create table if not exists marketing.meta_ads_campaign_managers')
   && upgradeV1[1].includes('platform_connections_platform_check')
   && upgradeV1[2].includes('create table if not exists marketing.production_dimensions')
   && !upgradeV1.some(script => script.includes('marketing.work_tasks')),
   'Existing v1 databases run only the additive manager, Google-provider, and dimensions migrations');
 const upgradeV0 = await simulatedSchemaSetup(0);
-check(upgradeV0.length === 2
+check(upgradeV0.length === 3
+  && upgradeV0[2].includes('add column if not exists media_type')
   && upgradeV0[0].includes('marketing.departments')
   && upgradeV0[0].includes('meta_ads_campaign_managers')
   && upgradeV0[1].includes('marketing.production_dimensions'),
   'Fresh databases bootstrap existing Marketing tables then add independent production dimensions');
 const upgradeV2 = await simulatedSchemaSetup(2);
-check(upgradeV2.length === 2
+check(upgradeV2.length === 3
+  && upgradeV2[2].includes('add column if not exists media_type')
   && upgradeV2[0].includes('platform_connections_platform_check')
   && upgradeV2[1].includes('marketing.production_dimensions'),
   'Legacy v2 databases run only the narrow Google-provider and dimensions migrations');
 const upgradeV3 = await simulatedSchemaSetup(3);
-check(upgradeV3.length === 1
+check(upgradeV3.length === 2
   && upgradeV3[0].includes('create table if not exists marketing.production_dimensions')
-  && upgradeV3[0].includes('on conflict(width,height) do nothing'),
-  'Existing v3 databases only add deduplicated production dimensions');
-check((await simulatedSchemaSetup(4)).length === 0,
-  'Current v4 databases never rerun Marketing DDL on regular requests');
+  && upgradeV3[0].includes('on conflict(width,height) do nothing')
+  && upgradeV3[1].includes('add column if not exists media_type'),
+  'Existing v3 databases add deduplicated production dimensions, then the additive size profile columns');
+const upgradeV4 = await simulatedSchemaSetup(4);
+check(upgradeV4.length === 1 && upgradeV4[0].includes('add column if not exists media_type')
+  && !upgradeV4[0].includes('drop table') && !upgradeV4[0].includes('delete from'),
+  'Existing v4 databases only add the non-destructive size profile columns');
+check((await simulatedSchemaSetup(5)).length === 0,
+  'Current v5 databases never rerun Marketing DDL on regular requests');
 // Render the actual TSX card functions with a small JSX runtime mock to catch
 // layout/data regressions beyond string-based source checks.
 const debugFrontend = ts.transpileModule(front.replace('export function MetaAdsPanel()', 'export const __campaignMetricCardForTest = CampaignMetricCard;\nexport const __campaignNameForTest = campaignDisplayName;\nexport const __campaignNameTextForTest = CampaignNameText;\nexport function MetaAdsPanel()'), {
