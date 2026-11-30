@@ -456,7 +456,7 @@ async function marketingMeta(sql: ReturnType<typeof getSql>, user: SessionUser, 
     sql<any[]>`select to_regclass('marketing.production_dimensions') is not null as ready`,
   ]);
   const productionDimensions = productionRows[0]?.ready
-    ? await sql<any[]>`select id::text,width,height from marketing.production_dimensions where is_active=true order by width,height,id`
+    ? await sql<any[]>`select id::text,width,height,media_type,aspect_ratio,orientation,platform_codes from marketing.production_dimensions where is_active=true order by media_type nulls first,aspect_ratio nulls first,width nulls last,height nulls last,id`
     : [...new Map(postTypes.filter((row:any) => Number(row.width)>0 && Number(row.height)>0)
         .map((row:any) => [`${row.width}x${row.height}`,{id:row.id,width:row.width,height:row.height}])).values()];
   const connections = await sql<any[]>`select * from marketing.platform_connections order by platform`;
@@ -2352,29 +2352,36 @@ async function saveCampaignType(sql:ReturnType<typeof getSql>,body:any){const id
 async function saveProductionDimension(sql:ReturnType<typeof getSql>,body:any,user:SessionUser){
   if(!hasPermission(user,'settings.marketing.manage'))throw new Error('لا توجد صلاحية لتعديل مقاسات التسويق');
   const dimensionId=clean(body.id);
-  const width=Number(body.width),height=Number(body.height);
-  if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>16384||height>16384)
-    throw new Error('العرض والارتفاع مطلوبان بأرقام صحيحة من 1 إلى 16384');
+  const mediaType=clean(body.mediaType),aspectRatio=clean(body.aspectRatio);
+  if(!['image','video'].includes(mediaType))throw new Error('نوع المحتوى مطلوب (صورة أو فيديو)');
+  if(!['4:5','9:16','1:1','16:9'].includes(aspectRatio))throw new Error('نسبة الأبعاد غير صحيحة');
+  const orientation=aspectRatio==='1:1'?'square':aspectRatio==='16:9'?'horizontal':'vertical';
+  const hasSize=clean(body.width)!==''||clean(body.height)!=='';
+  let width:number|null=null,height:number|null=null;
+  if(hasSize){
+    width=Number(body.width);height=Number(body.height);
+    if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>16384||height>16384)
+      throw new Error('المقاس اختياري، لكن إن أُدخل فالعرض والارتفاع بأرقام صحيحة من 1 إلى 16384');
+  }
+  const platformCodes=[...new Set(arrayValue<string>(body.platformCodes).map(item=>clean(item)).filter(Boolean))];
   const [existing]=await sql<any[]>`select id::text,is_active from marketing.production_dimensions
-    where width=${width} and height=${height} limit 1`;
+    where media_type=${mediaType} and aspect_ratio=${aspectRatio} and coalesce(width,0)=${width||0} and coalesce(height,0)=${height||0} limit 1`;
   if(existing && existing.id!==dimensionId){
-    // Editing a different dimension must never reactivate another row and
-    // silently leave the edited one unchanged. New additions may revive an
-    // archived size while preserving its historic UUID in existing tasks.
     if(!dimensionId && !existing.is_active){
-      await sql`update marketing.production_dimensions set is_active=true,updated_at=now() where id=${existing.id}::uuid`;
+      await sql`update marketing.production_dimensions set is_active=true,platform_codes=${sql.json(dbJson(platformCodes))},orientation=${orientation},updated_at=now() where id=${existing.id}::uuid`;
       return {ok:true,message:'تم إعادة تفعيل المقاس الموجود دون تكراره'};
     }
-    throw new Error('المقاس موجود بالفعل. لا يمكن تكرار نفس العرض والارتفاع');
+    throw new Error('هذا النوع بنفس النسبة والمقاس موجود بالفعل');
   }
   if(dimensionId){
-    const [current]=await sql<any[]>`select id from marketing.production_dimensions where id=${dimensionId}::uuid and is_active=true`;
+    const [current]=await sql<any[]>`select id,width,height from marketing.production_dimensions where id=${dimensionId}::uuid and is_active=true`;
     if(!current)throw new Error('المقاس المحدد غير موجود');
-    await sql`update marketing.production_dimensions set width=${width},height=${height},updated_at=now() where id=${dimensionId}::uuid`;
+    // Pixel size of an existing row is the identity used by saved tasks: never rewrite it.
+    await sql`update marketing.production_dimensions set media_type=${mediaType},aspect_ratio=${aspectRatio},orientation=${orientation},platform_codes=${sql.json(dbJson(platformCodes))},updated_at=now() where id=${dimensionId}::uuid`;
   }else{
-    await sql`insert into marketing.production_dimensions(width,height) values(${width},${height})`;
+    await sql`insert into marketing.production_dimensions(width,height,media_type,aspect_ratio,orientation,platform_codes) values(${width},${height},${mediaType},${aspectRatio},${orientation},${sql.json(dbJson(platformCodes))})`;
   }
-  return {ok:true,message:'تم حفظ المقاس المستقل عن المنصات'};
+  return {ok:true,message:'تم حفظ المقاس'};
 }
 
 async function savePlatform(sql:ReturnType<typeof getSql>,body:any){const id=clean(body.id),name=clean(body.name),code=safeCode(body.code||name).toLowerCase(),postTypes=arrayValue(body.postTypes);if(!name||!code)throw new Error("اسم المنصة مطلوب");return sql.begin(async(tx)=>{const[row]=id?await tx<any[]>`update marketing.platforms set name=${name},code=${code},updated_at=now() where id=${id}::uuid returning *,id::text`:await tx<any[]>`insert into marketing.platforms(name,code) values(${name},${code}) returning *,id::text`;await tx`update marketing.platform_post_types set is_active=false,updated_at=now() where platform_id=${row.id}::uuid`;for(const item of postTypes){const postName=clean(item.name);if(!postName)continue;await tx`insert into marketing.platform_post_types(platform_id,name,width,height,is_active) values(${row.id}::uuid,${postName},${numberValue(item.width)||null},${numberValue(item.height)||null},true) on conflict(platform_id,name) do update set width=excluded.width,height=excluded.height,is_active=true,updated_at=now()`;}return{ok:true,row,message:"تم حفظ المنصة وأنواع النشر"};});}

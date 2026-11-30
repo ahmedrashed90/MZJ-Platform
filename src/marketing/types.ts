@@ -13,7 +13,7 @@ export type CampaignType = { id: string; name: string; short_code: string; code_
 export type MarketingPlatform = { id: string; code: string; name: string };
 export type PlatformPostType = { id: string; platform_id: string; name: string; width?: number | null; height?: number | null };
 /** Platform-independent required output size; never duplicates by (width,height). */
-export type ProductionDimension = { id: string; width: number; height: number };
+export type ProductionDimension = { id: string; width?: number | null; height?: number | null; media_type?: 'image' | 'video' | null; aspect_ratio?: string | null; orientation?: 'vertical' | 'horizontal' | 'square' | null; platform_codes?: string[] };
 export type Funnel = { id: string; name: string };
 export type MarketingLocation = { id: string; code: string; name: string; branch_code?: string | null };
 export type StockCar = {

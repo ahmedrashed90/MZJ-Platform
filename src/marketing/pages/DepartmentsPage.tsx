@@ -15,6 +15,15 @@ const CREATIVE_PUBLISH_FORMAT_OPTIONS = [
   { value: "short", label: "Shorts" },
 ] as const;
 
+const MEDIA_TYPE_LABEL = { image: "صورة", video: "فيديو" } as const;
+const ORIENTATION_LABEL = { vertical: "رأسي", horizontal: "أفقي", square: "مربع" } as const;
+const ASPECT_RATIO_OPTIONS = [
+  { value: "4:5", orientation: "رأسي" },
+  { value: "9:16", orientation: "رأسي" },
+  { value: "1:1", orientation: "مربع" },
+  { value: "16:9", orientation: "أفقي" },
+] as const;
+
 export function DepartmentsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [meta, setMeta] = useState<MarketingMeta | null>(null);
   const [error, setError] = useState("");
@@ -26,7 +35,8 @@ export function DepartmentsPage({ embedded = false }: { embedded?: boolean } = {
   const [creative, setCreative] = useState({ id: "", name: "", shortCode: "", primaryDepartmentId: "", supportedPublishFormats: [] as string[] });
   const [campaignType, setCampaignType] = useState({ id: "", name: "", shortCode: "", codePrefix: "" });
   const [platform, setPlatform] = useState({ id: "", name: "", code: "", postTypes: [{ name: "", width: "", height: "" }] as PlatformPostDraft[] });
-  const [dimension, setDimension] = useState({ id: "", width: "", height: "" });
+  const emptyDimension = { id: "", mediaType: "", aspectRatio: "", width: "", height: "", platformCodes: [] as string[] };
+  const [dimension, setDimension] = useState(emptyDimension);
 
   async function load() {
     setError("");
@@ -136,24 +146,41 @@ export function DepartmentsPage({ embedded = false }: { embedded?: boolean } = {
 
       <section className="marketing-card">
         <h2>مقاسات المحتوى</h2>
-        <p className="marketing-dimensions-hint">حدد أبعاد الملف المطلوب من المنفذ. المقاسات مستقلة عن المنصات وأنواع النشر؛ كل عرض × ارتفاع يُحفظ مرة واحدة فقط.</p>
+        <p className="marketing-dimensions-hint">حدد النوع ونسبة الأبعاد والمنصات المستخدمة. المقاس بالبكسل اختياري. تعديل مقاس قديم لا يغيّر أبعاده المحفوظة في التاسكات.</p>
         <div className="marketing-form-row">
-          <label>العرض (px)<input type="number" min="1" max="16384" step="1" dir="ltr" value={dimension.width} onChange={event => setDimension(current => ({ ...current, width: event.target.value }))} /></label>
-          <label>الارتفاع (px)<input type="number" min="1" max="16384" step="1" dir="ltr" value={dimension.height} onChange={event => setDimension(current => ({ ...current, height: event.target.value }))} /></label>
+          <label>النوع<select value={dimension.mediaType} onChange={event => setDimension(current => ({ ...current, mediaType: event.target.value }))}><option value="">اختر النوع</option><option value="image">صورة</option><option value="video">فيديو</option></select></label>
+          <label>نسبة الأبعاد<select value={dimension.aspectRatio} onChange={event => setDimension(current => ({ ...current, aspectRatio: event.target.value }))}><option value="">اختر النسبة</option>{ASPECT_RATIO_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.value} — {option.orientation}</option>)}</select></label>
+        </div>
+        <div className="marketing-form-row">
+          <label>العرض (px) — اختياري<input type="number" min="1" max="16384" step="1" dir="ltr" disabled={Boolean(dimension.id)} value={dimension.width} onChange={event => setDimension(current => ({ ...current, width: event.target.value }))} /></label>
+          <label>الارتفاع (px) — اختياري<input type="number" min="1" max="16384" step="1" dir="ltr" disabled={Boolean(dimension.id)} value={dimension.height} onChange={event => setDimension(current => ({ ...current, height: event.target.value }))} /></label>
+        </div>
+        <div className="marketing-creative-publish-formats">
+          <div className="marketing-creative-publish-formats-head"><span>المنصات المستخدمة</span></div>
+          <div className="marketing-creative-publish-format-options">{(meta?.platforms || []).map(item => { const checked = dimension.platformCodes.includes(item.code); return <label key={item.id} className={checked ? "selected" : ""}><input type="checkbox" checked={checked} onChange={event => setDimension(current => ({ ...current, platformCodes: event.target.checked ? [...new Set([...current.platformCodes, item.code])] : current.platformCodes.filter(code => code !== item.code) }))} /><span>{item.name}</span></label>; })}</div>
         </div>
         <div className="marketing-settings-sticky-action">
-          <button type="button" className="marketing-primary" disabled={busy || !dimension.width || !dimension.height} onClick={() => void save('save_production_dimension', dimension, () => setDimension({ id: '', width: '', height: '' }))}>{dimension.id ? 'حفظ تعديل المقاس' : 'إضافة مقاس'}</button>
-          {dimension.id ? <button type="button" className="marketing-secondary" disabled={busy} onClick={() => setDimension({ id: '', width: '', height: '' })}>إلغاء التعديل</button> : null}
+          <button type="button" className="marketing-primary" disabled={busy || !dimension.mediaType || !dimension.aspectRatio || (Boolean(dimension.width) !== Boolean(dimension.height))} onClick={() => void save('save_production_dimension', dimension, () => setDimension(emptyDimension))}>{dimension.id ? 'حفظ تعديل المقاس' : 'إضافة مقاس'}</button>
+          {dimension.id ? <button type="button" className="marketing-secondary" disabled={busy} onClick={() => setDimension(emptyDimension)}>إلغاء التعديل</button> : null}
         </div>
       </section>
       <section className="marketing-card marketing-list-card">
         <h2>المقاسات المعتمدة</h2>
-        <p className="marketing-dimensions-hint">سيظهر للمنفذ المقاس فقط، مثل 1080 × 1920، بصرف النظر عن المنصة.</p>
+        <p className="marketing-dimensions-hint">لكل مقاس: النوع، المقاس، نسبة الأبعاد، التوجيه، والمنصات المستخدمة.</p>
         {!(meta?.productionDimensions || []).length ? <p className="marketing-dimensions-hint">لا توجد مقاسات. أضف المقاسات المطلوبة من النموذج.</p> : null}
-        {(meta?.productionDimensions || []).map(item => <article key={item.id}>
-          <div><strong dir="ltr">{item.width} × {item.height}</strong><small>px</small></div>
-          <div className="marketing-inline-actions"><button type="button" title="تعديل المقاس" aria-label={`تعديل ${item.width} × ${item.height}`} disabled={busy} onClick={() => { setDimension({ id: item.id, width: String(item.width), height: String(item.height) }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><PencilSimple /></button><button type="button" className="danger" aria-label={`حذف ${item.width} × ${item.height}`} disabled={busy} onClick={() => void remove('production_dimension', item.id)}><Trash /></button></div>
-        </article>)}
+        {(meta?.productionDimensions || []).map(item => {
+          const hasSize = Number(item.width) > 0 && Number(item.height) > 0;
+          const platformNames = (item.platform_codes || []).map(code => (meta?.platforms || []).find(platform => platform.code === code)?.name || code).join('، ');
+          const orientation = item.orientation ? ORIENTATION_LABEL[item.orientation] : '—';
+          return <article key={item.id}>
+            <div>
+              <strong>{item.media_type ? MEDIA_TYPE_LABEL[item.media_type] : 'غير محدد'} · {item.aspect_ratio || '—'} · {orientation}</strong>
+              <small dir="ltr">{hasSize ? `${item.width} × ${item.height} px` : 'بدون مقاس'}</small>
+              <small>المنصات: {platformNames || '—'}</small>
+            </div>
+            <div className="marketing-inline-actions"><button type="button" title="تعديل المقاس" aria-label="تعديل المقاس" disabled={busy} onClick={() => { setDimension({ id: item.id, mediaType: item.media_type || '', aspectRatio: item.aspect_ratio || '', width: hasSize ? String(item.width) : '', height: hasSize ? String(item.height) : '', platformCodes: [...(item.platform_codes || [])] }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><PencilSimple /></button><button type="button" className="danger" aria-label="حذف المقاس" disabled={busy} onClick={() => void remove('production_dimension', item.id)}><Trash /></button></div>
+          </article>;
+        })}
       </section>
       <details className="marketing-card marketing-publish-platform-settings">
         <summary><strong>إعدادات قنوات النشر للحملات والأجندة</strong><span>إدارة المنصات وأنواع المنشورات للنشر فقط؛ لا تظهر ضمن مقاسات التنفيذ.</span></summary>

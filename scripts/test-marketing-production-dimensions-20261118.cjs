@@ -90,6 +90,25 @@ test('Old platform publishing settings and plan budget selections remain unchang
   assert(backend.includes('const plannedFormats = visible.post_type_id ? await validateFormats'));
   assert(backend.includes('matchingWorkflowPublishFiles(product.files, taskFormats, format, product.media_kind)'));
 });
+test('Typed size profiles without pixels are selectable and legacy sizes stay untouched', async () => {
+  const typed = [{ id: uid(31), width: null, height: null, media_type: 'video', aspect_ratio: '9:16', orientation: 'vertical', platform_codes: ['tiktok'] },
+    { id: uid(32), width: 1080, height: 1920, media_type: 'image', aspect_ratio: '9:16', orientation: 'vertical', platform_codes: [] }];
+  const result = productionWorkFormats([...dimensions, ...typed]);
+  assert.equal(result.length, 5);
+  assert(result.some(x => x.id === uid(31) && x.name.includes('فيديو') && x.name.includes('9:16')));
+  assert(result.some(x => x.id === uid(1) && x.name === '1080 × 1920'));
+  const db = scriptedSql([
+    { match: 'from marketing.production_dimensions', rows: [{ id: uid(31), width: null, height: null, media_type: 'video', aspect_ratio: '9:16' }] },
+    { match: 'from marketing.platform_post_types pt', rows: [] },
+  ]);
+  assert.equal((await validateProductionFormats(db, 'video', [uid(31)]))[0].id, uid(31));
+  const bad = scriptedSql([
+    { match: 'from marketing.production_dimensions', rows: [{ id: uid(31), width: null, height: null, media_type: 'video', aspect_ratio: '9:16' }] },
+    { match: 'from marketing.platform_post_types pt', rows: [] },
+  ]);
+  await assert.rejects(() => validateProductionFormats(bad, 'image', [uid(31)]));
+});
+
 (async () => {
   let passed = 0;
   for (const [name, fn] of tests) {

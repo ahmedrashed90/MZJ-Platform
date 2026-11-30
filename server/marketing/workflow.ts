@@ -331,8 +331,9 @@ async function taskSummary(db: any, user: SessionUser, taskId: string) {
   const formatOptions: WorkFormat[] = canReviewFormats
     ? dimensionSchema?.ready
       ? await db`select id::text,''::text as platform_id,''::text as platform_name,''::text as platform_code,
-          concat(width,' × ',height) as name,width,height
-          from marketing.production_dimensions where is_active=true order by width,height,id`
+          case when width is null or height is null then concat(case media_type when 'video' then 'فيديو' when 'image' then 'صورة' else '' end,' ',aspect_ratio)
+            else concat(width,' × ',height) end as name,width,height
+          from marketing.production_dimensions where is_active=true order by media_type nulls first,width nulls last,height nulls last,id`
       : await db`select distinct on(pt.width,pt.height) pt.id::text,''::text as platform_id,
           ''::text as platform_name,''::text as platform_code,concat(pt.width,' × ',pt.height) as name,pt.width,pt.height
           from marketing.platform_post_types pt join marketing.platforms p on p.id=pt.platform_id
@@ -442,13 +443,13 @@ async function validateProductionFormats(db: any, _kind: 'image' | 'video', ids:
   if (!ids.length || ids.length > 150) throw new Error(W.selectFormats);
   const uniqueIds = [...new Set(ids.map(id))];
   const [sizes,legacy] = await Promise.all([
-    db`select id::text,width,height from marketing.production_dimensions
+    db`select id::text,width,height,media_type,aspect_ratio from marketing.production_dimensions
       where id=any(${uniqueIds}::uuid[]) and is_active=true`,
     // Accept historical platform format IDs from strategy/older clients, but
     // resolve every output to the same unique platform-independent dimension.
     db`select pt.id::text,d.id::text as dimension_id,d.width,d.height
       from marketing.platform_post_types pt join marketing.platforms p on p.id=pt.platform_id
-      join marketing.production_dimensions d on d.width=pt.width and d.height=pt.height and d.is_active=true
+      join marketing.production_dimensions d on d.width=pt.width and d.height=pt.height and d.is_active=true and d.media_type is null
       where pt.id=any(${uniqueIds}::uuid[]) and pt.is_active=true and p.is_active=true`,
   ]);
   const byId = new Map<string,any>();
@@ -457,9 +458,14 @@ async function validateProductionFormats(db: any, _kind: 'image' | 'video', ids:
   if(uniqueIds.some(value=>!byId.has(value)))throw new Error(W.selectFormats);
   const uniqueDimensions = new Map<string,WorkFormat>();
   for(const requestedId of uniqueIds){
-    const size=byId.get(requestedId), key=`${size.width}x${size.height}`;
+    const size=byId.get(requestedId);
+    // A size profile with a declared type must match the requirement's media kind.
+    if(size.media_type && size.media_type!==_kind)throw new Error(W.selectFormats);
+    // Legacy rows (no type) keep the old width×height de-duplication; typed profiles are keyed by id.
+    const key=size.media_type||size.width==null?`id:${size.id}`:`${size.width}x${size.height}`;
+    const label=size.width!=null&&size.height!=null?`${size.width} × ${size.height}`:`${size.media_type==='video'?'فيديو':'صورة'} ${size.aspect_ratio||''}`.trim();
     if(!uniqueDimensions.has(key))uniqueDimensions.set(key,{
-      id:size.id,name:`${size.width} × ${size.height}`,width:size.width,height:size.height,
+      id:size.id,name:label,width:size.width??null,height:size.height??null,
       platform_id:'',platform_name:'',platform_code:'',
     });
   }
