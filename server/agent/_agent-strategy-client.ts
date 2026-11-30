@@ -1,4 +1,5 @@
 import { agentConfig } from "./_agent-config.js";
+import type { AgentIdea } from "./_agent-idea.js";
 
 /**
  * Client for the strategy system gateway (api/agent-gateway.js in the strategy project).
@@ -32,7 +33,13 @@ export async function strategyRead(operation: string, params: Record<string, unk
  * The agent's single write to the strategy system: add ONE owner-approved idea to the idea bank.
  * Only the "push_idea" operation is ever sent from here; the gateway re-validates everything and refuses dates.
  */
-export async function strategyPushIdea(idea: Record<string, unknown>): Promise<{ ok: boolean; code?: string; approved?: boolean; error?: string }> {
-  const result = await strategyRead("push_idea", { idea });
+export async function strategyPushIdea(idea: AgentIdea): Promise<{ ok: boolean; code?: string; approved?: boolean; error?: string }> {
+  // Scene numbers belong to each system's stored representation, not the gateway input.
+  // The strategy gateway validates unnumbered scenes and assigns numbers in array order.
+  // Keep the approved proposal intact and translate only this outbound field.
+  const strategyIdea = idea.type === "video" && idea.scenes
+    ? { ...idea, scenes: idea.scenes.map(({ number: _number, ...scene }) => scene) }
+    : idea;
+  const result = await strategyRead("push_idea", { idea: strategyIdea });
   return result as { ok: boolean; code?: string; approved?: boolean; error?: string };
 }
