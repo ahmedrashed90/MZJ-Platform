@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { getSql, withDatabaseAdvisoryLock } from '../_db.js';
 import { loadUserProfile, type SessionUser } from '../_auth.js';
 import { hasPermission } from '../../shared/system-access.js';
+import { sizeMixSlot, sizeMixProblems } from '../../shared/marketing-size-mix.js';
 import { getSystemAccess } from '../_access-control.js';
 import { assertMarketingWorkflowReady, marketingPlanScheduleSchemaStatus, marketingWorkflowStructureStatus, ensureMarketingWorkflowSchema } from '../_marketing-workflow-schema.js';
 import { createNotification } from '../_notifications.js';
@@ -549,7 +550,20 @@ export type StrategyWorkflowTaskInput = {
 };
 
 /** The only Marketing mutation exposed by the independent strategy bridge. */
+/** The nine-idea size mix (3 vertical videos, 1 horizontal video, 4 vertical images, 1 square image)
+ * is checked BEFORE a reservation or task exists. Only typed approved profiles take part, so tasks
+ * and ideas created earlier with legacy sizes are never reinterpreted. */
+async function assertStrategySizeMix(sql: Sql, input: StrategyWorkflowTaskInput) {
+  const ids = [...new Set(input.items.flatMap(item => item.formatIds))];
+  const rows = ids.length ? await sql<any[]>`select id::text,media_type,aspect_ratio from marketing.production_dimensions where id=any(${ids}::uuid[])` : [];
+  const perIdea = new Map<string, { kind: 'image' | 'video'; formatIds: string[] }>();
+  input.items.forEach((item, index) => perIdea.set(String(item.ideaCode || index), { kind: item.mediaKind, formatIds: item.formatIds }));
+  const problems = sizeMixProblems([...perIdea.values()].map(entry => sizeMixSlot(entry.kind, entry.formatIds, rows)));
+  if (problems.length) throw new Error('Invalid size mix: ' + problems.join('، '));
+}
+
 export async function createStrategyWorkflowTask(sql: Sql, input: StrategyWorkflowTaskInput, user: SessionUser) {
+  await assertStrategySizeMix(sql, input);
   const reservation = await reserveTask(sql, { requestKey: input.requestKey }, user);
   const marker = { planId: input.source.planId, ideaCodes: input.source.ideaCodes,
     requestKey: input.requestKey, clientKeys: input.items.map(item => item.clientKey),

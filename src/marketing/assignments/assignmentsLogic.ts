@@ -1,5 +1,6 @@
 /** Assignment rules mirrored from the strategy system (site/marketing-bridge.js) so both screens behave the same. */
 import type { IdeaFull } from "../ideas/IdeaBrief";
+import { sizeMixSlot, sizeMixProblems, SIZE_MIX_QUOTA, SIZE_MIX_LABEL, type SizeMixSlot } from "../../../shared/marketing-size-mix";
 
 export type Car = { car_name: string; statement: string; model_year: string; exterior_color: string; interior_color: string };
 export type Executor = { user_id: string; full_name: string; department_id: string; department_name: string };
@@ -140,4 +141,12 @@ export function ideaMissing(args: { cfg: IdeaCfg; idea: { code: string; title: s
   if (!confirmed) missing.push("تأكيد السيارات");
   void stock;
   return missing;
+}
+
+/** Size-mix check for the whole assignment (3 vertical videos, 1 horizontal video, 4 vertical images, 1 square image). */
+export function assignmentSizeMix(args: { codes: string[]; cfgs: Record<string, IdeaCfg>; ideas: Map<string, { kind?: string }>; formats: Format[] }) {
+  const { codes, cfgs, ideas, formats } = args;
+  const slots = codes.map((code) => sizeMixSlot(ideas.get(code)?.kind === "video" ? "video" : "image", cfgs[code]?.formatIds || [], formats));
+  const counts = (Object.keys(SIZE_MIX_QUOTA) as SizeMixSlot[]).map((slot) => ({ slot, label: SIZE_MIX_LABEL[slot], have: slots.filter((v) => v === slot).length, need: SIZE_MIX_QUOTA[slot] }));
+  return { counts, problems: sizeMixProblems(slots) };
 }

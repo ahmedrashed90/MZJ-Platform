@@ -342,6 +342,7 @@ export default async function strategyIntegrationHandler(request: VercelRequest,
     const message = String(error?.message || 'Integration failed');
     const invalid = /^Invalid|^Missing|^Unsupported|^Valid taskId|^JSON object/.test(message);
     // Strategy-draft conflicts carry an Arabic reason the owner must see.
+    if (message.startsWith('Invalid size mix: ')) return response.status(409).json({ ok:false,error:'توزيع المقاسات غير مطابق للمعتمد (3 فيديو رأسي + 1 فيديو أفقي + 4 صور رأسية + 1 صورة مربعة): '+message.slice('Invalid size mix: '.length) });
     if (message.startsWith('Invalid placement: ')) return response.status(409).json({ ok:false,error:message.slice('Invalid placement: '.length) });
     if (!invalid) console.error('Strategy integration request failed', { resource, code: error?.code || null });
     return response.status(invalid ? 400 : 500).json({ ok:false,error: invalid ? message : 'Unable to complete the integration request' });

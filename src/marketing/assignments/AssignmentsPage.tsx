@@ -4,7 +4,7 @@ import { marketingFetch } from "../api";
 import { IdeaRow, isApproved, isEligibleForAssignment, mediaType, wasUsed } from "../ideas/ideasLogic";
 import {
   Car, Executor, Format, IdeaAssignFields, IdeaCfg, Placement, PlanDraft, TaskType, NEW_DRAFT, carFromId, clientKeyFor, dedupeFormats, deliveryModeFor, defaultTypeId, emptyCfg, emptyPlacement,
-  filterStockCars, formatStock, groupedName, ideaBriefTexts, ideaMissing, nowInRiyadh, optionalDate, placementPayload, sameCategoryGroup, stockId, validAssignmentDate,
+  filterStockCars, formatStock, assignmentSizeMix, groupedName, ideaBriefTexts, ideaMissing, nowInRiyadh, optionalDate, placementPayload, sameCategoryGroup, stockId, validAssignmentDate,
 } from "./assignmentsLogic";
 import "./assignments.css";
 
@@ -130,7 +130,8 @@ export default function AssignmentsPage() {
   const allMissing = selected.flatMap((code) => missingFor(code).map((m) => `${byCode.get(code)?.title || code}: ${m}`));
   const taskName = groupedName(category, selected.map((c) => byCode.get(c)?.title || c));
   const typeOk = types.some((t) => t.id === typeId);
-  const canSubmit = selected.length > 0 && typeOk && !allMissing.length && !busy;
+  const sizeMix = assignmentSizeMix({ codes: selected, cfgs, ideas: byCode, formats });
+  const canSubmit = selected.length > 0 && typeOk && !allMissing.length && !sizeMix.problems.length && !busy;
 
   async function confirmCars() {
     if (!idea) return;
@@ -149,6 +150,7 @@ export default function AssignmentsPage() {
   async function submit() {
     setBusy(true); setNotice(null);
     try {
+      if (sizeMix.problems.length) throw new Error("توزيع المقاسات غير مطابق: " + sizeMix.problems.join("، "));
       const items: Record<string, unknown>[] = [];
       const placements: unknown[] = [];
       const links: Record<string, unknown>[] = [];
@@ -345,6 +347,8 @@ export default function AssignmentsPage() {
           {selected.length ? (
             <section className="asg-card asg-submit">
               <h3>إنشاء التاسك ({selected.length} فكرة)</h3>
+              <div className="asg-note">توزيع المقاسات المعتمد: {sizeMix.counts.map((c) => `${c.label} ${c.have}/${c.need}`).join(" · ")}</div>
+              {sizeMix.problems.length ? <div className="asg-missing"><b>توزيع المقاسات غير مطابق:</b>{sizeMix.problems.map((m, k) => <span key={k}>{m}</span>)}</div> : null}
               {allMissing.length || !typeOk ? <div className="asg-missing"><b>أكمل المطلوب:</b>{!typeOk ? <span>نوع التاسك</span> : null}{allMissing.map((m, k) => <span key={k}>{m}</span>)}</div> : <div className="asg-ready">كل الأفكار جاهزة للتكليف.</div>}
               <button type="button" className="asg-btn primary big" disabled={!canSubmit} onClick={() => void submit()}>{busy ? "جارٍ التنفيذ…" : `إنشاء تاسك واحد يحتوي ${selected.length} فكرة`}</button>
             </section>
