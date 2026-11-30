@@ -275,12 +275,19 @@ export default async function strategyIntegrationHandler(request: VercelRequest,
         if (resource === 'catalog') {
           const [types,formats] = await Promise.all([
             tx<any[]>`select id::text,name from marketing.campaign_types where is_active=true order by name`,
-            tx<any[]>`select pt.id::text,pt.name,pt.width,pt.height,p.name as platform_name,p.code as platform_code
-              from marketing.platform_post_types pt join marketing.platforms p on p.id=pt.platform_id
-              where pt.is_active=true and p.is_active=true order by p.name,pt.name`,
+            tx<any[]>`select d.id::text,d.width,d.height,d.media_type,d.aspect_ratio,d.orientation,
+                coalesce((select jsonb_agg(jsonb_build_object('code',p.code,'name',p.name) order by p.name)
+                  from marketing.platforms p where p.is_active=true and d.platform_codes @> to_jsonb(p.code)),'[]'::jsonb) as platforms
+              from marketing.production_dimensions d
+              where d.is_active=true and d.media_type is not null and d.aspect_ratio is not null
+              order by d.media_type,d.aspect_ratio,d.width nulls last,d.height nulls last,d.id`,
           ]);
+          // Approved content sizes (type + aspect ratio + orientation + platforms): the same
+          // catalog the Marketing settings maintain. Each profile belongs to exactly one media kind.
           return { ok: true, taskTypes: types, formats: formats.map(format => ({ ...format,
-            mediaKinds: (['image','video'] as const).filter(kind => supportsWorkMediaOn(kind,format.name)) })) };
+            name: [format.media_type === 'video' ? 'فيديو' : 'صورة', format.aspect_ratio,
+              format.width && format.height ? `${format.width} × ${format.height}` : ''].filter(Boolean).join(' · '),
+            platform_name: '', platform_code: '', mediaKinds: [format.media_type] })) };
         }
         const actorId = String(process.env.MZJ_STRATEGY_INTEGRATION_USER_ID || '').trim();
         const taskId = typeof request.query.taskId === 'string' ? request.query.taskId : '';

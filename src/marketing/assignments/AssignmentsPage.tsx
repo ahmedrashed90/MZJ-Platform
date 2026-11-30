@@ -331,8 +331,10 @@ export default function AssignmentsPage() {
                 <div className="asg-sizes">{sizes.map((s) => (
                   <label key={s.key} className="asg-size"><input type="checkbox" checked={s.ids.some((id) => cfg.formatIds.includes(id))}
                     onChange={(e) => patch(idea.code, (c) => ({ ...c, formatIds: e.target.checked ? [...c.formatIds.filter((x) => !s.ids.includes(x)), s.rep] : c.formatIds.filter((x) => !s.ids.includes(x)) }))} />
-                    <span dir="ltr">{s.width || "?"} × {s.height || "?"} px</span></label>))}
-                  {!sizes.length ? <p className="asg-note">لا توجد مقاسات.</p> : null}</div>
+                    <span><b>{kind === "video" ? "فيديو" : "صورة"} · {s.ratio}{s.orientation ? ` · ${s.orientation}` : ""}</b>
+                      {s.width && s.height ? <small dir="ltr">{s.width} × {s.height} px</small> : null}
+                      <small>{s.platforms ? `المنصات: ${s.platforms}` : "بدون منصات محددة"}</small></span></label>))}
+                  {!sizes.length ? <p className="asg-note">لا توجد مقاسات معتمدة لهذا النوع. أضفها من الإعدادات ← مقاسات المحتوى.</p> : null}</div>
               </section>
                 </div>
               </div>

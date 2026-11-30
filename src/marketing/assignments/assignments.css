@@ -71,3 +71,6 @@
 .asg-three .asg-btn{width:100%}
 @media(max-width:1250px){.asg-three{grid-template-columns:1fr 1fr}}
 @media(max-width:800px){.asg-three{grid-template-columns:1fr}}
+
+.asg-size span{display:flex;flex-direction:column;gap:2px}
+.asg-size small{font-weight:600;color:var(--muted,#7a6a63)}

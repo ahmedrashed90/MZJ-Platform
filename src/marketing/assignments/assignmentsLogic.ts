@@ -4,7 +4,7 @@ import type { IdeaFull } from "../ideas/IdeaBrief";
 export type Car = { car_name: string; statement: string; model_year: string; exterior_color: string; interior_color: string };
 export type Executor = { user_id: string; full_name: string; department_id: string; department_name: string };
 export type TaskType = { id: string; name: string };
-export type Format = { id: string; name: string; width: number | null; height: number | null; platform_name: string; mediaKinds: ("image" | "video")[] };
+export type Format = { id: string; name: string; width: number | null; height: number | null; platform_name: string; mediaKinds: ("image" | "video")[]; media_type?: "image" | "video"; aspect_ratio?: string; orientation?: "vertical" | "horizontal" | "square"; platforms?: { code: string; name: string }[] };
 export type PlanDraft = { id: string; kind: "agenda" | "campaign"; name: string; planNo?: string; ideaCount?: number };
 export type Row = { assignee: string; dueOn: string };
 export type Placement = {
@@ -40,15 +40,12 @@ export function filterStockCars(cars: Car[], query: string) {
 /** The car object a stored id stands for (stock may have changed since it was saved). */
 export const carFromId = (cars: Car[], id: string) => cars.find((c) => stockId(c) === id);
 
-/** One checkbox per unique width×height. */
+export const ORIENTATION_LABEL = { vertical: "رأسي", horizontal: "أفقي", square: "مربع" } as const;
+/** One checkbox per approved size profile (type + aspect ratio + size + platforms). */
 export function dedupeFormats(formats: Format[]) {
-  const groups = new Map<string, { key: string; width: number | null; height: number | null; ids: string[]; rep: string; kinds: Set<string> }>();
-  for (const f of formats) {
-    const key = `${f.width || 0}x${f.height || 0}`;
-    if (!groups.has(key)) groups.set(key, { key, width: f.width, height: f.height, ids: [], rep: f.id, kinds: new Set() });
-    const g = groups.get(key)!; g.ids.push(f.id); for (const k of f.mediaKinds || []) g.kinds.add(k);
-  }
-  return [...groups.values()];
+  return formats.map((f) => ({ key: f.id, width: f.width, height: f.height, ids: [f.id], rep: f.id,
+    ratio: f.aspect_ratio || "", orientation: f.orientation ? ORIENTATION_LABEL[f.orientation] : "",
+    platforms: (f.platforms || []).map((p) => p.name).join("، ") }));
 }
 
 export const optionalDate = (person?: Executor) => planNameKey(person?.full_name || "") === "احمد ناجي";
