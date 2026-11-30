@@ -4555,6 +4555,19 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
   color: #fff;
   box-shadow: 0 8px 18px rgba(108,51,41,.17);
 }
+.access-session-panel { display:grid; gap:14px; min-width:0; }
+.access-session-description { margin:0; color:var(--muted,#80675d); font-size:12px; line-height:1.8; }
+.access-session-list { display:grid; gap:8px; max-height:65vh; overflow:auto; padding:2px; }
+.access-session-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:12px; border:1px solid var(--line); border-radius:12px; padding:12px 14px; color:var(--brand); background:var(--surface,#fff); cursor:pointer; }
+.access-session-row:has(input:checked) { background:#faf4ed; border-color:#d9bdb0; }
+.access-session-identity { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }
+.access-session-identity strong { font-size:13px; }
+.access-session-identity small { color:#80675d; font-size:11px; }
+.access-session-status { font-size:11px; font-weight:800; color:#80675d; white-space:nowrap; }
+.access-session-status.enabled { color:#27704a; }
+.access-session-row input[type="checkbox"] { width:18px; height:18px; accent-color:var(--brand); margin:0; cursor:pointer; }
+.access-session-row input:disabled { cursor:not-allowed; opacity:.5; }
+@media(max-width:560px) { .access-session-row { gap:7px; padding:10px; } .access-session-row > svg { display:none; } .access-session-row { grid-template-columns:minmax(0,1fr) auto auto; } }
 .access-users-grid {
   display: grid;
   grid-template-columns: minmax(400px, 430px) minmax(0,1fr);

@@ -789,6 +789,24 @@ async function ensureMersalUserLinkSchema() {
 }
 
 
+async function persistentLoginSchemaReady() {
+  const sql = getSql();
+  const [row] = await sql<{ ready: boolean }[]>`
+    select exists(select 1 from information_schema.columns
+      where table_schema='core' and table_name='users' and column_name='persistent_login') as ready
+  `;
+  return Boolean(row?.ready);
+}
+
+async function ensurePersistentLoginSchema() {
+  if (await persistentLoginSchemaReady()) return;
+  await withDatabaseAdvisoryLock('mzj:persistent-login:v1', async () => {
+    if (await persistentLoginSchemaReady()) return;
+    await getSql()`alter table core.users add column if not exists persistent_login boolean not null default false`;
+    if (!(await persistentLoginSchemaReady())) throw new Error('PERSISTENT_LOGIN_SCHEMA_NOT_READY');
+  });
+}
+
 async function requiredPagePermissionCatalogReady() {
   const sql = getSql();
   const [state] = await sql<{ ready: boolean }[]>`
@@ -960,6 +978,7 @@ export function ensureAccessControlSchema() {
           },
         );
       }
+      await ensurePersistentLoginSchema();
       await ensureMersalUserLinkSchema();
       await ensureRequiredPagePermissionCatalog();
       await ensureOperationsInventoryPermissionCatalog();

@@ -156,7 +156,7 @@ async function listUsers() {
   const sql = getSql();
   return sql<any[]>`
     select u.id::text,u.employee_no,u.full_name,u.email,u.mobile,u.next_erp_user_id,u.mersal_user_id,u.is_active,u.is_archived,u.can_receive_leads,u.can_receive_tasks,
-      u.last_login_at,u.created_at,u.updated_at,u.permission_version,
+      u.last_login_at,u.created_at,u.updated_at,u.permission_version,u.persistent_login,
       coalesce((select string_agg(r.name,'، ' order by r.name) from core.user_roles ur join core.roles r on r.id=ur.role_id where ur.user_id=u.id),'') as roles,
       coalesce((select string_agg(b.name,'، ' order by b.sort_order,b.name) from core.user_branches ub join core.branches b on b.id=ub.branch_id where ub.user_id=u.id),'') as branches,
       coalesce((select string_agg(d.name,'، ' order by d.name) from core.user_departments ud join core.departments d on d.id=ud.department_id where ud.user_id=u.id),'') as departments,
@@ -600,6 +600,44 @@ async function saveOrgItem(request: VercelRequest, actor: PermissionUser, body: 
   throw Object.assign(new Error('نوع السجل غير صحيح'),{status:400});
 }
 
+async function setPersistentLogin(request: VercelRequest, actor: PermissionUser, body: Record<string, unknown>) {
+  if (!hasPermission(actor, "platform.superadmin")) {
+    throw Object.assign(new Error("إدارة جلسات تسجيل الدخول متاحة لمدير النظام فقط"), { status: 403 });
+  }
+  const userId = clean(body.userId);
+  const enabled = body.enabled;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId) || typeof enabled !== "boolean") {
+    throw Object.assign(new Error("بيانات إعداد الجلسة غير صحيحة"), { status: 400 });
+  }
+  const sql = getSql();
+  const before = await sql.begin(async (tx) => {
+    const [target] = await tx<{ persistent_login: boolean; is_active: boolean; is_archived: boolean }[]>`
+      select persistent_login,is_active,is_archived from core.users
+      where id=${userId}::uuid and coalesce(disabled_reason,'') not like 'ACCOUNT_DELETED:%' for update
+    `;
+    if (!target) throw Object.assign(new Error("المستخدم غير موجود"), { status: 404 });
+    if (enabled && (!target.is_active || target.is_archived)) {
+      throw Object.assign(new Error("الدخول المستمر متاح للحسابات الفعالة فقط"), { status: 409 });
+    }
+    if (target.persistent_login === enabled) return target.persistent_login;
+    if (enabled) {
+      await tx`update core.users set persistent_login=true,updated_at=now() where id=${userId}::uuid`;
+    } else {
+      // Invalidate every existing token, including a concurrent renewal/login
+      // that read the previous policy. Subsequent logins use the original 12h.
+      await tx`update core.users set persistent_login=false,permission_version=permission_version+1,updated_at=now() where id=${userId}::uuid`;
+      await tx`delete from core.sessions where user_id=${userId}::uuid`;
+    }
+    return target.persistent_login;
+  });
+  if (before !== enabled) await logSecurityEvent({
+    request, user: actor, systemCode: "core", pageCode: "settings", permissionCode: "platform.superadmin",
+    action: "persistent_login_changed", entityType: "user", entityId: userId, result: "success",
+    beforeData: { persistentLogin: before }, afterData: { persistentLogin: enabled }, ipAddress: requestIp(request),
+  });
+  return { ok: true, userId, enabled, message: enabled ? "تم تفعيل تسجيل الدخول المستمر" : "تم إلغاء الدخول المستمر وإنهاء الجلسات الحالية" };
+}
+
 export default async function handler(request: VercelRequest,response: VercelResponse){
   response.setHeader('Cache-Control','no-store');
   const actor=await requireUser(request,response); if(!actor)return;
@@ -636,6 +674,7 @@ export default async function handler(request: VercelRequest,response: VercelRes
     const body=bodyObject(request),action=clean(body.action); let result;
     if(action==='save_user')result=await saveUser(request,actor,body);
     else if(action==='delete_user')result=await deleteUser(request,actor,body);
+    else if(action==='set_persistent_login')result=await setPersistentLogin(request,actor,body);
     else if(action==='save_role')result=await saveRole(request,actor,body);
     else if(action==='save_org_item')result=await saveOrgItem(request,actor,body);
     else throw Object.assign(new Error('الإجراء غير مدعوم'),{status:400});

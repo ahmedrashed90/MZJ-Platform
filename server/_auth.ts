@@ -7,6 +7,8 @@ import { isAttendanceSessionAllowed } from "./_attendance.js";
 
 export const SESSION_COOKIE = "mzj_session";
 const SESSION_HOURS = 12;
+const PERSISTENT_SESSION_HOURS = 30 * 24;
+const PERSISTENT_RENEW_BELOW_SECONDS = (PERSISTENT_SESSION_HOURS - 24) * 3600;
 const REQUEST_USER_KEY = Symbol.for("mzj.session.user");
 
 export type SessionUser = EffectiveAccessSnapshot & {
@@ -38,6 +40,11 @@ function parseCookies(header: string | undefined) {
 
 function tokenHash(token: string) {
   return createHash("sha256").update(token).digest("hex");
+}
+
+function setSessionCookie(response: VercelResponse, token: string, maxAge: number) {
+  const secure = process.env.VERCEL ? "; Secure" : "";
+  response.setHeader("Set-Cookie", `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, Math.floor(maxAge))}${secure}`);
 }
 
 function normalizeArray(value: unknown): string[] {
@@ -111,22 +118,19 @@ export async function createSession(
   const ipAddress = requestIp(request);
   const verifiedDeviceId = String(options.verifiedDeviceId || "").trim() || null;
 
-  if (verifiedDeviceId) {
-    await sql`
-      insert into core.sessions(token_hash,user_id,expires_at,user_agent,ip_address,permission_version,verified_device_id)
-      select ${hash},u.id,now()+${SESSION_HOURS}*interval '1 hour',${userAgent},${ipAddress},u.permission_version,${verifiedDeviceId}
-      from core.users u where u.id=${userId}::uuid and u.is_active=true
-    `;
-  } else {
-    await sql`
-      insert into core.sessions(token_hash,user_id,expires_at,user_agent,ip_address,permission_version)
-      select ${hash},u.id,now()+${SESSION_HOURS}*interval '1 hour',${userAgent},${ipAddress},u.permission_version
-      from core.users u where u.id=${userId}::uuid and u.is_active=true
-    `;
-  }
-
-  const secure = process.env.VERCEL ? "; Secure" : "";
-  response.setHeader("Set-Cookie", `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_HOURS * 3600}${secure}`);
+  const inserted = verifiedDeviceId ? await sql<{ max_age: number }[]>`
+    insert into core.sessions(token_hash,user_id,expires_at,user_agent,ip_address,permission_version,verified_device_id)
+    select ${hash},u.id,now()+(case when u.persistent_login then ${PERSISTENT_SESSION_HOURS}::int else ${SESSION_HOURS}::int end)*interval '1 hour',${userAgent},${ipAddress},u.permission_version,${verifiedDeviceId}
+    from core.users u where u.id=${userId}::uuid and u.is_active=true
+    returning floor(extract(epoch from expires_at-now()))::int as max_age
+  ` : await sql<{ max_age: number }[]>`
+    insert into core.sessions(token_hash,user_id,expires_at,user_agent,ip_address,permission_version)
+    select ${hash},u.id,now()+(case when u.persistent_login then ${PERSISTENT_SESSION_HOURS}::int else ${SESSION_HOURS}::int end)*interval '1 hour',${userAgent},${ipAddress},u.permission_version
+    from core.users u where u.id=${userId}::uuid and u.is_active=true
+    returning floor(extract(epoch from expires_at-now()))::int as max_age
+  `;
+  if (!inserted[0]) throw new Error("SESSION_USER_NOT_ACTIVE");
+  setSessionCookie(response, token, inserted[0].max_age);
 }
 
 export async function clearSession(request: VercelRequest, response: VercelResponse) {
@@ -140,7 +144,7 @@ export async function clearSession(request: VercelRequest, response: VercelRespo
   response.setHeader("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
 }
 
-export async function getSessionUser(request: VercelRequest): Promise<SessionUser | null> {
+export async function getSessionUser(request: VercelRequest, renewalResponse?: VercelResponse): Promise<SessionUser | null> {
   await ensureAccessControlSchema();
   const requestWithCache = request as VercelRequest & { [REQUEST_USER_KEY]?: SessionUser | null };
   if (REQUEST_USER_KEY in requestWithCache) return requestWithCache[REQUEST_USER_KEY] || null;
@@ -151,8 +155,9 @@ export async function getSessionUser(request: VercelRequest): Promise<SessionUse
   }
 
   const sql = getSql();
-  const [session] = await sql<{ user_id: string; verified_device_id: string | null }[]>`
-    select s.user_id::text,s.verified_device_id
+  const [session] = await sql<{ user_id: string; verified_device_id: string | null; persistent_login: boolean; remaining_seconds: number }[]>`
+    select s.user_id::text,s.verified_device_id,u.persistent_login,
+      floor(extract(epoch from s.expires_at-now()))::int as remaining_seconds
     from core.sessions s
     join core.users u on u.id=s.user_id and u.is_active=true
     where s.token_hash=${tokenHash(token)}
@@ -180,12 +185,33 @@ export async function getSessionUser(request: VercelRequest): Promise<SessionUse
     update core.sessions set last_seen_at=now()
     where token_hash=${tokenHash(token)} and last_seen_at<now()-interval '5 minutes'
   `.catch(() => undefined);
+  // Only the existing /auth/me heartbeat refreshes the browser cookie. Other
+  // routes keep their original cookie behavior. Never renew before device,
+  // attendance, account and permission-version checks have succeeded.
+  if (renewalResponse && session.persistent_login) {
+    let remaining = session.remaining_seconds;
+    if (remaining <= PERSISTENT_RENEW_BELOW_SECONDS) {
+      const [renewed] = await sql<{ remaining_seconds: number }[]>`
+        update core.sessions s set expires_at=now()+${PERSISTENT_SESSION_HOURS}::int*interval '1 hour'
+        from core.users u
+        where s.token_hash=${tokenHash(token)} and s.user_id=u.id
+          and s.expires_at>now() and s.permission_version=u.permission_version
+          and u.is_active=true and u.persistent_login=true
+          and s.expires_at<=now()+${PERSISTENT_RENEW_BELOW_SECONDS}::int*interval '1 second'
+        returning floor(extract(epoch from s.expires_at-now()))::int as remaining_seconds
+      `;
+      // Another heartbeat may already have renewed the session; in that case
+      // do not replace its newer cookie with the earlier expiry.
+      remaining = renewed?.remaining_seconds ?? 0;
+    }
+    if (remaining > 0) setSessionCookie(renewalResponse, token, remaining);
+  }
   return user;
 }
 
-export async function requireUser(request: VercelRequest, response: VercelResponse) {
+export async function requireUser(request: VercelRequest, response: VercelResponse, renewSession = false) {
   try {
-    const user = await getSessionUser(request);
+    const user = await getSessionUser(request, renewSession ? response : undefined);
     if (!user) {
       response.status(401).json({ ok: false, error: "يجب تسجيل الدخول أولًا" });
       return null;

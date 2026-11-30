@@ -59,6 +59,7 @@ create table if not exists core.users (
   next_erp_user_id text,
   password_hash text,
   must_change_password boolean not null default true,
+  persistent_login boolean not null default false,
   password_changed_at timestamptz,
   is_active boolean not null default true,
   can_receive_leads boolean not null default false,

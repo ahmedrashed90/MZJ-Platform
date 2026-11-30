@@ -8,7 +8,7 @@ import type { BootstrapResponse, OrgItem, PermissionItem, RoleItem, UserDetailRe
 import type { AccessSystemCode, DataScope, PlatformSystem } from "../../shared/access-control";
 import { OPERATIONS_INVENTORY_FIELDS, canViewOperationsInventoryField } from "../../shared/operations-inventory-fields";
 
-type Tab = "users" | "roles" | "org" | "catalog" | "permission-log" | "security-log";
+type Tab = "users" | "sessions" | "roles" | "org" | "catalog" | "permission-log" | "security-log";
 type UserSystemForm = { systemCode: PlatformSystem; isEnabled: boolean; roleId: string; dataScope: DataScope; branchIds: string[]; departmentIds: string[]; vehicleStatusCodes: string[]; primaryBranchId: string; primaryDepartmentId: string };
 type OverrideEffect = "inherit" | "allow" | "deny";
 type UserForm = { id: string; employeeNo: string; fullName: string; email: string; mobile: string; nextErpUserId: string; mersalUserId: string; password: string; isActive: boolean; isArchived: boolean; canReceiveLeads: boolean; canReceiveTasks: boolean; roleIds: string[]; systems: UserSystemForm[]; overrides: Record<string, OverrideEffect>; reason: string };
@@ -18,6 +18,7 @@ const systemOrder: PlatformSystem[] = ["operations", "tracking", "marketing", "c
 const roleSystemOrder: AccessSystemCode[] = ["core", ...systemOrder];
 const tabLabels: Record<Tab, string> = {
   users: "المستخدمون",
+  sessions: "إدارة جلسات تسجيل الدخول",
   roles: "الأدوار وقوالب الصلاحيات",
   org: "الفروع والأقسام",
   catalog: "دليل الصلاحيات",
@@ -71,6 +72,8 @@ export function UsersPermissionsPanel() {
   const [form, setForm] = useState<UserForm>(() => emptyForm(null));
   const [systemTab, setSystemTab] = useState<PlatformSystem>("operations");
   const [search, setSearch] = useState("");
+  const [sessionSearch, setSessionSearch] = useState("");
+  const [sessionSaving, setSessionSaving] = useState<string | null>(null);
   const [copySourceId, setCopySourceId] = useState("");
   const [filterRoleId, setFilterRoleId] = useState("");
   const [filterSystemCode, setFilterSystemCode] = useState<"" | PlatformSystem>("");
@@ -107,6 +110,7 @@ export function UsersPermissionsPanel() {
   const canUpdateUsers = hasPermission(user, "settings.users.update");
   const canDisableUsers = hasPermission(user, "settings.users.disable");
   const canDeleteUsers = hasPermission(user, "platform.superadmin");
+  const canManageSessions = hasPermission(user, "platform.superadmin");
   const isEditingCurrentUser = Boolean(form.id && user?.id === form.id);
   const canEditProfile = !isEditingCurrentUser && (form.id ? canUpdateUsers : canCreateUsers);
   const canManageRoles = hasPermission(user, "settings.roles.manage");
@@ -119,6 +123,7 @@ export function UsersPermissionsPanel() {
   const canOpenPanel = canViewUsers || canCreateUsers || canUpdateUsers || canDisableUsers || canDeleteUsers || canManageRoles || canManagePermissions || canManageOrg || canViewAudit || canViewSecurity;
   const availableTabs = (Object.keys(tabLabels) as Tab[]).filter((key) => {
     if (key === "users") return canViewUsers || canCreateUsers || canUpdateUsers || canDisableUsers || canDeleteUsers || canManagePermissions;
+    if (key === "sessions") return canManageSessions;
     if (key === "roles") return canManageRoles;
     if (key === "org") return canManageOrg;
     if (key === "catalog") return canManagePermissions || canViewUsers;
@@ -169,6 +174,10 @@ export function UsersPermissionsPanel() {
       return true;
     });
   }, [users, search, filterRoleId, filterSystemCode, filterBranchId, filterDepartmentId, canonicalRoleIdById]);
+  const sessionUsers = useMemo(() => {
+    const value = sessionSearch.trim().toLowerCase();
+    return users.filter((item) => !value || [item.full_name, item.email, item.mobile, item.roles, item.branches, item.departments].some((field) => String(field || "").toLowerCase().includes(value)));
+  }, [users, sessionSearch]);
   const currentSystem = form.systems.find((item) => item.systemCode === systemTab)!;
   const selectedUser = form.id ? users.find((item) => item.id === form.id) || null : null;
   const userFormIssues = useMemo(() => {
@@ -308,6 +317,19 @@ export function UsersPermissionsPanel() {
     }));
   }
 
+  async function changeSessionPolicy(item: UserListItem, enabled: boolean) {
+    if (!canManageSessions || sessionSaving) return;
+    if (!enabled && !window.confirm(`إلغاء الدخول المستمر لـ ${item.full_name} سيُنهي جلساته الحالية. هل تريد المتابعة؟`)) return;
+    setSessionSaving(item.id); setError(""); setMessage("");
+    try {
+      const result = await accessAction<{ ok: true; userId: string; enabled: boolean; message: string }>({ action: "set_persistent_login", userId: item.id, enabled });
+      setUsers((current) => current.map((entry) => entry.id === result.userId ? { ...entry, persistent_login: result.enabled } : entry));
+      setMessage(result.message);
+      if (!enabled && item.id === user?.id) await refresh();
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "تعذر تحديث إعداد الجلسة"); }
+    finally { setSessionSaving(null); }
+  }
+
   async function saveUser() {
     setSaving(true); setError(""); setMessage("");
     try {
@@ -370,6 +392,21 @@ export function UsersPermissionsPanel() {
       </nav>
       {error ? <div className="connection-banner"><WarningCircle size={20} /><span>{error}</span></div> : null}
       {message ? <div className="success-banner"><ShieldCheck size={20} /><span>{message}</span></div> : null}
+
+      {tab === "sessions" && canManageSessions ? <section className="panel access-session-panel">
+        <div className="settings-card-title"><div><ShieldCheck size={22} /><h2>إدارة جلسات تسجيل الدخول</h2><span className="access-count-badge">{users.filter((item) => item.persistent_login).length} محدد</span></div><button type="button" className="secondary-button" disabled={loading || Boolean(sessionSaving)} onClick={() => void loadBase()}><ArrowCounterClockwise size={17} /> تحديث</button></div>
+        <p className="access-session-description">المستخدمون المحددون: جلسة 30 يومًا تتجدد تلقائيًا أثناء الاستخدام. باقي المستخدمين: 12 ساعة. تبقى صلاحيات الجهاز والدوام وتسجيل الخروج سارية.</p>
+        <label className="access-search"><MagnifyingGlass size={18} /><input value={sessionSearch} onChange={(event) => setSessionSearch(event.target.value)} placeholder="بحث بالاسم أو البريد أو القسم أو الفرع" /></label>
+        <div className="access-session-list" aria-busy={loading || Boolean(sessionSaving)}>
+          {sessionUsers.map((item) => <label className="access-session-row" key={item.id}>
+            <UserCircle size={27} />
+            <span className="access-session-identity"><strong>{item.full_name}{item.id === user?.id ? " — حسابك الحالي" : ""}</strong><small>{[item.departments, item.branches, item.roles].filter(Boolean).join(" · ") || item.email || item.mobile || "—"}</small></span>
+            <span className={`access-session-status ${item.persistent_login ? "enabled" : ""}`}>{item.is_archived ? "مؤرشف" : !item.is_active ? "موقوف" : item.persistent_login ? "دخول مستمر" : "12 ساعة"}</span>
+            <input type="checkbox" aria-label={`تسجيل دخول مستمر: ${item.full_name}`} checked={Boolean(item.persistent_login)} disabled={loading || Boolean(sessionSaving) || ((!item.is_active || item.is_archived) && !item.persistent_login)} onChange={(event) => void changeSessionPolicy(item, event.target.checked)} />
+          </label>)}
+          {!loading && !sessionUsers.length ? <div className="access-empty-users">لا توجد نتائج مطابقة</div> : null}
+        </div>
+      </section> : null}
 
       {tab === "users" ? <div className="access-users-grid">
         <section className="panel access-users-list">
