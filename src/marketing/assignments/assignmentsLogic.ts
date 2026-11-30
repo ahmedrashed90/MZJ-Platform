@@ -136,7 +136,7 @@ export function ideaMissing(args: { cfg: IdeaCfg; idea: { code: string; title: s
   const person = (r: Row) => executors.find((x) => x.user_id + "|" + x.department_id === r.assignee);
   if (!rows.length || rows.length > 10 || rows.some((r) => !validAssignmentDate(person(r), r.dueOn, today)) || new Set(rows.map((r) => r.assignee.split("|")[0])).size !== rows.length) missing.push("المنفذون ومواعيد التسليم");
   const kind = idea.kind === "video" ? "video" : "image";
-  if (!cfg.formatIds.length || cfg.formatIds.some((id) => !formats.some((f) => f.id === id && f.mediaKinds?.includes(kind)))) missing.push(kind === "video" ? "مقاسات الفيديو" : "مقاسات الصور");
+  if (!cfg.formatIds.length || (kind === "video" && cfg.formatIds.length !== 1) || cfg.formatIds.some((id) => !formats.some((f) => f.id === id && f.mediaKinds?.includes(kind)))) missing.push(kind === "video" ? "مقاسات الفيديو" : "مقاسات الصور");
   if (!confirmed) missing.push("تأكيد السيارات");
   void stock;
   return missing;

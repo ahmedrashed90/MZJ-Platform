@@ -327,10 +327,10 @@ export default function AssignmentsPage() {
                   {confirmed(idea.code) ? "حفظ تأكيد السيارات" : "تأكيد سيارات هذه الفكرة"}</button>
               </section>
 
-              <section className="asg-card"><h3>٥. مقاسات {kind === "video" ? "الفيديو" : "الصور"}</h3>
+              <section className="asg-card"><h3>٥. {kind === "video" ? "مقاس الفيديو (مقاس واحد فقط)" : "مقاسات الصور"}</h3>
                 <div className="asg-sizes">{sizes.map((s) => (
-                  <label key={s.key} className="asg-size"><input type="checkbox" checked={s.ids.some((id) => cfg.formatIds.includes(id))}
-                    onChange={(e) => patch(idea.code, (c) => ({ ...c, formatIds: e.target.checked ? [...c.formatIds.filter((x) => !s.ids.includes(x)), s.rep] : c.formatIds.filter((x) => !s.ids.includes(x)) }))} />
+                  <label key={s.key} className="asg-size"><input type={kind === "video" ? "radio" : "checkbox"} name={kind === "video" ? `asg-video-size-${idea.code}` : undefined} checked={s.ids.some((id) => cfg.formatIds.includes(id))}
+                    onChange={(e) => patch(idea.code, (c) => ({ ...c, formatIds: kind === "video" ? [s.rep] : e.target.checked ? [...c.formatIds.filter((x) => !s.ids.includes(x)), s.rep] : c.formatIds.filter((x) => !s.ids.includes(x)) }))} />
                     <span><b>{kind === "video" ? "فيديو" : "صورة"} · {s.ratio}{s.orientation ? ` · ${s.orientation}` : ""}</b>
                       {s.width && s.height ? <small dir="ltr">{s.width} × {s.height} px</small> : null}
                       <small>{s.platforms ? `المنصات: ${s.platforms}` : "بدون منصات محددة"}</small></span></label>))}
