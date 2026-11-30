@@ -7,6 +7,7 @@ import { finalCoverage, ideaFileAllowed, workFileMatches, workItemReadiness, wor
 import { W, Empty, Field, FileLink, FilesPreview, Formats, FormatSelector, MediaLabel, Readiness, Status, WorkAlert, workFormatDisplay } from './components';
 import { showDate, showRange, uploadWorkFile, useWorkQuery, workPost } from './api';
 import { filterDashboardExecutorItems } from './dashboardSearch';
+import { ItemInquiry } from './ItemInquiry';
 import { parseReviewNote } from '../../../shared/marketing-review-note-format';
 import { downloadCreativeTreatmentDocx } from './creativeDocx';
 import { STRATEGY_TASK_CATEGORIES, taskCategoryLabel, taskIdeaGroups, taskIdeaTitles } from './taskPresentation';
@@ -395,12 +396,13 @@ function CaptureItemEditor({ item, capabilities, refresh }: { item: WorkItem; ca
         </div>
       </section>
     </div>
+    <ItemInquiry item={item} own={own} canAnswer={capabilities.review} refresh={refresh}/>
     <section className="mkw-capture-link-section"><h4>رابط ملفات التصوير — Google Drive</h4>
       {safeUrl ? <><a href={safeUrl} target="_blank" rel="noopener noreferrer">فتح ملفات التصوير على Google Drive</a>
           <small>تم تسليم الرابط بتاريخ {showDate(item.capture_submitted_at,true)}</small>
           <strong className={`mkw-capture-timing ${item.delivery_status === 'late' ? 'is-late' : 'is-on-time'}`}>
             {item.delivery_status === 'late' ? 'تأخر في التصوير' : 'التصوير في الموعد'}</strong></> :
-        own ? <div className="mkw-capture-link-form"><p>ارفع ملفات التصوير على Google Drive ثم ضع رابط المشاركة هنا. يُحفظ وقت أول تسليم ولا يمكن تغييره بعد الحفظ.</p>
+        own && item.status !== 'inquiry' ? <div className="mkw-capture-link-form"><p>ارفع ملفات التصوير على Google Drive ثم ضع رابط المشاركة هنا. يُحفظ وقت أول تسليم ولا يمكن تغييره بعد الحفظ.</p>
           <input type="url" dir="ltr" aria-label="رابط ملفات التصوير" value={url} placeholder="https://drive.google.com/drive/folders/..." disabled={busy}
             onChange={event => setUrl(event.target.value)} maxLength={1500}/>
           <button type="button" className="primary" disabled={busy || !url.trim()} onClick={() => void submit()}>
@@ -417,9 +419,9 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
 }) {
   const { user } = useAuth();
   const own = user?.id === item.assigned_to;
-  const editable = !['approved','revision','rejected'].includes(item.status) && (own || capabilities.editTask);
+  const editable = !['approved','revision','rejected','inquiry'].includes(item.status) && (own || capabilities.editTask);
   const canEditBrief = item.status !== 'rejected' && (editable || capabilities.editTask);
-  const canUpload = !['approved','rejected','revision'].includes(item.status) && own && hasPermission(user, 'marketing.task.final_file.upload');
+  const canUpload = !['approved','rejected','revision','inquiry'].includes(item.status) && own && hasPermission(user, 'marketing.task.final_file.upload');
   const canSubmit = canUpload && ['in_progress','editing','revision','submitted'].includes(item.status);
   const lateForSubmission = Boolean(item.due_on && item.due_on < riyadhToday());
   const [idea, setIdea] = useState(item.idea), [ideaName, setIdeaName] = useState(item.idea_name), [explanation, setExplanation] = useState(item.explanation || ''), [dueOn, setDueOn] = useState(item.due_on || '');
@@ -585,6 +587,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
       </section>}
       {item.deadline_exception?.status === 'approved' && <div className="mkw-revision-declined-state" role="status"><strong>استثناء التأخير معتمد</strong><p>تم اعتماد الاستثناء بواسطة {item.deadline_exception.decided_by_name || 'المراجع'}.</p></div>}
       {item.deadline_exception?.status === 'rejected' && <div className="mkw-revision-declined-state" role="status"><strong>تم رفض استثناء التأخير</strong>{item.deadline_exception.decision_note && <p>{item.deadline_exception.decision_note}</p>}</div>}
+      <ItemInquiry item={item} own={own} canAnswer={capabilities.review} refresh={refresh}/>
       <section className="mkw-note-management">
         <div className="mkw-section-title"><h4>ملاحظات المراجعة</h4>
           <span className="mkw-revision-limit">التعديلات المسجلة: {revisionNotes.length} / 3 · لا يمكن تعديل أو حذف أي تعديل محفوظ</span>

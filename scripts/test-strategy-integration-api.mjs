@@ -55,6 +55,12 @@ try {
   r=await req('POST','assignments',process.env.MZJ_STRATEGY_ASSIGN_KEY,payload);assert.equal(r.status,201);assert.equal(mock.calls.length,1);
   r=await req('POST','assignments',process.env.MZJ_STRATEGY_ASSIGN_KEY,{...payload,vehicles:[{vin:'SENSITIVE'}]});assert.equal(r.status,400);assert.equal(mock.calls.length,1);
   r=await req('POST','assignments',process.env.MZJ_STRATEGY_ASSIGN_KEY,{...payload,items:[{...payload.items[0],dueOn:'2026-02-31'}]});assert.equal(r.status,400);
+  // A photography (drive_link) assignment may be undated; a file-delivery one never may.
+  {const before=mock.calls.length;
+   r=await req('POST','assignments',process.env.MZJ_STRATEGY_ASSIGN_KEY,{...payload,requestKey:uuid(71),items:[{...payload.items[0],clientKey:uuid(72),deliveryMode:'drive_link',dueOn:''}]});assert.equal(r.status,201);assert.equal(mock.calls.length,before+1);
+   assert.equal(mock.calls.at(-1).items[0].dueOn,'');
+   r=await req('POST','assignments',process.env.MZJ_STRATEGY_ASSIGN_KEY,{...payload,requestKey:uuid(73),items:[{...payload.items[0],clientKey:uuid(74),deliveryMode:'files',dueOn:''}]});assert.equal(r.status,400);
+   r=await req('POST','assignments',process.env.MZJ_STRATEGY_ASSIGN_KEY,{...payload,requestKey:uuid(75),items:[{...payload.items[0],clientKey:uuid(76),deliveryMode:'drive_link',dueOn:'2026-02-31'}]});assert.equal(r.status,400);}
   r=await req('GET','agenda-products',process.env.MZJ_STRATEGY_READ_KEY);
   assert.equal(r.status,200);assert.deepEqual(r.result.products,[]);
   const agenda={requestKey:uuid(9),sourcePlanId:'plan-test',name:'Agenda',

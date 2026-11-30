@@ -1398,3 +1398,18 @@ button.mkw-plan-approval-tag{cursor:pointer}button.mkw-plan-approval-tag:hover{b
 /* Strategy product assignment links use the existing requirement detail modal. */
 .mkw button.mkw-assignment-open { border:0; background:transparent; color:var(--brand); text-decoration:underline; text-underline-offset:3px; font:inherit; font-weight:700; cursor:pointer; padding:4px 2px; }
 .mkw button.mkw-assignment-open:hover { text-decoration:none; }
+
+/* Executor inquiries (schema-24) */
+.mkw-status.status-inquiry{background:#e6f1fb;color:#1f5a8a;border-color:#a9cdea}
+.mkw-inquiry{display:grid;gap:10px;margin:14px 0;padding:14px;border:1px solid var(--line,#e8e1dc);border-radius:13px;background:#fffdfb}
+.mkw-inquiry>.mkw-section-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.mkw-inquiry h4{display:flex;align-items:center;gap:6px;margin:0}
+.mkw-inquiry-state{margin:0;padding:9px 12px;border-radius:10px;background:#e6f1fb;color:#1f5a8a}
+.mkw-inquiry-list{display:grid;gap:10px}
+.mkw-inquiry-record{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line,#e8e1dc);border-radius:11px;background:#fff}
+.mkw-inquiry-record header,.mkw-inquiry-answer header{display:flex;justify-content:space-between;gap:10px;font-size:.88rem}
+.mkw-inquiry-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.mkw-inquiry-answer{display:grid;gap:4px;padding:9px 11px;border-radius:10px;background:#f3f8f1;border:1px solid #cfe3c8}
+.mkw-inquiry-compose{display:grid;gap:8px}
+.mkw-inquiry-compose label{display:grid;gap:6px;font-weight:600}
+.mkw-inquiry-compose textarea{width:100%;resize:vertical}

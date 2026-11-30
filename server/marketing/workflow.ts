@@ -14,6 +14,7 @@ import { createUploadUrl, headMediaObject, mediaStorageConfigured, buildMarketin
 import { createGoogleDriveResumableUpload, verifyGoogleDriveUploadedFile } from '../_google-drive-storage.js';
 import { normalizeMarketingPublishFormat } from '../../shared/marketing-publishing.js';
 import { normalizeYouTubePublishOptions } from '../../shared/youtube-publishing.js';
+import { WORK_INQUIRY_RETURN_STATES } from '../../shared/marketing-workflow.js';
 import { finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { assertFinalMediaDimensions, ENFORCE_FINAL_MEDIA_DIMENSIONS } from '../../shared/marketing-media-dimensions.js';
@@ -214,6 +215,7 @@ async function taskVisible(db: any, user: SessionUser, taskId: string) {
   if (!row) throw new Error(W.notFound);
   return row;
 }
+const INQUIRY_OPEN_MESSAGE = 'المطلوب قيد الاستفسار؛ بانتظار رد المراجع على استفسار المنفذ';
 async function visibleItem(db: any, user: SessionUser, itemId: string, forEdit = false) {
   const scopes = departmentScope(user);
   const gradeAccess = await canGradeWorkItem(db, user);
@@ -223,6 +225,7 @@ async function visibleItem(db: any, user: SessionUser, itemId: string, forEdit =
       ${(isManager(user) || gradeAccess)} or i.assigned_to=${user.id}::uuid or
       (${(hasPermission(user, 'marketing.task.edit') || hasPermission(user, 'marketing.task.review'))} and t.created_by=${user.id}::uuid) or d.code=any(${scopes}::text[]))`;
   if (!row) throw new Error(W.notFound);
+  if (forEdit && row.status === 'inquiry') throw new Error(INQUIRY_OPEN_MESSAGE);
   if (forEdit && !['in_progress', 'editing', 'revision', 'submitted'].includes(row.status)) throw new Error(W.immutable);
   return row;
 }
@@ -271,6 +274,12 @@ async function loadItems(db: any, taskId: string, onlyUser = ''): Promise<WorkIt
       left join marketing.work_review_categories c on c.id=n.category_id
       left join core.users nu on nu.id=n.created_by
       where n.item_id=i.id and n.deleted_at is null),'[]'::jsonb) as review_notes,
+
+    coalesce((select jsonb_agg(jsonb_build_object('id',q.id::text,'question',q.question,'asked_by_name',coalesce(qu.full_name,''),
+      'asked_at',q.asked_at,'status_before',q.status_before,'answer',q.answer,'answered_by_name',coalesce(au.full_name,''),
+      'answered_at',q.answered_at) order by q.asked_at,q.id)
+      from marketing.work_item_inquiries q left join core.users qu on qu.id=q.asked_by left join core.users au on au.id=q.answered_by
+      where q.item_id=i.id),'[]'::jsonb) as inquiries,
 
     coalesce((select jsonb_agg(jsonb_build_object('id',a.id::text,'name',a.name,'completed',coalesce(ap.completed,false),
       'admin_only',a.admin_only,'is_final_approval',a.is_final_approval) order by a.sort_order,a.created_at)
@@ -498,12 +507,16 @@ async function createTask(sql: Sql, body: Row, user: SessionUser, strategyMarker
       const kind = input.mediaKind === 'image' || input.mediaKind === 'video' ? input.mediaKind : null;
       const deliveryMode = strategyMarker && input.deliveryMode === 'drive_link' ? 'drive_link' : 'files';
       const idea = text(input.idea, 20000), dueOn = text(input.dueOn, 10), fileIds = [...new Set(list(input.ideaFileIds).map(id))];
-      if (!kind || !isWorkDate(dueOn) || (!idea && !fileIds.length)) throw new Error(W.requiredFields);
+      // The strategy bridge may send NO delivery date for a photography
+      // (drive_link) assignment: that date is optional for the photographer.
+      // Every file-delivery assignment still requires a valid date.
+      const undated = deliveryMode === 'drive_link' && dueOn === '';
+      if (!kind || (!isWorkDate(dueOn) && !undated) || (!idea && !fileIds.length)) throw new Error(W.requiredFields);
       await validateAssignee(tx, departmentId, assigneeId);
       const formats = await validateProductionFormats(tx, kind, list(input.formatIds));
       const [item] = await tx<any[]>`insert into marketing.work_items(task_id,client_key,department_id,assigned_to,media_kind,idea_name,idea,formats,due_on,sort_order,delivery_mode,creative_treatment)
         values(${reservationId}::uuid,${clientKey}::uuid,${departmentId}::uuid,${assigneeId}::uuid,${kind},
-          ${text(input.ideaName, 250) || idea.split('\n')[0].slice(0, 120) || `${name} - ${index + 1}`},${idea},${tx.json(json(formats))},${dueOn}::date,${index},
+          ${text(input.ideaName, 250) || idea.split('\n')[0].slice(0, 120) || `${name} - ${index + 1}`},${idea},${tx.json(json(formats))},${undated ? null : dueOn}::date,${index},
           ${deliveryMode},${strategyMarker ? text(input.creativeTreatment, 20000) : ''}) returning id::text`;
       if (fileIds.length) {
         const files = await tx<any[]>`select f.id::text from marketing.files f join marketing.work_uploads up on up.file_id=f.id
@@ -602,12 +615,13 @@ async function saveItem(sql: Sql, body: Row, user: SessionUser) {
     await tx`select id from marketing.work_tasks where id=${current.task_id}::uuid for update`;
     const [locked] = await tx<any[]>`select * from marketing.work_items where id=${itemId}::uuid for update`;
     if (!locked || locked.version !== Number(body.version)) throw new Error(W.conflict);
-    if (!['in_progress', 'editing', 'revision', 'submitted', 'approved'].includes(locked.status)) throw new Error(W.immutable);
+    if (!['in_progress', 'editing', 'revision', 'submitted', 'approved', 'inquiry'].includes(locked.status)) throw new Error(W.immutable);
     const managerEdit = hasPermission(user, 'marketing.task.edit') &&
       (isManager(user) || current.created_by === user.id || departmentScope(user).length > 0);
     const executorEdit = current.assigned_to === user.id && ['in_progress', 'editing', 'submitted'].includes(locked.status);
     if (!managerEdit && !executorEdit) throw new Error(W.denied);
-    const briefOnly = locked.status === 'approved' || locked.status === 'revision';
+    // While a question is open only an authorized task editor may correct the brief (to answer it).
+    const briefOnly = locked.status === 'approved' || locked.status === 'revision' || locked.status === 'inquiry';
     // Approved/revision work may have its *brief* corrected by an authorized
     // task editor, not its deadline, assignment, media or approval state.
     if (briefOnly && (!managerEdit || body.dueOn !== undefined || body.assigneeId !== undefined || body.departmentId !== undefined))
@@ -950,6 +964,75 @@ async function respondToItemRevision(sql: Sql, body: Row, user: SessionUser, acc
   return result;
 }
 
+
+/** Executor question on one requirement. The item enters 'inquiry' and remembers the
+ * state it came from; only the assigned executor may ask, one open question at a time. */
+async function askItemInquiry(sql: Sql, body: Row, user: SessionUser) {
+  if (!getSystemAccess(user, 'marketing')?.enabled) throw new Error(W.denied);
+  const itemId = id(body.itemId), question = text(body.question, 4000);
+  if (!question) throw new Error('اكتب الاستفسار قبل الإرسال');
+  const result = await sql.begin(async tx => {
+    await tx`set local lock_timeout = '3s'`;
+    await tx`set local statement_timeout = '15s'`;
+    const current = await visibleItem(tx, user, itemId);
+    if (current.assigned_to !== user.id) throw new Error(W.denied);
+    await tx`select id from marketing.work_tasks where id=${current.task_id}::uuid for update`;
+    const [locked] = await tx<any[]>`select * from marketing.work_items where id=${itemId}::uuid for update`;
+    if (!locked || locked.version !== Number(body.version)) throw new Error(W.conflict);
+    if (locked.status === 'inquiry') throw new Error('لديك استفسار مفتوح بانتظار الرد على هذا المطلوب');
+    if (!(WORK_INQUIRY_RETURN_STATES as readonly string[]).includes(locked.status)) throw new Error('لا يمكن إرسال استفسار على مطلوب معتمد أو مرفوض');
+    const [inquiry] = await tx<any[]>`insert into marketing.work_item_inquiries(item_id,question,asked_by,status_before)
+      values(${itemId}::uuid,${question},${user.id}::uuid,${locked.status}) returning id::text`;
+    await tx`update marketing.work_items set status='inquiry',version=version+1,updated_at=now() where id=${itemId}::uuid`;
+    await history(tx, user, locked.task_id, itemId, 'inquiry_asked', question, { inquiryId: inquiry.id, statusBefore: locked.status });
+    await recalculateTask(tx, locked.task_id);
+    return { ok: true, taskId: String(locked.task_id), itemId, inquiryId: inquiry.id, owner: String(current.created_by),
+      title: String(current.task_name), message: 'تم إرسال الاستفسار، وحالة المطلوب الآن: قيد الاستفسار' };
+  });
+  // Notification failures after commit never change the saved inquiry.
+  try {
+    const candidates = await sql<any[]>`select u.id::text from core.users u join core.user_systems us on us.user_id=u.id
+      where us.system_code='marketing' and us.is_enabled=true and u.is_active=true and coalesce(u.is_archived,false)=false`;
+    const reviewers: string[] = [];
+    for (const candidate of candidates) {
+      const reviewer = await loadUserProfile(candidate.id);
+      if (!reviewer || !hasPermission(reviewer, 'marketing.task.review')) continue;
+      try { await visibleItem(sql, reviewer, result.itemId); reviewers.push(candidate.id); } catch { /* Outside this reviewer's scope. */ }
+    }
+    await notify(user, 'inquiry_asked', result.taskId, `استفسار من المنفذ: ${result.title}`, [...reviewers, result.owner], question, result.inquiryId);
+  } catch (error) { console.error('Marketing inquiry notification failed', error); }
+  return result;
+}
+
+/** Reply to the open inquiry from the same place it is shown. The item returns to exactly the
+ * state it had when the question was asked. */
+async function answerItemInquiry(sql: Sql, body: Row, user: SessionUser) {
+  requirePermission(user, 'marketing.task.review');
+  const itemId = id(body.itemId), answer = text(body.answer, 4000);
+  if (!answer) throw new Error('اكتب الرد قبل الإرسال');
+  const result = await sql.begin(async tx => {
+    await tx`set local lock_timeout = '3s'`;
+    await tx`set local statement_timeout = '15s'`;
+    const current = await visibleItem(tx, user, itemId);
+    await tx`select id from marketing.work_tasks where id=${current.task_id}::uuid for update`;
+    const [locked] = await tx<any[]>`select * from marketing.work_items where id=${itemId}::uuid for update`;
+    if (!locked || locked.version !== Number(body.version)) throw new Error(W.conflict);
+    if (locked.status !== 'inquiry') throw new Error('لا يوجد استفسار مفتوح لهذا المطلوب');
+    const [open] = await tx<any[]>`select id::text,status_before from marketing.work_item_inquiries
+      where item_id=${itemId}::uuid and answered_at is null for update`;
+    if (!open) throw new Error('لا يوجد استفسار مفتوح لهذا المطلوب');
+    await tx`update marketing.work_item_inquiries set answer=${answer},answered_by=${user.id}::uuid,answered_at=now() where id=${open.id}::uuid`;
+    await tx`update marketing.work_items set status=${open.status_before},version=version+1,updated_at=now() where id=${itemId}::uuid`;
+    await history(tx, user, locked.task_id, itemId, 'inquiry_answered', answer, { inquiryId: open.id, statusAfter: open.status_before });
+    await recalculateTask(tx, locked.task_id);
+    return { ok: true, taskId: String(locked.task_id), itemId, inquiryId: open.id, executorId: String(locked.assigned_to),
+      title: String(current.task_name), statusAfter: String(open.status_before), message: 'تم إرسال الرد، وعادت حالة المطلوب إلى ما قبل الاستفسار' };
+  });
+  try { await notify(user, 'inquiry_answered', result.taskId, `رد على استفسارك: ${result.title}`, [result.executorId], answer, result.inquiryId); }
+  catch (error) { console.error('Marketing inquiry answer notification failed', error); }
+  return result;
+}
+
 async function reviewItem(sql: Sql, body: Row, user: SessionUser) {
   requirePermission(user, 'marketing.task.review');
   const itemId = id(body.itemId), decision = text(body.decision), note = text(body.note, 10000);
@@ -965,6 +1048,7 @@ async function reviewItem(sql: Sql, body: Row, user: SessionUser) {
     const [locked] = await tx<any[]>`select * from marketing.work_items where id=${itemId}::uuid for update`;
     if (!locked || locked.version !== Number(body.version)) throw new Error(W.conflict);
     if (locked.delivery_mode === 'drive_link') throw new Error('التصوير يُسلّم برابط ولا يخضع لمراجعة الملفات النهائية');
+    if (locked.status === 'inquiry') throw new Error(INQUIRY_OPEN_MESSAGE + '؛ أجب عنه أولًا');
     if (locked.status === 'approved' || locked.status === 'rejected') throw new Error(W.immutable);
     if (locked.status === 'revision' && decision === 'approve')
       throw new Error('يجب أن يقبل المنفذ التعديل أو يرفضه قبل اعتماد المنتج');
@@ -3298,6 +3382,8 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
     else if (action === 'work_request_deadline_exception') result = await requestDeadlineException(sql, body, user);
     else if (action === 'work_approve_deadline_exception') result = await decideDeadlineException(sql, body, user, 'approved');
     else if (action === 'work_reject_deadline_exception') result = await decideDeadlineException(sql, body, user, 'rejected');
+    else if (action === 'work_ask_inquiry') result = await askItemInquiry(sql, body, user);
+    else if (action === 'work_answer_inquiry') result = await answerItemInquiry(sql, body, user);
     else if (action === 'work_review') result = await reviewItem(sql, body, user);
     else if (action === 'work_decline_revision') result = await respondToItemRevision(sql, body, user, false);
     else if (action === 'work_accept_revision') result = await respondToItemRevision(sql, body, user, true);

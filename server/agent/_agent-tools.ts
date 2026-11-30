@@ -23,7 +23,7 @@ function dateOrNull(value: unknown) { const s = String(value ?? "").trim(); retu
 function limitOf(value: unknown, fallback = 30, max = 100) { const n = Number(value); return Number.isFinite(n) ? Math.max(1, Math.min(max, Math.floor(n))) : fallback; }
 function day(value: unknown) { if (!value) return null; const d = value instanceof Date ? value : new Date(String(value)); return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : String(value).slice(0, 10); }
 
-const TASK_STATUS = ["in_progress", "submitted", "revision", "editing", "approved", "rejected"];
+const TASK_STATUS = ["in_progress", "submitted", "revision", "editing", "approved", "rejected", "inquiry"];
 
 export const AGENT_TOOLS: AgentTool[] = [
   {

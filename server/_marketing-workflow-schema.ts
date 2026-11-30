@@ -601,6 +601,34 @@ alter table marketing.strategy_plan_drafts add column if not exists submission_n
 insert into marketing.workflow_migrations(code) values('schema-23') on conflict do nothing;
 commit;`;
 
+/** schema-24: executor inquiries («استفسار»). The item gets the extra state
+ * 'inquiry' while a question is open; the state it came from is kept on the
+ * inquiry row so the answer restores EXACTLY that state. At most one open
+ * inquiry per item. Purely additive; existing rows are untouched. */
+export const MARKETING_WORKFLOW_ITEM_INQUIRIES_SQL = `begin;
+set local lock_timeout = '3s';
+set local statement_timeout = '12s';
+alter table marketing.work_items drop constraint if exists work_items_status_check;
+alter table marketing.work_items add constraint work_items_status_check
+  check(status in ('in_progress','submitted','revision','editing','approved','rejected','inquiry'));
+create table if not exists marketing.work_item_inquiries (
+  id uuid primary key default gen_random_uuid(),
+  item_id uuid not null references marketing.work_items(id) on delete cascade,
+  question text not null check(char_length(question) between 1 and 4000),
+  asked_by uuid not null references core.users(id),
+  asked_at timestamptz not null default now(),
+  status_before text not null check(status_before in ('in_progress','submitted','revision','editing')),
+  answer text check(answer is null or char_length(answer) between 1 and 4000),
+  answered_by uuid references core.users(id),
+  answered_at timestamptz,
+  check((answer is null and answered_by is null and answered_at is null) or (answer is not null and answered_by is not null and answered_at is not null))
+);
+create unique index if not exists work_item_inquiries_one_open on marketing.work_item_inquiries(item_id) where answered_at is null;
+create index if not exists work_item_inquiries_item on marketing.work_item_inquiries(item_id,asked_at);
+insert into marketing.workflow_migrations(code) values('schema-24') on conflict do nothing;
+commit;`;
+
+
 const PLAN_SCHEDULE_COLUMNS = [
   ['work_plans', 'is_deleted'], ['work_plans', 'activated_at'],
   ['work_plans', 'activated_by'], ['work_plans', 'deleted_at'],
@@ -672,7 +700,7 @@ export async function marketingWorkflowStructureStatus(sql = getSql()) {
     files: boolean; ratings: boolean; formats: boolean; categories: boolean;
     notes: boolean; rejected: boolean; reviewers: boolean; deadlineExceptions: boolean;
     revisionNumbers: boolean; executorResponse: boolean; rejectedRevisionNotes: boolean;
-    editingState: boolean; rejectedState: boolean; captureMode: boolean;
+    editingState: boolean; rejectedState: boolean; captureMode: boolean; inquiryState: boolean;
   }[]>`
     select
       to_regclass('marketing.work_tasks') is not null as tasks,
@@ -697,6 +725,8 @@ export async function marketingWorkflowStructureStatus(sql = getSql()) {
         and conname='work_items_status_check' and pg_get_constraintdef(oid) like '%editing%') as "editingState",
       exists (select 1 from pg_constraint where conrelid=to_regclass('marketing.work_items')
         and conname='work_items_status_check' and pg_get_constraintdef(oid) like '%rejected%') as "rejectedState",
+      (to_regclass('marketing.work_item_inquiries') is not null and exists (select 1 from pg_constraint where conrelid=to_regclass('marketing.work_items')
+        and conname='work_items_status_check' and pg_get_constraintdef(oid) like '%inquiry%')) as "inquiryState",
       exists (select 1 from information_schema.columns where table_schema='marketing' and table_name='work_items' and column_name='delivery_mode')
         and exists (select 1 from information_schema.columns where table_schema='marketing' and table_name='work_items' and column_name='capture_url')
         and exists (select 1 from information_schema.columns where table_schema='marketing' and table_name='work_items' and column_name='capture_submitted_at')
@@ -713,6 +743,7 @@ export async function marketingWorkflowStructureStatus(sql = getSql()) {
     terminalReady: Boolean(state?.rejectedState),
     deadlineExceptionsReady: Boolean(state?.deadlineExceptions),
     captureReady: Boolean(state?.captureMode),
+    inquiryReady: Boolean(state?.inquiryState),
   };
 }
 
@@ -722,12 +753,12 @@ export function ensureMarketingWorkflowSchema() {
     const sql = getSql();
     const flags = async () => {
       const [present] = await sql<{ relation: string | null }[]>`select to_regclass('marketing.workflow_migrations')::text as relation`;
-      if (!present?.relation) return { base: false, hasTaskDeletion: false, hasDrafts: false, current: false, hasKpi: false, hasNotes: false, hasRejected: false, hasRevisionPolicy: false, hasTerminalRejection: false, hasDeadlineExceptions: false, hasPerformanceIndexes: false, hasPlanReview: false, hasPublishControl: false, hasPublicationDates: false, hasPlanReviewers: false, hasCampaignGoals: false, hasCapture: false, hasStrategyDrafts: false, hasStrategyDraftsV2: false, hasStrategyDraftsV3: false, hasPlanExecutorDates: false, hasApprovedExecutorDates: false, hasDraftReviewNote: false };
-      const rows = await sql<{ code: string }[]>`select code from marketing.workflow_migrations where code in ('schema-1','schema-2','schema-3','schema-4','schema-5','schema-6','schema-7','schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23')`;
-      return { base: rows.some(x => x.code === 'schema-1'), hasTaskDeletion: rows.some(x => x.code === 'schema-2'), hasDrafts: rows.some(x => x.code === 'schema-3'), current: rows.some(x => x.code === 'schema-4'), hasKpi: rows.some(x => x.code === 'schema-5'), hasNotes: rows.some(x => x.code === 'schema-6'), hasRejected: rows.some(x => x.code === 'schema-7'), hasRevisionPolicy: rows.some(x => x.code === 'schema-8'), hasTerminalRejection: rows.some(x => x.code === 'schema-9'), hasDeadlineExceptions: rows.some(x => x.code === 'schema-10'), hasPerformanceIndexes: rows.some(x => x.code === 'schema-11'), hasPlanReview: rows.some(x => x.code === 'schema-12'), hasPublishControl: rows.some(x => x.code === 'schema-13'), hasPublicationDates: rows.some(x => x.code === 'schema-14'), hasPlanReviewers: rows.some(x => x.code === 'schema-15'), hasCampaignGoals: rows.some(x => x.code === 'schema-16'), hasCapture: rows.some(x => x.code === 'schema-17'), hasStrategyDrafts: rows.some(x => x.code === 'schema-18'), hasStrategyDraftsV2: rows.some(x => x.code === 'schema-19'), hasStrategyDraftsV3: rows.some(x => x.code === 'schema-20'), hasPlanExecutorDates: rows.some(x => x.code === 'schema-21'), hasApprovedExecutorDates: rows.some(x => x.code === 'schema-22'), hasDraftReviewNote: rows.some(x => x.code === 'schema-23') };
+      if (!present?.relation) return { base: false, hasTaskDeletion: false, hasDrafts: false, current: false, hasKpi: false, hasNotes: false, hasRejected: false, hasRevisionPolicy: false, hasTerminalRejection: false, hasDeadlineExceptions: false, hasPerformanceIndexes: false, hasPlanReview: false, hasPublishControl: false, hasPublicationDates: false, hasPlanReviewers: false, hasCampaignGoals: false, hasCapture: false, hasStrategyDrafts: false, hasStrategyDraftsV2: false, hasStrategyDraftsV3: false, hasPlanExecutorDates: false, hasApprovedExecutorDates: false, hasDraftReviewNote: false, hasItemInquiries: false };
+      const rows = await sql<{ code: string }[]>`select code from marketing.workflow_migrations where code in ('schema-1','schema-2','schema-3','schema-4','schema-5','schema-6','schema-7','schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24')`;
+      return { base: rows.some(x => x.code === 'schema-1'), hasTaskDeletion: rows.some(x => x.code === 'schema-2'), hasDrafts: rows.some(x => x.code === 'schema-3'), current: rows.some(x => x.code === 'schema-4'), hasKpi: rows.some(x => x.code === 'schema-5'), hasNotes: rows.some(x => x.code === 'schema-6'), hasRejected: rows.some(x => x.code === 'schema-7'), hasRevisionPolicy: rows.some(x => x.code === 'schema-8'), hasTerminalRejection: rows.some(x => x.code === 'schema-9'), hasDeadlineExceptions: rows.some(x => x.code === 'schema-10'), hasPerformanceIndexes: rows.some(x => x.code === 'schema-11'), hasPlanReview: rows.some(x => x.code === 'schema-12'), hasPublishControl: rows.some(x => x.code === 'schema-13'), hasPublicationDates: rows.some(x => x.code === 'schema-14'), hasPlanReviewers: rows.some(x => x.code === 'schema-15'), hasCampaignGoals: rows.some(x => x.code === 'schema-16'), hasCapture: rows.some(x => x.code === 'schema-17'), hasStrategyDrafts: rows.some(x => x.code === 'schema-18'), hasStrategyDraftsV2: rows.some(x => x.code === 'schema-19'), hasStrategyDraftsV3: rows.some(x => x.code === 'schema-20'), hasPlanExecutorDates: rows.some(x => x.code === 'schema-21'), hasApprovedExecutorDates: rows.some(x => x.code === 'schema-22'), hasDraftReviewNote: rows.some(x => x.code === 'schema-23'), hasItemInquiries: rows.some(x => x.code === 'schema-24') };
     };
     const existing = await flags();
-    if (existing.current && existing.hasKpi && existing.hasNotes && existing.hasRejected && existing.hasRevisionPolicy && existing.hasTerminalRejection && existing.hasDeadlineExceptions && existing.hasPerformanceIndexes && existing.hasPlanReview && existing.hasPublishControl && existing.hasPublicationDates && existing.hasPlanReviewers && existing.hasCampaignGoals && existing.hasCapture && existing.hasStrategyDrafts && existing.hasStrategyDraftsV2 && existing.hasStrategyDraftsV3 && existing.hasPlanExecutorDates && existing.hasApprovedExecutorDates && existing.hasDraftReviewNote
+    if (existing.current && existing.hasKpi && existing.hasNotes && existing.hasRejected && existing.hasRevisionPolicy && existing.hasTerminalRejection && existing.hasDeadlineExceptions && existing.hasPerformanceIndexes && existing.hasPlanReview && existing.hasPublishControl && existing.hasPublicationDates && existing.hasPlanReviewers && existing.hasCampaignGoals && existing.hasCapture && existing.hasStrategyDrafts && existing.hasStrategyDraftsV2 && existing.hasStrategyDraftsV3 && existing.hasPlanExecutorDates && existing.hasApprovedExecutorDates && existing.hasDraftReviewNote && existing.hasItemInquiries
       && (await marketingPlanScheduleSchemaStatus(sql)).ready && (await marketingWorkflowStructureStatus(sql)).ready) return;
     // Avoid waiting behind a second cold-start migration. The first request
     // performs the migration; other requests receive a quick retriable error.
@@ -756,6 +787,7 @@ export function ensureMarketingWorkflowSchema() {
       if (!(await flags()).hasPlanExecutorDates) await runSqlScript(MARKETING_WORKFLOW_PLAN_EXECUTOR_DATES_SQL);
       if (!(await flags()).hasApprovedExecutorDates) await runSqlScript(MARKETING_WORKFLOW_APPROVED_EXECUTOR_DATES_SQL);
       if (!(await flags()).hasDraftReviewNote) await runSqlScript(MARKETING_WORKFLOW_DRAFT_REVIEW_NOTE_SQL);
+      if (!(await flags()).hasItemInquiries || !(await marketingWorkflowStructureStatus(sql)).inquiryReady) await runSqlScript(MARKETING_WORKFLOW_ITEM_INQUIRIES_SQL);
     });
     if (!acquired) {
       const error = new Error('تهيئة قاعدة بيانات التسويق قيد التنفيذ، يرجى إعادة المحاولة بعد قليل');

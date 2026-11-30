@@ -1,7 +1,13 @@
 import { normalizeMarketingPublishFormat, publishFormatRequiresImages, publishFormatRequiresVideo } from './marketing-publishing.js';
 
 export type WorkMediaKind = 'image' | 'video';
-export type WorkItemStatus = 'in_progress' | 'submitted' | 'revision' | 'editing' | 'approved' | 'rejected';
+export type WorkItemStatus = 'in_progress' | 'submitted' | 'revision' | 'editing' | 'approved' | 'rejected' | 'inquiry';
+/** States an executor can ask a question from; after the answer the item returns to exactly this state. */
+export const WORK_INQUIRY_RETURN_STATES = ['in_progress', 'editing', 'revision', 'submitted'] as const;
+export type WorkItemInquiry = {
+  id: string; question: string; asked_by_name: string; asked_at: string; status_before: string;
+  answer: string | null; answered_by_name: string; answered_at: string | null;
+};
 /** Only the product acceptance/rejection criterion is binary; all others keep 0,1,2,3. */
 export function isBinaryProductDecisionCriterion(name: unknown): boolean {
   const normalized = String(name ?? '').toLowerCase()
@@ -18,6 +24,7 @@ export type WorkItem = {
   idea_name: string; idea: string; explanation?: string; caption?: string; hashtags?: string; formats: WorkFormat[]; due_on: string | null; status: WorkItemStatus;
   files: WorkFile[]; review_note: string; review_note_type_id?: string | null; review_note_type_name?: string | null;
   review_notes?: WorkItemReviewNote[];
+  inquiries?: WorkItemInquiry[];
   latest_review_event?: { action: string; note: string; actor_name: string; created_at: string } | null;
   format_reviews?: Array<{ format_id: string; status: 'submitted' | 'approved' | 'revision'; submitted_at?: string | null; approved_at?: string | null }>;
   rating?: WorkItemRating | null; version: number; approved_at?: string | null; submitted_at?: string | null;

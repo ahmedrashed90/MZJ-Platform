@@ -8,7 +8,7 @@ import { pendingCount } from "./_agent-proposals.js";
  * (Riyadh time), so the manager can flag what needs attention without being asked.
  */
 const TZ = "Asia/Riyadh";
-const TASK_STATUSES = ["in_progress", "submitted", "revision", "editing", "approved", "rejected"];
+const TASK_STATUSES = ["in_progress", "submitted", "revision", "editing", "approved", "rejected", "inquiry"];
 /** One task = 9 ideas = 4 video + 5 image (workflow rule). */
 export const IDEAS_PER_TASK = { total: 9, video: 4, image: 5 } as const;
 
@@ -75,7 +75,7 @@ export async function liveSnapshot() {
     sql<{ assignee: string; status: string; n: string }[]>`
       select u.full_name as assignee, i.status, count(*)::text as n
       from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id join core.users u on u.id=i.assigned_to
-      where t.is_deleted=false and i.status in ('in_progress','submitted','revision','editing')
+      where t.is_deleted=false and i.status in ('in_progress','submitted','revision','editing','inquiry')
       group by u.full_name, i.status`,
     sql<{ publish_date: unknown; status: string; platform: string | null; post_type: string | null; n: string }[]>`
       select s.publish_date, s.status, pl.name as platform, pt.name as post_type, count(*)::text as n

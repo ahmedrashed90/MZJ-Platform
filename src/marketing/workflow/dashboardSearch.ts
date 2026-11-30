@@ -80,6 +80,7 @@ function planStatusTerms(status: unknown): string {
     case 'in_progress': return 'قيد التنفيذ';
     case 'submitted': return 'قيد المراجعة مرسل للمراجعة';
     case 'revision': return 'مطلوب تعديل قيد التعديل';
+    case 'inquiry': return 'قيد الاستفسار استفسار';
     case 'publishing': return 'معتمد جاري النشر';
     case 'published': return 'منشور تم النشر';
     case 'failed': return 'فشل النشر';
