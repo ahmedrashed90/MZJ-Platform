@@ -1,16 +1,14 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { clean, isCrmManager, normalizePhone, parseBody, positiveInt, requireCrmUser } from "../_crm-utils.js";
 import { getSql } from "../_db.js";
-import { ensureInboxAgentEngineSchema, DEFAULT_CUSTOMER_MESSAGE } from "../_crm-inbox-agent-engine.js";
+import { ensureInboxAgentEngineSchema, ensureMarketingExecutionAlertSchema, DEFAULT_CUSTOMER_MESSAGE } from "../_crm-inbox-agent-engine.js";
 
 export default async function handler(request: VercelRequest, response: VercelResponse) {
   const user = await requireCrmUser(request, response);
   if (!user) return;
   const sql = getSql();
+  await ensureInboxAgentEngineSchema();
 
-  // Read-only page loads must never perform schema DDL. The inbox-agent schema
-  // is maintained by the background tick and mutation paths; running ALTER/CREATE
-  // during GET can block on PostgreSQL locks and make the settings page appear empty.
   if (request.method === "GET") {
     const limit = positiveInt(request.query.limit, 100, 200);
     const offset = Math.max(0, Number(request.query.offset || 0) || 0);
@@ -36,8 +34,6 @@ export default async function handler(request: VercelRequest, response: VercelRe
     ]);
     return response.status(200).json({ ok: true, defaultCustomerMessage: DEFAULT_CUSTOMER_MESSAGE, statuses: statuses.map((row) => row.label), templates, settings: settings[0], managers, statusRules: statusRulesRaw, logs, logsTotal: Number(logCounts[0]?.total || 0), logsToday: Number(logCounts[0]?.today || 0), limit, offset });
   }
-
-  await ensureInboxAgentEngineSchema();
 
   if (!isCrmManager(user)) return response.status(403).json({ ok: false, error: "لا توجد صلاحية لحفظ إعدادات الوكيل" });
   const body = parseBody(request);
@@ -99,6 +95,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
       return response.status(200).json({ ok: true, row });
     }
 
+    // Marketing alert DDL is isolated from page GET. It is prepared only when settings are saved.
+    await ensureMarketingExecutionAlertSchema();
     const stopKeywords = Array.isArray(body.stopKeywords) ? body.stopKeywords.map(clean).filter(Boolean) : [];
     const socialPlatforms = (Array.isArray(body.socialPlatforms) ? body.socialPlatforms.map(clean) : []).filter((item: string) => ["instagram", "facebook", "tiktok", "whatsapp"].includes(item));
     const excludedStatuses = Array.isArray(body.excludedStatuses) ? body.excludedStatuses.map(clean).filter(Boolean) : [];
@@ -107,24 +105,22 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const statusTemplateId = clean(body.statusEscalationTemplateId);
     const marketingInquiryTemplateId = clean(body.marketingInquiryTemplateId);
     const marketingReviewTemplateId = clean(body.marketingReviewTemplateId);
-    const marketingInquiryFirstRaw = clean(body.marketingInquiryFirstPhone);
-    const marketingInquirySecondRaw = clean(body.marketingInquirySecondPhone);
-    const marketingInquiryFirstPhone = normalizePhone(marketingInquiryFirstRaw);
-    const marketingInquirySecondPhone = normalizePhone(marketingInquirySecondRaw);
-    if (marketingInquiryFirstRaw && !marketingInquiryFirstPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الأول للاستفسارات غير صالح" });
-    if (marketingInquirySecondRaw && !marketingInquirySecondPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الثاني للاستفسارات غير صالح" });
-    const marketingInquiryFirstDelay = minutes(body.marketingInquiryFirstDelayMinutes, 10, 1, 1439);
-    const marketingInquirySecondDelay = minutes(body.marketingInquirySecondDelayMinutes, 20, 2, 2880);
-    if (marketingInquirySecondDelay <= marketingInquiryFirstDelay) return response.status(400).json({ ok: false, error: "تنبيه الاستفسار الثاني لازم يكون بعد التنبيه الأول" });
-    const marketingReviewFirstRaw = clean(body.marketingReviewFirstPhone);
-    const marketingReviewSecondRaw = clean(body.marketingReviewSecondPhone);
-    const marketingReviewFirstPhone = normalizePhone(marketingReviewFirstRaw);
-    const marketingReviewSecondPhone = normalizePhone(marketingReviewSecondRaw);
-    if (marketingReviewFirstRaw && !marketingReviewFirstPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الأول لقيد المراجعة غير صالح" });
-    if (marketingReviewSecondRaw && !marketingReviewSecondPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الثاني لقيد المراجعة غير صالح" });
-    const marketingReviewFirstDelay = minutes(body.marketingReviewFirstDelayMinutes, 30, 1, 1439);
-    const marketingReviewSecondDelay = minutes(body.marketingReviewSecondDelayMinutes, 60, 2, 2880);
-    if (marketingReviewSecondDelay <= marketingReviewFirstDelay) return response.status(400).json({ ok: false, error: "تنبيه قيد المراجعة الثاني لازم يكون بعد التنبيه الأول" });
+    const inquiryFirstMinutes = minutes(body.marketingInquiryFirstMinutes, 10, 1, 10080);
+    const inquirySecondMinutes = Math.max(inquiryFirstMinutes + 1, minutes(body.marketingInquirySecondMinutes, 20, 2, 10080));
+    const reviewFirstMinutes = minutes(body.marketingReviewFirstMinutes, 30, 1, 10080);
+    const reviewSecondMinutes = Math.max(reviewFirstMinutes + 1, minutes(body.marketingReviewSecondMinutes, 60, 2, 10080));
+    const inquiryFirstRaw = clean(body.marketingInquiryFirstPhone);
+    const inquirySecondRaw = clean(body.marketingInquirySecondPhone);
+    const reviewFirstRaw = clean(body.marketingReviewFirstPhone);
+    const reviewSecondRaw = clean(body.marketingReviewSecondPhone);
+    const inquiryFirstPhone = normalizePhone(inquiryFirstRaw);
+    const inquirySecondPhone = normalizePhone(inquirySecondRaw);
+    const reviewFirstPhone = normalizePhone(reviewFirstRaw);
+    const reviewSecondPhone = normalizePhone(reviewSecondRaw);
+    if (inquiryFirstRaw && !inquiryFirstPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الأول لاستفسارات التنفيذ غير صالح" });
+    if (inquirySecondRaw && !inquirySecondPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الثاني لاستفسارات التنفيذ غير صالح" });
+    if (reviewFirstRaw && !reviewFirstPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الأول لقيد المراجعة غير صالح" });
+    if (reviewSecondRaw && !reviewSecondPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الثاني لقيد المراجعة غير صالح" });
     const unassignedAlertRaw = clean(body.unassignedAlertPhone);
     const unassignedAlertPhone = normalizePhone(unassignedAlertRaw);
     if (unassignedAlertRaw && !unassignedAlertPhone) return response.status(400).json({ ok: false, error: "رقم تنبيهات غير الموزعين غير صالح" });
@@ -143,23 +139,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
         unassigned_alert_phone=${unassignedAlertPhone||null},
         escalation_template_id=${templateId || null}::uuid,
         status_escalation_template_id=${statusTemplateId || null}::uuid,
-        marketing_inquiry_started_at=case
-          when ${Boolean(body.marketingInquiryEnabled)} and (marketing_inquiry_enabled=false or marketing_inquiry_started_at is null) then now()
-          else marketing_inquiry_started_at end,
-        marketing_inquiry_enabled=${Boolean(body.marketingInquiryEnabled)},
-        marketing_inquiry_first_delay_minutes=${marketingInquiryFirstDelay},
-        marketing_inquiry_first_phone=${marketingInquiryFirstPhone || null},
-        marketing_inquiry_second_delay_minutes=${marketingInquirySecondDelay},
-        marketing_inquiry_second_phone=${marketingInquirySecondPhone || null},
+        marketing_inquiry_started_at=case when ${Boolean(body.enabled) && Boolean(body.marketingInquiryAlertEnabled)} and (marketing_inquiry_alert_enabled=false or marketing_inquiry_started_at is null) then now() else marketing_inquiry_started_at end,
+        marketing_inquiry_alert_enabled=${Boolean(body.marketingInquiryAlertEnabled)},
+        marketing_inquiry_first_minutes=${inquiryFirstMinutes},marketing_inquiry_first_phone=${inquiryFirstPhone || null},
+        marketing_inquiry_second_minutes=${inquirySecondMinutes},marketing_inquiry_second_phone=${inquirySecondPhone || null},
         marketing_inquiry_template_id=${marketingInquiryTemplateId || null}::uuid,
-        marketing_review_started_at=case
-          when ${Boolean(body.marketingReviewEnabled)} and (marketing_review_enabled=false or marketing_review_started_at is null) then now()
-          else marketing_review_started_at end,
-        marketing_review_enabled=${Boolean(body.marketingReviewEnabled)},
-        marketing_review_first_delay_minutes=${marketingReviewFirstDelay},
-        marketing_review_first_phone=${marketingReviewFirstPhone || null},
-        marketing_review_second_delay_minutes=${marketingReviewSecondDelay},
-        marketing_review_second_phone=${marketingReviewSecondPhone || null},
+        marketing_review_started_at=case when ${Boolean(body.enabled) && Boolean(body.marketingReviewAlertEnabled)} and (marketing_review_alert_enabled=false or marketing_review_started_at is null) then now() else marketing_review_started_at end,
+        marketing_review_alert_enabled=${Boolean(body.marketingReviewAlertEnabled)},
+        marketing_review_first_minutes=${reviewFirstMinutes},marketing_review_first_phone=${reviewFirstPhone || null},
+        marketing_review_second_minutes=${reviewSecondMinutes},marketing_review_second_phone=${reviewSecondPhone || null},
         marketing_review_template_id=${marketingReviewTemplateId || null}::uuid,
         business_hours_only=${Boolean(body.businessHoursOnly)},business_start=${clean(body.businessStart)||"09:00"}::time,business_end=${clean(body.businessEnd)||"22:00"}::time,
         stop_keywords=${stopKeywords.length?stopKeywords:["إلغاء","خلاص","لا تتواصلون"]},

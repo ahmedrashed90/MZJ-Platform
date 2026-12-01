@@ -252,59 +252,6 @@ export async function ensureInboxAgentEngineSchema() {
   if (!schemaPromise) {
     schemaPromise = (async () => {
       const sql = getSql();
-
-      // Fast path for normal runtime requests. The previous implementation ran
-      // dozens of ALTER TABLE / CREATE INDEX statements on every cold start.
-      // In serverless production, concurrent inbox-agent ticks and page loads
-      // could then contend on PostgreSQL DDL locks and make /api/crm/inbox-agent
-      // time out. If the complete engine schema is already present, do not touch
-      // DDL at all. Fresh/older databases still fall through to the original
-      // idempotent migration block below.
-      const [schemaState] = await sql<any[]>`
-        select
-          (select count(*)::int from information_schema.columns
-             where table_schema='crm' and table_name='inbox_agent_settings'
-               and column_name in (
-                 'idle_minutes','window_hours','step_minutes','customer_message',
-                 'disable_customer_message','excluded_statuses','system_manager_name',
-                 'system_manager_phone','escalation_template_id','status_escalation_template_id',
-                 'marketing_inquiry_enabled','marketing_inquiry_first_delay_minutes',
-                 'marketing_inquiry_first_phone','marketing_inquiry_second_delay_minutes',
-                 'marketing_inquiry_second_phone','marketing_inquiry_template_id',
-                 'marketing_inquiry_started_at','marketing_review_enabled',
-                 'marketing_review_first_delay_minutes','marketing_review_first_phone',
-                 'marketing_review_second_delay_minutes','marketing_review_second_phone',
-                 'marketing_review_template_id','marketing_review_started_at','escalate_to_system_manager',
-                 'escalation_started_at','auto_assign_minutes','unassigned_alert_phone',
-                 'auto_classify_started_at','auto_assign_lease_owner',
-                 'auto_assign_lease_expires_at','engine_v2'
-               )) as settings_columns,
-          (select count(*)::int from information_schema.columns
-             where table_schema='crm' and table_name='conversations'
-               and column_name in ('agent_muted_at','agent_muted_by','phone_requested_at','status_changed_at','status_changed_label')) as conversation_columns,
-          to_regclass('crm.inbox_agent_status_rules') is not null as has_status_rules,
-          to_regclass('crm.inbox_agent_status_rule_stages') is not null as has_status_rule_stages,
-          to_regclass('crm.inbox_agent_escalations') is not null as has_escalations,
-          to_regclass('crm.inbox_agent_marketing_inquiry_alerts') is not null as has_inquiry_alerts,
-          to_regclass('crm.inbox_agent_marketing_review_alerts') is not null as has_review_alerts,
-          to_regclass('crm.crm_inbox_agent_status_rules_status_label_uq') is not null as has_status_rules_index,
-          to_regclass('crm.crm_inbox_agent_status_rule_stages_rule_stage_uq') is not null as has_status_stages_index,
-          to_regclass('crm.crm_inbox_agent_marketing_inquiry_alerts_status_idx') is not null as has_inquiry_index,
-          to_regclass('crm.crm_inbox_agent_marketing_review_alerts_status_idx') is not null as has_review_index
-      `;
-      const schemaReady = Number(schemaState?.settings_columns || 0) === 32
-        && Number(schemaState?.conversation_columns || 0) === 5
-        && schemaState?.has_status_rules === true
-        && schemaState?.has_status_rule_stages === true
-        && schemaState?.has_escalations === true
-        && schemaState?.has_inquiry_alerts === true
-        && schemaState?.has_review_alerts === true
-        && schemaState?.has_status_rules_index === true
-        && schemaState?.has_status_stages_index === true
-        && schemaState?.has_inquiry_index === true
-        && schemaState?.has_review_index === true;
-      if (schemaReady) return;
-
       await sql`alter table crm.inbox_agent_settings add column if not exists idle_minutes integer not null default 60`;
       await sql`alter table crm.inbox_agent_settings add column if not exists window_hours integer not null default 23`;
       await sql`alter table crm.inbox_agent_settings add column if not exists step_minutes integer not null default 10`;
@@ -315,20 +262,6 @@ export async function ensureInboxAgentEngineSchema() {
       await sql`alter table crm.inbox_agent_settings add column if not exists system_manager_phone text`;
       await sql`alter table crm.inbox_agent_settings add column if not exists escalation_template_id uuid`;
       await sql`alter table crm.inbox_agent_settings add column if not exists status_escalation_template_id uuid`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_enabled boolean not null default false`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_first_delay_minutes integer not null default 10`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_first_phone text`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_second_delay_minutes integer not null default 20`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_second_phone text`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_template_id uuid`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_started_at timestamptz`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_enabled boolean not null default false`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_first_delay_minutes integer not null default 30`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_first_phone text`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_second_delay_minutes integer not null default 60`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_second_phone text`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_template_id uuid`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_started_at timestamptz`;
       await sql`alter table crm.inbox_agent_settings add column if not exists escalate_to_system_manager boolean not null default true`;
       await sql`alter table crm.inbox_agent_settings add column if not exists escalation_started_at timestamptz`;
       await sql`alter table crm.inbox_agent_settings add column if not exists auto_assign_minutes integer not null default 2`;
@@ -390,45 +323,6 @@ export async function ensureInboxAgentEngineSchema() {
           unique (conversation_id, cycle, anchor_at)
         )
       `;
-      // Marketing execution inquiries use the same inbox-agent tick, but keep
-      // their own idempotent delivery ledger because there is no CRM conversation.
-      await sql`
-        create table if not exists crm.inbox_agent_marketing_inquiry_alerts (
-          id uuid primary key default gen_random_uuid(),
-          inquiry_id uuid not null,
-          stage integer not null check(stage in (1,2)),
-          status text not null default 'sending' check(status in ('sending','sent','failed','cancelled')),
-          attempts integer not null default 0,
-          last_attempt_at timestamptz,
-          sent_at timestamptz,
-          error_message text,
-          created_at timestamptz not null default now(),
-          updated_at timestamptz not null default now(),
-          unique(inquiry_id,stage)
-        )
-      `;
-      await sql`create index if not exists crm_inbox_agent_marketing_inquiry_alerts_status_idx
-        on crm.inbox_agent_marketing_inquiry_alerts(status,last_attempt_at)`;
-      // Marketing requirements waiting for review use submitted_at as the cycle anchor.
-      // Re-submission updates submitted_at, creating a fresh independent cycle.
-      await sql`
-        create table if not exists crm.inbox_agent_marketing_review_alerts (
-          id uuid primary key default gen_random_uuid(),
-          item_id uuid not null,
-          review_started_at timestamptz not null,
-          stage integer not null check(stage in (1,2)),
-          status text not null default 'sending' check(status in ('sending','sent','failed','cancelled')),
-          attempts integer not null default 0,
-          last_attempt_at timestamptz,
-          sent_at timestamptz,
-          error_message text,
-          created_at timestamptz not null default now(),
-          updated_at timestamptz not null default now(),
-          unique(item_id,review_started_at,stage)
-        )
-      `;
-      await sql`create index if not exists crm_inbox_agent_marketing_review_alerts_status_idx
-        on crm.inbox_agent_marketing_review_alerts(status,last_attempt_at)`;
       // One-time: Mersal (WhatsApp) becomes the fourth supported platform, and the 4 steps no longer depend on the old social switch.
       const [row] = await sql<any[]>`select engine_v2 from crm.inbox_agent_settings where id='default'`;
       if (row && !row.engine_v2) {
@@ -437,6 +331,46 @@ export async function ensureInboxAgentEngineSchema() {
     })().catch((error) => { schemaPromise = null; throw error; });
   }
   return schemaPromise;
+}
+
+
+let marketingExecutionAlertSchemaPromise: Promise<void> | null = null;
+/** Additive schema for Marketing execution alerts. Kept OUT of the normal Inbox Agent
+ * GET/bootstrap path so opening the agent page never waits on Marketing DDL locks. */
+export async function ensureMarketingExecutionAlertSchema() {
+  if (!marketingExecutionAlertSchemaPromise) {
+    marketingExecutionAlertSchemaPromise = getSql().begin(async sql => {
+      await sql`set local lock_timeout = '3s'`;
+      await sql`set local statement_timeout = '20s'`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_alert_enabled boolean not null default false`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_first_minutes integer not null default 10`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_first_phone text`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_second_minutes integer not null default 20`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_second_phone text`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_template_id uuid`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_started_at timestamptz`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_alert_enabled boolean not null default false`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_first_minutes integer not null default 30`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_first_phone text`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_second_minutes integer not null default 60`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_second_phone text`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_template_id uuid`;
+      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_started_at timestamptz`;
+      await sql`
+        create table if not exists crm.inbox_agent_marketing_alerts (
+          id uuid primary key default gen_random_uuid(),
+          alert_kind text not null check(alert_kind in ('inquiry','review')),
+          source_id uuid not null,item_id uuid not null,anchor_at timestamptz not null,
+          stage integer not null check(stage in (1,2)),phone text,task_label text,executor_name text,message_text text,outbound_job_id uuid,
+          status text not null default 'queued' check(status in ('queued','sent','failed')),error_message text,metadata jsonb not null default '{}'::jsonb,
+          created_at timestamptz not null default now(),updated_at timestamptz not null default now(),processed_at timestamptz,
+          unique(alert_kind,source_id,anchor_at,stage)
+        )
+      `;
+      await sql`create index if not exists crm_inbox_agent_marketing_alerts_status_idx on crm.inbox_agent_marketing_alerts(status,created_at)`;
+    }).then(() => undefined).catch(error => { marketingExecutionAlertSchemaPromise = null; throw error; });
+  }
+  return marketingExecutionAlertSchemaPromise;
 }
 
 export const DEFAULT_CUSTOMER_MESSAGE = "هلا فيك 👋 لا نزال في خدمتك. سيتم التواصل معك قريباً من أحد ممثلي المبيعات.";
@@ -458,7 +392,7 @@ async function addLog(data: { conversationId?: string | null; leadId?: string | 
   const sql = getSql();
   await sql`
     insert into crm.inbox_agent_logs(conversation_id,lead_id,action,reason,message_text,customer_name,customer_phone,branch_code,assigned_name,manager_name,metadata)
-    values (${data.conversationId}::uuid,${data.leadId || null}::uuid,${data.action},${data.reason},${data.messageText || null},${data.customerName || null},${data.customerPhone || null},${data.branchCode || null},${data.assignedName || null},${data.managerName || null},${sql.json((data.metadata || {}) as any)})
+    values (${data.conversationId || null}::uuid,${data.leadId || null}::uuid,${data.action},${data.reason},${data.messageText || null},${data.customerName || null},${data.customerPhone || null},${data.branchCode || null},${data.assignedName || null},${data.managerName || null},${sql.json((data.metadata || {}) as any)})
   `.catch((error) => console.error("inbox agent log failed", error));
 }
 
@@ -513,30 +447,23 @@ async function sendAlert(input: {
   return text;
 }
 
-
-function inquiryWaitLabel(minutes: number) {
-  if (minutes >= 1440 && minutes % 1440 === 0) return `${minutes / 1440} يوم`;
-  if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60} ساعة`;
-  return `${minutes} دقيقة`;
+function compactMarketingTaskName(value: unknown) {
+  const full = clean(value).replace(/\s+/g, " ");
+  if (!full) return "تاسك";
+  const questionMark = full.search(/[؟?]/);
+  if (questionMark >= 0) return full.slice(0, Math.min(questionMark + 1, 160)).trim();
+  const plus = full.indexOf(" + ");
+  return (plus > 0 ? full.slice(0, plus) : full).slice(0, 160).trim();
 }
 
-function compactInquiryTaskName(value: unknown) {
-  const name = clean(value).replace(/\s+/g, " ");
-  if (!name) return "-";
-  const arabicQuestion = name.indexOf("؟");
-  const latinQuestion = name.indexOf("?");
-  const questionIndexes = [arabicQuestion, latinQuestion].filter((index) => index >= 0);
-  let compact = questionIndexes.length ? name.slice(0, Math.min(...questionIndexes) + 1) : name.split(/\s+\+\s+/)[0];
-  compact = compact.trim();
-  return compact.length > 120 ? `${compact.slice(0, 117).trimEnd()}…` : compact;
+function marketingElapsedLabel(minutes: number) {
+  const value = Math.max(1, Math.floor(minutes));
+  if (value >= 1440) return `${Math.floor(value / 1440)} يوم`;
+  if (value >= 60) return `${Math.floor(value / 60)} ساعة`;
+  return `${value} دقيقة`;
 }
 
-function maxNumberedTemplateParam(content: string) {
-  const matches = [...String(content || "").matchAll(/{{\s*(\d+)\s*}}/g)];
-  return matches.reduce((max, match) => Math.max(max, Number(match[1]) || 0), 0);
-}
-
-function rawWhatsappMessageIdFromWorkerResponse(response: any) {
+function rawWhatsappWamidFromWorkerResponse(response: any) {
   const raw = response?.raw;
   if (!raw || typeof raw !== "object") return "";
   const candidates = [
@@ -548,386 +475,215 @@ function rawWhatsappMessageIdFromWorkerResponse(response: any) {
     raw?.messages?.[0]?.id, raw?.data?.messages?.[0]?.id,
   ];
   for (const candidate of candidates) {
-    const id = clean(candidate);
-    if (id) return id;
+    const value = clean(candidate);
+    if (value) return value;
   }
   return "";
 }
 
-/**
- * Marketing execution inquiry escalation.
- *
- * An executor inquiry is internal work, not a CRM conversation, so it reuses
- * the existing minute-by-minute inbox-agent engine and Mersal sender while
- * keeping an independent idempotency ledger. Stage 1 is due from asked_at
- * (default 10m) and stage 2 is also due from asked_at (default 20m). Any answer
- * before a stage is claimed cancels that pending alert.
- */
-export async function runMarketingInquiryEscalations(settings: any) {
+type MarketingAlertKind = "inquiry" | "review";
+
+type MarketingAlertCounters = {
+  inquiryScanned: number; inquiryQueued: number; inquirySent: number; inquiryFailures: number;
+  reviewScanned: number; reviewQueued: number; reviewSent: number; reviewFailures: number;
+  marketingLastError?: string;
+};
+
+function emptyMarketingAlertCounters(): MarketingAlertCounters {
+  return { inquiryScanned: 0, inquiryQueued: 0, inquirySent: 0, inquiryFailures: 0, reviewScanned: 0, reviewQueued: 0, reviewSent: 0, reviewFailures: 0 };
+}
+
+async function reconcileMarketingAlertJobs(counters: MarketingAlertCounters) {
   const sql = getSql();
-  const counters = { inquiryScanned: 0, inquiryEscalations: 0, inquiryFailures: 0, inquiryLastError: '' };
-  if (!settings?.marketing_inquiry_enabled) return counters;
-
-  if (!settings.marketing_inquiry_started_at) {
-    await sql`update crm.inbox_agent_settings set marketing_inquiry_started_at=now(),updated_at=now()
-      where id='default' and marketing_inquiry_started_at is null`;
-    return counters;
+  const rows = await sql<any[]>`
+    select a.*,a.id::text,j.status as job_status,j.response_payload,j.error_message as job_error
+    from crm.inbox_agent_marketing_alerts a
+    left join integrations.outbound_jobs j on j.id=a.outbound_job_id
+    where a.status='queued' and a.outbound_job_id is not null
+    order by a.created_at asc limit 100
+  `;
+  for (const row of rows) {
+    const jobStatus = clean(row.job_status);
+    if (!jobStatus || jobStatus === "queued") continue;
+    const kind = clean(row.alert_kind) as MarketingAlertKind;
+    let finalStatus: "sent" | "failed" = "failed";
+    let error = clean(row.job_error);
+    let wamid = "";
+    if (jobStatus === "sent") {
+      wamid = rawWhatsappWamidFromWorkerResponse(row.response_payload);
+      if (wamid) finalStatus = "sent";
+      else error = "mersal_template_missing_whatsapp_wamid";
+    } else if (!error) error = `provider_${jobStatus || "failed"}`;
+    await sql`
+      update crm.inbox_agent_marketing_alerts set status=${finalStatus},error_message=${error || null},processed_at=now(),updated_at=now()
+      where id=${row.id}::uuid and status='queued'
+    `;
+    const action = kind === "inquiry"
+      ? (finalStatus === "sent" ? "marketing_inquiry_alert_sent" : "marketing_inquiry_alert_failed")
+      : (finalStatus === "sent" ? "marketing_review_alert_sent" : "marketing_review_alert_failed");
+    const reasonBase = `marketing_${kind}_stage${Number(row.stage) || 1}`;
+    await addLog({
+      action,
+      reason: finalStatus === "sent" ? `${reasonBase}:wamid:${wamid}` : `${reasonBase}:${error || "send_failed"}`,
+      messageText: clean(row.message_text) || undefined,
+      customerName: clean(row.task_label) || "تاسك",
+      assignedName: clean(row.executor_name) || undefined,
+      managerName: clean(row.phone) || undefined,
+      metadata: { alertKind: kind, sourceId: row.source_id, itemId: row.item_id, stage: row.stage, anchorAt: row.anchor_at, outboundJobId: row.outbound_job_id, whatsappWamid: wamid || null, ...(row.metadata || {}) },
+    });
+    if (kind === "inquiry") finalStatus === "sent" ? counters.inquirySent++ : counters.inquiryFailures++;
+    else finalStatus === "sent" ? counters.reviewSent++ : counters.reviewFailures++;
+    if (finalStatus === "failed") counters.marketingLastError = `${reasonBase}:${error || "send_failed"}`;
   }
+}
 
-  const [schema] = await sql<any[]>`
-    select to_regclass('marketing.work_item_inquiries') is not null as inquiries_ready,
-      to_regclass('marketing.work_items') is not null as items_ready,
-      to_regclass('marketing.work_tasks') is not null as tasks_ready
+async function queueMarketingAlert(input: {
+  kind: MarketingAlertKind; sourceId: string; itemId: string; anchorAt: string; stage: 1 | 2;
+  phone: string; templateId: string; taskLabel: string; executorName: string; text: string; params: string[];
+  reason: string; metadata?: any;
+}) {
+  const sql = getSql();
+  const phone = normalizePhone(input.phone);
+  if (!phone) return { queued: false, error: "marketing_alert_phone_missing" };
+  if (!clean(input.templateId)) return { queued: false, error: "marketing_alert_template_missing" };
+  const [template] = await sql<any[]>`select *,id::text from crm.message_templates where id=${input.templateId}::uuid and provider='mersal' and is_active=true limit 1`;
+  if (!template) return { queued: false, error: "marketing_alert_template_not_found" };
+  const [claim] = await sql<any[]>`
+    insert into crm.inbox_agent_marketing_alerts(alert_kind,source_id,item_id,anchor_at,stage,phone,task_label,executor_name,message_text,metadata,status)
+    values (${input.kind},${input.sourceId}::uuid,${input.itemId}::uuid,${input.anchorAt}::timestamptz,${input.stage},${phone},${input.taskLabel},${input.executorName},${input.text},${sql.json((input.metadata || {}) as any)},'queued')
+    on conflict(alert_kind,source_id,anchor_at,stage) do nothing
+    returning id::text
   `;
-  if (!schema?.inquiries_ready || !schema?.items_ready || !schema?.tasks_ready) return counters;
+  if (!claim) return { queued: false, duplicate: true };
+  try {
+    const delivery = await deliverDirectWhatsapp({
+      phone,
+      text: input.text,
+      template,
+      templateParams: input.params,
+      idempotencyKey: `inbox-agent-marketing:${input.kind}:${input.sourceId}:${input.anchorAt}:${input.stage}`,
+      reason: input.reason,
+    });
+    const jobId = clean((delivery as any)?.jobId);
+    if (!jobId) throw new Error("marketing_alert_outbound_job_missing");
+    await sql`update crm.inbox_agent_marketing_alerts set outbound_job_id=${jobId}::uuid,updated_at=now() where id=${claim.id}::uuid`;
+    return { queued: true, alertId: claim.id, jobId };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || "send_failed");
+    await sql`update crm.inbox_agent_marketing_alerts set status='failed',error_message=${message.slice(0,700)},processed_at=now(),updated_at=now() where id=${claim.id}::uuid`;
+    await addLog({ action: input.kind === "inquiry" ? "marketing_inquiry_alert_failed" : "marketing_review_alert_failed", reason: `${input.reason}:${message.slice(0,500)}`, messageText: input.text, customerName: input.taskLabel, assignedName: input.executorName, managerName: phone, metadata: { alertKind: input.kind, sourceId: input.sourceId, itemId: input.itemId, stage: input.stage, anchorAt: input.anchorAt, ...(input.metadata || {}) } });
+    return { queued: false, error: message };
+  }
+}
 
-  const templateId = clean(settings.marketing_inquiry_template_id);
-  if (!templateId) return counters;
-  const [template] = await sql<any[]>`select *,id::text from crm.message_templates
-    where id=${templateId}::uuid and provider='mersal' and is_active=true limit 1`;
-  if (!template) return counters;
-
-  const firstDelay = Math.max(1, Number(settings.marketing_inquiry_first_delay_minutes) || 10);
-  const secondDelay = Math.max(firstDelay + 1, Number(settings.marketing_inquiry_second_delay_minutes) || 20);
-  const firstPhone = normalizePhone(settings.marketing_inquiry_first_phone);
-  const secondPhone = normalizePhone(settings.marketing_inquiry_second_phone);
-  if (!firstPhone && !secondPhone) return counters;
-
-  // Repair false-positive 'sent' rows created by the first rollout, which queued
-  // the provider request in the background and marked the inquiry sent before
-  // Mersal had actually accepted it. Only rows whose old outbound job is proven
-  // failed are reopened; real successful history remains untouched.
-  await sql`
-    update crm.inbox_agent_marketing_inquiry_alerts a
-       set status='failed',
-           error_message=coalesce(nullif(j.error_message,''),'legacy_background_delivery_failed'),
-           updated_at=now()
-      from integrations.outbound_jobs j
-     where a.status='sent'
-       and j.status='failed'
-       and j.idempotency_key=('marketing-inquiry:'||a.inquiry_id::text||':stage:'||a.stage::text)
+async function nextMarketingAlertStage(kind: MarketingAlertKind, sourceId: string, anchorAt: string, ageMinutes: number, firstMinutes: number, secondMinutes: number) {
+  const sql = getSql();
+  const rows = await sql<any[]>`
+    select stage,status from crm.inbox_agent_marketing_alerts
+    where alert_kind=${kind} and source_id=${sourceId}::uuid and anchor_at=${anchorAt}::timestamptz
   `;
+  const seen = new Set(rows.map((row) => Number(row.stage)));
+  if (!seen.has(1) && ageMinutes >= firstMinutes) return 1 as const;
+  if (seen.has(1) && !seen.has(2) && ageMinutes >= secondMinutes) return 2 as const;
+  return null;
+}
 
-  // Cancel only in-flight/failed rows after a reviewer answers. Sent history is retained.
-  await sql`
-    update crm.inbox_agent_marketing_inquiry_alerts a
-       set status='cancelled',updated_at=now()
-      from marketing.work_item_inquiries q
-     where q.id=a.inquiry_id and q.answered_at is not null
-       and a.status in ('sending','failed')
-  `;
-
-  const inquiries = await sql<any[]>`
+async function runMarketingInquiryAlerts(settings: any, counters: MarketingAlertCounters) {
+  if (!settings.marketing_inquiry_alert_enabled || !settings.marketing_inquiry_started_at) return;
+  const sql = getSql();
+  const firstMinutes = Math.max(1, Number(settings.marketing_inquiry_first_minutes) || 10);
+  const secondMinutes = Math.max(firstMinutes + 1, Number(settings.marketing_inquiry_second_minutes) || 20);
+  const candidates = await sql<any[]>`
     select q.id::text as inquiry_id,q.item_id::text,q.question,q.asked_at,
-      i.task_id::text,i.idea_name,i.media_kind,
-      t.task_no,t.name as task_name,
-      asker.full_name as asked_by_name,assignee.full_name as executor_name,
-      d.name as department_name
+      i.assigned_to::text,t.task_no,t.name as task_name,u.full_name as executor_name
     from marketing.work_item_inquiries q
     join marketing.work_items i on i.id=q.item_id
     join marketing.work_tasks t on t.id=i.task_id and t.is_deleted=false
-    left join core.users asker on asker.id=q.asked_by
-    left join core.users assignee on assignee.id=i.assigned_to
-    left join marketing.departments d on d.id=i.department_id
-    where q.answered_at is null
-      and q.asked_at >= ${settings.marketing_inquiry_started_at}::timestamptz
-      and q.asked_at <= now()-(${firstDelay}||' minutes')::interval
-    order by q.asked_at asc
-    limit 200
+    left join core.users u on u.id=i.assigned_to
+    where q.answered_at is null and i.status='inquiry'
+      and q.asked_at>=${settings.marketing_inquiry_started_at}::timestamptz
+      and q.asked_at<=now()-(${firstMinutes}||' minutes')::interval
+    order by q.asked_at asc limit 100
   `;
-  counters.inquiryScanned = inquiries.length;
+  counters.inquiryScanned += candidates.length;
   const now = Date.now();
-
-  async function claim(inquiryId: string, stage: number) {
-    const [created] = await sql<any[]>`
-      insert into crm.inbox_agent_marketing_inquiry_alerts(inquiry_id,stage,status,attempts,last_attempt_at)
-      values(${inquiryId}::uuid,${stage},'sending',1,now())
-      on conflict(inquiry_id,stage) do nothing
-      returning id::text,attempts
-    `;
-    if (created) return created;
-    const [retried] = await sql<any[]>`
-      update crm.inbox_agent_marketing_inquiry_alerts
-         set status='sending',attempts=attempts+1,last_attempt_at=now(),error_message=null,updated_at=now()
-       where inquiry_id=${inquiryId}::uuid and stage=${stage} and status='failed'
-         and attempts<3 and coalesce(last_attempt_at,'epoch'::timestamptz)<=now()-interval '2 minutes'
-       returning id::text,attempts
-    `;
-    return retried || null;
+  for (const row of candidates) {
+    const anchorAt = new Date(row.asked_at).toISOString();
+    const ageMinutes = Math.max(0, (now - new Date(row.asked_at).getTime()) / 60_000);
+    const stage = await nextMarketingAlertStage("inquiry", row.inquiry_id, anchorAt, ageMinutes, firstMinutes, secondMinutes);
+    if (!stage) continue;
+    const phone = stage === 1 ? settings.marketing_inquiry_first_phone : settings.marketing_inquiry_second_phone;
+    const taskLabel = compactMarketingTaskName(row.task_name);
+    const executorName = clean(row.executor_name) || "غير محدد";
+    const question = clean(row.question);
+    const text = `تنبيه استفسار من قسم التنفيذ\nاسم التاسك: ${taskLabel}\nالمنفذ: ${executorName}\nالاستفسار: ${question}`;
+    const queued = await queueMarketingAlert({
+      kind: "inquiry", sourceId: row.inquiry_id, itemId: row.item_id, anchorAt, stage, phone,
+      templateId: clean(settings.marketing_inquiry_template_id), taskLabel, executorName, text,
+      params: [taskLabel, executorName, question], reason: `marketing_inquiry_stage${stage}`,
+      metadata: { taskNo: clean(row.task_no), question, waitedMinutes: Math.floor(ageMinutes) },
+    });
+    if (queued.queued) counters.inquiryQueued++;
+    else if (queued.error) { counters.inquiryFailures++; counters.marketingLastError = `marketing_inquiry_stage${stage}:${queued.error}`; }
   }
-
-  for (const inquiry of inquiries) {
-    const askedAt = new Date(inquiry.asked_at);
-    const ageMinutes = (now - askedAt.getTime()) / 60_000;
-    const stages = [
-      { stage: 1, delay: firstDelay, phone: firstPhone, label: 'التنبيه الأول' },
-      { stage: 2, delay: secondDelay, phone: secondPhone, label: 'التنبيه الثاني' },
-    ];
-
-    for (const stage of stages) {
-      if (!stage.phone || ageMinutes < stage.delay) continue;
-      const ledger = await claim(inquiry.inquiry_id, stage.stage);
-      if (!ledger) continue;
-
-      // Recheck after the idempotent claim so an answer racing the cron wins.
-      const [open] = await sql<any[]>`select id::text from marketing.work_item_inquiries
-        where id=${inquiry.inquiry_id}::uuid and answered_at is null limit 1`;
-      if (!open) {
-        await sql`update crm.inbox_agent_marketing_inquiry_alerts set status='cancelled',updated_at=now()
-          where id=${ledger.id}::uuid and status='sending'`;
-        continue;
-      }
-
-      const itemName = clean(inquiry.idea_name) || (clean(inquiry.media_kind) === 'video' ? 'فيديو' : 'صورة');
-      const executorName = clean(inquiry.asked_by_name || inquiry.executor_name) || 'المنفذ';
-      const question = clean(inquiry.question).slice(0, 900);
-      const shortTaskName = compactInquiryTaskName(inquiry.task_name);
-      const waitLabel = inquiryWaitLabel(stage.delay);
-      const templateParamCount = maxNumberedTemplateParam(clean(template.content));
-      // Compact inquiry template (recommended):
-      // {{1}} task name, {{2}} executor, {{3}} inquiry, {{4}} wait time.
-      // Keep the legacy six-variable mapping working until the Mersal template is replaced.
-      const values = templateParamCount > 4
-        ? [clean(inquiry.task_no) || '-', shortTaskName, itemName, executorName, question || '-', waitLabel]
-        : [shortTaskName, executorName, question || '-', waitLabel];
-      const alertText = renderTemplateText(clean(template.content), values);
-      const reason = `marketing_inquiry_stage${stage.stage}`;
-      try {
-        const delivery = await deliverDirectWhatsapp({
-          phone: stage.phone,
-          text: alertText,
-          template,
-          templateParams: values,
-          idempotencyKey: `marketing-inquiry:${inquiry.inquiry_id}:stage:${stage.stage}:attempt:${ledger.attempts}`,
-          reason,
-          waitForProvider: true,
-        });
-        if (!delivery?.ok || delivery.status !== 'sent') {
-          const raw = (() => { try { return JSON.stringify(delivery?.response ?? {}).slice(0, 420); } catch { return ''; } })();
-          throw new Error(clean(delivery?.errorMessage) || `mersal_${clean(delivery?.status) || 'send_failed'}${raw ? `:${raw}` : ''}`);
-        }
-        // The worker normalizes Mersal's internal message_id into provider_message_id.
-        // That internal database id is NOT proof that WhatsApp accepted the template.
-        // For inquiry alerts we require a real WhatsApp id from the untouched raw
-        // Mersal response (message_wamid / wamid / fb_message_id / Meta messages[0].id).
-        const whatsappMessageId = rawWhatsappMessageIdFromWorkerResponse(delivery?.response);
-        if (!whatsappMessageId) {
-          const raw = (() => { try { return JSON.stringify(delivery?.response ?? {}).slice(0, 700); } catch { return ''; } })();
-          throw new Error(`mersal_template_missing_whatsapp_wamid${raw ? `:${raw}` : ''}`);
-        }
-        await sql`update crm.inbox_agent_marketing_inquiry_alerts
-          set status='sent',sent_at=now(),error_message=null,updated_at=now()
-          where id=${ledger.id}::uuid and status='sending'`;
-        counters.inquiryEscalations += 1;
-        await addLog({
-          conversationId: null,
-          action: `marketing_inquiry_alert_stage${stage.stage}`,
-          reason: `${reason}_after_${stage.delay}m`,
-          messageText: alertText,
-          customerName: `${clean(inquiry.task_no)} — ${shortTaskName}`,
-          assignedName: executorName,
-          managerName: stage.label,
-          metadata: {
-            source: 'marketing_execution_inquiry', inquiryId: inquiry.inquiry_id, itemId: inquiry.item_id,
-            taskId: inquiry.task_id, taskNo: inquiry.task_no, taskName: inquiry.task_name,
-            departmentName: inquiry.department_name || '', question: inquiry.question,
-            askedAt: inquiry.asked_at, waitMinutes: stage.delay, stage: stage.stage,
-          },
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message.slice(0, 500) : 'send_failed';
-        await sql`update crm.inbox_agent_marketing_inquiry_alerts
-          set status='failed',error_message=${message},updated_at=now()
-          where id=${ledger.id}::uuid and status='sending'`;
-        counters.inquiryFailures += 1;
-        counters.inquiryLastError = message;
-        await addLog({
-          conversationId: null,
-          action: 'marketing_inquiry_alert_failed',
-          reason: `${reason}:${message}`,
-          customerName: `${clean(inquiry.task_no)} — ${shortTaskName}`,
-          assignedName: executorName,
-          managerName: stage.label,
-          metadata: { source: 'marketing_execution_inquiry', inquiryId: inquiry.inquiry_id, itemId: inquiry.item_id, taskId: inquiry.task_id, stage: stage.stage },
-        });
-      }
-    }
-  }
-
-  return counters;
 }
 
-/**
- * Marketing requirements waiting for review.
- *
- * The existing work_items.submitted_at is the review-cycle anchor; no marketing
- * workflow state is changed here. A requirement is eligible only while its
- * CURRENT status is submitted. Re-submitting after a revision writes a fresh
- * submitted_at, so the unique ledger key starts a new 1/2 alert cycle.
- */
-export async function runMarketingReviewEscalations(settings: any) {
+async function runMarketingReviewAlerts(settings: any, counters: MarketingAlertCounters) {
+  if (!settings.marketing_review_alert_enabled || !settings.marketing_review_started_at) return;
   const sql = getSql();
-  const counters = { reviewScanned: 0, reviewEscalations: 0, reviewFailures: 0, reviewLastError: '' };
-  if (!settings?.marketing_review_enabled) return counters;
-
-  if (!settings.marketing_review_started_at) {
-    await sql`update crm.inbox_agent_settings set marketing_review_started_at=now(),updated_at=now()
-      where id='default' and marketing_review_started_at is null`;
-    return counters;
-  }
-
-  const [schema] = await sql<any[]>`
-    select to_regclass('marketing.work_items') is not null as items_ready,
-      to_regclass('marketing.work_tasks') is not null as tasks_ready
-  `;
-  if (!schema?.items_ready || !schema?.tasks_ready) return counters;
-
-  const templateId = clean(settings.marketing_review_template_id);
-  if (!templateId) return counters;
-  const [template] = await sql<any[]>`select *,id::text from crm.message_templates
-    where id=${templateId}::uuid and provider='mersal' and is_active=true limit 1`;
-  if (!template) return counters;
-
-  const firstDelay = Math.max(1, Number(settings.marketing_review_first_delay_minutes) || 30);
-  const secondDelay = Math.max(firstDelay + 1, Number(settings.marketing_review_second_delay_minutes) || 60);
-  const firstPhone = normalizePhone(settings.marketing_review_first_phone);
-  const secondPhone = normalizePhone(settings.marketing_review_second_phone);
-  if (!firstPhone && !secondPhone) return counters;
-
-  // A requirement that left review (or started a newer review cycle) must never
-  // receive another alert from the old cycle. Sent history is retained.
-  await sql`
-    update crm.inbox_agent_marketing_review_alerts a
-       set status='cancelled',updated_at=now()
-      from marketing.work_items i
-     where i.id=a.item_id and a.status in ('sending','failed')
-       and (i.status<>'submitted' or i.submitted_at is null or i.submitted_at<>a.review_started_at)
-  `;
-
-  const items = await sql<any[]>`
-    select i.id::text as item_id,i.task_id::text,i.submitted_at,i.idea_name,i.media_kind,
-      t.task_no,t.name as task_name,
-      assignee.full_name as executor_name,d.name as department_name
+  const firstMinutes = Math.max(1, Number(settings.marketing_review_first_minutes) || 30);
+  const secondMinutes = Math.max(firstMinutes + 1, Number(settings.marketing_review_second_minutes) || 60);
+  const candidates = await sql<any[]>`
+    select i.id::text as item_id,i.assigned_to::text,t.task_no,t.name as task_name,u.full_name as executor_name,
+      greatest(i.submitted_at,coalesce(fr.latest_submitted_at,i.submitted_at)) as review_started_at
     from marketing.work_items i
     join marketing.work_tasks t on t.id=i.task_id and t.is_deleted=false
-    left join core.users assignee on assignee.id=i.assigned_to
-    left join marketing.departments d on d.id=i.department_id
+    left join core.users u on u.id=i.assigned_to
+    left join lateral (
+      select max(r.submitted_at) as latest_submitted_at
+      from marketing.work_format_reviews r where r.item_id=i.id and r.status='submitted'
+    ) fr on true
     where i.status='submitted' and i.submitted_at is not null
-      and i.submitted_at >= ${settings.marketing_review_started_at}::timestamptz
-      and i.submitted_at <= now()-(${firstDelay}||' minutes')::interval
-    order by i.submitted_at asc
-    limit 200
+      and greatest(i.submitted_at,coalesce(fr.latest_submitted_at,i.submitted_at))>=${settings.marketing_review_started_at}::timestamptz
+      and greatest(i.submitted_at,coalesce(fr.latest_submitted_at,i.submitted_at))<=now()-(${firstMinutes}||' minutes')::interval
+    order by review_started_at asc limit 100
   `;
-  counters.reviewScanned = items.length;
+  counters.reviewScanned += candidates.length;
   const now = Date.now();
-
-  async function claim(itemId: string, reviewStartedAt: any, stage: number) {
-    const [created] = await sql<any[]>`
-      insert into crm.inbox_agent_marketing_review_alerts(item_id,review_started_at,stage,status,attempts,last_attempt_at)
-      values(${itemId}::uuid,${reviewStartedAt}::timestamptz,${stage},'sending',1,now())
-      on conflict(item_id,review_started_at,stage) do nothing
-      returning id::text,attempts
-    `;
-    if (created) return created;
-    const [retried] = await sql<any[]>`
-      update crm.inbox_agent_marketing_review_alerts
-         set status='sending',attempts=attempts+1,last_attempt_at=now(),error_message=null,updated_at=now()
-       where item_id=${itemId}::uuid and review_started_at=${reviewStartedAt}::timestamptz
-         and stage=${stage} and status='failed' and attempts<3
-         and coalesce(last_attempt_at,'epoch'::timestamptz)<=now()-interval '2 minutes'
-       returning id::text,attempts
-    `;
-    return retried || null;
+  for (const row of candidates) {
+    if (!row.review_started_at) continue;
+    const anchorAt = new Date(row.review_started_at).toISOString();
+    const ageMinutes = Math.max(0, (now - new Date(row.review_started_at).getTime()) / 60_000);
+    const stage = await nextMarketingAlertStage("review", row.item_id, anchorAt, ageMinutes, firstMinutes, secondMinutes);
+    if (!stage) continue;
+    const phone = stage === 1 ? settings.marketing_review_first_phone : settings.marketing_review_second_phone;
+    const taskLabel = compactMarketingTaskName(row.task_name);
+    const executorName = clean(row.executor_name) || "غير محدد";
+    const elapsed = marketingElapsedLabel(ageMinutes);
+    const text = `تنبيه تأخر مراجعة مطلوب\nاسم التاسك: ${taskLabel}\nالمنفذ: ${executorName}\nقيد المراجعة منذ: ${elapsed}`;
+    const queued = await queueMarketingAlert({
+      kind: "review", sourceId: row.item_id, itemId: row.item_id, anchorAt, stage, phone,
+      templateId: clean(settings.marketing_review_template_id), taskLabel, executorName, text,
+      params: [taskLabel, executorName, elapsed], reason: `marketing_review_stage${stage}`,
+      metadata: { taskNo: clean(row.task_no), elapsed, waitedMinutes: Math.floor(ageMinutes) },
+    });
+    if (queued.queued) counters.reviewQueued++;
+    else if (queued.error) { counters.reviewFailures++; counters.marketingLastError = `marketing_review_stage${stage}:${queued.error}`; }
   }
+}
 
-  for (const item of items) {
-    const submittedAt = new Date(item.submitted_at);
-    const ageMinutes = (now - submittedAt.getTime()) / 60_000;
-    const stages = [
-      { stage: 1, delay: firstDelay, phone: firstPhone, label: 'التنبيه الأول' },
-      { stage: 2, delay: secondDelay, phone: secondPhone, label: 'التنبيه الثاني' },
-    ];
-
-    for (const stage of stages) {
-      if (!stage.phone || ageMinutes < stage.delay) continue;
-      const ledger = await claim(item.item_id, item.submitted_at, stage.stage);
-      if (!ledger) continue;
-
-      // Recheck current state and exact cycle after claiming to close race windows.
-      const [open] = await sql<any[]>`
-        select id::text from marketing.work_items
-        where id=${item.item_id}::uuid and status='submitted'
-          and submitted_at=${item.submitted_at}::timestamptz limit 1
-      `;
-      if (!open) {
-        await sql`update crm.inbox_agent_marketing_review_alerts set status='cancelled',updated_at=now()
-          where id=${ledger.id}::uuid and status='sending'`;
-        continue;
-      }
-
-      const shortTaskName = compactInquiryTaskName(item.task_name);
-      const executorName = clean(item.executor_name) || 'المنفذ';
-      const waitLabel = inquiryWaitLabel(stage.delay);
-      const values = [shortTaskName, executorName, waitLabel];
-      const alertText = renderTemplateText(clean(template.content), values);
-      const reason = `marketing_review_stage${stage.stage}`;
-      try {
-        const delivery = await deliverDirectWhatsapp({
-          phone: stage.phone,
-          text: alertText,
-          template,
-          templateParams: values,
-          idempotencyKey: `marketing-review:${item.item_id}:${submittedAt.toISOString()}:stage:${stage.stage}:attempt:${ledger.attempts}`,
-          reason,
-          waitForProvider: true,
-        });
-        if (!delivery?.ok || delivery.status !== 'sent') {
-          const raw = (() => { try { return JSON.stringify(delivery?.response ?? {}).slice(0, 420); } catch { return ''; } })();
-          throw new Error(clean(delivery?.errorMessage) || `mersal_${clean(delivery?.status) || 'send_failed'}${raw ? `:${raw}` : ''}`);
-        }
-        const whatsappMessageId = rawWhatsappMessageIdFromWorkerResponse(delivery?.response);
-        if (!whatsappMessageId) {
-          const raw = (() => { try { return JSON.stringify(delivery?.response ?? {}).slice(0, 700); } catch { return ''; } })();
-          throw new Error(`mersal_template_missing_whatsapp_wamid${raw ? `:${raw}` : ''}`);
-        }
-        await sql`update crm.inbox_agent_marketing_review_alerts
-          set status='sent',sent_at=now(),error_message=null,updated_at=now()
-          where id=${ledger.id}::uuid and status='sending'`;
-        counters.reviewEscalations += 1;
-        await addLog({
-          conversationId: null,
-          action: `marketing_review_alert_stage${stage.stage}`,
-          reason: `${reason}_after_${stage.delay}m`,
-          messageText: alertText,
-          customerName: `${clean(item.task_no)} — ${shortTaskName}`,
-          assignedName: executorName,
-          managerName: stage.label,
-          metadata: {
-            source: 'marketing_execution_review', itemId: item.item_id, taskId: item.task_id,
-            taskNo: item.task_no, taskName: item.task_name, departmentName: item.department_name || '',
-            submittedAt: item.submitted_at, waitMinutes: stage.delay, stage: stage.stage,
-          },
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message.slice(0, 500) : 'send_failed';
-        await sql`update crm.inbox_agent_marketing_review_alerts
-          set status='failed',error_message=${message},updated_at=now()
-          where id=${ledger.id}::uuid and status='sending'`;
-        counters.reviewFailures += 1;
-        counters.reviewLastError = message;
-        await addLog({
-          conversationId: null,
-          action: 'marketing_review_alert_failed',
-          reason: `${reason}:${message}`,
-          customerName: `${clean(item.task_no)} — ${shortTaskName}`,
-          assignedName: executorName,
-          managerName: stage.label,
-          metadata: { source: 'marketing_execution_review', itemId: item.item_id, taskId: item.task_id, submittedAt: item.submitted_at, stage: stage.stage },
-        });
-      }
-    }
+async function runMarketingWorkAlerts(settings: any) {
+  const counters = emptyMarketingAlertCounters();
+  if (!settings?.marketing_inquiry_alert_enabled && !settings?.marketing_review_alert_enabled) return counters;
+  try {
+    await reconcileMarketingAlertJobs(counters);
+    await runMarketingInquiryAlerts(settings, counters);
+    await runMarketingReviewAlerts(settings, counters);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || "marketing_alert_error");
+    counters.marketingLastError = message.slice(0,700);
+    console.error("Marketing execution alert tick failed", message);
   }
-
   return counters;
 }
 
@@ -946,15 +702,13 @@ export async function runInboxAgentTick() {
   const sql = getSql();
   const [settings] = await sql<any[]>`select * from crm.inbox_agent_settings where id='default'`;
   if (!settings?.enabled) return { ok: true, enabled: false };
-  // Marketing execution inquiries are internal SLA alerts; they keep the exact
-  // 10/20-minute timing even when customer-facing escalations are limited to business hours.
-  const inquiryCounters = await runMarketingInquiryEscalations(settings);
-  const reviewCounters = await runMarketingReviewEscalations(settings);
   if (!settings.escalation_started_at) {
     await sql`update crm.inbox_agent_settings set escalation_started_at=now() where id='default'`;
     settings.escalation_started_at = new Date().toISOString();
   }
-  if (!withinBusinessHours(settings)) return { ok: true, enabled: true, skipped: "outside_business_hours", ...inquiryCounters, ...reviewCounters };
+  // Marketing execution alerts are internal; they are not restricted by the customer business-hours switch.
+  const marketingCounters = await runMarketingWorkAlerts(settings);
+  if (!withinBusinessHours(settings)) return { ok: true, enabled: true, skipped: "outside_business_hours", ...marketingCounters };
 
   const idleMinutes = Math.max(1, Number(settings.idle_minutes || 60));
   const windowMinutes = Math.max(idleMinutes + 1, Number(settings.window_hours || 23) * 60);
@@ -963,7 +717,7 @@ export async function runInboxAgentTick() {
   const stepMs = Math.max(1, Number(settings.step_minutes || 10)) * 60_000;
   const platforms: string[] = (Array.isArray(settings.social_platforms) ? settings.social_platforms : []).map(clean).filter(Boolean);
   const channels = Array.from(new Set(platforms.flatMap((p) => p === "whatsapp" ? ["whatsapp", "mersal"] : [p])));
-  if (!channels.length) return { ok: true, enabled: true, skipped: "no_platforms", ...inquiryCounters, ...reviewCounters };
+  if (!channels.length) return { ok: true, enabled: true, skipped: "no_platforms", ...marketingCounters };
   const excluded: string[] = (Array.isArray(settings.excluded_statuses) ? settings.excluded_statuses : []).map(clean).filter(Boolean);
 
   // Housekeeping: an employee replied, customer wrote again, or agent was muted => cancel open escalations.
@@ -1212,5 +966,5 @@ export async function runInboxAgentTick() {
     counters.failures += statusCounters.failures;
   }
 
-  return { ok: true, enabled: true, ...counters, ...inquiryCounters, ...reviewCounters };
+  return { ok: true, enabled: true, ...counters, ...marketingCounters };
 }

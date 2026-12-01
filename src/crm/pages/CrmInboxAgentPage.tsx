@@ -25,16 +25,16 @@ const defaults = {
   disableCustomerMessage: false,
   escalationTemplateId: "",
   statusEscalationTemplateId: "",
-  marketingInquiryEnabled: false,
-  marketingInquiryFirstDelayMinutes: 10,
+  marketingInquiryAlertEnabled: false,
+  marketingInquiryFirstMinutes: 10,
   marketingInquiryFirstPhone: "",
-  marketingInquirySecondDelayMinutes: 20,
+  marketingInquirySecondMinutes: 20,
   marketingInquirySecondPhone: "",
   marketingInquiryTemplateId: "",
-  marketingReviewEnabled: false,
-  marketingReviewFirstDelayMinutes: 30,
+  marketingReviewAlertEnabled: false,
+  marketingReviewFirstMinutes: 30,
   marketingReviewFirstPhone: "",
-  marketingReviewSecondDelayMinutes: 60,
+  marketingReviewSecondMinutes: 60,
   marketingReviewSecondPhone: "",
   marketingReviewTemplateId: "",
   excludedStatuses: [] as string[],
@@ -62,11 +62,9 @@ const actionLabels: Record<string, string> = {
   system_manager_escalation: "تصعيد مدير النظام",
   escalation_skipped: "تصعيد متخطى",
   escalation_failed: "فشل التصعيد",
-  marketing_inquiry_alert_stage1: "استفسار التنفيذ — التنبيه الأول",
-  marketing_inquiry_alert_stage2: "استفسار التنفيذ — التنبيه الثاني",
+  marketing_inquiry_alert_sent: "تم إرسال تنبيه استفسار التنفيذ",
   marketing_inquiry_alert_failed: "فشل تنبيه استفسار التنفيذ",
-  marketing_review_alert_stage1: "قيد المراجعة — التنبيه الأول",
-  marketing_review_alert_stage2: "قيد المراجعة — التنبيه الثاني",
+  marketing_review_alert_sent: "تم إرسال تنبيه قيد المراجعة",
   marketing_review_alert_failed: "فشل تنبيه قيد المراجعة",
 };
 
@@ -95,16 +93,16 @@ function fromApi(raw: any) {
     disableCustomerMessage: Boolean(raw.disable_customer_message),
     escalationTemplateId: raw.escalation_template_id || "",
     statusEscalationTemplateId: raw.status_escalation_template_id || "",
-    marketingInquiryEnabled: Boolean(raw.marketing_inquiry_enabled),
-    marketingInquiryFirstDelayMinutes: raw.marketing_inquiry_first_delay_minutes ?? 10,
+    marketingInquiryAlertEnabled: Boolean(raw.marketing_inquiry_alert_enabled),
+    marketingInquiryFirstMinutes: Math.max(1, Number(raw.marketing_inquiry_first_minutes) || 10),
     marketingInquiryFirstPhone: raw.marketing_inquiry_first_phone || "",
-    marketingInquirySecondDelayMinutes: raw.marketing_inquiry_second_delay_minutes ?? 20,
+    marketingInquirySecondMinutes: Math.max(2, Number(raw.marketing_inquiry_second_minutes) || 20),
     marketingInquirySecondPhone: raw.marketing_inquiry_second_phone || "",
     marketingInquiryTemplateId: raw.marketing_inquiry_template_id || "",
-    marketingReviewEnabled: Boolean(raw.marketing_review_enabled),
-    marketingReviewFirstDelayMinutes: raw.marketing_review_first_delay_minutes ?? 30,
+    marketingReviewAlertEnabled: Boolean(raw.marketing_review_alert_enabled),
+    marketingReviewFirstMinutes: Math.max(1, Number(raw.marketing_review_first_minutes) || 30),
     marketingReviewFirstPhone: raw.marketing_review_first_phone || "",
-    marketingReviewSecondDelayMinutes: raw.marketing_review_second_delay_minutes ?? 60,
+    marketingReviewSecondMinutes: Math.max(2, Number(raw.marketing_review_second_minutes) || 60),
     marketingReviewSecondPhone: raw.marketing_review_second_phone || "",
     marketingReviewTemplateId: raw.marketing_review_template_id || "",
     excludedStatuses: raw.excluded_statuses || [],
@@ -282,8 +280,6 @@ export function CrmInboxAgentPage() {
   }
 
   const selectedTemplate = templates.find((t) => t.id === settings.escalationTemplateId);
-  const selectedInquiryTemplate = templates.find((t) => t.id === settings.marketingInquiryTemplateId);
-  const selectedReviewTemplate = templates.find((t) => t.id === settings.marketingReviewTemplateId);
 
   const tabs = [
     { key: "general", label: "الإعدادات العامة" },
@@ -410,56 +406,53 @@ export function CrmInboxAgentPage() {
             );
           })()}
 
-
-          {/* تنبيهات استفسارات قسم التنفيذ — نفس وكيل صندوق الوارد / نفس Mersal sender */}
-          <div className="ia-card ia-card-wide">
-            <div className="ia-card-title">تنبيهات استفسارات قسم التنفيذ</div>
-            <label className="ia-toggle-row" style={{marginBottom:"10px"}}>
-              <span>تفعيل تنبيهات الاستفسارات التي لم يتم الرد عليها</span>
-              <input type="checkbox" checked={settings.marketingInquiryEnabled} onChange={(e) => set("marketingInquiryEnabled", e.target.checked)} />
-            </label>
-            <div className="ia-fields">
-              <label className="ia-field"><span>التنبيه الأول بعد (دقيقة)</span><input type="number" min={1} max={1439} value={settings.marketingInquiryFirstDelayMinutes} onChange={(e) => set("marketingInquiryFirstDelayMinutes", Math.max(1, Number(e.target.value) || 10))} /></label>
-              <label className="ia-field"><span>رقم واتساب التنبيه الأول</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingInquiryFirstPhone} onChange={(e) => set("marketingInquiryFirstPhone", e.target.value)} /></label>
-              <label className="ia-field"><span>التنبيه الثاني بعد (دقيقة)</span><input type="number" min={2} max={2880} value={settings.marketingInquirySecondDelayMinutes} onChange={(e) => set("marketingInquirySecondDelayMinutes", Math.max(2, Number(e.target.value) || 20))} /></label>
-              <label className="ia-field"><span>رقم واتساب التنبيه الثاني</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingInquirySecondPhone} onChange={(e) => set("marketingInquirySecondPhone", e.target.value)} /></label>
-            </div>
-            <label className="ia-field ia-field-wide" style={{marginTop:"10px"}}>
-              <span>قالب مرسال الخاص بالاستفسار</span>
+          {/* تنبيهات قسم التنفيذ — الاستفسارات */}
+          {(() => {
+            const selectedInquiryTemplate = templates.find((t) => t.id === settings.marketingInquiryTemplateId);
+            return <div className="ia-card ia-card-wide">
+              <div className="ia-card-title">تنبيه استفسار قسم التنفيذ</div>
+              <label className="ia-toggle-row">
+                <span>تفعيل تنبيهات الاستفسارات غير المجاب عليها</span>
+                <input type="checkbox" checked={settings.marketingInquiryAlertEnabled} onChange={(e) => set("marketingInquiryAlertEnabled", e.target.checked)} />
+              </label>
+              <div className="ia-fields">
+                <label className="ia-field"><span>التنبيه الأول بعد (دقيقة)</span><input type="number" min={1} value={settings.marketingInquiryFirstMinutes} onChange={(e) => set("marketingInquiryFirstMinutes", Math.max(1, Number(e.target.value) || 1))} /></label>
+                <label className="ia-field"><span>رقم واتساب التنبيه الأول</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingInquiryFirstPhone} onChange={(e) => set("marketingInquiryFirstPhone", e.target.value)} /></label>
+                <label className="ia-field"><span>التنبيه الثاني بعد (دقيقة)</span><input type="number" min={2} value={settings.marketingInquirySecondMinutes} onChange={(e) => set("marketingInquirySecondMinutes", Math.max(2, Number(e.target.value) || 2))} /></label>
+                <label className="ia-field"><span>رقم واتساب التنبيه الثاني</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingInquirySecondPhone} onChange={(e) => set("marketingInquirySecondPhone", e.target.value)} /></label>
+              </div>
               <select className="ia-select" value={settings.marketingInquiryTemplateId} onChange={(e) => set("marketingInquiryTemplateId", e.target.value)}>
-                <option value="">اختر القالب</option>
+                <option value="">اختر قالب مرسال للاستفسار</option>
                 {templates.map((t) => <option key={t.id} value={t.id}>{t.display_name || t.name}</option>)}
               </select>
-            </label>
-            {selectedInquiryTemplate ? <pre className="ia-template-preview">{selectedInquiryTemplate.content}</pre> : null}
-            <p className="ia-hint">متغيرات القالب المختصر: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} نص الاستفسار، {"{{4}}"} مدة الانتظار.</p>
-            <p className="ia-hint">الافتراضي: الرقم الأول بعد 10 دقائق من وقت الاستفسار، والرقم الثاني بعد 20 دقيقة من وقت الاستفسار. بمجرد تسجيل الرد يتوقف أي تنبيه لاحق. تنبيهات الاستفسار داخلية وتعمل بتوقيتها حتى لو كان قيد «أوقات العمل فقط» مفعّلًا لتنبيهات العملاء.</p>
-          </div>
+              {selectedInquiryTemplate ? <pre className="ia-template-preview">{selectedInquiryTemplate.content}</pre> : null}
+              <p className="ia-hint">متغيرات القالب: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} الاستفسار. التنبيهان يُحسبان من وقت إرسال الاستفسار نفسه.</p>
+            </div>;
+          })()}
 
-          {/* تنبيهات المطلوبات التي بقيت قيد المراجعة */}
-          <div className="ia-card ia-card-wide">
-            <div className="ia-card-title">تنبيهات قيد المراجعة — قسم التنفيذ</div>
-            <label className="ia-toggle-row" style={{marginBottom:"10px"}}>
-              <span>تفعيل تنبيهات المطلوبات المتأخرة في قيد المراجعة</span>
-              <input type="checkbox" checked={settings.marketingReviewEnabled} onChange={(e) => set("marketingReviewEnabled", e.target.checked)} />
-            </label>
-            <div className="ia-fields">
-              <label className="ia-field"><span>التنبيه الأول بعد (دقيقة)</span><input type="number" min={1} max={1439} value={settings.marketingReviewFirstDelayMinutes} onChange={(e) => set("marketingReviewFirstDelayMinutes", Math.max(1, Number(e.target.value) || 30))} /></label>
-              <label className="ia-field"><span>رقم واتساب التنبيه الأول</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingReviewFirstPhone} onChange={(e) => set("marketingReviewFirstPhone", e.target.value)} /></label>
-              <label className="ia-field"><span>التنبيه الثاني بعد (دقيقة)</span><input type="number" min={2} max={2880} value={settings.marketingReviewSecondDelayMinutes} onChange={(e) => set("marketingReviewSecondDelayMinutes", Math.max(2, Number(e.target.value) || 60))} /></label>
-              <label className="ia-field"><span>رقم واتساب التنبيه الثاني</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingReviewSecondPhone} onChange={(e) => set("marketingReviewSecondPhone", e.target.value)} /></label>
-            </div>
-            <label className="ia-field ia-field-wide" style={{marginTop:"10px"}}>
-              <span>قالب مرسال الخاص بتأخر المراجعة</span>
+          {/* تنبيهات قسم التنفيذ — قيد المراجعة */}
+          {(() => {
+            const selectedReviewTemplate = templates.find((t) => t.id === settings.marketingReviewTemplateId);
+            return <div className="ia-card ia-card-wide">
+              <div className="ia-card-title">تنبيه تأخر «قيد المراجعة»</div>
+              <label className="ia-toggle-row">
+                <span>تفعيل تنبيهات المطلوبات المتأخرة في المراجعة</span>
+                <input type="checkbox" checked={settings.marketingReviewAlertEnabled} onChange={(e) => set("marketingReviewAlertEnabled", e.target.checked)} />
+              </label>
+              <div className="ia-fields">
+                <label className="ia-field"><span>التنبيه الأول بعد (دقيقة)</span><input type="number" min={1} value={settings.marketingReviewFirstMinutes} onChange={(e) => set("marketingReviewFirstMinutes", Math.max(1, Number(e.target.value) || 1))} /></label>
+                <label className="ia-field"><span>رقم واتساب التنبيه الأول</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingReviewFirstPhone} onChange={(e) => set("marketingReviewFirstPhone", e.target.value)} /></label>
+                <label className="ia-field"><span>التنبيه الثاني بعد (دقيقة)</span><input type="number" min={2} value={settings.marketingReviewSecondMinutes} onChange={(e) => set("marketingReviewSecondMinutes", Math.max(2, Number(e.target.value) || 2))} /></label>
+                <label className="ia-field"><span>رقم واتساب التنبيه الثاني</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingReviewSecondPhone} onChange={(e) => set("marketingReviewSecondPhone", e.target.value)} /></label>
+              </div>
               <select className="ia-select" value={settings.marketingReviewTemplateId} onChange={(e) => set("marketingReviewTemplateId", e.target.value)}>
-                <option value="">اختر القالب</option>
+                <option value="">اختر قالب مرسال لقيد المراجعة</option>
                 {templates.map((t) => <option key={t.id} value={t.id}>{t.display_name || t.name}</option>)}
               </select>
-            </label>
-            {selectedReviewTemplate ? <pre className="ia-template-preview">{selectedReviewTemplate.content}</pre> : null}
-            <p className="ia-hint">متغيرات القالب: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} مدة قيد المراجعة.</p>
-            <p className="ia-hint">الافتراضي 30 / 60 دقيقة. يبدأ الوقت من آخر إرسال للمراجعة، ويتوقف فور خروج المطلوب من «قيد المراجعة». إذا أُعيد إرساله بعد تعديل تبدأ دورة جديدة من الصفر. لا يتم إرسال تنبيهات بأثر رجعي للمطلوبات القديمة عند أول تفعيل.</p>
-          </div>
+              {selectedReviewTemplate ? <pre className="ia-template-preview">{selectedReviewTemplate.content}</pre> : null}
+              <p className="ia-hint">متغيرات القالب: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} مدة قيد المراجعة. يبدأ الوقت من آخر تسليم فعلي للمراجعة.</p>
+            </div>;
+          })()}
 
           {/* مديرو المبيعات والنظام */}
           <div className="ia-card">
@@ -760,7 +753,7 @@ export function CrmInboxAgentPage() {
                     <td>
                       {log.action === "customer_notice" ? (
                         <span className="ia-pill green"><CheckCircle size={13} />{actionLabels.customer_notice}</span>
-                      ) : log.action?.endsWith("_escalation") || log.action?.startsWith("marketing_inquiry_alert_stage") ? (
+                      ) : log.action?.endsWith("_escalation") ? (
                         <span className="ia-pill amber"><Robot size={13} />{actionLabels[log.action] || "تصعيد"}</span>
                       ) : (
                         <span className="ia-pill gray"><XCircle size={13} />{actionLabels[log.action] || log.action}</span>
