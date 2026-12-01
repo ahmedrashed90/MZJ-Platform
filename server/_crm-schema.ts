@@ -281,20 +281,6 @@ create table if not exists crm.inbox_agent_settings (
   social_conversation_limit integer not null default 50,
   social_message_limit integer not null default 30,
   social_platforms text[] not null default array['instagram','facebook','tiktok'],
-  marketing_inquiry_alert_enabled boolean not null default false,
-  marketing_inquiry_first_minutes integer not null default 10,
-  marketing_inquiry_first_phone text,
-  marketing_inquiry_second_minutes integer not null default 20,
-  marketing_inquiry_second_phone text,
-  marketing_inquiry_template_id uuid,
-  marketing_inquiry_started_at timestamptz,
-  marketing_review_alert_enabled boolean not null default false,
-  marketing_review_first_minutes integer not null default 30,
-  marketing_review_first_phone text,
-  marketing_review_second_minutes integer not null default 60,
-  marketing_review_second_phone text,
-  marketing_review_template_id uuid,
-  marketing_review_started_at timestamptz,
   updated_by uuid references core.users(id),
   updated_at timestamptz not null default now()
 );
@@ -325,6 +311,26 @@ create table if not exists crm.inbox_agent_logs (
   created_at timestamptz not null default now()
 );
 create index if not exists crm_inbox_agent_logs_created_idx on crm.inbox_agent_logs(created_at desc);
+
+create table if not exists crm.inbox_agent_marketing_settings (
+  id text primary key default 'default',
+  marketing_inquiry_alert_enabled boolean not null default false,
+  marketing_inquiry_first_minutes integer not null default 10,
+  marketing_inquiry_first_phone text,
+  marketing_inquiry_second_minutes integer not null default 20,
+  marketing_inquiry_second_phone text,
+  marketing_inquiry_template_id uuid,
+  marketing_inquiry_started_at timestamptz,
+  marketing_review_alert_enabled boolean not null default false,
+  marketing_review_first_minutes integer not null default 30,
+  marketing_review_first_phone text,
+  marketing_review_second_minutes integer not null default 60,
+  marketing_review_second_phone text,
+  marketing_review_template_id uuid,
+  marketing_review_started_at timestamptz,
+  updated_by uuid references core.users(id),
+  updated_at timestamptz not null default now()
+);
 
 create table if not exists crm.inbox_agent_marketing_alerts (
   id uuid primary key default gen_random_uuid(),
@@ -357,6 +363,7 @@ create table if not exists crm.assignment_state (
 
 insert into crm.report_quality_settings(id) values ('default') on conflict (id) do nothing;
 insert into crm.inbox_agent_settings(id) values ('default') on conflict (id) do nothing;
+insert into crm.inbox_agent_marketing_settings(id) values ('default') on conflict (id) do nothing;
 
 insert into crm.sources(code, name, sort_order) values
 ('facebook','فيسبوك',10),

@@ -335,27 +335,35 @@ export async function ensureInboxAgentEngineSchema() {
 
 
 let marketingExecutionAlertSchemaPromise: Promise<void> | null = null;
-/** Additive schema for Marketing execution alerts. Kept OUT of the normal Inbox Agent
- * GET/bootstrap path so opening the agent page never waits on Marketing DDL locks. */
+/** Isolated schema for Marketing execution alerts. This never ALTERs the hot
+ * crm.inbox_agent_settings table, so saving/opening the Inbox Agent cannot be
+ * blocked by an AccessExclusive lock on the legacy settings row/table. */
 export async function ensureMarketingExecutionAlertSchema() {
   if (!marketingExecutionAlertSchemaPromise) {
-    marketingExecutionAlertSchemaPromise = getSql().begin(async sql => {
-      await sql`set local lock_timeout = '3s'`;
-      await sql`set local statement_timeout = '20s'`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_alert_enabled boolean not null default false`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_first_minutes integer not null default 10`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_first_phone text`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_second_minutes integer not null default 20`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_second_phone text`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_template_id uuid`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_inquiry_started_at timestamptz`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_alert_enabled boolean not null default false`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_first_minutes integer not null default 30`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_first_phone text`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_second_minutes integer not null default 60`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_second_phone text`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_template_id uuid`;
-      await sql`alter table crm.inbox_agent_settings add column if not exists marketing_review_started_at timestamptz`;
+    marketingExecutionAlertSchemaPromise = (async () => {
+      const sql = getSql();
+      await sql`
+        create table if not exists crm.inbox_agent_marketing_settings (
+          id text primary key default 'default',
+          marketing_inquiry_alert_enabled boolean not null default false,
+          marketing_inquiry_first_minutes integer not null default 10,
+          marketing_inquiry_first_phone text,
+          marketing_inquiry_second_minutes integer not null default 20,
+          marketing_inquiry_second_phone text,
+          marketing_inquiry_template_id uuid,
+          marketing_inquiry_started_at timestamptz,
+          marketing_review_alert_enabled boolean not null default false,
+          marketing_review_first_minutes integer not null default 30,
+          marketing_review_first_phone text,
+          marketing_review_second_minutes integer not null default 60,
+          marketing_review_second_phone text,
+          marketing_review_template_id uuid,
+          marketing_review_started_at timestamptz,
+          updated_by uuid references core.users(id),
+          updated_at timestamptz not null default now()
+        )
+      `;
+      await sql`insert into crm.inbox_agent_marketing_settings(id) values ('default') on conflict (id) do nothing`;
       await sql`
         create table if not exists crm.inbox_agent_marketing_alerts (
           id uuid primary key default gen_random_uuid(),
@@ -368,7 +376,7 @@ export async function ensureMarketingExecutionAlertSchema() {
         )
       `;
       await sql`create index if not exists crm_inbox_agent_marketing_alerts_status_idx on crm.inbox_agent_marketing_alerts(status,created_at)`;
-    }).then(() => undefined).catch(error => { marketingExecutionAlertSchemaPromise = null; throw error; });
+    })().catch(error => { marketingExecutionAlertSchemaPromise = null; throw error; });
   }
   return marketingExecutionAlertSchemaPromise;
 }
@@ -732,6 +740,8 @@ export async function runInboxAgentTick() {
   await ensureInboxAgentEngineSchema();
   const sql = getSql();
   const [settings] = await sql<any[]>`select * from crm.inbox_agent_settings where id='default'`;
+  const [marketingSettings] = await sql<any[]>`select * from crm.inbox_agent_marketing_settings where id='default'`.catch(() => [] as any[]);
+  if (marketingSettings) Object.assign(settings, marketingSettings);
   if (!settings?.enabled) return { ok: true, enabled: false };
   if (!settings.escalation_started_at) {
     await sql`update crm.inbox_agent_settings set escalation_started_at=now() where id='default'`;
