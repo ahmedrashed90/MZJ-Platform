@@ -313,7 +313,7 @@ create table if not exists crm.inbox_agent_logs (
 create index if not exists crm_inbox_agent_logs_created_idx on crm.inbox_agent_logs(created_at desc);
 
 create table if not exists crm.inbox_agent_marketing_settings (
-  id text primary key default 'default',
+  id text primary key,
   marketing_inquiry_alert_enabled boolean not null default false,
   marketing_inquiry_first_minutes integer not null default 10,
   marketing_inquiry_first_phone text,
@@ -331,6 +331,7 @@ create table if not exists crm.inbox_agent_marketing_settings (
   updated_by uuid references core.users(id),
   updated_at timestamptz not null default now()
 );
+insert into crm.inbox_agent_marketing_settings(id) values('default') on conflict(id) do nothing;
 
 create table if not exists crm.inbox_agent_marketing_alerts (
   id uuid primary key default gen_random_uuid(),
@@ -363,7 +364,6 @@ create table if not exists crm.assignment_state (
 
 insert into crm.report_quality_settings(id) values ('default') on conflict (id) do nothing;
 insert into crm.inbox_agent_settings(id) values ('default') on conflict (id) do nothing;
-insert into crm.inbox_agent_marketing_settings(id) values ('default') on conflict (id) do nothing;
 
 insert into crm.sources(code, name, sort_order) values
 ('facebook','فيسبوك',10),
@@ -1819,6 +1819,58 @@ on conflict(version) do nothing;
 commit;
 `;
 
+const CRM_INBOX_AGENT_MARKETING_ALERTS_20261201_SQL = String.raw`
+begin;
+
+create table if not exists crm.inbox_agent_marketing_settings (
+  id text primary key,
+  marketing_inquiry_alert_enabled boolean not null default false,
+  marketing_inquiry_first_minutes integer not null default 10,
+  marketing_inquiry_first_phone text,
+  marketing_inquiry_second_minutes integer not null default 20,
+  marketing_inquiry_second_phone text,
+  marketing_inquiry_template_id uuid,
+  marketing_inquiry_started_at timestamptz,
+  marketing_review_alert_enabled boolean not null default false,
+  marketing_review_first_minutes integer not null default 30,
+  marketing_review_first_phone text,
+  marketing_review_second_minutes integer not null default 60,
+  marketing_review_second_phone text,
+  marketing_review_template_id uuid,
+  marketing_review_started_at timestamptz,
+  updated_by uuid references core.users(id),
+  updated_at timestamptz not null default now()
+);
+
+insert into crm.inbox_agent_marketing_settings(id) values('default') on conflict(id) do nothing;
+
+create table if not exists crm.inbox_agent_marketing_alerts (
+  id uuid primary key default gen_random_uuid(),
+  alert_kind text not null check(alert_kind in ('inquiry','review')),
+  source_id uuid not null,
+  item_id uuid not null,
+  anchor_at timestamptz not null,
+  stage integer not null check(stage in (1,2)),
+  phone text,
+  task_label text,
+  executor_name text,
+  message_text text,
+  outbound_job_id uuid,
+  status text not null default 'queued' check(status in ('queued','sent','failed')),
+  error_message text,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  processed_at timestamptz,
+  unique(alert_kind,source_id,anchor_at,stage)
+);
+create index if not exists crm_inbox_agent_marketing_alerts_status_idx on crm.inbox_agent_marketing_alerts(status,created_at);
+
+insert into core.schema_migrations(version) values('crm-inbox-agent-marketing-alerts-20261201') on conflict(version) do nothing;
+
+commit;
+`;
+
 export async function ensureCrmSchema() {
   if (!schemaPromise) {
     schemaPromise = (async () => {
@@ -1921,6 +1973,10 @@ export async function ensureCrmSchema() {
         select version from core.schema_migrations where version = 'crm-final-sales-request-lifecycle-20261129'
       `;
       if (!finalSalesLifecycleMigration) await runSqlScript(CRM_FINAL_SALES_REQUEST_LIFECYCLE_20261129_SQL);
+      const [inboxAgentMarketingAlertsMigration] = await sql<{ version: string }[]>`
+        select version from core.schema_migrations where version = 'crm-inbox-agent-marketing-alerts-20261201'
+      `;
+      if (!inboxAgentMarketingAlertsMigration) await runSqlScript(CRM_INBOX_AGENT_MARKETING_ALERTS_20261201_SQL);
 
 
       // Keep the dedicated Website source/branch/user available for confirmed online

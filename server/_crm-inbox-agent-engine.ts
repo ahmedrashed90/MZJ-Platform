@@ -335,16 +335,15 @@ export async function ensureInboxAgentEngineSchema() {
 
 
 let marketingExecutionAlertSchemaPromise: Promise<void> | null = null;
-/** Isolated schema for Marketing execution alerts. This never ALTERs the hot
- * crm.inbox_agent_settings table, so saving/opening the Inbox Agent cannot be
- * blocked by an AccessExclusive lock on the legacy settings row/table. */
+/** Marketing execution alerts use dedicated tables so the normal Inbox Agent settings
+ * table is never ALTERed by page load/save or by the scheduled tick. */
 export async function ensureMarketingExecutionAlertSchema() {
   if (!marketingExecutionAlertSchemaPromise) {
     marketingExecutionAlertSchemaPromise = (async () => {
       const sql = getSql();
       await sql`
         create table if not exists crm.inbox_agent_marketing_settings (
-          id text primary key default 'default',
+          id text primary key,
           marketing_inquiry_alert_enabled boolean not null default false,
           marketing_inquiry_first_minutes integer not null default 10,
           marketing_inquiry_first_phone text,
@@ -363,7 +362,7 @@ export async function ensureMarketingExecutionAlertSchema() {
           updated_at timestamptz not null default now()
         )
       `;
-      await sql`insert into crm.inbox_agent_marketing_settings(id) values ('default') on conflict (id) do nothing`;
+      await sql`insert into crm.inbox_agent_marketing_settings(id) values('default') on conflict(id) do nothing`;
       await sql`
         create table if not exists crm.inbox_agent_marketing_alerts (
           id uuid primary key default gen_random_uuid(),
@@ -738,10 +737,13 @@ const STAGES = [
 
 export async function runInboxAgentTick() {
   await ensureInboxAgentEngineSchema();
+  await ensureMarketingExecutionAlertSchema();
   const sql = getSql();
-  const [settings] = await sql<any[]>`select * from crm.inbox_agent_settings where id='default'`;
-  const [marketingSettings] = await sql<any[]>`select * from crm.inbox_agent_marketing_settings where id='default'`.catch(() => [] as any[]);
-  if (marketingSettings) Object.assign(settings, marketingSettings);
+  const [[baseSettings], [marketingSettings]] = await Promise.all([
+    sql<any[]>`select * from crm.inbox_agent_settings where id='default'`,
+    sql<any[]>`select * from crm.inbox_agent_marketing_settings where id='default'`,
+  ]);
+  const settings = { ...(baseSettings || {}), ...(marketingSettings || {}) };
   if (!settings?.enabled) return { ok: true, enabled: false };
   if (!settings.escalation_started_at) {
     await sql`update crm.inbox_agent_settings set escalation_started_at=now() where id='default'`;

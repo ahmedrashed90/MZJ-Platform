@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { clean, isCrmManager, normalizePhone, parseBody, positiveInt, requireCrmUser } from "../_crm-utils.js";
 import { getSql } from "../_db.js";
-import { ensureInboxAgentEngineSchema, ensureMarketingExecutionAlertSchema, DEFAULT_CUSTOMER_MESSAGE } from "../_crm-inbox-agent-engine.js";
+import { ensureInboxAgentEngineSchema, DEFAULT_CUSTOMER_MESSAGE } from "../_crm-inbox-agent-engine.js";
 
 function numberedTemplateSlots(content: unknown) {
   const slots = new Set<number>();
@@ -32,7 +32,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const offset = Math.max(0, Number(request.query.offset || 0) || 0);
     const [settings, marketingSettings, managers, logs, logCounts, statuses, templates, statusRulesRaw] = await Promise.all([
       sql`select * from crm.inbox_agent_settings where id='default'`,
-      sql<any[]>`select * from crm.inbox_agent_marketing_settings where id='default'`.catch(() => [] as any[]),
+      sql`select * from crm.inbox_agent_marketing_settings where id='default'`,
       sql`select *,id::text,updated_by::text from crm.inbox_agent_managers order by scope_code`,
       sql`select *,id::text,conversation_id::text,lead_id::text from crm.inbox_agent_logs order by created_at desc limit ${limit} offset ${offset}`,
       sql<{ total: number; today: number }[]>`
@@ -51,8 +51,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
         order by r.status_label
       `.catch(() => [] as any[]),
     ]);
-    const mergedSettings = { ...(settings[0] || {}), ...(marketingSettings[0] || {}) };
-    return response.status(200).json({ ok: true, defaultCustomerMessage: DEFAULT_CUSTOMER_MESSAGE, statuses: statuses.map((row) => row.label), templates, settings: mergedSettings, managers, statusRules: statusRulesRaw, logs, logsTotal: Number(logCounts[0]?.total || 0), logsToday: Number(logCounts[0]?.today || 0), limit, offset });
+    return response.status(200).json({ ok: true, defaultCustomerMessage: DEFAULT_CUSTOMER_MESSAGE, statuses: statuses.map((row) => row.label), templates, settings: { ...(settings[0] || {}), ...(marketingSettings[0] || {}) }, managers, statusRules: statusRulesRaw, logs, logsTotal: Number(logCounts[0]?.total || 0), logsToday: Number(logCounts[0]?.today || 0), limit, offset });
   }
 
   if (!isCrmManager(user)) return response.status(403).json({ ok: false, error: "لا توجد صلاحية لحفظ إعدادات الوكيل" });
@@ -115,8 +114,6 @@ export default async function handler(request: VercelRequest, response: VercelRe
       return response.status(200).json({ ok: true, row });
     }
 
-    // Marketing alert storage is isolated from the legacy settings table; no ALTER TABLE occurs on save.
-    await ensureMarketingExecutionAlertSchema();
     const stopKeywords = Array.isArray(body.stopKeywords) ? body.stopKeywords.map(clean).filter(Boolean) : [];
     const socialPlatforms = (Array.isArray(body.socialPlatforms) ? body.socialPlatforms.map(clean) : []).filter((item: string) => ["instagram", "facebook", "tiktok", "whatsapp"].includes(item));
     const excludedStatuses = Array.isArray(body.excludedStatuses) ? body.excludedStatuses.map(clean).filter(Boolean) : [];
@@ -182,49 +179,37 @@ export default async function handler(request: VercelRequest, response: VercelRe
         updated_by=${user.id}::uuid,updated_at=now()
       where id='default' returning *
     `;
+    const [currentMarketing] = await sql<any[]>`select * from crm.inbox_agent_marketing_settings where id='default'`;
+    const inquiryStartedAt = Boolean(body.enabled) && Boolean(body.marketingInquiryAlertEnabled)
+      ? (!currentMarketing?.marketing_inquiry_alert_enabled || !currentMarketing?.marketing_inquiry_started_at ? new Date().toISOString() : currentMarketing.marketing_inquiry_started_at)
+      : (currentMarketing?.marketing_inquiry_started_at || null);
+    const reviewStartedAt = Boolean(body.enabled) && Boolean(body.marketingReviewAlertEnabled)
+      ? (!currentMarketing?.marketing_review_alert_enabled || !currentMarketing?.marketing_review_started_at ? new Date().toISOString() : currentMarketing.marketing_review_started_at)
+      : (currentMarketing?.marketing_review_started_at || null);
     const [marketingRow] = await sql<any[]>`
       insert into crm.inbox_agent_marketing_settings(
-        id,
-        marketing_inquiry_alert_enabled,marketing_inquiry_first_minutes,marketing_inquiry_first_phone,
+        id,marketing_inquiry_alert_enabled,marketing_inquiry_first_minutes,marketing_inquiry_first_phone,
         marketing_inquiry_second_minutes,marketing_inquiry_second_phone,marketing_inquiry_template_id,marketing_inquiry_started_at,
         marketing_review_alert_enabled,marketing_review_first_minutes,marketing_review_first_phone,
-        marketing_review_second_minutes,marketing_review_second_phone,marketing_review_template_id,marketing_review_started_at,
-        updated_by,updated_at
+        marketing_review_second_minutes,marketing_review_second_phone,marketing_review_template_id,marketing_review_started_at,updated_by,updated_at
       ) values (
-        'default',
-        ${Boolean(body.marketingInquiryAlertEnabled)},${inquiryFirstMinutes},${inquiryFirstPhone || null},
-        ${inquirySecondMinutes},${inquirySecondPhone || null},${marketingInquiryTemplateId || null}::uuid,
-        case when ${Boolean(body.enabled) && Boolean(body.marketingInquiryAlertEnabled)} then now() else null end,
+        'default',${Boolean(body.marketingInquiryAlertEnabled)},${inquiryFirstMinutes},${inquiryFirstPhone || null},
+        ${inquirySecondMinutes},${inquirySecondPhone || null},${marketingInquiryTemplateId || null}::uuid,${inquiryStartedAt}::timestamptz,
         ${Boolean(body.marketingReviewAlertEnabled)},${reviewFirstMinutes},${reviewFirstPhone || null},
-        ${reviewSecondMinutes},${reviewSecondPhone || null},${marketingReviewTemplateId || null}::uuid,
-        case when ${Boolean(body.enabled) && Boolean(body.marketingReviewAlertEnabled)} then now() else null end,
-        ${user.id}::uuid,now()
+        ${reviewSecondMinutes},${reviewSecondPhone || null},${marketingReviewTemplateId || null}::uuid,${reviewStartedAt}::timestamptz,${user.id}::uuid,now()
       )
-      on conflict (id) do update set
-        marketing_inquiry_started_at=case
-          when ${Boolean(body.enabled) && Boolean(body.marketingInquiryAlertEnabled)}
-            and (crm.inbox_agent_marketing_settings.marketing_inquiry_alert_enabled=false or crm.inbox_agent_marketing_settings.marketing_inquiry_started_at is null)
-          then now() else crm.inbox_agent_marketing_settings.marketing_inquiry_started_at end,
-        marketing_inquiry_alert_enabled=excluded.marketing_inquiry_alert_enabled,
-        marketing_inquiry_first_minutes=excluded.marketing_inquiry_first_minutes,
-        marketing_inquiry_first_phone=excluded.marketing_inquiry_first_phone,
-        marketing_inquiry_second_minutes=excluded.marketing_inquiry_second_minutes,
-        marketing_inquiry_second_phone=excluded.marketing_inquiry_second_phone,
-        marketing_inquiry_template_id=excluded.marketing_inquiry_template_id,
-        marketing_review_started_at=case
-          when ${Boolean(body.enabled) && Boolean(body.marketingReviewAlertEnabled)}
-            and (crm.inbox_agent_marketing_settings.marketing_review_alert_enabled=false or crm.inbox_agent_marketing_settings.marketing_review_started_at is null)
-          then now() else crm.inbox_agent_marketing_settings.marketing_review_started_at end,
-        marketing_review_alert_enabled=excluded.marketing_review_alert_enabled,
-        marketing_review_first_minutes=excluded.marketing_review_first_minutes,
-        marketing_review_first_phone=excluded.marketing_review_first_phone,
-        marketing_review_second_minutes=excluded.marketing_review_second_minutes,
-        marketing_review_second_phone=excluded.marketing_review_second_phone,
-        marketing_review_template_id=excluded.marketing_review_template_id,
+      on conflict(id) do update set
+        marketing_inquiry_alert_enabled=excluded.marketing_inquiry_alert_enabled,marketing_inquiry_first_minutes=excluded.marketing_inquiry_first_minutes,
+        marketing_inquiry_first_phone=excluded.marketing_inquiry_first_phone,marketing_inquiry_second_minutes=excluded.marketing_inquiry_second_minutes,
+        marketing_inquiry_second_phone=excluded.marketing_inquiry_second_phone,marketing_inquiry_template_id=excluded.marketing_inquiry_template_id,
+        marketing_inquiry_started_at=excluded.marketing_inquiry_started_at,marketing_review_alert_enabled=excluded.marketing_review_alert_enabled,
+        marketing_review_first_minutes=excluded.marketing_review_first_minutes,marketing_review_first_phone=excluded.marketing_review_first_phone,
+        marketing_review_second_minutes=excluded.marketing_review_second_minutes,marketing_review_second_phone=excluded.marketing_review_second_phone,
+        marketing_review_template_id=excluded.marketing_review_template_id,marketing_review_started_at=excluded.marketing_review_started_at,
         updated_by=excluded.updated_by,updated_at=now()
       returning *
     `;
-    return response.status(200).json({ ok: true, row: { ...row, ...marketingRow } });
+    return response.status(200).json({ ok: true, row: { ...(row || {}), ...(marketingRow || {}) } });
   }
 
   if (request.method === "DELETE") {
