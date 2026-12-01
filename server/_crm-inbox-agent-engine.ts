@@ -481,6 +481,30 @@ function rawWhatsappWamidFromWorkerResponse(response: any) {
   return "";
 }
 
+function workerAcceptedMessageId(response: any) {
+  const status = clean(response?.provider_status || response?.providerStatus || response?.status).toLowerCase();
+  const accepted = response?.ok === true && ["sent", "success", "accepted", "queued", "submitted", "delivered", "processing"].includes(status);
+  if (!accepted) return "";
+  return clean(response?.provider_message_id || response?.providerMessageId || response?.message_wamid || response?.messageWamid || response?.wamid);
+}
+
+function numberedTemplateSlots(content: unknown) {
+  const slots = new Set<number>();
+  const text = clean(content);
+  const pattern = /{{\s*(\d+)\s*}}/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text))) {
+    const value = Number(match[1]);
+    if (Number.isFinite(value) && value > 0) slots.add(value);
+  }
+  return Array.from(slots).sort((a, b) => a - b);
+}
+
+function hasExactNumberedTemplateSlots(content: unknown, expected: number) {
+  const slots = numberedTemplateSlots(content);
+  return slots.length === expected && slots.every((value, index) => value === index + 1);
+}
+
 type MarketingAlertKind = "inquiry" | "review";
 
 type MarketingAlertCounters = {
@@ -509,10 +533,12 @@ async function reconcileMarketingAlertJobs(counters: MarketingAlertCounters) {
     let finalStatus: "sent" | "failed" = "failed";
     let error = clean(row.job_error);
     let wamid = "";
+    let acceptedMessageId = "";
     if (jobStatus === "sent") {
       wamid = rawWhatsappWamidFromWorkerResponse(row.response_payload);
-      if (wamid) finalStatus = "sent";
-      else error = "mersal_template_missing_whatsapp_wamid";
+      acceptedMessageId = workerAcceptedMessageId(row.response_payload);
+      if (wamid || acceptedMessageId) finalStatus = "sent";
+      else error = "mersal_template_missing_provider_acceptance";
     } else if (!error) error = `provider_${jobStatus || "failed"}`;
     await sql`
       update crm.inbox_agent_marketing_alerts set status=${finalStatus},error_message=${error || null},processed_at=now(),updated_at=now()
@@ -524,12 +550,14 @@ async function reconcileMarketingAlertJobs(counters: MarketingAlertCounters) {
     const reasonBase = `marketing_${kind}_stage${Number(row.stage) || 1}`;
     await addLog({
       action,
-      reason: finalStatus === "sent" ? `${reasonBase}:wamid:${wamid}` : `${reasonBase}:${error || "send_failed"}`,
+      reason: finalStatus === "sent"
+        ? (wamid ? `${reasonBase}:wamid:${wamid}` : `${reasonBase}:worker_accepted:${acceptedMessageId}`)
+        : `${reasonBase}:${error || "send_failed"}`,
       messageText: clean(row.message_text) || undefined,
       customerName: clean(row.task_label) || "تاسك",
       assignedName: clean(row.executor_name) || undefined,
       managerName: clean(row.phone) || undefined,
-      metadata: { alertKind: kind, sourceId: row.source_id, itemId: row.item_id, stage: row.stage, anchorAt: row.anchor_at, outboundJobId: row.outbound_job_id, whatsappWamid: wamid || null, ...(row.metadata || {}) },
+      metadata: { alertKind: kind, sourceId: row.source_id, itemId: row.item_id, stage: row.stage, anchorAt: row.anchor_at, outboundJobId: row.outbound_job_id, whatsappWamid: wamid || null, providerAcceptedMessageId: acceptedMessageId || null, ...(row.metadata || {}) },
     });
     if (kind === "inquiry") finalStatus === "sent" ? counters.inquirySent++ : counters.inquiryFailures++;
     else finalStatus === "sent" ? counters.reviewSent++ : counters.reviewFailures++;
@@ -548,6 +576,9 @@ async function queueMarketingAlert(input: {
   if (!clean(input.templateId)) return { queued: false, error: "marketing_alert_template_missing" };
   const [template] = await sql<any[]>`select *,id::text from crm.message_templates where id=${input.templateId}::uuid and provider='mersal' and is_active=true limit 1`;
   if (!template) return { queued: false, error: "marketing_alert_template_not_found" };
+  if (!hasExactNumberedTemplateSlots(template.content, input.params.length)) {
+    return { queued: false, error: `marketing_alert_template_requires_${input.params.length}_variables` };
+  }
   const [claim] = await sql<any[]>`
     insert into crm.inbox_agent_marketing_alerts(alert_kind,source_id,item_id,anchor_at,stage,phone,task_label,executor_name,message_text,metadata,status)
     values (${input.kind},${input.sourceId}::uuid,${input.itemId}::uuid,${input.anchorAt}::timestamptz,${input.stage},${phone},${input.taskLabel},${input.executorName},${input.text},${sql.json((input.metadata || {}) as any)},'queued')

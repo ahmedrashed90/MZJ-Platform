@@ -3,6 +3,24 @@ import { clean, isCrmManager, normalizePhone, parseBody, positiveInt, requireCrm
 import { getSql } from "../_db.js";
 import { ensureInboxAgentEngineSchema, ensureMarketingExecutionAlertSchema, DEFAULT_CUSTOMER_MESSAGE } from "../_crm-inbox-agent-engine.js";
 
+function numberedTemplateSlots(content: unknown) {
+  const slots = new Set<number>();
+  const text = clean(content);
+  const pattern = /{{\s*(\d+)\s*}}/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text))) {
+    const value = Number(match[1]);
+    if (Number.isFinite(value) && value > 0) slots.add(value);
+  }
+  return Array.from(slots).sort((a, b) => a - b);
+}
+
+function hasExactNumberedTemplateSlots(content: unknown, expected: number) {
+  const slots = numberedTemplateSlots(content);
+  return slots.length === expected && slots.every((value, index) => value === index + 1);
+}
+
+
 export default async function handler(request: VercelRequest, response: VercelResponse) {
   const user = await requireCrmUser(request, response);
   if (!user) return;
@@ -105,6 +123,23 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const statusTemplateId = clean(body.statusEscalationTemplateId);
     const marketingInquiryTemplateId = clean(body.marketingInquiryTemplateId);
     const marketingReviewTemplateId = clean(body.marketingReviewTemplateId);
+    if (Boolean(body.marketingInquiryAlertEnabled) && !marketingInquiryTemplateId) {
+      return response.status(400).json({ ok: false, error: "اختر قالب مرسال مستقل لتنبيه استفسار التنفيذ" });
+    }
+    if (Boolean(body.marketingReviewAlertEnabled) && !marketingReviewTemplateId) {
+      return response.status(400).json({ ok: false, error: "اختر قالب مرسال مستقل لتنبيه قيد المراجعة" });
+    }
+    if (marketingInquiryTemplateId && marketingReviewTemplateId && marketingInquiryTemplateId === marketingReviewTemplateId) {
+      return response.status(400).json({ ok: false, error: "قالب استفسار التنفيذ وقالب قيد المراجعة لازم يكونوا قالبين مختلفين" });
+    }
+    for (const [templateIdToCheck, label] of [[marketingInquiryTemplateId, "استفسار التنفيذ"], [marketingReviewTemplateId, "قيد المراجعة"]] as const) {
+      if (!templateIdToCheck) continue;
+      const [templateRow] = await sql<any[]>`select content from crm.message_templates where id=${templateIdToCheck}::uuid and provider='mersal' and is_active=true limit 1`;
+      if (!templateRow) return response.status(400).json({ ok: false, error: `قالب ${label} غير موجود أو غير نشط في مرسال` });
+      if (!hasExactNumberedTemplateSlots(templateRow.content, 3)) {
+        return response.status(400).json({ ok: false, error: `قالب ${label} يجب أن يحتوي على {{1}} و{{2}} و{{3}} فقط` });
+      }
+    }
     const inquiryFirstMinutes = minutes(body.marketingInquiryFirstMinutes, 10, 1, 10080);
     const inquirySecondMinutes = Math.max(inquiryFirstMinutes + 1, minutes(body.marketingInquirySecondMinutes, 20, 2, 10080));
     const reviewFirstMinutes = minutes(body.marketingReviewFirstMinutes, 30, 1, 10080);

@@ -122,6 +122,23 @@ function delayLabel(minutes: number) {
   return `${minutes} دقيقة`;
 }
 
+function numberedTemplateSlots(content: unknown) {
+  const slots = new Set<number>();
+  const text = String(content || "");
+  const pattern = /{{\s*(\d+)\s*}}/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text))) {
+    const value = Number(match[1]);
+    if (Number.isFinite(value) && value > 0) slots.add(value);
+  }
+  return Array.from(slots).sort((a, b) => a - b);
+}
+
+function isThreeVariableMarketingTemplate(template: any) {
+  const slots = numberedTemplateSlots(template?.content);
+  return slots.length === 3 && slots.every((value, index) => value === index + 1);
+}
+
 export function CrmInboxAgentPage() {
   const [tab, setTab] = useState<"general" | "status_rules" | "status_logs" | "logs">("general");
   const [settings, setSettings] = useState(defaults);
@@ -409,6 +426,7 @@ export function CrmInboxAgentPage() {
           {/* تنبيهات قسم التنفيذ — الاستفسارات */}
           {(() => {
             const selectedInquiryTemplate = templates.find((t) => t.id === settings.marketingInquiryTemplateId);
+            const inquiryTemplates = templates.filter((t) => isThreeVariableMarketingTemplate(t) && t.id !== settings.marketingReviewTemplateId);
             return <div className="ia-card ia-card-wide">
               <div className="ia-card-title">تنبيه استفسار قسم التنفيذ</div>
               <label className="ia-toggle-row">
@@ -421,18 +439,23 @@ export function CrmInboxAgentPage() {
                 <label className="ia-field"><span>التنبيه الثاني بعد (دقيقة)</span><input type="number" min={2} value={settings.marketingInquirySecondMinutes} onChange={(e) => set("marketingInquirySecondMinutes", Math.max(2, Number(e.target.value) || 2))} /></label>
                 <label className="ia-field"><span>رقم واتساب التنبيه الثاني</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingInquirySecondPhone} onChange={(e) => set("marketingInquirySecondPhone", e.target.value)} /></label>
               </div>
-              <select className="ia-select" value={settings.marketingInquiryTemplateId} onChange={(e) => set("marketingInquiryTemplateId", e.target.value)}>
-                <option value="">اختر قالب مرسال للاستفسار</option>
-                {templates.map((t) => <option key={t.id} value={t.id}>{t.display_name || t.name}</option>)}
+              <select className="ia-select" value={isThreeVariableMarketingTemplate(selectedInquiryTemplate) ? settings.marketingInquiryTemplateId : ""} onChange={(e) => {
+                const id = e.target.value;
+                setSettings((current) => ({ ...current, marketingInquiryTemplateId: id, marketingReviewTemplateId: id && current.marketingReviewTemplateId === id ? "" : current.marketingReviewTemplateId }));
+              }}>
+                <option value="">اختر قالب مرسال مستقل للاستفسار — 3 متغيرات</option>
+                {inquiryTemplates.map((t) => <option key={t.id} value={t.id}>{t.display_name || t.name}</option>)}
               </select>
-              {selectedInquiryTemplate ? <pre className="ia-template-preview">{selectedInquiryTemplate.content}</pre> : null}
-              <p className="ia-hint">متغيرات القالب: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} الاستفسار. التنبيهان يُحسبان من وقت إرسال الاستفسار نفسه.</p>
+              {selectedInquiryTemplate && !isThreeVariableMarketingTemplate(selectedInquiryTemplate) ? <p className="ia-hint">القالب المحفوظ حاليًا غير صالح لهذا التنبيه لأنه لا يحتوي على 3 متغيرات فقط. اختر قالبًا مستقلًا جديدًا.</p> : null}
+              {selectedInquiryTemplate && isThreeVariableMarketingTemplate(selectedInquiryTemplate) ? <pre className="ia-template-preview">{selectedInquiryTemplate.content}</pre> : null}
+              <p className="ia-hint">متغيرات قالب الاستفسار فقط: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} الاستفسار. لا يمكن استخدام نفس قالب قيد المراجعة.</p>
             </div>;
           })()}
 
           {/* تنبيهات قسم التنفيذ — قيد المراجعة */}
           {(() => {
             const selectedReviewTemplate = templates.find((t) => t.id === settings.marketingReviewTemplateId);
+            const reviewTemplates = templates.filter((t) => isThreeVariableMarketingTemplate(t) && t.id !== settings.marketingInquiryTemplateId);
             return <div className="ia-card ia-card-wide">
               <div className="ia-card-title">تنبيه تأخر «قيد المراجعة»</div>
               <label className="ia-toggle-row">
@@ -445,12 +468,16 @@ export function CrmInboxAgentPage() {
                 <label className="ia-field"><span>التنبيه الثاني بعد (دقيقة)</span><input type="number" min={2} value={settings.marketingReviewSecondMinutes} onChange={(e) => set("marketingReviewSecondMinutes", Math.max(2, Number(e.target.value) || 2))} /></label>
                 <label className="ia-field"><span>رقم واتساب التنبيه الثاني</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingReviewSecondPhone} onChange={(e) => set("marketingReviewSecondPhone", e.target.value)} /></label>
               </div>
-              <select className="ia-select" value={settings.marketingReviewTemplateId} onChange={(e) => set("marketingReviewTemplateId", e.target.value)}>
-                <option value="">اختر قالب مرسال لقيد المراجعة</option>
-                {templates.map((t) => <option key={t.id} value={t.id}>{t.display_name || t.name}</option>)}
+              <select className="ia-select" value={isThreeVariableMarketingTemplate(selectedReviewTemplate) ? settings.marketingReviewTemplateId : ""} onChange={(e) => {
+                const id = e.target.value;
+                setSettings((current) => ({ ...current, marketingReviewTemplateId: id, marketingInquiryTemplateId: id && current.marketingInquiryTemplateId === id ? "" : current.marketingInquiryTemplateId }));
+              }}>
+                <option value="">اختر قالب مرسال مستقل لقيد المراجعة — 3 متغيرات</option>
+                {reviewTemplates.map((t) => <option key={t.id} value={t.id}>{t.display_name || t.name}</option>)}
               </select>
-              {selectedReviewTemplate ? <pre className="ia-template-preview">{selectedReviewTemplate.content}</pre> : null}
-              <p className="ia-hint">متغيرات القالب: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} مدة قيد المراجعة. يبدأ الوقت من آخر تسليم فعلي للمراجعة.</p>
+              {selectedReviewTemplate && !isThreeVariableMarketingTemplate(selectedReviewTemplate) ? <p className="ia-hint">القالب المحفوظ حاليًا غير صالح لقيد المراجعة لأنه لا يحتوي على 3 متغيرات فقط. اختر قالبًا مستقلًا جديدًا.</p> : null}
+              {selectedReviewTemplate && isThreeVariableMarketingTemplate(selectedReviewTemplate) ? <pre className="ia-template-preview">{selectedReviewTemplate.content}</pre> : null}
+              <p className="ia-hint">متغيرات قالب قيد المراجعة فقط: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} مدة قيد المراجعة. لا يمكن استخدام نفس قالب الاستفسار.</p>
             </div>;
           })()}
 
