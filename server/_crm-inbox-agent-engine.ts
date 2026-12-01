@@ -333,53 +333,6 @@ export async function ensureInboxAgentEngineSchema() {
   return schemaPromise;
 }
 
-
-let marketingExecutionAlertSchemaPromise: Promise<void> | null = null;
-/** Marketing execution alerts use dedicated tables so the normal Inbox Agent settings
- * table is never ALTERed by page load/save or by the scheduled tick. */
-export async function ensureMarketingExecutionAlertSchema() {
-  if (!marketingExecutionAlertSchemaPromise) {
-    marketingExecutionAlertSchemaPromise = (async () => {
-      const sql = getSql();
-      await sql`
-        create table if not exists crm.inbox_agent_marketing_settings (
-          id text primary key,
-          marketing_inquiry_alert_enabled boolean not null default false,
-          marketing_inquiry_first_minutes integer not null default 10,
-          marketing_inquiry_first_phone text,
-          marketing_inquiry_second_minutes integer not null default 20,
-          marketing_inquiry_second_phone text,
-          marketing_inquiry_template_id uuid,
-          marketing_inquiry_started_at timestamptz,
-          marketing_review_alert_enabled boolean not null default false,
-          marketing_review_first_minutes integer not null default 30,
-          marketing_review_first_phone text,
-          marketing_review_second_minutes integer not null default 60,
-          marketing_review_second_phone text,
-          marketing_review_template_id uuid,
-          marketing_review_started_at timestamptz,
-          updated_by uuid references core.users(id),
-          updated_at timestamptz not null default now()
-        )
-      `;
-      await sql`insert into crm.inbox_agent_marketing_settings(id) values('default') on conflict(id) do nothing`;
-      await sql`
-        create table if not exists crm.inbox_agent_marketing_alerts (
-          id uuid primary key default gen_random_uuid(),
-          alert_kind text not null check(alert_kind in ('inquiry','review')),
-          source_id uuid not null,item_id uuid not null,anchor_at timestamptz not null,
-          stage integer not null check(stage in (1,2)),phone text,task_label text,executor_name text,message_text text,outbound_job_id uuid,
-          status text not null default 'queued' check(status in ('queued','sent','failed')),error_message text,metadata jsonb not null default '{}'::jsonb,
-          created_at timestamptz not null default now(),updated_at timestamptz not null default now(),processed_at timestamptz,
-          unique(alert_kind,source_id,anchor_at,stage)
-        )
-      `;
-      await sql`create index if not exists crm_inbox_agent_marketing_alerts_status_idx on crm.inbox_agent_marketing_alerts(status,created_at)`;
-    })().catch(error => { marketingExecutionAlertSchemaPromise = null; throw error; });
-  }
-  return marketingExecutionAlertSchemaPromise;
-}
-
 export const DEFAULT_CUSTOMER_MESSAGE = "هلا فيك 👋 لا نزال في خدمتك. سيتم التواصل معك قريباً من أحد ممثلي المبيعات.";
 
 function withinBusinessHours(settings: any, date = new Date()) {
@@ -395,11 +348,11 @@ function normalizedText(value: unknown) {
   return clean(value).toLowerCase().replace(/[ً-ٟ]/g, "").replace(/[أإآ]/g, "ا").replace(/\s+/g, " ");
 }
 
-async function addLog(data: { conversationId?: string | null; leadId?: string | null; action: string; reason: string; messageText?: string; customerName?: string; customerPhone?: string; branchCode?: string; assignedName?: string; managerName?: string; metadata?: any }) {
+async function addLog(data: { conversationId: string; leadId?: string | null; action: string; reason: string; messageText?: string; customerName?: string; customerPhone?: string; branchCode?: string; assignedName?: string; managerName?: string; metadata?: any }) {
   const sql = getSql();
   await sql`
     insert into crm.inbox_agent_logs(conversation_id,lead_id,action,reason,message_text,customer_name,customer_phone,branch_code,assigned_name,manager_name,metadata)
-    values (${data.conversationId || null}::uuid,${data.leadId || null}::uuid,${data.action},${data.reason},${data.messageText || null},${data.customerName || null},${data.customerPhone || null},${data.branchCode || null},${data.assignedName || null},${data.managerName || null},${sql.json((data.metadata || {}) as any)})
+    values (${data.conversationId}::uuid,${data.leadId || null}::uuid,${data.action},${data.reason},${data.messageText || null},${data.customerName || null},${data.customerPhone || null},${data.branchCode || null},${data.assignedName || null},${data.managerName || null},${sql.json((data.metadata || {}) as any)})
   `.catch((error) => console.error("inbox agent log failed", error));
 }
 
@@ -454,277 +407,6 @@ async function sendAlert(input: {
   return text;
 }
 
-function compactMarketingTaskName(value: unknown) {
-  const full = clean(value).replace(/\s+/g, " ");
-  if (!full) return "تاسك";
-  const questionMark = full.search(/[؟?]/);
-  if (questionMark >= 0) return full.slice(0, Math.min(questionMark + 1, 160)).trim();
-  const plus = full.indexOf(" + ");
-  return (plus > 0 ? full.slice(0, plus) : full).slice(0, 160).trim();
-}
-
-function marketingElapsedLabel(minutes: number) {
-  const value = Math.max(1, Math.floor(minutes));
-  if (value >= 1440) return `${Math.floor(value / 1440)} يوم`;
-  if (value >= 60) return `${Math.floor(value / 60)} ساعة`;
-  return `${value} دقيقة`;
-}
-
-function rawWhatsappWamidFromWorkerResponse(response: any) {
-  const raw = response?.raw;
-  if (!raw || typeof raw !== "object") return "";
-  const candidates = [
-    raw?.message_wamid, raw?.messageWamid, raw?.wamid, raw?.fb_message_id, raw?.fbMessageId,
-    raw?.message?.message_wamid, raw?.message?.messageWamid, raw?.message?.wamid, raw?.message?.fb_message_id, raw?.message?.fbMessageId,
-    raw?.data?.message_wamid, raw?.data?.messageWamid, raw?.data?.wamid, raw?.data?.fb_message_id, raw?.data?.fbMessageId,
-    raw?.result?.message_wamid, raw?.result?.messageWamid, raw?.result?.wamid, raw?.result?.fb_message_id, raw?.result?.fbMessageId,
-    raw?.response?.message_wamid, raw?.response?.messageWamid, raw?.response?.wamid, raw?.response?.fb_message_id, raw?.response?.fbMessageId,
-    raw?.messages?.[0]?.id, raw?.data?.messages?.[0]?.id,
-  ];
-  for (const candidate of candidates) {
-    const value = clean(candidate);
-    if (value) return value;
-  }
-  return "";
-}
-
-function workerAcceptedMessageId(response: any) {
-  const status = clean(response?.provider_status || response?.providerStatus || response?.status).toLowerCase();
-  const accepted = response?.ok === true && ["sent", "success", "accepted", "queued", "submitted", "delivered", "processing"].includes(status);
-  if (!accepted) return "";
-  return clean(response?.provider_message_id || response?.providerMessageId || response?.message_wamid || response?.messageWamid || response?.wamid);
-}
-
-function numberedTemplateSlots(content: unknown) {
-  const slots = new Set<number>();
-  const text = clean(content);
-  const pattern = /{{\s*(\d+)\s*}}/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text))) {
-    const value = Number(match[1]);
-    if (Number.isFinite(value) && value > 0) slots.add(value);
-  }
-  return Array.from(slots).sort((a, b) => a - b);
-}
-
-function hasExactNumberedTemplateSlots(content: unknown, expected: number) {
-  const slots = numberedTemplateSlots(content);
-  return slots.length === expected && slots.every((value, index) => value === index + 1);
-}
-
-type MarketingAlertKind = "inquiry" | "review";
-
-type MarketingAlertCounters = {
-  inquiryScanned: number; inquiryQueued: number; inquirySent: number; inquiryFailures: number;
-  reviewScanned: number; reviewQueued: number; reviewSent: number; reviewFailures: number;
-  marketingLastError?: string;
-};
-
-function emptyMarketingAlertCounters(): MarketingAlertCounters {
-  return { inquiryScanned: 0, inquiryQueued: 0, inquirySent: 0, inquiryFailures: 0, reviewScanned: 0, reviewQueued: 0, reviewSent: 0, reviewFailures: 0 };
-}
-
-async function reconcileMarketingAlertJobs(counters: MarketingAlertCounters) {
-  const sql = getSql();
-  const rows = await sql<any[]>`
-    select a.*,a.id::text,j.status as job_status,j.response_payload,j.error_message as job_error
-    from crm.inbox_agent_marketing_alerts a
-    left join integrations.outbound_jobs j on j.id=a.outbound_job_id
-    where a.status='queued' and a.outbound_job_id is not null
-    order by a.created_at asc limit 100
-  `;
-  for (const row of rows) {
-    const jobStatus = clean(row.job_status);
-    if (!jobStatus || jobStatus === "queued") continue;
-    const kind = clean(row.alert_kind) as MarketingAlertKind;
-    let finalStatus: "sent" | "failed" = "failed";
-    let error = clean(row.job_error);
-    let wamid = "";
-    let acceptedMessageId = "";
-    if (jobStatus === "sent") {
-      wamid = rawWhatsappWamidFromWorkerResponse(row.response_payload);
-      acceptedMessageId = workerAcceptedMessageId(row.response_payload);
-      if (wamid || acceptedMessageId) finalStatus = "sent";
-      else error = "mersal_template_missing_provider_acceptance";
-    } else if (!error) error = `provider_${jobStatus || "failed"}`;
-    await sql`
-      update crm.inbox_agent_marketing_alerts set status=${finalStatus},error_message=${error || null},processed_at=now(),updated_at=now()
-      where id=${row.id}::uuid and status='queued'
-    `;
-    const action = kind === "inquiry"
-      ? (finalStatus === "sent" ? "marketing_inquiry_alert_sent" : "marketing_inquiry_alert_failed")
-      : (finalStatus === "sent" ? "marketing_review_alert_sent" : "marketing_review_alert_failed");
-    const reasonBase = `marketing_${kind}_stage${Number(row.stage) || 1}`;
-    await addLog({
-      action,
-      reason: finalStatus === "sent"
-        ? (wamid ? `${reasonBase}:wamid:${wamid}` : `${reasonBase}:worker_accepted:${acceptedMessageId}`)
-        : `${reasonBase}:${error || "send_failed"}`,
-      messageText: clean(row.message_text) || undefined,
-      customerName: clean(row.task_label) || "تاسك",
-      assignedName: clean(row.executor_name) || undefined,
-      managerName: clean(row.phone) || undefined,
-      metadata: { alertKind: kind, sourceId: row.source_id, itemId: row.item_id, stage: row.stage, anchorAt: row.anchor_at, outboundJobId: row.outbound_job_id, whatsappWamid: wamid || null, providerAcceptedMessageId: acceptedMessageId || null, ...(row.metadata || {}) },
-    });
-    if (kind === "inquiry") finalStatus === "sent" ? counters.inquirySent++ : counters.inquiryFailures++;
-    else finalStatus === "sent" ? counters.reviewSent++ : counters.reviewFailures++;
-    if (finalStatus === "failed") counters.marketingLastError = `${reasonBase}:${error || "send_failed"}`;
-  }
-}
-
-async function queueMarketingAlert(input: {
-  kind: MarketingAlertKind; sourceId: string; itemId: string; anchorAt: string; stage: 1 | 2;
-  phone: string; templateId: string; taskLabel: string; executorName: string; text: string; params: string[];
-  reason: string; metadata?: any;
-}) {
-  const sql = getSql();
-  const phone = normalizePhone(input.phone);
-  if (!phone) return { queued: false, error: "marketing_alert_phone_missing" };
-  if (!clean(input.templateId)) return { queued: false, error: "marketing_alert_template_missing" };
-  const [template] = await sql<any[]>`select *,id::text from crm.message_templates where id=${input.templateId}::uuid and provider='mersal' and is_active=true limit 1`;
-  if (!template) return { queued: false, error: "marketing_alert_template_not_found" };
-  if (!hasExactNumberedTemplateSlots(template.content, input.params.length)) {
-    return { queued: false, error: `marketing_alert_template_requires_${input.params.length}_variables` };
-  }
-  const [claim] = await sql<any[]>`
-    insert into crm.inbox_agent_marketing_alerts(alert_kind,source_id,item_id,anchor_at,stage,phone,task_label,executor_name,message_text,metadata,status)
-    values (${input.kind},${input.sourceId}::uuid,${input.itemId}::uuid,${input.anchorAt}::timestamptz,${input.stage},${phone},${input.taskLabel},${input.executorName},${input.text},${sql.json((input.metadata || {}) as any)},'queued')
-    on conflict(alert_kind,source_id,anchor_at,stage) do nothing
-    returning id::text
-  `;
-  if (!claim) return { queued: false, duplicate: true };
-  try {
-    const delivery = await deliverDirectWhatsapp({
-      phone,
-      text: input.text,
-      template,
-      templateParams: input.params,
-      idempotencyKey: `inbox-agent-marketing:${input.kind}:${input.sourceId}:${input.anchorAt}:${input.stage}`,
-      reason: input.reason,
-    });
-    const jobId = clean((delivery as any)?.jobId);
-    if (!jobId) throw new Error("marketing_alert_outbound_job_missing");
-    await sql`update crm.inbox_agent_marketing_alerts set outbound_job_id=${jobId}::uuid,updated_at=now() where id=${claim.id}::uuid`;
-    return { queued: true, alertId: claim.id, jobId };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error || "send_failed");
-    await sql`update crm.inbox_agent_marketing_alerts set status='failed',error_message=${message.slice(0,700)},processed_at=now(),updated_at=now() where id=${claim.id}::uuid`;
-    await addLog({ action: input.kind === "inquiry" ? "marketing_inquiry_alert_failed" : "marketing_review_alert_failed", reason: `${input.reason}:${message.slice(0,500)}`, messageText: input.text, customerName: input.taskLabel, assignedName: input.executorName, managerName: phone, metadata: { alertKind: input.kind, sourceId: input.sourceId, itemId: input.itemId, stage: input.stage, anchorAt: input.anchorAt, ...(input.metadata || {}) } });
-    return { queued: false, error: message };
-  }
-}
-
-async function nextMarketingAlertStage(kind: MarketingAlertKind, sourceId: string, anchorAt: string, ageMinutes: number, firstMinutes: number, secondMinutes: number) {
-  const sql = getSql();
-  const rows = await sql<any[]>`
-    select stage,status from crm.inbox_agent_marketing_alerts
-    where alert_kind=${kind} and source_id=${sourceId}::uuid and anchor_at=${anchorAt}::timestamptz
-  `;
-  const seen = new Set(rows.map((row) => Number(row.stage)));
-  if (!seen.has(1) && ageMinutes >= firstMinutes) return 1 as const;
-  if (seen.has(1) && !seen.has(2) && ageMinutes >= secondMinutes) return 2 as const;
-  return null;
-}
-
-async function runMarketingInquiryAlerts(settings: any, counters: MarketingAlertCounters) {
-  if (!settings.marketing_inquiry_alert_enabled || !settings.marketing_inquiry_started_at) return;
-  const sql = getSql();
-  const firstMinutes = Math.max(1, Number(settings.marketing_inquiry_first_minutes) || 10);
-  const secondMinutes = Math.max(firstMinutes + 1, Number(settings.marketing_inquiry_second_minutes) || 20);
-  const candidates = await sql<any[]>`
-    select q.id::text as inquiry_id,q.item_id::text,q.question,q.asked_at,
-      i.assigned_to::text,t.task_no,t.name as task_name,u.full_name as executor_name
-    from marketing.work_item_inquiries q
-    join marketing.work_items i on i.id=q.item_id
-    join marketing.work_tasks t on t.id=i.task_id and t.is_deleted=false
-    left join core.users u on u.id=i.assigned_to
-    where q.answered_at is null and i.status='inquiry'
-      and q.asked_at>=${settings.marketing_inquiry_started_at}::timestamptz
-      and q.asked_at<=now()-(${firstMinutes}||' minutes')::interval
-    order by q.asked_at asc limit 100
-  `;
-  counters.inquiryScanned += candidates.length;
-  const now = Date.now();
-  for (const row of candidates) {
-    const anchorAt = new Date(row.asked_at).toISOString();
-    const ageMinutes = Math.max(0, (now - new Date(row.asked_at).getTime()) / 60_000);
-    const stage = await nextMarketingAlertStage("inquiry", row.inquiry_id, anchorAt, ageMinutes, firstMinutes, secondMinutes);
-    if (!stage) continue;
-    const phone = stage === 1 ? settings.marketing_inquiry_first_phone : settings.marketing_inquiry_second_phone;
-    const taskLabel = compactMarketingTaskName(row.task_name);
-    const executorName = clean(row.executor_name) || "غير محدد";
-    const question = clean(row.question);
-    const text = `تنبيه استفسار من قسم التنفيذ\nاسم التاسك: ${taskLabel}\nالمنفذ: ${executorName}\nالاستفسار: ${question}`;
-    const queued = await queueMarketingAlert({
-      kind: "inquiry", sourceId: row.inquiry_id, itemId: row.item_id, anchorAt, stage, phone,
-      templateId: clean(settings.marketing_inquiry_template_id), taskLabel, executorName, text,
-      params: [taskLabel, executorName, question], reason: `marketing_inquiry_stage${stage}`,
-      metadata: { taskNo: clean(row.task_no), question, waitedMinutes: Math.floor(ageMinutes) },
-    });
-    if (queued.queued) counters.inquiryQueued++;
-    else if (queued.error) { counters.inquiryFailures++; counters.marketingLastError = `marketing_inquiry_stage${stage}:${queued.error}`; }
-  }
-}
-
-async function runMarketingReviewAlerts(settings: any, counters: MarketingAlertCounters) {
-  if (!settings.marketing_review_alert_enabled || !settings.marketing_review_started_at) return;
-  const sql = getSql();
-  const firstMinutes = Math.max(1, Number(settings.marketing_review_first_minutes) || 30);
-  const secondMinutes = Math.max(firstMinutes + 1, Number(settings.marketing_review_second_minutes) || 60);
-  const candidates = await sql<any[]>`
-    select i.id::text as item_id,i.assigned_to::text,t.task_no,t.name as task_name,u.full_name as executor_name,
-      greatest(i.submitted_at,coalesce(fr.latest_submitted_at,i.submitted_at)) as review_started_at
-    from marketing.work_items i
-    join marketing.work_tasks t on t.id=i.task_id and t.is_deleted=false
-    left join core.users u on u.id=i.assigned_to
-    left join lateral (
-      select max(r.submitted_at) as latest_submitted_at
-      from marketing.work_format_reviews r where r.item_id=i.id and r.status='submitted'
-    ) fr on true
-    where i.status='submitted' and i.submitted_at is not null
-      and greatest(i.submitted_at,coalesce(fr.latest_submitted_at,i.submitted_at))>=${settings.marketing_review_started_at}::timestamptz
-      and greatest(i.submitted_at,coalesce(fr.latest_submitted_at,i.submitted_at))<=now()-(${firstMinutes}||' minutes')::interval
-    order by review_started_at asc limit 100
-  `;
-  counters.reviewScanned += candidates.length;
-  const now = Date.now();
-  for (const row of candidates) {
-    if (!row.review_started_at) continue;
-    const anchorAt = new Date(row.review_started_at).toISOString();
-    const ageMinutes = Math.max(0, (now - new Date(row.review_started_at).getTime()) / 60_000);
-    const stage = await nextMarketingAlertStage("review", row.item_id, anchorAt, ageMinutes, firstMinutes, secondMinutes);
-    if (!stage) continue;
-    const phone = stage === 1 ? settings.marketing_review_first_phone : settings.marketing_review_second_phone;
-    const taskLabel = compactMarketingTaskName(row.task_name);
-    const executorName = clean(row.executor_name) || "غير محدد";
-    const elapsed = marketingElapsedLabel(ageMinutes);
-    const text = `تنبيه تأخر مراجعة مطلوب\nاسم التاسك: ${taskLabel}\nالمنفذ: ${executorName}\nقيد المراجعة منذ: ${elapsed}`;
-    const queued = await queueMarketingAlert({
-      kind: "review", sourceId: row.item_id, itemId: row.item_id, anchorAt, stage, phone,
-      templateId: clean(settings.marketing_review_template_id), taskLabel, executorName, text,
-      params: [taskLabel, executorName, elapsed], reason: `marketing_review_stage${stage}`,
-      metadata: { taskNo: clean(row.task_no), elapsed, waitedMinutes: Math.floor(ageMinutes) },
-    });
-    if (queued.queued) counters.reviewQueued++;
-    else if (queued.error) { counters.reviewFailures++; counters.marketingLastError = `marketing_review_stage${stage}:${queued.error}`; }
-  }
-}
-
-async function runMarketingWorkAlerts(settings: any) {
-  const counters = emptyMarketingAlertCounters();
-  if (!settings?.marketing_inquiry_alert_enabled && !settings?.marketing_review_alert_enabled) return counters;
-  try {
-    await reconcileMarketingAlertJobs(counters);
-    await runMarketingInquiryAlerts(settings, counters);
-    await runMarketingReviewAlerts(settings, counters);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error || "marketing_alert_error");
-    counters.marketingLastError = message.slice(0,700);
-    console.error("Marketing execution alert tick failed", message);
-  }
-  return counters;
-}
-
 function row_name(row: any) {
   return row.lead_customer_name || row.customer_name || row.contact_name || "عميل";
 }
@@ -737,21 +419,14 @@ const STAGES = [
 
 export async function runInboxAgentTick() {
   await ensureInboxAgentEngineSchema();
-  await ensureMarketingExecutionAlertSchema();
   const sql = getSql();
-  const [[baseSettings], [marketingSettings]] = await Promise.all([
-    sql<any[]>`select * from crm.inbox_agent_settings where id='default'`,
-    sql<any[]>`select * from crm.inbox_agent_marketing_settings where id='default'`,
-  ]);
-  const settings = { ...(baseSettings || {}), ...(marketingSettings || {}) };
+  const [settings] = await sql<any[]>`select * from crm.inbox_agent_settings where id='default'`;
   if (!settings?.enabled) return { ok: true, enabled: false };
   if (!settings.escalation_started_at) {
     await sql`update crm.inbox_agent_settings set escalation_started_at=now() where id='default'`;
     settings.escalation_started_at = new Date().toISOString();
   }
-  // Marketing execution alerts are internal; they are not restricted by the customer business-hours switch.
-  const marketingCounters = await runMarketingWorkAlerts(settings);
-  if (!withinBusinessHours(settings)) return { ok: true, enabled: true, skipped: "outside_business_hours", ...marketingCounters };
+  if (!withinBusinessHours(settings)) return { ok: true, enabled: true, skipped: "outside_business_hours" };
 
   const idleMinutes = Math.max(1, Number(settings.idle_minutes || 60));
   const windowMinutes = Math.max(idleMinutes + 1, Number(settings.window_hours || 23) * 60);
@@ -760,7 +435,7 @@ export async function runInboxAgentTick() {
   const stepMs = Math.max(1, Number(settings.step_minutes || 10)) * 60_000;
   const platforms: string[] = (Array.isArray(settings.social_platforms) ? settings.social_platforms : []).map(clean).filter(Boolean);
   const channels = Array.from(new Set(platforms.flatMap((p) => p === "whatsapp" ? ["whatsapp", "mersal"] : [p])));
-  if (!channels.length) return { ok: true, enabled: true, skipped: "no_platforms", ...marketingCounters };
+  if (!channels.length) return { ok: true, enabled: true, skipped: "no_platforms" };
   const excluded: string[] = (Array.isArray(settings.excluded_statuses) ? settings.excluded_statuses : []).map(clean).filter(Boolean);
 
   // Housekeeping: an employee replied, customer wrote again, or agent was muted => cancel open escalations.
@@ -1009,5 +684,5 @@ export async function runInboxAgentTick() {
     counters.failures += statusCounters.failures;
   }
 
-  return { ok: true, enabled: true, ...counters, ...marketingCounters };
+  return { ok: true, enabled: true, ...counters };
 }

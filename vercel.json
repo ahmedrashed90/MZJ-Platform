@@ -48,6 +48,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/internal/marketing-execution-alerts-tick",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/internal/inbox-auto-assign-tick",
       "schedule": "* * * * *"
     },

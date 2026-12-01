@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowClockwise, CheckCircle, FloppyDisk, Funnel, PlusCircle, Robot, Trash, Warning, XCircle } from "@phosphor-icons/react";
 import { crmFetch, formatDate, queryString } from "../api";
+import { MarketingExecutionAlertsCard } from "../components/MarketingExecutionAlertsCard";
 
 const defaults = {
   enabled: false,
@@ -25,18 +26,6 @@ const defaults = {
   disableCustomerMessage: false,
   escalationTemplateId: "",
   statusEscalationTemplateId: "",
-  marketingInquiryAlertEnabled: false,
-  marketingInquiryFirstMinutes: 10,
-  marketingInquiryFirstPhone: "",
-  marketingInquirySecondMinutes: 20,
-  marketingInquirySecondPhone: "",
-  marketingInquiryTemplateId: "",
-  marketingReviewAlertEnabled: false,
-  marketingReviewFirstMinutes: 30,
-  marketingReviewFirstPhone: "",
-  marketingReviewSecondMinutes: 60,
-  marketingReviewSecondPhone: "",
-  marketingReviewTemplateId: "",
   excludedStatuses: [] as string[],
   socialPlatforms: ["instagram", "facebook", "tiktok", "whatsapp"],
 };
@@ -93,18 +82,6 @@ function fromApi(raw: any) {
     disableCustomerMessage: Boolean(raw.disable_customer_message),
     escalationTemplateId: raw.escalation_template_id || "",
     statusEscalationTemplateId: raw.status_escalation_template_id || "",
-    marketingInquiryAlertEnabled: Boolean(raw.marketing_inquiry_alert_enabled),
-    marketingInquiryFirstMinutes: Math.max(1, Number(raw.marketing_inquiry_first_minutes) || 10),
-    marketingInquiryFirstPhone: raw.marketing_inquiry_first_phone || "",
-    marketingInquirySecondMinutes: Math.max(2, Number(raw.marketing_inquiry_second_minutes) || 20),
-    marketingInquirySecondPhone: raw.marketing_inquiry_second_phone || "",
-    marketingInquiryTemplateId: raw.marketing_inquiry_template_id || "",
-    marketingReviewAlertEnabled: Boolean(raw.marketing_review_alert_enabled),
-    marketingReviewFirstMinutes: Math.max(1, Number(raw.marketing_review_first_minutes) || 30),
-    marketingReviewFirstPhone: raw.marketing_review_first_phone || "",
-    marketingReviewSecondMinutes: Math.max(2, Number(raw.marketing_review_second_minutes) || 60),
-    marketingReviewSecondPhone: raw.marketing_review_second_phone || "",
-    marketingReviewTemplateId: raw.marketing_review_template_id || "",
     excludedStatuses: raw.excluded_statuses || [],
     socialPlatforms: raw.social_platforms || defaults.socialPlatforms,
   };
@@ -120,23 +97,6 @@ function delayLabel(minutes: number) {
   if (minutes >= 1440) return `${Math.round(minutes / 1440)} يوم`;
   if (minutes >= 60) return `${Math.round(minutes / 60)} ساعة`;
   return `${minutes} دقيقة`;
-}
-
-function numberedTemplateSlots(content: unknown) {
-  const slots = new Set<number>();
-  const text = String(content || "");
-  const pattern = /{{\s*(\d+)\s*}}/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text))) {
-    const value = Number(match[1]);
-    if (Number.isFinite(value) && value > 0) slots.add(value);
-  }
-  return Array.from(slots).sort((a, b) => a - b);
-}
-
-function isThreeVariableMarketingTemplate(template: any) {
-  const slots = numberedTemplateSlots(template?.content);
-  return slots.length === 3 && slots.every((value, index) => value === index + 1);
 }
 
 export function CrmInboxAgentPage() {
@@ -423,64 +383,6 @@ export function CrmInboxAgentPage() {
             );
           })()}
 
-          {/* تنبيهات قسم التنفيذ — الاستفسارات */}
-          {(() => {
-            const selectedInquiryTemplate = templates.find((t) => t.id === settings.marketingInquiryTemplateId);
-            const inquiryTemplates = templates.filter((t) => isThreeVariableMarketingTemplate(t) && t.id !== settings.marketingReviewTemplateId);
-            return <div className="ia-card ia-card-wide">
-              <div className="ia-card-title">تنبيه استفسار قسم التنفيذ</div>
-              <label className="ia-toggle-row">
-                <span>تفعيل تنبيهات الاستفسارات غير المجاب عليها</span>
-                <input type="checkbox" checked={settings.marketingInquiryAlertEnabled} onChange={(e) => set("marketingInquiryAlertEnabled", e.target.checked)} />
-              </label>
-              <div className="ia-fields">
-                <label className="ia-field"><span>التنبيه الأول بعد (دقيقة)</span><input type="number" min={1} value={settings.marketingInquiryFirstMinutes} onChange={(e) => set("marketingInquiryFirstMinutes", Math.max(1, Number(e.target.value) || 1))} /></label>
-                <label className="ia-field"><span>رقم واتساب التنبيه الأول</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingInquiryFirstPhone} onChange={(e) => set("marketingInquiryFirstPhone", e.target.value)} /></label>
-                <label className="ia-field"><span>التنبيه الثاني بعد (دقيقة)</span><input type="number" min={2} value={settings.marketingInquirySecondMinutes} onChange={(e) => set("marketingInquirySecondMinutes", Math.max(2, Number(e.target.value) || 2))} /></label>
-                <label className="ia-field"><span>رقم واتساب التنبيه الثاني</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingInquirySecondPhone} onChange={(e) => set("marketingInquirySecondPhone", e.target.value)} /></label>
-              </div>
-              <select className="ia-select" value={isThreeVariableMarketingTemplate(selectedInquiryTemplate) ? settings.marketingInquiryTemplateId : ""} onChange={(e) => {
-                const id = e.target.value;
-                setSettings((current) => ({ ...current, marketingInquiryTemplateId: id, marketingReviewTemplateId: id && current.marketingReviewTemplateId === id ? "" : current.marketingReviewTemplateId }));
-              }}>
-                <option value="">اختر قالب مرسال مستقل للاستفسار — 3 متغيرات</option>
-                {inquiryTemplates.map((t) => <option key={t.id} value={t.id}>{t.display_name || t.name}</option>)}
-              </select>
-              {selectedInquiryTemplate && !isThreeVariableMarketingTemplate(selectedInquiryTemplate) ? <p className="ia-hint">القالب المحفوظ حاليًا غير صالح لهذا التنبيه لأنه لا يحتوي على 3 متغيرات فقط. اختر قالبًا مستقلًا جديدًا.</p> : null}
-              {selectedInquiryTemplate && isThreeVariableMarketingTemplate(selectedInquiryTemplate) ? <pre className="ia-template-preview">{selectedInquiryTemplate.content}</pre> : null}
-              <p className="ia-hint">متغيرات قالب الاستفسار فقط: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} الاستفسار. لا يمكن استخدام نفس قالب قيد المراجعة.</p>
-            </div>;
-          })()}
-
-          {/* تنبيهات قسم التنفيذ — قيد المراجعة */}
-          {(() => {
-            const selectedReviewTemplate = templates.find((t) => t.id === settings.marketingReviewTemplateId);
-            const reviewTemplates = templates.filter((t) => isThreeVariableMarketingTemplate(t) && t.id !== settings.marketingInquiryTemplateId);
-            return <div className="ia-card ia-card-wide">
-              <div className="ia-card-title">تنبيه تأخر «قيد المراجعة»</div>
-              <label className="ia-toggle-row">
-                <span>تفعيل تنبيهات المطلوبات المتأخرة في المراجعة</span>
-                <input type="checkbox" checked={settings.marketingReviewAlertEnabled} onChange={(e) => set("marketingReviewAlertEnabled", e.target.checked)} />
-              </label>
-              <div className="ia-fields">
-                <label className="ia-field"><span>التنبيه الأول بعد (دقيقة)</span><input type="number" min={1} value={settings.marketingReviewFirstMinutes} onChange={(e) => set("marketingReviewFirstMinutes", Math.max(1, Number(e.target.value) || 1))} /></label>
-                <label className="ia-field"><span>رقم واتساب التنبيه الأول</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingReviewFirstPhone} onChange={(e) => set("marketingReviewFirstPhone", e.target.value)} /></label>
-                <label className="ia-field"><span>التنبيه الثاني بعد (دقيقة)</span><input type="number" min={2} value={settings.marketingReviewSecondMinutes} onChange={(e) => set("marketingReviewSecondMinutes", Math.max(2, Number(e.target.value) || 2))} /></label>
-                <label className="ia-field"><span>رقم واتساب التنبيه الثاني</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingReviewSecondPhone} onChange={(e) => set("marketingReviewSecondPhone", e.target.value)} /></label>
-              </div>
-              <select className="ia-select" value={isThreeVariableMarketingTemplate(selectedReviewTemplate) ? settings.marketingReviewTemplateId : ""} onChange={(e) => {
-                const id = e.target.value;
-                setSettings((current) => ({ ...current, marketingReviewTemplateId: id, marketingInquiryTemplateId: id && current.marketingInquiryTemplateId === id ? "" : current.marketingInquiryTemplateId }));
-              }}>
-                <option value="">اختر قالب مرسال مستقل لقيد المراجعة — 3 متغيرات</option>
-                {reviewTemplates.map((t) => <option key={t.id} value={t.id}>{t.display_name || t.name}</option>)}
-              </select>
-              {selectedReviewTemplate && !isThreeVariableMarketingTemplate(selectedReviewTemplate) ? <p className="ia-hint">القالب المحفوظ حاليًا غير صالح لقيد المراجعة لأنه لا يحتوي على 3 متغيرات فقط. اختر قالبًا مستقلًا جديدًا.</p> : null}
-              {selectedReviewTemplate && isThreeVariableMarketingTemplate(selectedReviewTemplate) ? <pre className="ia-template-preview">{selectedReviewTemplate.content}</pre> : null}
-              <p className="ia-hint">متغيرات قالب قيد المراجعة فقط: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} مدة قيد المراجعة. لا يمكن استخدام نفس قالب الاستفسار.</p>
-            </div>;
-          })()}
-
           {/* مديرو المبيعات والنظام */}
           <div className="ia-card">
             <div className="ia-card-title">مدير المبيعات</div>
@@ -538,6 +440,8 @@ export function CrmInboxAgentPage() {
               <input value={settings.stopKeywords.join("، ")} onChange={(e) => set("stopKeywords", e.target.value.split(/[،,]/).map((k) => k.trim()).filter(Boolean))} />
             </label>
           </div>
+
+          <MarketingExecutionAlertsCard />
 
           {/* مديرو الفروع */}
           <div className="ia-card ia-card-full">

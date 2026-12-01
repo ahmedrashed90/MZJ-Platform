@@ -3,24 +3,6 @@ import { clean, isCrmManager, normalizePhone, parseBody, positiveInt, requireCrm
 import { getSql } from "../_db.js";
 import { ensureInboxAgentEngineSchema, DEFAULT_CUSTOMER_MESSAGE } from "../_crm-inbox-agent-engine.js";
 
-function numberedTemplateSlots(content: unknown) {
-  const slots = new Set<number>();
-  const text = clean(content);
-  const pattern = /{{\s*(\d+)\s*}}/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text))) {
-    const value = Number(match[1]);
-    if (Number.isFinite(value) && value > 0) slots.add(value);
-  }
-  return Array.from(slots).sort((a, b) => a - b);
-}
-
-function hasExactNumberedTemplateSlots(content: unknown, expected: number) {
-  const slots = numberedTemplateSlots(content);
-  return slots.length === expected && slots.every((value, index) => value === index + 1);
-}
-
-
 export default async function handler(request: VercelRequest, response: VercelResponse) {
   const user = await requireCrmUser(request, response);
   if (!user) return;
@@ -30,9 +12,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
   if (request.method === "GET") {
     const limit = positiveInt(request.query.limit, 100, 200);
     const offset = Math.max(0, Number(request.query.offset || 0) || 0);
-    const [settings, marketingSettings, managers, logs, logCounts, statuses, templates, statusRulesRaw] = await Promise.all([
+    const [settings, managers, logs, logCounts, statuses, templates, statusRulesRaw] = await Promise.all([
       sql`select * from crm.inbox_agent_settings where id='default'`,
-      sql`select * from crm.inbox_agent_marketing_settings where id='default'`,
       sql`select *,id::text,updated_by::text from crm.inbox_agent_managers order by scope_code`,
       sql`select *,id::text,conversation_id::text,lead_id::text from crm.inbox_agent_logs order by created_at desc limit ${limit} offset ${offset}`,
       sql<{ total: number; today: number }[]>`
@@ -51,7 +32,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
         order by r.status_label
       `.catch(() => [] as any[]),
     ]);
-    return response.status(200).json({ ok: true, defaultCustomerMessage: DEFAULT_CUSTOMER_MESSAGE, statuses: statuses.map((row) => row.label), templates, settings: { ...(settings[0] || {}), ...(marketingSettings[0] || {}) }, managers, statusRules: statusRulesRaw, logs, logsTotal: Number(logCounts[0]?.total || 0), logsToday: Number(logCounts[0]?.today || 0), limit, offset });
+    return response.status(200).json({ ok: true, defaultCustomerMessage: DEFAULT_CUSTOMER_MESSAGE, statuses: statuses.map((row) => row.label), templates, settings: settings[0], managers, statusRules: statusRulesRaw, logs, logsTotal: Number(logCounts[0]?.total || 0), logsToday: Number(logCounts[0]?.today || 0), limit, offset });
   }
 
   if (!isCrmManager(user)) return response.status(403).json({ ok: false, error: "لا توجد صلاحية لحفظ إعدادات الوكيل" });
@@ -120,41 +101,6 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const minutes = (value: unknown, fallback: number, min: number, max: number) => { const n = Math.floor(Number(value)); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback; };
     const templateId = clean(body.escalationTemplateId);
     const statusTemplateId = clean(body.statusEscalationTemplateId);
-    const marketingInquiryTemplateId = clean(body.marketingInquiryTemplateId);
-    const marketingReviewTemplateId = clean(body.marketingReviewTemplateId);
-    if (Boolean(body.marketingInquiryAlertEnabled) && !marketingInquiryTemplateId) {
-      return response.status(400).json({ ok: false, error: "اختر قالب مرسال مستقل لتنبيه استفسار التنفيذ" });
-    }
-    if (Boolean(body.marketingReviewAlertEnabled) && !marketingReviewTemplateId) {
-      return response.status(400).json({ ok: false, error: "اختر قالب مرسال مستقل لتنبيه قيد المراجعة" });
-    }
-    if (marketingInquiryTemplateId && marketingReviewTemplateId && marketingInquiryTemplateId === marketingReviewTemplateId) {
-      return response.status(400).json({ ok: false, error: "قالب استفسار التنفيذ وقالب قيد المراجعة لازم يكونوا قالبين مختلفين" });
-    }
-    for (const [templateIdToCheck, label] of [[marketingInquiryTemplateId, "استفسار التنفيذ"], [marketingReviewTemplateId, "قيد المراجعة"]] as const) {
-      if (!templateIdToCheck) continue;
-      const [templateRow] = await sql<any[]>`select content from crm.message_templates where id=${templateIdToCheck}::uuid and provider='mersal' and is_active=true limit 1`;
-      if (!templateRow) return response.status(400).json({ ok: false, error: `قالب ${label} غير موجود أو غير نشط في مرسال` });
-      if (!hasExactNumberedTemplateSlots(templateRow.content, 3)) {
-        return response.status(400).json({ ok: false, error: `قالب ${label} يجب أن يحتوي على {{1}} و{{2}} و{{3}} فقط` });
-      }
-    }
-    const inquiryFirstMinutes = minutes(body.marketingInquiryFirstMinutes, 10, 1, 10080);
-    const inquirySecondMinutes = Math.max(inquiryFirstMinutes + 1, minutes(body.marketingInquirySecondMinutes, 20, 2, 10080));
-    const reviewFirstMinutes = minutes(body.marketingReviewFirstMinutes, 30, 1, 10080);
-    const reviewSecondMinutes = Math.max(reviewFirstMinutes + 1, minutes(body.marketingReviewSecondMinutes, 60, 2, 10080));
-    const inquiryFirstRaw = clean(body.marketingInquiryFirstPhone);
-    const inquirySecondRaw = clean(body.marketingInquirySecondPhone);
-    const reviewFirstRaw = clean(body.marketingReviewFirstPhone);
-    const reviewSecondRaw = clean(body.marketingReviewSecondPhone);
-    const inquiryFirstPhone = normalizePhone(inquiryFirstRaw);
-    const inquirySecondPhone = normalizePhone(inquirySecondRaw);
-    const reviewFirstPhone = normalizePhone(reviewFirstRaw);
-    const reviewSecondPhone = normalizePhone(reviewSecondRaw);
-    if (inquiryFirstRaw && !inquiryFirstPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الأول لاستفسارات التنفيذ غير صالح" });
-    if (inquirySecondRaw && !inquirySecondPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الثاني لاستفسارات التنفيذ غير صالح" });
-    if (reviewFirstRaw && !reviewFirstPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الأول لقيد المراجعة غير صالح" });
-    if (reviewSecondRaw && !reviewSecondPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الثاني لقيد المراجعة غير صالح" });
     const unassignedAlertRaw = clean(body.unassignedAlertPhone);
     const unassignedAlertPhone = normalizePhone(unassignedAlertRaw);
     if (unassignedAlertRaw && !unassignedAlertPhone) return response.status(400).json({ ok: false, error: "رقم تنبيهات غير الموزعين غير صالح" });
@@ -179,37 +125,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
         updated_by=${user.id}::uuid,updated_at=now()
       where id='default' returning *
     `;
-    const [currentMarketing] = await sql<any[]>`select * from crm.inbox_agent_marketing_settings where id='default'`;
-    const inquiryStartedAt = Boolean(body.enabled) && Boolean(body.marketingInquiryAlertEnabled)
-      ? (!currentMarketing?.marketing_inquiry_alert_enabled || !currentMarketing?.marketing_inquiry_started_at ? new Date().toISOString() : currentMarketing.marketing_inquiry_started_at)
-      : (currentMarketing?.marketing_inquiry_started_at || null);
-    const reviewStartedAt = Boolean(body.enabled) && Boolean(body.marketingReviewAlertEnabled)
-      ? (!currentMarketing?.marketing_review_alert_enabled || !currentMarketing?.marketing_review_started_at ? new Date().toISOString() : currentMarketing.marketing_review_started_at)
-      : (currentMarketing?.marketing_review_started_at || null);
-    const [marketingRow] = await sql<any[]>`
-      insert into crm.inbox_agent_marketing_settings(
-        id,marketing_inquiry_alert_enabled,marketing_inquiry_first_minutes,marketing_inquiry_first_phone,
-        marketing_inquiry_second_minutes,marketing_inquiry_second_phone,marketing_inquiry_template_id,marketing_inquiry_started_at,
-        marketing_review_alert_enabled,marketing_review_first_minutes,marketing_review_first_phone,
-        marketing_review_second_minutes,marketing_review_second_phone,marketing_review_template_id,marketing_review_started_at,updated_by,updated_at
-      ) values (
-        'default',${Boolean(body.marketingInquiryAlertEnabled)},${inquiryFirstMinutes},${inquiryFirstPhone || null},
-        ${inquirySecondMinutes},${inquirySecondPhone || null},${marketingInquiryTemplateId || null}::uuid,${inquiryStartedAt}::timestamptz,
-        ${Boolean(body.marketingReviewAlertEnabled)},${reviewFirstMinutes},${reviewFirstPhone || null},
-        ${reviewSecondMinutes},${reviewSecondPhone || null},${marketingReviewTemplateId || null}::uuid,${reviewStartedAt}::timestamptz,${user.id}::uuid,now()
-      )
-      on conflict(id) do update set
-        marketing_inquiry_alert_enabled=excluded.marketing_inquiry_alert_enabled,marketing_inquiry_first_minutes=excluded.marketing_inquiry_first_minutes,
-        marketing_inquiry_first_phone=excluded.marketing_inquiry_first_phone,marketing_inquiry_second_minutes=excluded.marketing_inquiry_second_minutes,
-        marketing_inquiry_second_phone=excluded.marketing_inquiry_second_phone,marketing_inquiry_template_id=excluded.marketing_inquiry_template_id,
-        marketing_inquiry_started_at=excluded.marketing_inquiry_started_at,marketing_review_alert_enabled=excluded.marketing_review_alert_enabled,
-        marketing_review_first_minutes=excluded.marketing_review_first_minutes,marketing_review_first_phone=excluded.marketing_review_first_phone,
-        marketing_review_second_minutes=excluded.marketing_review_second_minutes,marketing_review_second_phone=excluded.marketing_review_second_phone,
-        marketing_review_template_id=excluded.marketing_review_template_id,marketing_review_started_at=excluded.marketing_review_started_at,
-        updated_by=excluded.updated_by,updated_at=now()
-      returning *
-    `;
-    return response.status(200).json({ ok: true, row: { ...(row || {}), ...(marketingRow || {}) } });
+    return response.status(200).json({ ok: true, row });
   }
 
   if (request.method === "DELETE") {

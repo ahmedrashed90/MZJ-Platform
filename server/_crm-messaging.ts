@@ -771,7 +771,7 @@ export async function deliverConversationMessage(input: Omit<Parameters<typeof d
   return deliverCrmMessage({ ...input, conversation });
 }
 
-export async function deliverDirectWhatsapp(input: { phone: string; text: string; template?: TemplateRow | null; templateParams?: string[]; idempotencyKey?: string; reason?: string }) {
+export async function deliverDirectWhatsapp(input: { phone: string; text: string; template?: TemplateRow | null; idempotencyKey?: string; reason?: string }) {
   const sql = getSql();
   const phone = normalizePhone(input.phone);
   if (!phone) throw new Error("رقم واتساب للإشعار غير صالح");
@@ -780,9 +780,7 @@ export async function deliverDirectWhatsapp(input: { phone: string; text: string
   const { endpoint, urls } = await resolveEndpoint("whatsapp", kind);
   const templateName = clean(input.template?.name || input.template?.external_id);
   if (input.template && !templateName) throw new Error("قالب واتساب غير مربوط باسم قالب مرسال");
-  const templateParams = input.template
-    ? (Array.isArray(input.templateParams) ? input.templateParams.map((value) => String(value ?? '').trim()) : extractNumberedTemplateParams(clean(input.template.content), input.text))
-    : [];
+  const templateParams = input.template ? extractNumberedTemplateParams(clean(input.template.content), input.text) : [];
   const jobId = crypto.randomUUID();
   const key = clean(input.idempotencyKey) || `direct-wa:${phone}:${crypto.randomUUID()}`;
   const payload: Record<string, unknown> = input.template
@@ -806,11 +804,11 @@ export async function deliverDirectWhatsapp(input: { phone: string; text: string
     on conflict(idempotency_key) do update set idempotency_key=excluded.idempotency_key
     returning *,id::text
   `;
-  if (job.processed_at) return { ok: job.status !== "failed", status: job.status, response: job.response_payload, jobId: job.id };
+  if (job.processed_at) return { ok: job.status !== "failed", status: job.status, response: job.response_payload };
 
   const headers = gatewayHeaders(endpoint.secret_name);
   startWorkerDelivery({ urls, headers, payload: workerPayload, jobId: job.id });
-  return { ok: true, status: "queued", response: { ok: true, accepted: true, status: "queued" }, jobId: job.id, workerRoute: urls[0] || "", workerAttempts: [] };
+  return { ok: true, status: "queued", response: { ok: true, accepted: true, status: "queued" }, workerRoute: urls[0] || "", workerAttempts: [] };
 }
 
 export async function getMappedStatusDraft(input: { leadId: string; departmentCode: string; statusValue: string }) {
