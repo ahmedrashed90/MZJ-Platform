@@ -12,8 +12,8 @@ import type { WorkCapabilities, WorkPlanLine, WorkProduct, WorkFormat } from '..
 import { normalizeYouTubePublishOptions, YOUTUBE_CATEGORY_FALLBACKS, type YouTubePublishOptions, type YouTubePublishSettings, type YouTubeOptionItem } from '../../../shared/youtube-publishing';
 const ManualPublishPage = lazy(() => import('../pages/ManualPublishPage').then(module => ({ default: module.ManualPublishPage })));
 
-type PublishTarget = { id: string; post_type_id: string; schedule_id: string; status: string; publish_result: { error?: string; postId?: number; scheduledAt?: string; url?: string }; updated_at?: string; platform_code: string; platform_name: string; post_type_name: string; publish_options: { youtube?: YouTubePublishOptions; publishTime?: string } };
-type PrepData = { draftFormatIds?: string[]; plannedFormat?: WorkFormat | null; line: WorkPlanLine & { caption: string; hashtags: string; version: number; missing_persisted_url?: boolean }; product: WorkProduct; targets: PublishTarget[]; youtubeDefaults: YouTubePublishSettings; capabilities: WorkCapabilities; canSaveLinks: boolean; canCorrectPublishedDate: boolean; canRestoreOriginalUrl?: boolean };
+type PublishTarget = { id: string; post_type_id: string; schedule_id: string; status: string; publish_result: { error?: string; postId?: number; scheduledAt?: string; url?: string }; updated_at?: string; platform_code: string; platform_name: string; post_type_name: string; publish_options: { youtube?: YouTubePublishOptions; publishTime?: string; manualOnly?: boolean; autoPublish?: boolean } };
+type PrepData = { draftFormatIds?: string[]; plannedFormat?: WorkFormat | null; line: WorkPlanLine & { caption: string; hashtags: string; version: number; missing_persisted_url?: boolean }; product: WorkProduct; targets: PublishTarget[]; youtubeDefaults: YouTubePublishSettings; capabilities: WorkCapabilities; autoPublish?: { enabled: boolean; canActivate: boolean; platforms: string[] }; canSaveLinks: boolean; canCorrectPublishedDate: boolean; canRestoreOriginalUrl?: boolean };
 type ProductDraft = { product_id: string; format_ids: string[]; caption: string; hashtags: string; updated_at: string };
 type PublishingData = { products: WorkProduct[]; lines: WorkPlanLine[]; drafts: ProductDraft[]; capabilities: WorkCapabilities };
 
@@ -173,8 +173,16 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   async function save(event: FormEvent) {
     event.preventDefault(); if (busy) return;
     setBusy(true); setError(''); setMessage('');
-    try { await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube, publishTime }); await refresh(); setMessage(W.saved); }
+    try { await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube, ...(isTikTok ? { publishTime } : {}) }); await refresh(); setMessage(W.saved); }
     catch (e) { setError(e instanceof Error ? e.message : W.invalid); }
+    finally { setBusy(false); }
+  }
+  const autoTarget = data.targets.find(target => target.status !== 'cancelled' && (data.autoPublish?.platforms || ['facebook', 'instagram', 'youtube']).includes(target.platform_code));
+  async function toggleAuto(on: boolean) {
+    if (busy) return;
+    setBusy(true); setError(''); setMessage('');
+    try { const result = await workPost<{ message?: string }>(on ? 'activate_line' : 'deactivate_line', { lineId: data.line.id }); await refresh(); setMessage(result?.message || W.saved); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : W.invalid); }
     finally { setBusy(false); }
   }
   async function saveLink() {
@@ -289,6 +297,21 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
       </div>}
       {!data.canSaveLinks && !linkFinalized && !data.canRestoreOriginalUrl && <small>يُتاح تسجيل الرابط بعد اعتماد الأجندة أو الحملة.</small>}
       {data.line.effective_post_url && <a href={data.line.effective_post_url} target="_blank" rel="noopener noreferrer">فتح المنشور المحفوظ</a>}
+      {autoTarget && !linkFinalized && <div className="mkw-auto-publish" data-testid="line-auto-publish">
+        <strong>النشر التلقائي من المنصة</strong>
+        {autoTarget.status === 'published' ? <small>تم نشر هذا المنشور.</small>
+          : !data.autoPublish?.enabled ? <small>زر النشر متوقف من إعدادات التسويق.</small>
+          : autoTarget.publish_options?.manualOnly ? <small>لا توجد ملفات معتمدة بمقاس متوافق مع هذه المنصة ونوع النشر؛ انشره يدويًا واحفظ رابطه.</small>
+          : autoTarget.publish_options?.autoPublish ? <>
+              <small>مفعّل: يُنشر يوم {String(data.line.scheduled_on).slice(0, 10)} الساعة {autoTarget.publish_options?.publishTime || '—'} بتوقيت السعودية.</small>
+              {autoTarget.status === 'waiting' && <button type="button" className="secondary" disabled={busy || !data.autoPublish?.canActivate} onClick={() => void toggleAuto(false)}>إيقاف النشر التلقائي</button>}
+            </>
+          : <>
+              <small>سيُنشر يوم {String(data.line.scheduled_on).slice(0, 10)} الساعة {autoTarget.publish_options?.publishTime || '—'} بتوقيت السعودية بعد التفعيل.</small>
+              <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void toggleAuto(true)}>تفعيل النشر</button>
+            </>}
+      </div>}
+      {!autoTarget && data.targets.some(target => target.status !== 'cancelled') && !linkFinalized && <small>هذه المنصة تُنشر خارج المنصة (Zernio أو يدويًا)؛ انشر ثم احفظ الرابط.</small>}
       {data.canSaveLinks && !linkFinalized && !orphanedOriginalUrl && <button type="button" className="secondary" disabled={busy || !postUrl.trim()} onClick={() => void saveLink()}>حفظ رابط المنشور نهائيًا</button>}
     </section>
     <details className="mkw-publish-format-details"><summary><strong>المقاس ونوع النشر</strong><span>{formatIds.length} محدد ▾</span></summary>

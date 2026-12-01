@@ -39,6 +39,7 @@ async function scenario(kind, matchSize) {
     if (q.startsWith('select pt.id::text,pt.platform_id::text')) return [targetFormat];
     if (q.startsWith('select l.*,p.kind,p.created_by')) return [line];
     if (q.startsWith('select i.id from marketing.work_items i join marketing.work_tasks t')) return [{id: item.id}];
+    if (q.startsWith('select id::text,media_type,aspect_ratio,orientation,platform_codes')) return [];
     if (q.startsWith('select target.*')) return [];
     if (q.startsWith('select id,creative_id from marketing.tasks')) return [{ id:uid(81), creative_id:uid(82) }];
     if (q.startsWith('select pt.id from marketing.platform_post_types pt join marketing.platforms')) return [{id:targetFormat.id}];

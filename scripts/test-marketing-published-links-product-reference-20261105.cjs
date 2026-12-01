@@ -102,6 +102,7 @@ const selectSql=async sql=>{
     if(query.startsWith('select pt.id::text,pt.platform_id::text'))return [format];
     if(query.startsWith('select l.*,p.kind,p.created_by'))return [postLine];
     if(query.startsWith('select i.id from marketing.work_items i join marketing.work_tasks t'))return [{id:product.id}];
+    if(query.startsWith('select id::text,media_type,aspect_ratio,orientation,platform_codes'))return [];
     if(query.startsWith('select target.*'))return [];
     if(query.startsWith('select id,creative_id from marketing.tasks'))return [{id:uid(59),creative_id:uid(60)}];
     if(query.startsWith('select pt.id from marketing.platform_post_types pt'))return [{id:format.id}];

@@ -42,7 +42,7 @@ assert.match(publish,/workPost\('save_product_draft', \{ productId: product\.id/
 assert.match(publish,/draft\?\.caption\?\.trim\(\)/);
 assert.match(publish,/draft\?\.hashtags\?\.trim\(\)/);
 assert.match(publish,/mkw-publish-copy-field/);
-assert.match(dash,/line\.prepared_count === 1 && !line\.failed_count/);
+assert.doesNotMatch(dash,/activatePlan/);assert.match(dash,/isPublishContentPrepared/);
 console.log('PASS: caption and hashtags save independently for each output and the published checklist is based on saved state');
 const create=read('src/marketing/workflow/CreatePage.tsx');
 assert.doesNotMatch(create,/const \[productSearch, setProductSearch\]/);

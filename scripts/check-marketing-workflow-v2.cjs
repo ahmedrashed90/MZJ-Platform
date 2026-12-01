@@ -170,13 +170,15 @@ test('Cross-platform reuse does not mix the assets of unrelated task formats',()
   assert.deepEqual(domain.matchingWorkflowPublishFiles([file,otherFile],[format,otherFormat],otherFormat,'image'),[otherFile]);
 });
 test('Auto-publishing accepts configured adapters and rejects missing or unsupported platform codes',()=>{
-  for (const code of ['facebook','instagram','youtube','tiktok']) assert.equal(domain.workPlatformSupportsAutoPublish(code),true,`Supported platform ${code}`);
-  for (const code of [undefined,null,'','snapchat','FACEBOOK','TIKTOK','tiktok-live',' tiktok ']) assert.equal(domain.workPlatformSupportsAutoPublish(code),false,`Unsupported platform ${String(code)}`);
+  for (const code of ['facebook','instagram','youtube']) assert.equal(domain.workPlatformSupportsAutoPublish(code),true,`Supported platform ${code}`);
+  for (const code of [undefined,null,'','snapchat','FACEBOOK','tiktok','TIKTOK','tiktok-live',' tiktok ']) assert.equal(domain.workPlatformSupportsAutoPublish(code),false,`Unsupported platform ${String(code)}`);
 });
-test('Marketing dashboard uses the safe auto-publishing platform check',()=>{
+test('Publishing is activated per post inside the preparation editor, not from the dashboard card',()=>{
   const source=fs.readFileSync(path.join(root,'src/marketing/pages/MarketingDashboardPage.tsx'),'utf8');
-  assert(source.includes('group.every(line => workPlatformSupportsAutoPublish(line.platform_code))'));
-  assert(!source.includes('includes(line.platform_code)'));
+  assert(!source.includes("'activate_plan'"));
+  assert(!source.includes('activatePlan'));
+  const prep=fs.readFileSync(path.join(root,'src/marketing/workflow/PublishPage.tsx'),'utf8');
+  assert(prep.includes("'activate_line'")&&prep.includes("'deactivate_line'"));
 });
 test('Dashboard includes completed tasks and orders by newest creation first',()=>{
   const s=fs.readFileSync(path.join(root,'server/marketing/workflow.ts'),'utf8');
@@ -726,7 +728,7 @@ test('Scheduled publisher is protected and respects plan activation',()=>{
   const schedule=read('server/marketing/workflow.ts'),route=read('server/internal/marketing-publish-tick.ts'),vercel=read('vercel.json');
   assert(schedule.includes('plan.activated_at is not null'));
   assert(schedule.includes('p.activated_at is not null'));
-  assert(schedule.includes('coalesce(p.activated_by,p.created_by)::text as publisher_id'));
+  assert(schedule.includes('p.activated_by,p.created_by)::text as publisher_id'));
   assert(schedule.includes("s.status='waiting'"));
   assert(route.includes('safeSecretEquals'));assert(route.includes('CRON_SECRET'));
   assert(vercel.includes('/api/internal/marketing-publish-tick'));

@@ -21,7 +21,6 @@ import { taskCategoryLabel } from '../workflow/taskPresentation';
 import { DashboardSearchResults } from '../components/DashboardSearchResults';
 import { StrategyCampaignLinkModal, StrategyLineCopyModal, StrategyDraftCard, StrategyDraftEditor, StrategyDraftReport, type StrategyDraft } from '../workflow/StrategyDrafts';
 import { planProductReadiness, type PlanProductsData } from '../workflow/StrategyProductsTable';
-import { workPlatformSupportsAutoPublish } from '../../../shared/marketing-workflow';
 import { isPublishContentPrepared, publishContentMissingLabel } from '../../../shared/marketing-publish-preparation';
 import type { WorkCapabilities, WorkPlanLine, WorkTask } from '../../../shared/marketing-workflow';
 
@@ -63,7 +62,6 @@ export function MarketingDashboardPage() {
       return next;
     });
   }
-  const [activationBusy, setActivationBusy] = useState(''), [activationError, setActivationError] = useState(''), [activationMessage, setActivationMessage] = useState('');
   const query = useWorkQuery<{ tasks: WorkTask[]; lines: WorkPlanLine[]; capabilities: WorkCapabilities; canReviewPlans: boolean; userId: string }>('dashboard');
   const schema = useWorkQuery<{ ready: boolean; baseReady: boolean; performanceReady: boolean; publishSettingsReady?: boolean; planReviewersReady?: boolean; campaignGoalsReady?: boolean; strategyDraftsReady?: boolean; executorDatesReady?: boolean; draftReviewNotesReady?: boolean; canUpgrade: boolean }>('schema_status');
   const publishSettings = useWorkQuery<{ enabled: boolean }>('publish_button_settings');
@@ -124,19 +122,6 @@ export function MarketingDashboardPage() {
     if (group[0]?.kind === 'campaign' || group.length > 1 || group[0]?.strategy_draft_id) setSelectPlan(group[0].plan_id);
     else if (group.length) setPrepareId(group[0].id);
   }
-  async function activatePlan(group: WorkPlanLine[]) {
-    if (activationBusy || !window.confirm('تفعيل النشر حسب التواريخ والمنصات وأنواع النشر المحددة في الجدول؟')) return;
-    setActivationBusy(group[0].plan_id); setActivationError(''); setActivationMessage('');
-    try {
-      const response = await workPost<{ message?: string }>('activate_plan', { planId: group[0].plan_id });
-      setActivationMessage(response.message || 'تم تفعيل النشر');
-      await query.reload();
-    } catch (error) {
-      setActivationError(error instanceof Error ? error.message : W.invalid);
-    } finally {
-      setActivationBusy('');
-    }
-  }
 
   const chooserSourceLines = groups.get(selectPlan) || [];
   // Requirement readiness per product for the printable compact schedule.
@@ -188,7 +173,7 @@ export function MarketingDashboardPage() {
     'plan', { id: selectPlan }, Boolean(selectPlan && chooserSourceLines[0]?.kind === 'agenda')
   );
 
-  return <div className="mkw mkw-dashboard"><WorkHeader title={W.dashboard} onRefresh={() => { void query.reload(); void strategyDrafts.reload(); }} loading={query.loading}>{query.data?.capabilities.createTask && <Link className="mkw-link-button" to="/marketing/create"><Plus size={17}/>{W.createTask}</Link>}</WorkHeader><WorkAlert>{query.error || activationError || schemaError}</WorkAlert><WorkAlert success>{activationMessage}</WorkAlert>
+  return <div className="mkw mkw-dashboard"><WorkHeader title={W.dashboard} onRefresh={() => { void query.reload(); void strategyDrafts.reload(); }} loading={query.loading}>{query.data?.capabilities.createTask && <Link className="mkw-link-button" to="/marketing/create"><Plus size={17}/>{W.createTask}</Link>}</WorkHeader><WorkAlert>{query.error || schemaError}</WorkAlert>
     {schema.data && !schema.data.ready && <div className="mkw-schema-upgrade" role="alert">
       <span>{schema.data.baseReady ? 'تحتاج قاعدة بيانات التسويق إلى تحديث الجداول حتى تظهر بيانات التنفيذ والنشر الحالية.' : 'قاعدة بيانات التسويق تحتاج إلى التهيئة الأساسية.'}</span>
       {schema.data.canUpgrade && <button type="button" className="primary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>{schemaUpgrading ? 'جارٍ تحديث قاعدة البيانات...' : 'تحديث قاعدة بيانات التسويق'}</button>}
@@ -251,12 +236,8 @@ export function MarketingDashboardPage() {
           {publishingEntries.map(entry => {
             if (entry.source === 'draft') return <StrategyDraftCard key={entry.id} draft={entry.draft} onOpen={() => setDraftOpenId(entry.id)} onReport={() => setDraftReportId(entry.id)}/>;
             const { id, group } = entry;
-            const supported = group.every(line => workPlatformSupportsAutoPublish(line.platform_code));
             // "تم التجهيز" is a content checklist, not a publish_schedule count.
             const contentPrepared = group.every(isPublishContentPrepared);
-            // Keep the separate automatic-scheduling gate unchanged: merely
-            // having copy and a final file does not create provider schedules.
-            const activationPrepared = group.every(line => line.prepared_count === 1 && !line.failed_count);
             const activated = !!group[0].activated_at;
             const reviewStatus = (group[0].review_status || 'in_progress') as ReviewState;
             const readyLines = group.filter(line => line.published_ready).length;
@@ -341,7 +322,6 @@ export function MarketingDashboardPage() {
                 <button type="button" className="secondary" onClick={() => setTableId(id)}><CalendarBlank size={17}/>التقرير</button>
                 {!['publishing', 'published'].includes(reviewStatus) && ((query.data?.canReviewPlans && (['in_progress','submitted'].includes(reviewStatus) || group[0].kind === 'campaign')) || (group[0].created_by === query.data?.userId && ['in_progress','revision','submitted'].includes(reviewStatus))) && <button type="button" className="secondary" onClick={() => setParams({ plan: id })}><Eye size={17}/>{reviewStatus === 'revision' ? '\u0639\u0631\u0636 \u0637\u0644\u0628 \u0627\u0644\u062a\u0639\u062f\u064a\u0644' : query.data?.canReviewPlans ? '\u0645\u0631\u0627\u062c\u0639\u0629 \u0648\u0627\u0639\u062a\u0645\u0627\u062f' : '\u062a\u0641\u0627\u0635\u064a\u0644 \u0627\u0644\u062d\u0645\u0644\u0629 \u0623\u0648 \u0627\u0644\u0623\u062c\u0646\u062f\u0629'}</button>}
                 <button type="button" className="secondary" disabled={!query.data?.capabilities.prepare && !query.data?.canReviewPlans} onClick={() => openPreparation(group)}><Gear size={17}/>{W.prepare}</button>
-                {publishSettings.data?.enabled && <button type="button" className="primary" disabled={!query.data?.capabilities.publish || !activationPrepared || !supported || activated || Boolean(activationBusy) || reviewStatus !== 'publishing'} title={!supported ? 'المنصة لا تدعم النشر عبر الربط الحالي' : !activationPrepared ? 'أكمل حفظ إعدادات الجدولة لكل منشور قبل تفعيل النشر الآلي' : ''} onClick={() => void activatePlan(group)}><PaperPlaneTilt size={17}/>النشر</button>}
               </div>
             </article>;
           })}

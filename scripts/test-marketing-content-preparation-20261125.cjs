@@ -84,10 +84,10 @@ test('Dashboard counts by the shared checklist and leaves real published readine
   assert.match(dashboard, /تم التجهيز: <strong>\{preparedLines\}<\/strong> \/ \{group\.length\}/);
   assert.match(dashboard, /تم النشر: <strong>\{readyLines\}<\/strong> \/ \{group\.length\}/);
 });
-test('Automatic publishing retains the original schedule gate, not the content badge', () => {
-  assert.match(dashboard, /const activationPrepared = group\.every\(line => line\.prepared_count === 1 && !line\.failed_count\)/);
-  assert.match(dashboard, /disabled=\{!query\.data\?\.capabilities\.publish \|\| !activationPrepared/);
+test('Automatic publishing is per post inside the preparation editor and keeps the schedule gates', () => {
+  assert.doesNotMatch(dashboard, /activationPrepared/);
   assert.match(server, /const unfinished = visible\.find\(line => !line\.prepared_count \|\| line\.failed_count \|\| line\.prepared_count !== 1\)/);
+  assert.match(server, /async function setLineAutoPublish/);
 });
 test('Preparation chooser uses the identical content definition', () => {
   assert.match(dashboard, /isPublishContentPrepared\(line\) \? <><CheckCircle/);

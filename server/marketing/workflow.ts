@@ -15,7 +15,7 @@ import { createGoogleDriveResumableUpload, verifyGoogleDriveUploadedFile } from 
 import { normalizeMarketingPublishFormat } from '../../shared/marketing-publishing.js';
 import { normalizeYouTubePublishOptions } from '../../shared/youtube-publishing.js';
 import { WORK_INQUIRY_RETURN_STATES } from '../../shared/marketing-workflow.js';
-import { finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
+import { finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { assertFinalMediaDimensions, ENFORCE_FINAL_MEDIA_DIMENSIONS } from '../../shared/marketing-media-dimensions.js';
 import { mediaByteRange } from './media-range.js';
@@ -2386,7 +2386,12 @@ async function planLines(sql: Sql, user: SessionUser, planId = '') {
       join marketing.publish_schedule s on s.id=target.schedule_id
       where target.line_id=l.id and s.status='published' and s.published_at is not null
         and nullif(s.publish_result->>'url','') is not null order by s.published_at desc limit 1) as provider_published_on,
-    (select count(*)::int from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status in('failed','verification_required')) as failed_count
+    (select count(*)::int from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status in('failed','verification_required')) as failed_count,
+    (select coalesce(s.publish_options->>'autoPublish','')='true' from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status<>'cancelled' order by s.created_at limit 1) as auto_publish_on,
+    (select coalesce(s.publish_options->>'manualOnly','')='true' from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status<>'cancelled' order by s.created_at limit 1) as auto_manual_only,
+    (select s.publish_options->>'publishTime' from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status<>'cancelled' order by s.created_at limit 1) as auto_publish_time,
+    (select s.status from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status<>'cancelled' order by s.created_at limit 1) as target_status,
+    (select s.id::text from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status<>'cancelled' order by s.created_at limit 1) as target_schedule_id
     from marketing.work_plan_items l join marketing.work_plans p on p.id=l.plan_id
     left join core.users creator on creator.id=p.created_by
     left join lateral (select r.actor_name,r.created_at from marketing.work_plan_reviews r
@@ -2805,6 +2810,8 @@ async function preparationDetail(sql: Sql, user: SessionUser, lineId: string, se
     from marketing.platform_post_types pt join marketing.platforms p on p.id=pt.platform_id where pt.id=${line.post_type_id}::uuid` : [];
   return { ok: true, line: { ...line }, product, targets, plannedFormat: plannedFormat || null, draftFormatIds: list(draft?.format_ids),
     youtubeDefaults: await services.youtubeDefaults(sql), capabilities: workflowCapabilities(user),
+    autoPublish: { enabled: (await publishControlSettings(sql)).enabled === true, canActivate: hasPermission(user, 'marketing.publish.now'),
+      platforms: [...WORK_AUTO_PUBLISH_PLATFORMS] },
     canSaveLinks: ['publishing', 'published'].includes(line.review_status) &&
       (line.created_by === user.id || await canReviewPlan(sql,user) || hasPermission(user, 'marketing.publish.now')),
     canCorrectPublishedDate: ['publishing', 'published'].includes(line.review_status) &&
@@ -2821,7 +2828,7 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
   if (visible.strategy_product_pending) throw new Error('بانتظار تسليم الملفات النهائية واعتمادها — لا يمكن تجهيز النشر قبل تنفيذ المنتج');
   const product = await productVisible(sql, user, visible.product_id);
   const selected = [...new Set(list(body.formatIds).map(value => id(value)))];
-  const taskFormats = list(product.formats) as WorkFormat[];
+  const taskFormats = await withDimensionProfiles(sql, list(product.formats) as WorkFormat[]);
   const plannedFormats = visible.post_type_id ? await validateFormats(sql, product.media_kind, [visible.post_type_id]) : [];
   const formats = [...taskFormats, ...plannedFormats.filter(format => !taskFormats.some(original => original.id === format.id))];
   if (!selected.length || selected.some(formatId => !formats.some(format => format.id === formatId))) throw new Error(W.selectFormats);
@@ -2829,8 +2836,9 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
   const caption = text(body.caption, 10000), hashtags = text(body.hashtags, 3000);
   // Text is optional for manual publication. The immutable URL marks a post as
   // published; automatic providers still validate their mandatory copy later.
-  const publishTime = text(body.publishTime || '20:00', 5);
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(publishTime)) throw new Error('وقت النشر يجب أن يكون بصيغة ساعة ودقيقة بتوقيت السعودية');
+  // Without an explicit time each format uses its approved publishing hour (Asia/Riyadh).
+  const requestedTime = body.publishTime ? text(body.publishTime, 5) : '';
+  if (requestedTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(requestedTime)) throw new Error('وقت النشر يجب أن يكون بصيغة ساعة ودقيقة بتوقيت السعودية');
   const defaults = await services.youtubeDefaults(sql);
   const youtube = normalizeYouTubePublishOptions(body.youtubeOptions, defaults, { title: caption, description: [caption, hashtags].join('\n\n') });
   return sql.begin(async tx => {
@@ -2847,7 +2855,7 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
       join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=${lineId}::uuid for update of s`;
     for (const target of existing) {
       if (['published', 'scheduled', 'processing', 'verification_required'].includes(target.status)) {
-        if (!selected.includes(target.post_type_id) || target.caption !== caption || target.hashtags !== hashtags || (target.status === 'scheduled' && text(target.publish_options?.publishTime || '20:00') !== publishTime)) throw new Error('المنشور مجدول فعليًا في BulkPublish؛ لا يمكن تعديل محتواه أو موعده من تجهيز النشر بعد إرساله للجدولة.');
+        if (!selected.includes(target.post_type_id) || target.caption !== caption || target.hashtags !== hashtags || (target.status === 'scheduled' && requestedTime && text(target.publish_options?.publishTime || '20:00') !== requestedTime)) throw new Error('المنشور مجدول فعليًا في BulkPublish؛ لا يمكن تعديل محتواه أو موعده من تجهيز النشر بعد إرساله للجدولة.');
       }
     }
     let adapter: any;
@@ -2882,8 +2890,12 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
       if (!currentFormat) throw new Error(W.selectFormats);
       const old = existing.find(t => t.post_type_id === formatId);
       if (old && ['published', 'scheduled', 'processing', 'verification_required'].includes(old.status)) continue;
+      const publishTime = requestedTime || defaultWorkPublishTime(format.platform_code, format.name);
       const options = { workflowProductId: line.product_id, workflowLineId: lineId, workflowKind: line.kind,
-        format: normalizeMarketingPublishFormat(format.name), youtube, publishTime, manualOnly: !autoPublishReady };
+        format: normalizeMarketingPublishFormat(format.name), youtube, publishTime, manualOnly: !autoPublishReady,
+        aspectRatio: workTargetAspectRatio(format, product.media_kind), platformCode: format.platform_code,
+        // A per-line activation survives caption edits until the post is published.
+        ...(old?.publish_options?.autoPublish === true ? { autoPublish: true, activatedBy: old.publish_options.activatedBy, activatedAt: old.publish_options.activatedAt } : {}) };
       let scheduleId: string;
       if (old) {
         scheduleId = old.schedule_id;
@@ -2910,9 +2922,24 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
   });
 }
 
+/** Item formats are stored as {id,name,width,height}; typed size profiles are completed from
+ * production_dimensions at read time so old tasks keep their saved sizes untouched. */
+async function withDimensionProfiles(db: any, formats: WorkFormat[]): Promise<WorkFormat[]> {
+  const ids = [...new Set(formats.map(format => format.id).filter(value => uuidPattern.test(String(value))))];
+  if (!ids.length) return formats;
+  const rows = await db`select id::text,media_type,aspect_ratio,orientation,platform_codes from marketing.production_dimensions where id=any(${ids}::uuid[])`;
+  const byId = new Map<string, any>(rows.map((row: any) => [row.id, row]));
+  return formats.map(format => {
+    const row = byId.get(format.id);
+    return row ? { ...format, media_type: row.media_type, aspect_ratio: row.aspect_ratio, orientation: row.orientation,
+      platform_codes: Array.isArray(row.platform_codes) ? row.platform_codes : [] } : format;
+  });
+}
+
 /** Publication adapter: the existing provider engines consume approved files only. */
 export async function workflowScheduleFiles(sql: Sql, schedule: Row): Promise<any[] | null> {
   if (!schedule.publish_options?.workflowProductId) return null;
+  const aspect = String(schedule.publish_options?.aspectRatio || ''), platformCode = String(schedule.publish_options?.platformCode || '');
   const rows = await sql<any[]>`select f.* from marketing.work_publish_files link
     join marketing.files f on f.id=link.file_id join marketing.work_publish_targets target on target.schedule_id=link.schedule_id
     join marketing.work_plan_items l on l.id=target.line_id join marketing.work_items i on i.id=l.product_id
@@ -2921,11 +2948,15 @@ export async function workflowScheduleFiles(sql: Sql, schedule: Row): Promise<an
       and exists(select 1 from marketing.work_item_files jf
         left join marketing.platform_post_types source_format on source_format.id::text=jf.format_id
         join marketing.platform_post_types destination_format on destination_format.id=target.post_type_id
+        left join marketing.production_dimensions profile on profile.id::text=jf.format_id
         where jf.item_id=i.id and jf.file_id=f.id and jf.category='final' and
           (jf.format_id=target.post_type_id::text or
            (source_format.width is not null and source_format.height is not null and
             destination_format.width is not null and destination_format.height is not null and
-            source_format.width=destination_format.width and source_format.height=destination_format.height)))
+            source_format.width=destination_format.width and source_format.height=destination_format.height) or
+           (profile.id is not null and profile.width is null and profile.height is null
+            and profile.aspect_ratio=${aspect}::text and (profile.media_type is null or profile.media_type=i.media_kind)
+            and (profile.platform_codes='[]'::jsonb or profile.platform_codes @> to_jsonb(${platformCode}::text))))
     order by link.sort_order,f.created_at,f.id`;
   if (!rows.length) throw new Error(W.productUnavailable);
   return rows;
@@ -2962,14 +2993,20 @@ async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: W
         join marketing.work_plans plan on plan.id=line.plan_id
         join marketing.work_items item on item.id=line.product_id
         join marketing.work_tasks task on task.id=item.task_id
-        where target.schedule_id=${scheduleId}::uuid and plan.activated_at is not null
+        where target.schedule_id=${scheduleId}::uuid
+          and (plan.activated_at is not null or ${schedule.publish_options?.autoPublish === true})
           and coalesce(line.manual_post_url,'')=''
           and plan.is_deleted=false and line.is_deleted=false and task.is_deleted=false`;
       if (!activePlan) throw new Error('النشر غير مفعل أو تم إلغاء جدول النشر');
       if (!['facebook', 'instagram', 'youtube', 'tiktok'].includes(schedule.platform_code)) throw new Error(W.invalid);
       if (!text(schedule.caption) || !text(schedule.hashtags)) throw new Error(W.requiredFields);
       if (schedule.platform_code === 'tiktok') riyadhPublishIso(workDate(schedule.publish_date), text(schedule.publish_options?.publishTime || '20:00'));
-      else if (workDate(schedule.publish_date) > new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' })) throw new Error('موعد النشر لم يحن بعد');
+      else {
+        const riyadhNow = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Riyadh' }).slice(0, 16).replace(' ', 'T');
+        const publishDate = workDate(schedule.publish_date);
+        const due = `${publishDate}T${text(schedule.publish_options?.publishTime) || '00:00'}`;
+        if (publishDate && due > riyadhNow) throw new Error('موعد النشر لم يحن بعد');
+      }
       await services.validatePublishItem(tx as any, schedule);
       await tx`update marketing.publish_schedule set status='processing',updated_at=now()
         where id=${scheduleId}::uuid and status in('waiting','failed')`;
@@ -3100,6 +3137,48 @@ async function rescheduleWorkflowTikTok(sql: Sql, user: SessionUser, body: Row) 
   });
 }
 
+/** Per-post activation inside «تجهيز النشر»: only Meta + YouTube auto-publish, only with approved
+ * compatible files, saved copy, and the publish-button setting on. The cron publishes at the approved hour. */
+async function setLineAutoPublish(sql: Sql, user: SessionUser, body: Row, on: boolean) {
+  requirePermission(user, 'marketing.publish.now');
+  requirePermission(user, 'marketing.publish_prep.view');
+  const settings = await publishControlSettings(sql);
+  if (!settings.enabled) throw new Error('زر النشر التلقائي متوقف من إعدادات التسويق');
+  const lineId = id(body.lineId);
+  const [visible] = (await planLines(sql, user)).filter(row => row.id === lineId);
+  if (!visible) throw new Error(W.notFound);
+  return sql.begin(async tx => {
+    await tx`set local lock_timeout = '3s'`;
+    await tx`set local statement_timeout = '15s'`;
+    const [plan] = await tx<any[]>`select p.id,p.review_status,p.is_deleted from marketing.work_plans p
+      join marketing.work_plan_items l on l.plan_id=p.id where l.id=${lineId}::uuid for update of p`;
+    if (!plan || plan.is_deleted) throw new Error(W.notFound);
+    if (plan.review_status !== 'publishing') throw new Error('يجب اعتماد الحملة أو الأجندة قبل تفعيل النشر');
+    const [row] = await tx<any[]>`select s.id,s.status,s.caption,s.hashtags,s.publish_options,s.publish_date::text,platform.code as platform_code,
+      l.manual_post_url,
+      exists(select 1 from marketing.work_publish_files f where f.schedule_id=s.id) as has_files
+      from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id
+      join marketing.platforms platform on platform.id=s.platform_id
+      join marketing.work_plan_items l on l.id=target.line_id
+      where target.line_id=${lineId}::uuid and s.status<>'cancelled' for update of s`;
+    if (!row) throw new Error('احفظ تجهيز النشر أولًا');
+    if (!on) {
+      if (row.status !== 'waiting') throw new Error('لا يمكن إيقاف منشور بدأ نشره أو جُدول فعليًا');
+      await tx`update marketing.publish_schedule set publish_options=publish_options-'autoPublish'-'activatedBy'-'activatedAt',updated_at=now() where id=${row.id}::uuid`;
+      return { ok: true, message: 'تم إيقاف النشر التلقائي لهذا المنشور' };
+    }
+    if (!workPlatformSupportsAutoPublish(row.platform_code)) throw new Error('هذه المنصة تُنشر خارج المنصة (Zernio أو يدويًا)؛ احفظ رابط المنشور بعد نشره.');
+    if (row.status !== 'waiting') throw new Error('المنشور ليس في حالة انتظار');
+    if (coalesce(row.manual_post_url)) throw new Error('تم تسجيل رابط هذا المنشور بالفعل');
+    if (row.publish_options?.manualOnly === true || !row.has_files) throw new Error('لا توجد ملفات معتمدة بمقاس متوافق مع هذه المنصة ونوع النشر؛ لا يمكن النشر التلقائي.');
+    if (!text(row.caption) || !text(row.hashtags)) throw new Error('احفظ الكابشن والهاشتاج أولًا');
+    await tx`update marketing.publish_schedule set publish_options=publish_options || ${tx.json({ autoPublish: true, activatedBy: user.id, activatedAt: new Date().toISOString() })}::jsonb,
+      updated_at=now() where id=${row.id}::uuid`;
+    return { ok: true, message: `تم تفعيل النشر التلقائي: ${row.publish_date} الساعة ${text(row.publish_options?.publishTime) || '—'} بتوقيت السعودية` };
+  });
+}
+function coalesce(value: unknown) { return String(value ?? '').trim(); }
+
 async function activateWorkflowPlan(sql: Sql, user: SessionUser, body: Row, services: WorkflowServices) {
   requirePermission(user, 'marketing.publish.now');
   requirePermission(user, 'marketing.publish_prep.view');
@@ -3155,7 +3234,7 @@ async function activateWorkflowPlan(sql: Sql, user: SessionUser, body: Row, serv
  * ambiguous provider responses must remain verification_required, not retried. */
 export async function runDueWorkflowPublications(sql: Sql, services: WorkflowServices) {
   await assertMarketingWorkflowReady(sql);
-  const due = await sql<any[]>`select target.schedule_id::text,coalesce(p.activated_by,p.created_by)::text as publisher_id
+  const due = await sql<any[]>`select target.schedule_id::text,coalesce(nullif(s.publish_options->>'activatedBy','')::uuid,p.activated_by,p.created_by)::text as publisher_id
     from marketing.work_publish_targets target
     join marketing.work_plan_items line on line.id=target.line_id
     join marketing.work_plans p on p.id=line.plan_id
@@ -3163,10 +3242,13 @@ export async function runDueWorkflowPublications(sql: Sql, services: WorkflowSer
     join marketing.work_tasks task on task.id=item.task_id
     join marketing.publish_schedule s on s.id=target.schedule_id
     join marketing.platforms publish_platform on publish_platform.id=s.platform_id
-    where publish_platform.code<>'tiktok' and p.activated_at is not null and p.is_deleted=false and line.is_deleted=false
+    where publish_platform.code in('facebook','instagram','youtube')
+      and (p.activated_at is not null or s.publish_options->>'autoPublish'='true')
+      and p.is_deleted=false and line.is_deleted=false
       and task.is_deleted=false and s.status='waiting'
       and coalesce(line.manual_post_url,'')='' and s.publish_options->>'manualOnly' is distinct from 'true'
-      and s.publish_date <= (now() at time zone 'Asia/Riyadh')::date
+      -- date AND the approved hour (Asia/Riyadh): nothing goes out before its time
+      and (s.publish_date + coalesce(nullif(s.publish_options->>'publishTime','')::time,time '00:00')) <= (now() at time zone 'Asia/Riyadh')
     order by s.publish_date,s.created_at,s.id limit 12`;
   const results: { scheduleId: string; ok: boolean; error?: string }[] = [];
   for (const target of due) {
@@ -3435,6 +3517,8 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
     else if (action === 'work_save_prep_campaign_link') result = await savePrepCampaignLink(sql, user, body);
     else if (action === 'work_restore_plan_post_url') result = await restorePlanPostUrl(sql, user, body);
     else if (action === 'work_correct_plan_published_on') result = await correctPlanPublicationDate(sql, user, body);
+    else if (action === 'work_activate_line') result = await setLineAutoPublish(sql, user, body, true);
+    else if (action === 'work_deactivate_line') result = await setLineAutoPublish(sql, user, body, false);
     else if (action === 'work_activate_plan') {
       const settings = await publishControlSettings(sql);
       if (!settings.enabled) throw new Error('زر النشر التلقائي متوقف من إعدادات التسويق');

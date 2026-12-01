@@ -16,7 +16,9 @@ export function isBinaryProductDecisionCriterion(name: unknown): boolean {
 }
 
 export type WorkPlanKind = 'agenda' | 'campaign';
-export type WorkFormat = { id: string; platform_id: string; platform_name: string; platform_code: string; name: string; width?: number | null; height?: number | null };
+export type WorkFormat = { id: string; platform_id: string; platform_name: string; platform_code: string; name: string; width?: number | null; height?: number | null;
+  /** Typed size profile (type + aspect ratio + orientation + platforms, no pixels). */
+  media_type?: WorkMediaKind | null; aspect_ratio?: string | null; orientation?: string | null; platform_codes?: string[] | null };
 export type WorkFile = { id: string; name: string; mime_type: string; file_size: number; category: 'idea' | 'final'; format_id: string; status: string; order_index?: number };
 export type WorkItem = {
   id: string; task_id: string; department_id: string; department_name: string; assigned_to: string; assignee_name: string;
@@ -75,6 +77,8 @@ export type WorkPlanLine = {
   product_id: string; idea_name: string; product_idea?: string; task_no: string; task_name: string;
   requirement_number?: number; assignee_name?: string; media_kind: WorkMediaKind;
   prepared_count: number; published_count: number; scheduled_count?: number; failed_count: number; status: string; files?: WorkFile[];
+  /** Per-post automatic publishing set inside «تجهيز النشر» (Meta + YouTube only). */
+  auto_publish_on?: boolean | null; auto_manual_only?: boolean | null; auto_publish_time?: string | null; target_status?: string | null; target_schedule_id?: string | null;
   /** Whether the source product has at least one persisted ready FINAL file; format compatibility is checked when publishing. */
   final_file_ready?: boolean;
   /** Strategy flow only: the draft this plan came from, the per-idea funding
@@ -88,7 +92,47 @@ export type WorkCapabilities = { createTask: boolean; editTask: boolean; review:
  * Work plans created before platform selection may not contain platform_code.
  * Such plans remain editable but cannot be activated for automatic publishing. */
 export function workPlatformSupportsAutoPublish(platformCode: WorkPlanLine['platform_code']): boolean {
-  return typeof platformCode === 'string' && ['facebook', 'instagram', 'youtube', 'tiktok'].includes(platformCode);
+  return typeof platformCode === 'string' && (WORK_AUTO_PUBLISH_PLATFORMS as readonly string[]).includes(platformCode);
+}
+
+/** Platforms the marketing platform publishes to itself (Meta + YouTube). TikTok, Snapchat,
+ * LinkedIn and Google are handled outside (Zernio / manual) and never auto-publish here. */
+export const WORK_AUTO_PUBLISH_PLATFORMS = ['facebook', 'instagram', 'youtube'] as const;
+
+/** Approved publishing hours (Asia/Riyadh) per platform and format. */
+export function defaultWorkPublishTime(platformCode: string | null | undefined, formatName: string | null | undefined): string {
+  const format = normalizeMarketingPublishFormat(String(formatName || ''));
+  if (platformCode === 'instagram') return format === 'story' ? '11:00' : format === 'photo_post' || format === 'carousel' || format === 'post' ? '12:00' : '19:00';
+  if (platformCode === 'facebook') return format === 'story' ? '17:45' : format === 'photo_post' || format === 'carousel' || format === 'post' ? '12:30' : '17:00';
+  if (platformCode === 'youtube') return '18:00';
+  return '20:00';
+}
+
+/** Aspect ratio a platform post type needs: from its pixels when configured, else from its format. */
+export function workTargetAspectRatio(target: Pick<WorkFormat, 'name' | 'width' | 'height'>, kind: WorkMediaKind): string | null {
+  const width = Number(target.width), height = Number(target.height);
+  if (width > 0 && height > 0) {
+    if (width * 5 === height * 4) return '4:5';
+    if (width * 16 === height * 9) return '9:16';
+    if (width === height) return '1:1';
+    if (width * 9 === height * 16) return '16:9';
+  }
+  const format = normalizeMarketingPublishFormat(String(target.name || ''));
+  if (format === 'story' || format === 'reel' || format === 'short') return '9:16';
+  if (format === 'photo_post' || format === 'carousel') return '4:5';
+  if (format === 'video') return '16:9';
+  if (format === 'post') return kind === 'video' ? '16:9' : '4:5';
+  return null;
+}
+
+/** A typed (pixel-less) size profile serves a platform post type when media type, aspect ratio
+ * and platform all agree. Legacy pixel formats never use this branch. */
+export function workProfileMatchesTarget(source: WorkFormat, target: WorkFormat, kind: WorkMediaKind): boolean {
+  if (source.width != null || source.height != null || !source.aspect_ratio) return false;
+  if (source.media_type && source.media_type !== kind) return false;
+  if (workTargetAspectRatio(target, kind) !== source.aspect_ratio) return false;
+  const codes = Array.isArray(source.platform_codes) ? source.platform_codes : [];
+  return !codes.length || codes.includes(String(target.platform_code));
 }
 
 export function supportsWorkMedia(kind: WorkMediaKind, postTypeName: string): boolean {
@@ -159,6 +203,10 @@ export function matchingWorkflowPublishFiles(
   for (const source of taskFormats) {
     if (source.width != null && source.height != null && target.width != null && target.height != null &&
       Number(source.width) === Number(target.width) && Number(source.height) === Number(target.height)) {
+      const compatible = matchingFiles(source.id);
+      if (compatible.length) return compatible;
+    }
+    if (workProfileMatchesTarget(source, target, kind)) {
       const compatible = matchingFiles(source.id);
       if (compatible.length) return compatible;
     }

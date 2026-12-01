@@ -11,7 +11,7 @@ const css=read('src/marketing/workflow/workflow.css');
 const tests=[
   ['dashboard has a progress bar labeled publishing readiness',()=>{assert.match(dashboard,/<Readiness value=\{readiness\} label="جاهزية النشر"\/>/);assert.match(css,/mkw-publish-readiness progress/)}],
   ['plan state badges and cards receive status classes',()=>{assert.match(dashboard,/mkw-plan-state-\$\{/);for(const s of ['revision','submitted','in_progress','publishing','published'])assert.match(css,new RegExp('mkw-plan-state-'+s))}],
-  ['publish button hidden when settings are off',()=>assert.match(dashboard,/publishSettings\.data\?\.enabled && <button type="button" className="primary"/)],
+  ['dashboard card has no outer publish button; per-post activation honours the setting',()=>{assert.doesNotMatch(dashboard,/activatePlan/);assert.match(server,/async function setLineAutoPublish[\s\S]{0,400}if \(!settings\.enabled\) throw new Error/)}],
   ['existing publish implementation is gated server-side',()=>{assert.match(server,/if \(!settings\.enabled\) throw new Error/);assert.match(server,/activateWorkflowPlan\(sql, user, body, services\)/)}],
   ['marketing settings provide a persistent off-by-default toggle',()=>{assert.match(settings,/save_publish_button_settings/);assert.match(settings,/tab === "publishing"/);assert.match(schema,/dashboard_publish_enabled boolean not null default false/)}],
   ['settings are protected by marketing-admin permissions',()=>{assert.match(server,/function canManagePublishControls/);assert.match(server,/settings\.marketing\.manage/);assert.match(server,/typeof body\.enabled !== 'boolean'/)}],
