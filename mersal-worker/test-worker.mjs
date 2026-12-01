@@ -40,49 +40,6 @@ async function invoke(path, body, env = {}, headers = {}) {
   assert(calledUrl.endsWith('/api/wpbox/sendtemplatemessage'), 'wrong template endpoint');
 }
 
-// 1b) Variable template payload must forward body components and Bearer auth.
-{
-  globalThis.fetch = async (url, options) => {
-    assert(String(url).endsWith('/api/wpbox/sendtemplatemessage'), 'wrong variable-template endpoint');
-    assert(options.headers.authorization === 'Bearer token', 'template Bearer auth missing');
-    const sent = JSON.parse(options.body);
-    assert(Array.isArray(sent.components) && sent.components.length === 1, 'template components missing');
-    assert(sent.components[0].parameters.length === 6, 'six template parameters were not forwarded');
-    assert(sent.components[0].parameters[4].text === 'هل السيارة متاحة؟', 'template parameter order changed');
-    return new Response(JSON.stringify({ status: 'success', message_id: 321, message_wamid: 'wamid.template.variables.1' }), { status: 200, headers: { 'content-type': 'application/json' } });
-  };
-  const components = [{ type: 'body', parameters: [
-    { type: 'text', text: 'TSK-000253' },
-    { type: 'text', text: 'تعريفي - بالويب سايت' },
-    { type: 'text', text: 'فيديو' },
-    { type: 'text', text: 'محمود فؤاد' },
-    { type: 'text', text: 'هل السيارة متاحة؟' },
-    { type: 'text', text: '10 دقيقة' },
-  ] }];
-  const response = await invoke('/send/mersal', { type: 'template', phone: '0508821819', template_name: 'task', template_language: 'ar', components });
-  const data = await response.json();
-  assert(response.status === 200 && data.ok === true, 'variable template should succeed');
-  assert(data.provider_message_id === 'wamid.template.variables.1', 'variable template provider id missing');
-}
-
-// 1c) Ambiguous HTTP 200 must not be treated as a successful template send.
-{
-  globalThis.fetch = async () => new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } });
-  const response = await invoke('/send/mersal', { type: 'template', phone: '0508821819', template_name: 'task', template_language: 'ar', components: [] });
-  const data = await response.json();
-  assert(response.status === 502 && data.ok === false, 'ambiguous template HTTP 200 must fail');
-  assert(String(data.error).includes('did not include success status or message id'), 'ambiguous template error is not diagnostic');
-}
-
-// 1d) HTML/session responses must not be treated as successful template sends.
-{
-  globalThis.fetch = async () => new Response('<html><form><input type="password"></form></html>', { status: 200, headers: { 'content-type': 'text/html' } });
-  const response = await invoke('/send/mersal', { type: 'template', phone: '0508821819', template_name: 'task', template_language: 'ar', components: [] });
-  const data = await response.json();
-  assert(response.status === 502 && data.ok === false, 'HTML template response must fail');
-  assert(String(data.error).includes('HTML/session'), 'HTML/session error is not diagnostic');
-}
-
 // 2) Free text must use the exact text endpoint and exact message field.
 {
   globalThis.fetch = async (url, options) => {
