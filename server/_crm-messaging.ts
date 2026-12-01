@@ -771,7 +771,7 @@ export async function deliverConversationMessage(input: Omit<Parameters<typeof d
   return deliverCrmMessage({ ...input, conversation });
 }
 
-export async function deliverDirectWhatsapp(input: { phone: string; text: string; template?: TemplateRow | null; idempotencyKey?: string; reason?: string; waitForProvider?: boolean }) {
+export async function deliverDirectWhatsapp(input: { phone: string; text: string; template?: TemplateRow | null; templateParams?: string[]; idempotencyKey?: string; reason?: string; waitForProvider?: boolean }) {
   const sql = getSql();
   const phone = normalizePhone(input.phone);
   if (!phone) throw new Error("رقم واتساب للإشعار غير صالح");
@@ -780,7 +780,11 @@ export async function deliverDirectWhatsapp(input: { phone: string; text: string
   const { endpoint, urls } = await resolveEndpoint("whatsapp", kind);
   const templateName = clean(input.template?.name || input.template?.external_id);
   if (input.template && !templateName) throw new Error("قالب واتساب غير مربوط باسم قالب مرسال");
-  const templateParams = input.template ? extractNumberedTemplateParams(clean(input.template.content), input.text) : [];
+  const templateParams = input.template
+    ? (Array.isArray(input.templateParams)
+        ? input.templateParams.map((value) => clean(value))
+        : extractNumberedTemplateParams(clean(input.template.content), input.text))
+    : [];
   const jobId = crypto.randomUUID();
   const key = clean(input.idempotencyKey) || `direct-wa:${phone}:${crypto.randomUUID()}`;
   const payload: Record<string, unknown> = input.template

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
 const engine = fs.readFileSync('server/_crm-inbox-agent-engine.ts', 'utf8');
+const messaging = fs.readFileSync('server/_crm-messaging.ts', 'utf8');
 const api = fs.readFileSync('server/crm/inbox-agent.ts', 'utf8');
 const ui = fs.readFileSync('src/crm/pages/CrmInboxAgentPage.tsx', 'utf8');
 const schema = fs.readFileSync('server/_crm-schema.ts', 'utf8');
@@ -18,7 +19,9 @@ const checks = [
   [engine.includes('inquiryLastError') && engine.includes('counters.inquiryLastError = message'), 'runtime tick exposes the latest Mersal inquiry failure reason'],
   [engine.includes('deliverDirectWhatsapp({') && engine.includes('waitForProvider: true') && engine.includes(':attempt:${ledger.attempts}'), 'inquiry alerts wait for the real Mersal result and retries use a fresh idempotency key'],
   [engine.includes("provider='mersal'") && engine.includes('marketing_inquiry_template_id'), 'only an active Mersal template is used for inquiry escalation'],
-  [engine.includes('compactInquiryTaskName') && engine.includes('templateParamCount > 4') && engine.includes('shortTaskName, executorName, question'), 'compact inquiry template sends short task name, executor, question and wait time while legacy mapping stays compatible'],
+
+  [engine.includes('templateParams: values'), 'inquiry alerts pass explicit template params instead of reparsing rendered text'],
+  [messaging.includes('Array.isArray(input.templateParams)') && messaging.includes('input.templateParams.map'), 'direct WhatsApp supports explicit template params while preserving legacy extraction fallback'],  [engine.includes('compactInquiryTaskName') && engine.includes('templateParamCount > 4') && engine.includes('shortTaskName, executorName, question'), 'compact inquiry template sends short task name, executor, question and wait time while legacy mapping stays compatible'],
   [api.includes('marketingInquiryFirstPhone') && api.includes('marketingInquirySecondPhone') && api.includes('marketingInquiryTemplateId'), 'CRM inbox-agent API persists inquiry settings'],
   [api.includes('تنبيه الاستفسار الثاني لازم يكون بعد التنبيه الأول'), 'second alert must be later than first alert'],
   [api.includes('marketing_inquiry_started_at=case') && api.includes('marketing_inquiry_enabled=false'), 'enabling inquiry alerts starts a fresh rollout window and avoids historical backlog'],
@@ -106,6 +109,8 @@ console.log(`\n${passed} inquiry-alert checks passed`);
   assert.match(sent[0].text, /المنفذ: محمود فؤاد/);
   assert.match(sent[0].text, /الاستفسار: هل نعتمد المقاس؟/);
   assert.match(sent[0].text, /10 دقيقة/);
+  assert.deepEqual(sent[0].templateParams, ['تعريفي - بالويب سايت معرض سيارات بالرياض؟', 'محمود فؤاد', 'هل نعتمد المقاس؟', '10 دقيقة']);
+  assert.deepEqual(sent[1].templateParams, ['تعريفي - بالويب سايت معرض سيارات بالرياض؟', 'محمود فؤاد', 'هل نعتمد المقاس؟', '20 دقيقة']);
   assert.match(sent[1].text, /20 دقيقة/);
   assert.equal(result.inquiryEscalations, 2);
   assert.equal(result.inquiryFailures, 0);

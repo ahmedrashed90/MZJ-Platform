@@ -617,6 +617,7 @@ export async function runMarketingInquiryEscalations(settings: any) {
           phone: stage.phone,
           text: alertText,
           template,
+          templateParams: values,
           idempotencyKey: `marketing-inquiry:${inquiry.inquiry_id}:stage:${stage.stage}:attempt:${ledger.attempts}`,
           reason,
           waitForProvider: true,
