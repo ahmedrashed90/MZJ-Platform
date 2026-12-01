@@ -1413,7 +1413,3 @@ button.mkw-plan-approval-tag{cursor:pointer}button.mkw-plan-approval-tag:hover{b
 .mkw-inquiry-compose{display:grid;gap:8px}
 .mkw-inquiry-compose label{display:grid;gap:6px;font-weight:600}
 .mkw-inquiry-compose textarea{width:100%;resize:vertical}
-
-/* Review elapsed time: read-only timer from existing submission timestamps. */
-.mkw-review-elapsed{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px solid #decbbf;border-radius:999px;background:#f8f0ea;color:#5b322b;font-size:.82rem;white-space:nowrap}
-.mkw-review-elapsed strong{font-weight:700}

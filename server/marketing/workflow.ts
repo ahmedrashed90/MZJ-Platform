@@ -1065,13 +1065,8 @@ async function reviewItem(sql: Sql, body: Row, user: SessionUser) {
     if (decision === 'revise' && !['in_progress','submitted','revision'].includes(locked.status)) throw new Error(W.immutable);
     if (pendingRevision && requestedFormat && !(item.format_reviews || []).some(r => r.format_id === requestedFormat && r.status === 'revision'))
       throw new Error('المقاس المختار ليس ضمن التعديل الحالي');
-    if (decision === 'revise' && locked.status === 'submitted') {
-      const [dispute] = await tx<any[]>`select 1 from marketing.work_history
-        where item_id=${itemId}::uuid and action='revision_declined'
-        order by created_at desc,id desc limit 1`;
-      if (dispute && item.latest_review_event?.action === 'revision_declined')
-        throw new Error('المنفذ رفض التعديل؛ المتاح الآن اعتماد الملفات أو رفض المنتج');
-    }
+    // The executor's decline never removes the reviewer's right to use the remaining
+    // revisions: a new revision supersedes the dispute and re-opens the requirement.
     let nextRevisionNumber = 0;
     if (decision === 'revise') {
       // Item row is already locked: concurrent requests cannot exceed three.

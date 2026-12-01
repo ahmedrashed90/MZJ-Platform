@@ -32,33 +32,6 @@ function riyadhToday() {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-function reviewStartedAt(item: WorkItem) {
-  const values = [item.submitted_at, ...(item.format_reviews || []).filter(row => row.status === 'submitted').map(row => row.submitted_at)]
-    .filter(Boolean).map(value => new Date(String(value)).getTime()).filter(Number.isFinite);
-  if (!values.length) return null;
-  return new Date(Math.max(...values));
-}
-
-function reviewElapsedLabel(startedAt: Date, nowMs: number) {
-  const minutes = Math.max(0, Math.floor((nowMs - startedAt.getTime()) / 60000));
-  if (minutes >= 1440) return `${Math.floor(minutes / 1440)} يوم`;
-  if (minutes >= 60) return `${Math.floor(minutes / 60)} ساعة و${minutes % 60} دقيقة`;
-  return `${minutes} دقيقة`;
-}
-
-function ReviewElapsed({ status, startedAt }: { status: WorkItem['status']; startedAt: Date | null }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const startedAtMs = startedAt?.getTime() ?? null;
-  useEffect(() => {
-    if (status !== 'submitted' || startedAtMs == null) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
-    return () => window.clearInterval(timer);
-  }, [status, startedAtMs]);
-  if (status !== 'submitted' || startedAtMs == null) return null;
-  const startedAtDate = new Date(startedAtMs);
-  return <span className="mkw-review-elapsed" title={showDate(startedAtDate.toISOString(), true)}><Clock size={14} aria-hidden="true"/>قيد المراجعة منذ: <strong>{reviewElapsedLabel(startedAtDate, nowMs)}</strong></span>;
-}
-
 type RejectedRatingItem = {
   id: string; assignee_name: string; idea_name: string; media_kind: 'image' | 'video';
   status: 'rejected'; rejected_at: string; rejection_note: string; rating: WorkItemRating | null;
@@ -227,7 +200,6 @@ export function TaskDetail({ id, onClose, onChanged, onlyItems, searchAssigneeNa
                     <span className={`mkw-capture-timing ${item.delivery_status === 'late' ? 'is-late' : 'is-on-time'}`}>{item.delivery_status === 'late' ? 'تأخر في التصوير' : 'التصوير في الموعد'}</span> : <Status value={item.status}/>}
                   {approved > 0 && <span className="mkw-requirement-reviewed"><CheckCircle size={18} weight="fill"/>{approved} / {item.formats.length} مقاس معتمد</span>}
                   {pending > 0 && <span className="mkw-requirement-waiting">{pending} قيد المراجعة</span>}
-                  <ReviewElapsed status={item.status} startedAt={reviewStartedAt(item)}/>
                   {item.status === 'submitted' && item.latest_review_event?.action === 'revision_declined' && <span className="mkw-requirement-waiting">المنفذ رفض التعديل · بانتظار قرار المراجع</span>}
                   <span className="mkw-requirement-review-label">{opened ? 'إغلاق' : 'فتح المطلوب'}<CaretDown size={16}/></span>
                 </button>
@@ -492,7 +464,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
   const revisionNotes = [...(item.review_notes || [])].sort((a,b) => (a.revision_number || 0) - (b.revision_number || 0) || a.created_at.localeCompare(b.created_at));
   const revisionsLeft = Math.max(0, 3 - revisionNotes.length);
   const canAddRevision = capabilities.review && revisionsLeft > 0 && (item.status === 'revision' ||
-    (['in_progress','submitted'].includes(item.status) && reviewableFormats.length > 0 && !awaitingDecision));
+    (['in_progress','submitted'].includes(item.status) && reviewableFormats.length > 0));
   const [declineEditor, setDeclineEditor] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
   const noteEditorRef = useRef<HTMLTextAreaElement | null>(null);
@@ -596,7 +568,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
     const note = window.prompt(decision === 'approve' ? 'ملاحظة اعتماد الاستثناء (اختياري)؟' : 'سبب رفض الاستثناء (اختياري)؟', '') ?? '';
     await run(() => workPost(decision === 'approve' ? 'approve_deadline_exception' : 'reject_deadline_exception', { itemId: item.id, note }));
   }
-  return <article className="mkw-execution-item"><header className="mkw-execution-header"><div className="mkw-execution-title"><span className="mkw-item-number">{number}</span><div><h3>{W.required} {number}</h3><div className="mkw-muted"><UserCircle size={16} />{W.assignee}: {item.assignee_name} · {W.department}: {item.department_name}</div></div></div><div className="mkw-actions"><MediaLabel kind={item.media_kind} /><Status value={item.status} /><ReviewElapsed status={item.status} startedAt={reviewStartedAt(item)}/>{item.delivery_status && <span className={`mkw-delivery-badge ${item.delivery_status === 'on_time' || item.delivery_status === 'exception_approved' ? 'is-on-time' : 'is-late'}`}>{item.delivery_status === 'on_time' ? W.deliveryOnTime : item.delivery_status === 'exception_approved' ? W.deliveryExceptionApproved : W.deliveryLate}</span>}</div></header>
+  return <article className="mkw-execution-item"><header className="mkw-execution-header"><div className="mkw-execution-title"><span className="mkw-item-number">{number}</span><div><h3>{W.required} {number}</h3><div className="mkw-muted"><UserCircle size={16} />{W.assignee}: {item.assignee_name} · {W.department}: {item.department_name}</div></div></div><div className="mkw-actions"><MediaLabel kind={item.media_kind} /><Status value={item.status} />{item.delivery_status && <span className={`mkw-delivery-badge ${item.delivery_status === 'on_time' || item.delivery_status === 'exception_approved' ? 'is-on-time' : 'is-late'}`}>{item.delivery_status === 'on_time' ? W.deliveryOnTime : item.delivery_status === 'exception_approved' ? W.deliveryExceptionApproved : W.deliveryLate}</span>}</div></header>
     <div className="mkw-item"><WorkAlert>{error}</WorkAlert>
       {item.status === 'rejected' && <div className="mkw-rejected-final-message" role="status">
         <strong>✕ مرفوض — تم حسم المطلوب</strong>
@@ -604,7 +576,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
       </div>}
       {awaitingDecision && <div className="mkw-revision-declined-state" role="status">
         <strong>المنفذ رفض التعديل المطلوب — بانتظار قرار المراجع</strong>
-        <p>يمكن للأدمن أو مدير النظام اعتماد الملفات المرفوعة المستوفية للمقاسات أو رفض المنتج. لا يتم الاعتماد تلقائيًا.</p>
+        <p>يمكن للأدمن أو مدير النظام اعتماد الملفات المرفوعة المستوفية للمقاسات أو رفض المنتج{revisionsLeft > 0 ? `، أو طلب تعديل جديد (المتبقي ${revisionsLeft} من 3) فيُعاد المطلوب للمنفذ.` : '.'} لا يتم الاعتماد تلقائيًا.</p>
         {item.latest_review_event?.note && <p><strong>رد المنفذ:</strong> {item.latest_review_event.note}</p>}
       </div>}
       {item.delivery_status && <div className="mkw-execution-delivery"><span>{W.dueOn}: <strong>{showDate(item.due_on)}</strong></span><span>{W.deliveredAt}: <strong>{submittedDayInRiyadh(item.submitted_at)}</strong></span></div>}

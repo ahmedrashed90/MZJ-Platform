@@ -28,7 +28,6 @@ import crmKpiHandler from "../server/crm/kpi.js";
 import crmTransferHandler from "../server/crm/transfer.js";
 import crmSettingsHandler from "../server/crm/settings.js";
 import crmInboxAgentHandler from "../server/crm/inbox-agent.js";
-import crmMarketingExecutionAlertsHandler from "../server/crm/marketing-execution-alerts.js";
 import crmUnreadHandler from "../server/crm/unread.js";
 import crmMersalTemplatesHandler from "../server/crm/mersal-templates.js";
 import crmMersalUsersHandler from "../server/crm/mersal-users.js";
@@ -46,7 +45,6 @@ import internalAttendanceTickHandler from "../server/internal/attendance-tick.js
 import internalMetaEngagementSyncHandler from "../server/internal/meta-engagement-sync.js";
 import internalMarketingPublishTickHandler from "../server/internal/marketing-publish-tick.js";
 import internalInboxAgentTickHandler from "../server/internal/inbox-agent-tick.js";
-import internalMarketingExecutionAlertsTickHandler from "../server/internal/marketing-execution-alerts-tick.js";
 import internalInboxAutoAssignTickHandler from "../server/internal/inbox-auto-assign-tick.js";
 import internalAgentAlertsTickHandler from "../server/internal/agent-alerts-tick.js";
 import internalCrmWindowReminderTickHandler from "../server/internal/crm-window-reminder-tick.js";
@@ -124,7 +122,6 @@ const routes = new Map<string, ApiHandler>([
   ["crm/transfer", crmTransferHandler],
   ["crm/settings", crmSettingsHandler],
   ["crm/inbox-agent", crmInboxAgentHandler],
-  ["crm/marketing-execution-alerts", crmMarketingExecutionAlertsHandler],
   ["crm/unread", crmUnreadHandler],
   ["crm/mersal-templates", crmMersalTemplatesHandler],
   ["crm/mersal-users", crmMersalUsersHandler],
@@ -145,7 +142,6 @@ const routes = new Map<string, ApiHandler>([
   ["internal/marketing-publish-tick", internalMarketingPublishTickHandler],
   ["internal/crm-window-reminder-tick", internalCrmWindowReminderTickHandler],
   ["internal/inbox-agent-tick", internalInboxAgentTickHandler],
-  ["internal/marketing-execution-alerts-tick", internalMarketingExecutionAlertsTickHandler],
   ["internal/agent-alerts-tick", internalAgentAlertsTickHandler],
   ["internal/inbox-auto-assign-tick", internalInboxAutoAssignTickHandler],
   ["attendance", attendanceHandler],

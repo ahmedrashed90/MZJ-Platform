@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowClockwise, CheckCircle, FloppyDisk, Funnel, PlusCircle, Robot, Trash, Warning, XCircle } from "@phosphor-icons/react";
 import { crmFetch, formatDate, queryString } from "../api";
-import { MarketingExecutionAlertsCard } from "../components/MarketingExecutionAlertsCard";
 
 const defaults = {
   enabled: false,
@@ -51,10 +50,6 @@ const actionLabels: Record<string, string> = {
   system_manager_escalation: "تصعيد مدير النظام",
   escalation_skipped: "تصعيد متخطى",
   escalation_failed: "فشل التصعيد",
-  marketing_inquiry_alert_sent: "تم إرسال تنبيه استفسار التنفيذ",
-  marketing_inquiry_alert_failed: "فشل تنبيه استفسار التنفيذ",
-  marketing_review_alert_sent: "تم إرسال تنبيه قيد المراجعة",
-  marketing_review_alert_failed: "فشل تنبيه قيد المراجعة",
 };
 
 function fromApi(raw: any) {
@@ -440,8 +435,6 @@ export function CrmInboxAgentPage() {
               <input value={settings.stopKeywords.join("، ")} onChange={(e) => set("stopKeywords", e.target.value.split(/[،,]/).map((k) => k.trim()).filter(Boolean))} />
             </label>
           </div>
-
-          <MarketingExecutionAlertsCard />
 
           {/* مديرو الفروع */}
           <div className="ia-card ia-card-full">

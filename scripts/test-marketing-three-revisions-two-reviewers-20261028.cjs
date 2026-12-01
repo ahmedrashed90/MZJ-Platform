@@ -85,6 +85,18 @@ function makeFixture(initial='submitted') {
  await respondToItemRevision(decline.db,{itemId:decline.model.item.id,version:decline.model.item.version},worker,false);
  assert.equal(decline.model.item.status,'submitted');assert.equal(decline.model.formatReviews[0].status,'submitted');
  check('Executor refuses revision => submitted, same existing files retained');
+ // Reviewer keeps the remaining revisions after the executor declines (2 used, decline, 3rd allowed).
+ let third=makeFixture('revision');third.model.formatReviews=[{format_id:fmt.id,status:'revision'}];
+ third.model.notes=[{revision_number:1,note:'One',executor_response:'accepted'},{revision_number:2,note:'Two',executor_response:null}];
+ await respondToItemRevision(third.db,{itemId:third.model.item.id,version:third.model.item.version},worker,false);
+ assert.equal(third.model.item.status,'submitted');assert.equal(third.model.history.at(-1).action,'revision_declined');
+ await reviewItem(third.db,{itemId:third.model.item.id,version:third.model.item.version,decision:'revise',note:'Three',categoryId:uid(60)},owner);
+ assert.equal(third.model.notes.length,3);assert.equal(third.model.notes[2].revision_number,3);assert.equal(third.model.item.status,'revision');
+ await respondToItemRevision(third.db,{itemId:third.model.item.id,version:third.model.item.version},worker,false);
+ await assert.rejects(()=>reviewItem(third.db,{itemId:third.model.item.id,version:third.model.item.version,decision:'revise',note:'Four',categoryId:uid(60)},owner),/التعديلات الثلاثة/);
+ check('Executor decline does not block the reviewer third revision; a fourth is still refused');
+ const uiSrc=fs.readFileSync('src/marketing/workflow/TaskDetail.tsx','utf8');
+ assert(!uiSrc.includes('reviewableFormats.length > 0 && !awaitingDecision'));check('UI keeps the add-revision button during an executor decline');
  assert.equal(await evals.canGradeWorkItem(db,appointed),true);
  assert.equal(await evals.canGradeWorkItem(db,worker),false);
  check('Only assigned raters get server authorization');
