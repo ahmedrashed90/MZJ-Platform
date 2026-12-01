@@ -440,6 +440,40 @@ function inquiryWaitLabel(minutes: number) {
   return `${minutes} دقيقة`;
 }
 
+function compactInquiryTaskName(value: unknown) {
+  const name = clean(value).replace(/\s+/g, " ");
+  if (!name) return "-";
+  const arabicQuestion = name.indexOf("؟");
+  const latinQuestion = name.indexOf("?");
+  const questionIndexes = [arabicQuestion, latinQuestion].filter((index) => index >= 0);
+  let compact = questionIndexes.length ? name.slice(0, Math.min(...questionIndexes) + 1) : name.split(/\s+\+\s+/)[0];
+  compact = compact.trim();
+  return compact.length > 120 ? `${compact.slice(0, 117).trimEnd()}…` : compact;
+}
+
+function maxNumberedTemplateParam(content: string) {
+  const matches = [...String(content || "").matchAll(/{{\s*(\d+)\s*}}/g)];
+  return matches.reduce((max, match) => Math.max(max, Number(match[1]) || 0), 0);
+}
+
+function rawWhatsappMessageIdFromWorkerResponse(response: any) {
+  const raw = response?.raw;
+  if (!raw || typeof raw !== "object") return "";
+  const candidates = [
+    raw?.message_wamid, raw?.messageWamid, raw?.wamid, raw?.fb_message_id, raw?.fbMessageId,
+    raw?.message?.message_wamid, raw?.message?.messageWamid, raw?.message?.wamid, raw?.message?.fb_message_id, raw?.message?.fbMessageId,
+    raw?.data?.message_wamid, raw?.data?.messageWamid, raw?.data?.wamid, raw?.data?.fb_message_id, raw?.data?.fbMessageId,
+    raw?.result?.message_wamid, raw?.result?.messageWamid, raw?.result?.wamid, raw?.result?.fb_message_id, raw?.result?.fbMessageId,
+    raw?.response?.message_wamid, raw?.response?.messageWamid, raw?.response?.wamid, raw?.response?.fb_message_id, raw?.response?.fbMessageId,
+    raw?.messages?.[0]?.id, raw?.data?.messages?.[0]?.id,
+  ];
+  for (const candidate of candidates) {
+    const id = clean(candidate);
+    if (id) return id;
+  }
+  return "";
+}
+
 /**
  * Marketing execution inquiry escalation.
  *
@@ -567,14 +601,15 @@ export async function runMarketingInquiryEscalations(settings: any) {
       const itemName = clean(inquiry.idea_name) || (clean(inquiry.media_kind) === 'video' ? 'فيديو' : 'صورة');
       const executorName = clean(inquiry.asked_by_name || inquiry.executor_name) || 'المنفذ';
       const question = clean(inquiry.question).slice(0, 900);
-      const values = [
-        clean(inquiry.task_no) || '-',
-        clean(inquiry.task_name) || '-',
-        itemName,
-        executorName,
-        question || '-',
-        inquiryWaitLabel(stage.delay),
-      ];
+      const shortTaskName = compactInquiryTaskName(inquiry.task_name);
+      const waitLabel = inquiryWaitLabel(stage.delay);
+      const templateParamCount = maxNumberedTemplateParam(clean(template.content));
+      // Compact inquiry template (recommended):
+      // {{1}} task name, {{2}} executor, {{3}} inquiry, {{4}} wait time.
+      // Keep the legacy six-variable mapping working until the Mersal template is replaced.
+      const values = templateParamCount > 4
+        ? [clean(inquiry.task_no) || '-', shortTaskName, itemName, executorName, question || '-', waitLabel]
+        : [shortTaskName, executorName, question || '-', waitLabel];
       const alertText = renderTemplateText(clean(template.content), values);
       const reason = `marketing_inquiry_stage${stage.stage}`;
       try {
@@ -590,12 +625,14 @@ export async function runMarketingInquiryEscalations(settings: any) {
           const raw = (() => { try { return JSON.stringify(delivery?.response ?? {}).slice(0, 420); } catch { return ''; } })();
           throw new Error(clean(delivery?.errorMessage) || `mersal_${clean(delivery?.status) || 'send_failed'}${raw ? `:${raw}` : ''}`);
         }
-        // A template escalation is only confirmed when the provider returns a real
-        // WhatsApp/Mersal message id. This blocks ambiguous HTTP-200 responses from
-        // being counted as delivered while nothing appears in the Mersal inbox.
-        if (!clean(delivery?.providerMessageId)) {
-          const raw = (() => { try { return JSON.stringify(delivery?.response ?? {}).slice(0, 420); } catch { return ''; } })();
-          throw new Error(`mersal_template_missing_message_id${raw ? `:${raw}` : ''}`);
+        // The worker normalizes Mersal's internal message_id into provider_message_id.
+        // That internal database id is NOT proof that WhatsApp accepted the template.
+        // For inquiry alerts we require a real WhatsApp id from the untouched raw
+        // Mersal response (message_wamid / wamid / fb_message_id / Meta messages[0].id).
+        const whatsappMessageId = rawWhatsappMessageIdFromWorkerResponse(delivery?.response);
+        if (!whatsappMessageId) {
+          const raw = (() => { try { return JSON.stringify(delivery?.response ?? {}).slice(0, 700); } catch { return ''; } })();
+          throw new Error(`mersal_template_missing_whatsapp_wamid${raw ? `:${raw}` : ''}`);
         }
         await sql`update crm.inbox_agent_marketing_inquiry_alerts
           set status='sent',sent_at=now(),error_message=null,updated_at=now()
@@ -606,7 +643,7 @@ export async function runMarketingInquiryEscalations(settings: any) {
           action: `marketing_inquiry_alert_stage${stage.stage}`,
           reason: `${reason}_after_${stage.delay}m`,
           messageText: alertText,
-          customerName: `${clean(inquiry.task_no)} — ${clean(inquiry.task_name)}`,
+          customerName: `${clean(inquiry.task_no)} — ${shortTaskName}`,
           assignedName: executorName,
           managerName: stage.label,
           metadata: {
@@ -627,7 +664,7 @@ export async function runMarketingInquiryEscalations(settings: any) {
           conversationId: null,
           action: 'marketing_inquiry_alert_failed',
           reason: `${reason}:${message}`,
-          customerName: `${clean(inquiry.task_no)} — ${clean(inquiry.task_name)}`,
+          customerName: `${clean(inquiry.task_no)} — ${shortTaskName}`,
           assignedName: executorName,
           managerName: stage.label,
           metadata: { source: 'marketing_execution_inquiry', inquiryId: inquiry.inquiry_id, itemId: inquiry.item_id, taskId: inquiry.task_id, stage: stage.stage },

@@ -18,12 +18,13 @@ const checks = [
   [engine.includes('inquiryLastError') && engine.includes('counters.inquiryLastError = message'), 'runtime tick exposes the latest Mersal inquiry failure reason'],
   [engine.includes('deliverDirectWhatsapp({') && engine.includes('waitForProvider: true') && engine.includes(':attempt:${ledger.attempts}'), 'inquiry alerts wait for the real Mersal result and retries use a fresh idempotency key'],
   [engine.includes("provider='mersal'") && engine.includes('marketing_inquiry_template_id'), 'only an active Mersal template is used for inquiry escalation'],
-  [engine.includes("const values = [") && engine.includes('inquiryWaitLabel(stage.delay)') && engine.includes('question ||'), 'template payload contains task, executor, question and elapsed SLA'],
+  [engine.includes('compactInquiryTaskName') && engine.includes('templateParamCount > 4') && engine.includes('shortTaskName, executorName, question'), 'compact inquiry template sends short task name, executor, question and wait time while legacy mapping stays compatible'],
   [api.includes('marketingInquiryFirstPhone') && api.includes('marketingInquirySecondPhone') && api.includes('marketingInquiryTemplateId'), 'CRM inbox-agent API persists inquiry settings'],
   [api.includes('تنبيه الاستفسار الثاني لازم يكون بعد التنبيه الأول'), 'second alert must be later than first alert'],
   [api.includes('marketing_inquiry_started_at=case') && api.includes('marketing_inquiry_enabled=false'), 'enabling inquiry alerts starts a fresh rollout window and avoids historical backlog'],
   [ui.includes('تنبيهات استفسارات قسم التنفيذ') && ui.includes('marketingInquiryFirstDelayMinutes') && ui.includes('marketingInquirySecondDelayMinutes'), 'inbox-agent UI exposes 10/20 minute settings'],
-  [ui.includes('قالب مرسال الخاص بالاستفسار') && ui.includes('{{6}}'), 'UI exposes the dedicated inquiry Mersal template and six variables'],
+  [ui.includes('قالب مرسال الخاص بالاستفسار') && ui.includes('اسم التاسك المختصر') && ui.includes('{{4}}'), 'UI exposes the compact four-variable inquiry Mersal template'],
+  [engine.includes('rawWhatsappMessageIdFromWorkerResponse') && engine.includes('mersal_template_missing_whatsapp_wamid'), 'inquiry success requires a raw WhatsApp WAMID instead of Mersal internal message_id'],
   [schema.includes('marketing_inquiry_enabled') && schema.includes('inbox_agent_marketing_inquiry_alerts'), 'clean CRM schema contains inquiry alert configuration and ledger'],
   [migration.includes('marketing_inquiry_first_delay_minutes') && migration.includes('unique(inquiry_id,stage)'), 'deployment migration is additive and idempotent'],
 ];
@@ -51,12 +52,12 @@ console.log(`\n${passed} inquiry-alert checks passed`);
   const sql = async (parts, ...values) => {
     const q = parts.join('?').replace(/\s+/g, ' ').trim();
     if (q.includes("to_regclass('marketing.work_item_inquiries')")) return [{ inquiries_ready: true, items_ready: true, tasks_ready: true }];
-    if (q.includes('from crm.message_templates')) return [{ id: templateId, provider: 'mersal', is_active: true, content: 'تاسك {{1}} | {{2}} | {{3}} | {{4}} | {{5}} | {{6}}', name: 'marketing_inquiry' }];
+    if (q.includes('from crm.message_templates')) return [{ id: templateId, provider: 'mersal', is_active: true, content: 'تنبيه استفسار من قسم التنفيذ\nاسم التاسك: {{1}}\nالمنفذ: {{2}}\nالاستفسار: {{3}}\nبانتظار الرد منذ: {{4}}\nيرجى مراجعة الاستفسار والرد عليه من خلال النظام.', name: 'marketing_inquiry' }];
     if (q.startsWith('update crm.inbox_agent_marketing_inquiry_alerts a')) return [];
     if (q.startsWith("update crm.inbox_agent_marketing_inquiry_alerts a set status='failed'")) return [];
     if (q.includes('from marketing.work_item_inquiries q') && q.includes('join marketing.work_items i')) return [{
       inquiry_id: inquiryId, item_id: itemId, task_id: taskId, question: 'هل نعتمد المقاس؟', asked_at: askedAt,
-      idea_name: 'المطلوب التجريبي', media_kind: 'video', task_no: 'TSK-000253', task_name: 'تعريفي - بايوب سايت',
+      idea_name: 'المطلوب التجريبي', media_kind: 'video', task_no: 'TSK-000253', task_name: 'تعريفي - بالويب سايت معرض سيارات بالرياض؟ شوف مخزونه قبل تزوره + السعر القديم مشطوب وسعر العرض شامل الضريبة + 5 فكرة أخرى',
       asked_by_name: 'محمود فؤاد', executor_name: 'محمود فؤاد', department_name: 'قسم المونتاج',
     }];
     if (q.startsWith('insert into crm.inbox_agent_marketing_inquiry_alerts')) {
@@ -80,7 +81,7 @@ console.log(`\n${passed} inquiry-alert checks passed`);
     },
     './_crm-messaging.js': {
       deliverConversationMessage: async () => ({}),
-      deliverDirectWhatsapp: async (input) => { sent.push(input); return { ok: true, status: 'sent', providerMessageId: `wamid.test.${sent.length}` }; },
+      deliverDirectWhatsapp: async (input) => { sent.push(input); const wamid = `wamid.test.${sent.length}`; return { ok: true, status: 'sent', providerMessageId: wamid, response: { raw: { status: 'success', message_id: 100 + sent.length, message_wamid: wamid } } }; },
     },
     './_crm-lifecycle.js': {
       classifyConversationService: async () => ({}), findLatestServiceRequest: async () => null, canStartNewServiceRequest: () => false,
@@ -98,7 +99,12 @@ console.log(`\n${passed} inquiry-alert checks passed`);
   });
   assert.equal(sent.length, 2, '25-minute unanswered inquiry sends both due stages once');
   assert.deepEqual(sent.map(x => x.phone), ['0500000001', '0500000002']);
-  assert.match(sent[0].text, /TSK-000253/);
+  assert.match(sent[0].text, /اسم التاسك: تعريفي - بالويب سايت معرض سيارات بالرياض؟/);
+  assert.doesNotMatch(sent[0].text, /شوف مخزونه قبل تزوره/);
+  assert.doesNotMatch(sent[0].text, /TSK-000253/);
+  assert.doesNotMatch(sent[0].text, /المطلوب:/);
+  assert.match(sent[0].text, /المنفذ: محمود فؤاد/);
+  assert.match(sent[0].text, /الاستفسار: هل نعتمد المقاس؟/);
   assert.match(sent[0].text, /10 دقيقة/);
   assert.match(sent[1].text, /20 دقيقة/);
   assert.equal(result.inquiryEscalations, 2);
@@ -144,7 +150,7 @@ console.log(`\n${passed} inquiry-alert checks passed`);
   const load = createLoader(process.cwd(), {
     './_db.js': { getSql: () => sql, tryWithDatabaseAdvisoryLock: async (_key, fn) => fn() },
     './_crm-utils.js': { chooseAssignment: async () => null, clean: (v) => String(v ?? '').trim(), normalizePhone: (v) => String(v ?? '').replace(/\D/g, ''), sourceLabel: (v) => String(v ?? '') },
-    './_crm-messaging.js': { deliverConversationMessage: async () => ({}), deliverDirectWhatsapp: async () => ({ ok: false, status: 'failed', errorMessage: 'Mersal rejected template params' }) },
+    './_crm-messaging.js': { deliverConversationMessage: async () => ({}), deliverDirectWhatsapp: async () => ({ ok: true, status: 'sent', providerMessageId: '124', response: { provider_message_id: '124', message_wamid: '124', raw: { status: 'success', message_id: 124 } } }) },
     './_crm-lifecycle.js': { classifyConversationService: async () => ({}), findLatestServiceRequest: async () => null, canStartNewServiceRequest: () => false },
   });
   const { runMarketingInquiryEscalations } = load('server/_crm-inbox-agent-engine.ts');
@@ -159,7 +165,7 @@ console.log(`\n${passed} inquiry-alert checks passed`);
   });
   assert.equal(result.inquiryEscalations, 0);
   assert.equal(result.inquiryFailures, 1);
-  assert.equal(result.inquiryLastError, 'Mersal rejected template params');
+  assert.match(result.inquiryLastError, /mersal_template_missing_whatsapp_wamid/);
   assert.equal(ledgerStatus, 'failed');
-  console.log('PASS: provider rejection is recorded as inquiry failure, not false sent');
+  console.log('PASS: internal Mersal message_id without raw WhatsApp WAMID is recorded as failure, not false sent');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
