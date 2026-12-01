@@ -7,8 +7,10 @@ export default async function handler(request: VercelRequest, response: VercelRe
   const user = await requireCrmUser(request, response);
   if (!user) return;
   const sql = getSql();
-  await ensureInboxAgentEngineSchema();
 
+  // Read-only page loads must never perform schema DDL. The inbox-agent schema
+  // is maintained by the background tick and mutation paths; running ALTER/CREATE
+  // during GET can block on PostgreSQL locks and make the settings page appear empty.
   if (request.method === "GET") {
     const limit = positiveInt(request.query.limit, 100, 200);
     const offset = Math.max(0, Number(request.query.offset || 0) || 0);
@@ -34,6 +36,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
     ]);
     return response.status(200).json({ ok: true, defaultCustomerMessage: DEFAULT_CUSTOMER_MESSAGE, statuses: statuses.map((row) => row.label), templates, settings: settings[0], managers, statusRules: statusRulesRaw, logs, logsTotal: Number(logCounts[0]?.total || 0), logsToday: Number(logCounts[0]?.today || 0), limit, offset });
   }
+
+  await ensureInboxAgentEngineSchema();
 
   if (!isCrmManager(user)) return response.status(403).json({ ok: false, error: "لا توجد صلاحية لحفظ إعدادات الوكيل" });
   const body = parseBody(request);
