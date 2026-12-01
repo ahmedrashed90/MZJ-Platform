@@ -1413,3 +1413,6 @@ button.mkw-plan-approval-tag{cursor:pointer}button.mkw-plan-approval-tag:hover{b
 .mkw-inquiry-compose{display:grid;gap:8px}
 .mkw-inquiry-compose label{display:grid;gap:6px;font-weight:600}
 .mkw-inquiry-compose textarea{width:100%;resize:vertical}
+
+.mkw-review-timer{display:flex;align-items:center;gap:8px;margin:10px 0;padding:10px 12px;border:1px solid var(--line,#e8e1dc);border-radius:11px;background:#fffaf4;font-size:.92rem}
+.mkw-review-timer strong{font-weight:800}

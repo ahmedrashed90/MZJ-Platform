@@ -32,6 +32,30 @@ function riyadhToday() {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+function reviewElapsedLabel(value: string, nowMs: number) {
+  const started = new Date(value).getTime();
+  if (!Number.isFinite(started)) return '—';
+  const totalMinutes = Math.max(0, Math.floor((nowMs - started) / 60_000));
+  if (totalMinutes < 60) return `${totalMinutes} دقيقة`;
+  const totalHours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (totalHours < 24) return minutes ? `${totalHours} ساعة و${minutes} دقيقة` : `${totalHours} ساعة`;
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  return hours ? `${days} يوم و${hours} ساعة` : `${days} يوم`;
+}
+
+function ReviewElapsed({ submittedAt }: { submittedAt: string }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <div className="mkw-review-timer" role="status"><Clock size={17} weight="duotone" />
+    <span>قيد المراجعة منذ: <strong>{reviewElapsedLabel(submittedAt, nowMs)}</strong></span>
+  </div>;
+}
+
 type RejectedRatingItem = {
   id: string; assignee_name: string; idea_name: string; media_kind: 'image' | 'video';
   status: 'rejected'; rejected_at: string; rejection_note: string; rating: WorkItemRating | null;
@@ -579,6 +603,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
         <p>يمكن للأدمن أو مدير النظام اعتماد الملفات المرفوعة المستوفية للمقاسات أو رفض المنتج. لا يتم الاعتماد تلقائيًا.</p>
         {item.latest_review_event?.note && <p><strong>رد المنفذ:</strong> {item.latest_review_event.note}</p>}
       </div>}
+      {item.status === 'submitted' && item.submitted_at ? <ReviewElapsed submittedAt={item.submitted_at} /> : null}
       {item.delivery_status && <div className="mkw-execution-delivery"><span>{W.dueOn}: <strong>{showDate(item.due_on)}</strong></span><span>{W.deliveredAt}: <strong>{submittedDayInRiyadh(item.submitted_at)}</strong></span></div>}
       {canRate && item.deadline_exception?.status === 'pending' && <section className="mkw-deadline-exception" role="status">
         <strong>طلب استثناء عن موعد التسليم</strong><p>{item.deadline_exception.request_note || 'طلب المنفذ اعتماد استثناء التأخير.'}</p>

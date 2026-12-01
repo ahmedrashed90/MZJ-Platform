@@ -31,6 +31,12 @@ const defaults = {
   marketingInquirySecondDelayMinutes: 20,
   marketingInquirySecondPhone: "",
   marketingInquiryTemplateId: "",
+  marketingReviewEnabled: false,
+  marketingReviewFirstDelayMinutes: 30,
+  marketingReviewFirstPhone: "",
+  marketingReviewSecondDelayMinutes: 60,
+  marketingReviewSecondPhone: "",
+  marketingReviewTemplateId: "",
   excludedStatuses: [] as string[],
   socialPlatforms: ["instagram", "facebook", "tiktok", "whatsapp"],
 };
@@ -59,6 +65,9 @@ const actionLabels: Record<string, string> = {
   marketing_inquiry_alert_stage1: "استفسار التنفيذ — التنبيه الأول",
   marketing_inquiry_alert_stage2: "استفسار التنفيذ — التنبيه الثاني",
   marketing_inquiry_alert_failed: "فشل تنبيه استفسار التنفيذ",
+  marketing_review_alert_stage1: "قيد المراجعة — التنبيه الأول",
+  marketing_review_alert_stage2: "قيد المراجعة — التنبيه الثاني",
+  marketing_review_alert_failed: "فشل تنبيه قيد المراجعة",
 };
 
 function fromApi(raw: any) {
@@ -92,6 +101,12 @@ function fromApi(raw: any) {
     marketingInquirySecondDelayMinutes: raw.marketing_inquiry_second_delay_minutes ?? 20,
     marketingInquirySecondPhone: raw.marketing_inquiry_second_phone || "",
     marketingInquiryTemplateId: raw.marketing_inquiry_template_id || "",
+    marketingReviewEnabled: Boolean(raw.marketing_review_enabled),
+    marketingReviewFirstDelayMinutes: raw.marketing_review_first_delay_minutes ?? 30,
+    marketingReviewFirstPhone: raw.marketing_review_first_phone || "",
+    marketingReviewSecondDelayMinutes: raw.marketing_review_second_delay_minutes ?? 60,
+    marketingReviewSecondPhone: raw.marketing_review_second_phone || "",
+    marketingReviewTemplateId: raw.marketing_review_template_id || "",
     excludedStatuses: raw.excluded_statuses || [],
     socialPlatforms: raw.social_platforms || defaults.socialPlatforms,
   };
@@ -268,6 +283,7 @@ export function CrmInboxAgentPage() {
 
   const selectedTemplate = templates.find((t) => t.id === settings.escalationTemplateId);
   const selectedInquiryTemplate = templates.find((t) => t.id === settings.marketingInquiryTemplateId);
+  const selectedReviewTemplate = templates.find((t) => t.id === settings.marketingReviewTemplateId);
 
   const tabs = [
     { key: "general", label: "الإعدادات العامة" },
@@ -418,6 +434,31 @@ export function CrmInboxAgentPage() {
             {selectedInquiryTemplate ? <pre className="ia-template-preview">{selectedInquiryTemplate.content}</pre> : null}
             <p className="ia-hint">متغيرات القالب المختصر: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} نص الاستفسار، {"{{4}}"} مدة الانتظار.</p>
             <p className="ia-hint">الافتراضي: الرقم الأول بعد 10 دقائق من وقت الاستفسار، والرقم الثاني بعد 20 دقيقة من وقت الاستفسار. بمجرد تسجيل الرد يتوقف أي تنبيه لاحق. تنبيهات الاستفسار داخلية وتعمل بتوقيتها حتى لو كان قيد «أوقات العمل فقط» مفعّلًا لتنبيهات العملاء.</p>
+          </div>
+
+          {/* تنبيهات المطلوبات التي بقيت قيد المراجعة */}
+          <div className="ia-card ia-card-wide">
+            <div className="ia-card-title">تنبيهات قيد المراجعة — قسم التنفيذ</div>
+            <label className="ia-toggle-row" style={{marginBottom:"10px"}}>
+              <span>تفعيل تنبيهات المطلوبات المتأخرة في قيد المراجعة</span>
+              <input type="checkbox" checked={settings.marketingReviewEnabled} onChange={(e) => set("marketingReviewEnabled", e.target.checked)} />
+            </label>
+            <div className="ia-fields">
+              <label className="ia-field"><span>التنبيه الأول بعد (دقيقة)</span><input type="number" min={1} max={1439} value={settings.marketingReviewFirstDelayMinutes} onChange={(e) => set("marketingReviewFirstDelayMinutes", Math.max(1, Number(e.target.value) || 30))} /></label>
+              <label className="ia-field"><span>رقم واتساب التنبيه الأول</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingReviewFirstPhone} onChange={(e) => set("marketingReviewFirstPhone", e.target.value)} /></label>
+              <label className="ia-field"><span>التنبيه الثاني بعد (دقيقة)</span><input type="number" min={2} max={2880} value={settings.marketingReviewSecondDelayMinutes} onChange={(e) => set("marketingReviewSecondDelayMinutes", Math.max(2, Number(e.target.value) || 60))} /></label>
+              <label className="ia-field"><span>رقم واتساب التنبيه الثاني</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingReviewSecondPhone} onChange={(e) => set("marketingReviewSecondPhone", e.target.value)} /></label>
+            </div>
+            <label className="ia-field ia-field-wide" style={{marginTop:"10px"}}>
+              <span>قالب مرسال الخاص بتأخر المراجعة</span>
+              <select className="ia-select" value={settings.marketingReviewTemplateId} onChange={(e) => set("marketingReviewTemplateId", e.target.value)}>
+                <option value="">اختر القالب</option>
+                {templates.map((t) => <option key={t.id} value={t.id}>{t.display_name || t.name}</option>)}
+              </select>
+            </label>
+            {selectedReviewTemplate ? <pre className="ia-template-preview">{selectedReviewTemplate.content}</pre> : null}
+            <p className="ia-hint">متغيرات القالب: {"{{1}}"} اسم التاسك المختصر، {"{{2}}"} المنفذ، {"{{3}}"} مدة قيد المراجعة.</p>
+            <p className="ia-hint">الافتراضي 30 / 60 دقيقة. يبدأ الوقت من آخر إرسال للمراجعة، ويتوقف فور خروج المطلوب من «قيد المراجعة». إذا أُعيد إرساله بعد تعديل تبدأ دورة جديدة من الصفر. لا يتم إرسال تنبيهات بأثر رجعي للمطلوبات القديمة عند أول تفعيل.</p>
           </div>
 
           {/* مديرو المبيعات والنظام */}

@@ -106,6 +106,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const templateId = clean(body.escalationTemplateId);
     const statusTemplateId = clean(body.statusEscalationTemplateId);
     const marketingInquiryTemplateId = clean(body.marketingInquiryTemplateId);
+    const marketingReviewTemplateId = clean(body.marketingReviewTemplateId);
     const marketingInquiryFirstRaw = clean(body.marketingInquiryFirstPhone);
     const marketingInquirySecondRaw = clean(body.marketingInquirySecondPhone);
     const marketingInquiryFirstPhone = normalizePhone(marketingInquiryFirstRaw);
@@ -115,6 +116,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const marketingInquiryFirstDelay = minutes(body.marketingInquiryFirstDelayMinutes, 10, 1, 1439);
     const marketingInquirySecondDelay = minutes(body.marketingInquirySecondDelayMinutes, 20, 2, 2880);
     if (marketingInquirySecondDelay <= marketingInquiryFirstDelay) return response.status(400).json({ ok: false, error: "تنبيه الاستفسار الثاني لازم يكون بعد التنبيه الأول" });
+    const marketingReviewFirstRaw = clean(body.marketingReviewFirstPhone);
+    const marketingReviewSecondRaw = clean(body.marketingReviewSecondPhone);
+    const marketingReviewFirstPhone = normalizePhone(marketingReviewFirstRaw);
+    const marketingReviewSecondPhone = normalizePhone(marketingReviewSecondRaw);
+    if (marketingReviewFirstRaw && !marketingReviewFirstPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الأول لقيد المراجعة غير صالح" });
+    if (marketingReviewSecondRaw && !marketingReviewSecondPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الثاني لقيد المراجعة غير صالح" });
+    const marketingReviewFirstDelay = minutes(body.marketingReviewFirstDelayMinutes, 30, 1, 1439);
+    const marketingReviewSecondDelay = minutes(body.marketingReviewSecondDelayMinutes, 60, 2, 2880);
+    if (marketingReviewSecondDelay <= marketingReviewFirstDelay) return response.status(400).json({ ok: false, error: "تنبيه قيد المراجعة الثاني لازم يكون بعد التنبيه الأول" });
     const unassignedAlertRaw = clean(body.unassignedAlertPhone);
     const unassignedAlertPhone = normalizePhone(unassignedAlertRaw);
     if (unassignedAlertRaw && !unassignedAlertPhone) return response.status(400).json({ ok: false, error: "رقم تنبيهات غير الموزعين غير صالح" });
@@ -142,6 +152,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
         marketing_inquiry_second_delay_minutes=${marketingInquirySecondDelay},
         marketing_inquiry_second_phone=${marketingInquirySecondPhone || null},
         marketing_inquiry_template_id=${marketingInquiryTemplateId || null}::uuid,
+        marketing_review_started_at=case
+          when ${Boolean(body.marketingReviewEnabled)} and (marketing_review_enabled=false or marketing_review_started_at is null) then now()
+          else marketing_review_started_at end,
+        marketing_review_enabled=${Boolean(body.marketingReviewEnabled)},
+        marketing_review_first_delay_minutes=${marketingReviewFirstDelay},
+        marketing_review_first_phone=${marketingReviewFirstPhone || null},
+        marketing_review_second_delay_minutes=${marketingReviewSecondDelay},
+        marketing_review_second_phone=${marketingReviewSecondPhone || null},
+        marketing_review_template_id=${marketingReviewTemplateId || null}::uuid,
         business_hours_only=${Boolean(body.businessHoursOnly)},business_start=${clean(body.businessStart)||"09:00"}::time,business_end=${clean(body.businessEnd)||"22:00"}::time,
         stop_keywords=${stopKeywords.length?stopKeywords:["إلغاء","خلاص","لا تتواصلون"]},
         social_enabled=true,social_platforms=${socialPlatforms.length?socialPlatforms:["instagram","facebook","tiktok","whatsapp"]},

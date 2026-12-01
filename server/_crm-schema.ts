@@ -288,6 +288,13 @@ create table if not exists crm.inbox_agent_settings (
   marketing_inquiry_second_phone text,
   marketing_inquiry_template_id uuid,
   marketing_inquiry_started_at timestamptz,
+  marketing_review_enabled boolean not null default false,
+  marketing_review_first_delay_minutes integer not null default 30,
+  marketing_review_first_phone text,
+  marketing_review_second_delay_minutes integer not null default 60,
+  marketing_review_second_phone text,
+  marketing_review_template_id uuid,
+  marketing_review_started_at timestamptz,
   updated_by uuid references core.users(id),
   updated_at timestamptz not null default now()
 );
@@ -334,6 +341,23 @@ create table if not exists crm.inbox_agent_marketing_inquiry_alerts (
 );
 create index if not exists crm_inbox_agent_marketing_inquiry_alerts_status_idx
   on crm.inbox_agent_marketing_inquiry_alerts(status,last_attempt_at);
+
+create table if not exists crm.inbox_agent_marketing_review_alerts (
+  id uuid primary key default gen_random_uuid(),
+  item_id uuid not null,
+  review_started_at timestamptz not null,
+  stage integer not null check(stage in (1,2)),
+  status text not null default 'sending' check(status in ('sending','sent','failed','cancelled')),
+  attempts integer not null default 0,
+  last_attempt_at timestamptz,
+  sent_at timestamptz,
+  error_message text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique(item_id,review_started_at,stage)
+);
+create index if not exists crm_inbox_agent_marketing_review_alerts_status_idx
+  on crm.inbox_agent_marketing_review_alerts(status,last_attempt_at);
 
 create table if not exists crm.assignment_state (
   pool_key text primary key,
