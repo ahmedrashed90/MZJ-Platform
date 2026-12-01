@@ -80,7 +80,7 @@ console.log(`\n${passed} inquiry-alert checks passed`);
     },
     './_crm-messaging.js': {
       deliverConversationMessage: async () => ({}),
-      deliverDirectWhatsapp: async (input) => { sent.push(input); return { ok: true, status: 'sent' }; },
+      deliverDirectWhatsapp: async (input) => { sent.push(input); return { ok: true, status: 'sent', providerMessageId: `wamid.test.${sent.length}` }; },
     },
     './_crm-lifecycle.js': {
       classifyConversationService: async () => ({}), findLatestServiceRequest: async () => null, canStartNewServiceRequest: () => false,

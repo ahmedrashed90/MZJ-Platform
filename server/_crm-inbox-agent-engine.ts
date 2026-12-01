@@ -587,7 +587,15 @@ export async function runMarketingInquiryEscalations(settings: any) {
           waitForProvider: true,
         });
         if (!delivery?.ok || delivery.status !== 'sent') {
-          throw new Error(clean(delivery?.errorMessage) || `mersal_${clean(delivery?.status) || 'send_failed'}`);
+          const raw = (() => { try { return JSON.stringify(delivery?.response ?? {}).slice(0, 420); } catch { return ''; } })();
+          throw new Error(clean(delivery?.errorMessage) || `mersal_${clean(delivery?.status) || 'send_failed'}${raw ? `:${raw}` : ''}`);
+        }
+        // A template escalation is only confirmed when the provider returns a real
+        // WhatsApp/Mersal message id. This blocks ambiguous HTTP-200 responses from
+        // being counted as delivered while nothing appears in the Mersal inbox.
+        if (!clean(delivery?.providerMessageId)) {
+          const raw = (() => { try { return JSON.stringify(delivery?.response ?? {}).slice(0, 420); } catch { return ''; } })();
+          throw new Error(`mersal_template_missing_message_id${raw ? `:${raw}` : ''}`);
         }
         await sql`update crm.inbox_agent_marketing_inquiry_alerts
           set status='sent',sent_at=now(),error_message=null,updated_at=now()

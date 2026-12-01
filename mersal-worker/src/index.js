@@ -43,7 +43,7 @@
  * Worker identifies the customer selection and forwards a trusted flow instruction.
  */
 
-const VERSION = "mzj-mersal-postgres-v1.12.8-default-finance-fallback";
+const VERSION = "mzj-mersal-postgres-v1.12.9-template-delivery-proof";
 const DEFAULT_MERSAL_BASE = "https://w-mersal.com";
 const DEFAULT_PLATFORM_INBOUND_URL = "https://mzj-platform.vercel.app/api/integrations/whatsapp";
 const FAILURE_STATUSES = new Set(["error", "failed", "failure", "rejected", "invalid"]);
@@ -216,7 +216,7 @@ async function sendMersalTemplate(env, input) {
   };
   if (Array.isArray(input.components) && input.components.length) payload.components = input.components;
 
-  return postMersalProvider(exactEndpoint(env, "template"), payload);
+  return postMersalProvider(exactEndpoint(env, "template"), payload, { strictAcceptance: true });
 }
 
 async function sendMersalMedia(env, input) {
@@ -472,22 +472,28 @@ async function postMersalMultipartProvider(url, form) {
   }
 }
 
-async function postMersalProvider(url, payload) {
+async function postMersalProvider(url, payload, options = {}) {
   try {
+    const token = clean(payload?.token);
+    const headers = { accept: "application/json", "content-type": "application/json" };
+    // Mersal historically accepts the token in the JSON body. The underlying wpbox
+    // API also supports Bearer authentication, so send both for backwards-compatible
+    // delivery without changing any existing environment variable.
+    if (token) headers.authorization = `Bearer ${token}`;
     const response = await fetch(url, {
       method: "POST",
-      headers: { accept: "application/json", "content-type": "application/json" },
+      headers,
       body: JSON.stringify(payload),
     });
     const rawText = await response.text();
     const raw = parseJson(rawText);
-    return normalizeProviderResponse(response.status, response.ok, raw, rawText);
+    return normalizeProviderResponse(response.status, response.ok, raw, rawText, response.headers.get("content-type"), options);
   } catch (error) {
     return failedProviderResult(errorMessage(error));
   }
 }
 
-function normalizeProviderResponse(httpStatus, httpOk, raw, rawText) {
+function normalizeProviderResponse(httpStatus, httpOk, raw, rawText, contentType = "", options = {}) {
   const providerMessageId = providerMessageIdFrom(raw);
   const statusValue = normalizeStatus(first(
     raw?.provider_status,
@@ -499,11 +505,20 @@ function normalizeProviderResponse(httpStatus, httpOk, raw, rawText) {
   ));
   const explicitFailure = raw?.ok === false || raw?.success === false || raw?.status === false || FAILURE_STATUSES.has(statusValue);
   const explicitSuccess = raw?.ok === true || raw?.success === true || raw?.status === true || SUCCESS_STATUSES.has(statusValue);
+  const htmlResponse = looksLikeHtml(rawText, contentType);
+  const strictAcceptance = options?.strictAcceptance === true;
 
-  // A real WhatsApp/Mersal message id is definitive acceptance evidence. This is the
-  // specific case that previously displayed "failed" even though the template arrived.
-  const accepted = Boolean(providerMessageId) || explicitSuccess || (httpOk && !explicitFailure);
-  const error = accepted ? "" : first(raw?.error, raw?.message, raw?.data?.message, rawText, `HTTP ${httpStatus}`);
+  // For template sends, HTTP 200 alone is not proof that WhatsApp accepted the
+  // template. Require an explicit success marker or a provider message id. This
+  // prevents login/validation HTML and ambiguous 200 responses from being logged
+  // as successful inquiry alerts when no Mersal conversation entry was created.
+  const accepted = !htmlResponse && (Boolean(providerMessageId) || explicitSuccess || (!strictAcceptance && httpOk && !explicitFailure));
+  let error = "";
+  if (!accepted) {
+    if (htmlResponse) error = "Mersal returned an HTML/session response instead of template-send JSON";
+    else if (strictAcceptance && httpOk && !explicitFailure) error = "Mersal template response did not include success status or message id";
+    else error = first(raw?.error, raw?.message, raw?.data?.message, rawText, `HTTP ${httpStatus}`);
+  }
 
   return {
     ok: accepted,
@@ -515,7 +530,8 @@ function normalizeProviderResponse(httpStatus, httpOk, raw, rawText) {
     http_status: httpStatus,
     httpStatus,
     error,
-    raw,
+    raw: htmlResponse ? null : raw,
+    raw_preview: htmlResponse || !accepted ? clean(rawText).slice(0, 500) : "",
   };
 }
 
