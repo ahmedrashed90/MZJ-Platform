@@ -252,6 +252,52 @@ export async function ensureInboxAgentEngineSchema() {
   if (!schemaPromise) {
     schemaPromise = (async () => {
       const sql = getSql();
+
+      // Fast path for normal runtime requests. The previous implementation ran
+      // dozens of ALTER TABLE / CREATE INDEX statements on every cold start.
+      // In serverless production, concurrent inbox-agent ticks and page loads
+      // could then contend on PostgreSQL DDL locks and make /api/crm/inbox-agent
+      // time out. If the complete engine schema is already present, do not touch
+      // DDL at all. Fresh/older databases still fall through to the original
+      // idempotent migration block below.
+      const [schemaState] = await sql<any[]>`
+        select
+          (select count(*)::int from information_schema.columns
+             where table_schema='crm' and table_name='inbox_agent_settings'
+               and column_name in (
+                 'idle_minutes','window_hours','step_minutes','customer_message',
+                 'disable_customer_message','excluded_statuses','system_manager_name',
+                 'system_manager_phone','escalation_template_id','status_escalation_template_id',
+                 'marketing_inquiry_enabled','marketing_inquiry_first_delay_minutes',
+                 'marketing_inquiry_first_phone','marketing_inquiry_second_delay_minutes',
+                 'marketing_inquiry_second_phone','marketing_inquiry_template_id',
+                 'marketing_inquiry_started_at','escalate_to_system_manager',
+                 'escalation_started_at','auto_assign_minutes','unassigned_alert_phone',
+                 'auto_classify_started_at','auto_assign_lease_owner',
+                 'auto_assign_lease_expires_at','engine_v2'
+               )) as settings_columns,
+          (select count(*)::int from information_schema.columns
+             where table_schema='crm' and table_name='conversations'
+               and column_name in ('agent_muted_at','agent_muted_by','phone_requested_at','status_changed_at','status_changed_label')) as conversation_columns,
+          to_regclass('crm.inbox_agent_status_rules') is not null as has_status_rules,
+          to_regclass('crm.inbox_agent_status_rule_stages') is not null as has_status_rule_stages,
+          to_regclass('crm.inbox_agent_escalations') is not null as has_escalations,
+          to_regclass('crm.inbox_agent_marketing_inquiry_alerts') is not null as has_inquiry_alerts,
+          to_regclass('crm.crm_inbox_agent_status_rules_status_label_uq') is not null as has_status_rules_index,
+          to_regclass('crm.crm_inbox_agent_status_rule_stages_rule_stage_uq') is not null as has_status_stages_index,
+          to_regclass('crm.crm_inbox_agent_marketing_inquiry_alerts_status_idx') is not null as has_inquiry_index
+      `;
+      const schemaReady = Number(schemaState?.settings_columns || 0) === 25
+        && Number(schemaState?.conversation_columns || 0) === 5
+        && schemaState?.has_status_rules === true
+        && schemaState?.has_status_rule_stages === true
+        && schemaState?.has_escalations === true
+        && schemaState?.has_inquiry_alerts === true
+        && schemaState?.has_status_rules_index === true
+        && schemaState?.has_status_stages_index === true
+        && schemaState?.has_inquiry_index === true;
+      if (schemaReady) return;
+
       await sql`alter table crm.inbox_agent_settings add column if not exists idle_minutes integer not null default 60`;
       await sql`alter table crm.inbox_agent_settings add column if not exists window_hours integer not null default 23`;
       await sql`alter table crm.inbox_agent_settings add column if not exists step_minutes integer not null default 10`;

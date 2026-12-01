@@ -21,6 +21,7 @@ const checks = [
   [engine.includes("provider='mersal'") && engine.includes('marketing_inquiry_template_id'), 'only an active Mersal template is used for inquiry escalation'],
 
   [engine.includes('templateParams: values'), 'inquiry alerts pass explicit template params instead of reparsing rendered text'],
+  [engine.includes('information_schema.columns') && engine.includes('if (schemaReady) return;'), 'inbox-agent schema uses a read-only fast path before any DDL'],
   [messaging.includes('Array.isArray(input.templateParams)') && messaging.includes('input.templateParams.map'), 'direct WhatsApp supports explicit template params while preserving legacy extraction fallback'],  [engine.includes('compactInquiryTaskName') && engine.includes('templateParamCount > 4') && engine.includes('shortTaskName, executorName, question'), 'compact inquiry template sends short task name, executor, question and wait time while legacy mapping stays compatible'],
   [api.includes('marketingInquiryFirstPhone') && api.includes('marketingInquirySecondPhone') && api.includes('marketingInquiryTemplateId'), 'CRM inbox-agent API persists inquiry settings'],
   [api.includes('تنبيه الاستفسار الثاني لازم يكون بعد التنبيه الأول'), 'second alert must be later than first alert'],
