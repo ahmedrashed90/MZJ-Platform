@@ -451,7 +451,7 @@ function inquiryWaitLabel(minutes: number) {
  */
 export async function runMarketingInquiryEscalations(settings: any) {
   const sql = getSql();
-  const counters = { inquiryScanned: 0, inquiryEscalations: 0, inquiryFailures: 0 };
+  const counters = { inquiryScanned: 0, inquiryEscalations: 0, inquiryFailures: 0, inquiryLastError: '' };
   if (!settings?.marketing_inquiry_enabled) return counters;
 
   if (!settings.marketing_inquiry_started_at) {
@@ -478,6 +478,21 @@ export async function runMarketingInquiryEscalations(settings: any) {
   const firstPhone = normalizePhone(settings.marketing_inquiry_first_phone);
   const secondPhone = normalizePhone(settings.marketing_inquiry_second_phone);
   if (!firstPhone && !secondPhone) return counters;
+
+  // Repair false-positive 'sent' rows created by the first rollout, which queued
+  // the provider request in the background and marked the inquiry sent before
+  // Mersal had actually accepted it. Only rows whose old outbound job is proven
+  // failed are reopened; real successful history remains untouched.
+  await sql`
+    update crm.inbox_agent_marketing_inquiry_alerts a
+       set status='failed',
+           error_message=coalesce(nullif(j.error_message,''),'legacy_background_delivery_failed'),
+           updated_at=now()
+      from integrations.outbound_jobs j
+     where a.status='sent'
+       and j.status='failed'
+       and j.idempotency_key=('marketing-inquiry:'||a.inquiry_id::text||':stage:'||a.stage::text)
+  `;
 
   // Cancel only in-flight/failed rows after a reviewer answers. Sent history is retained.
   await sql`
@@ -563,13 +578,17 @@ export async function runMarketingInquiryEscalations(settings: any) {
       const alertText = renderTemplateText(clean(template.content), values);
       const reason = `marketing_inquiry_stage${stage.stage}`;
       try {
-        await deliverDirectWhatsapp({
+        const delivery = await deliverDirectWhatsapp({
           phone: stage.phone,
           text: alertText,
           template,
-          idempotencyKey: `marketing-inquiry:${inquiry.inquiry_id}:stage:${stage.stage}`,
+          idempotencyKey: `marketing-inquiry:${inquiry.inquiry_id}:stage:${stage.stage}:attempt:${ledger.attempts}`,
           reason,
+          waitForProvider: true,
         });
+        if (!delivery?.ok || delivery.status !== 'sent') {
+          throw new Error(clean(delivery?.errorMessage) || `mersal_${clean(delivery?.status) || 'send_failed'}`);
+        }
         await sql`update crm.inbox_agent_marketing_inquiry_alerts
           set status='sent',sent_at=now(),error_message=null,updated_at=now()
           where id=${ledger.id}::uuid and status='sending'`;
@@ -595,6 +614,7 @@ export async function runMarketingInquiryEscalations(settings: any) {
           set status='failed',error_message=${message},updated_at=now()
           where id=${ledger.id}::uuid and status='sending'`;
         counters.inquiryFailures += 1;
+        counters.inquiryLastError = message;
         await addLog({
           conversationId: null,
           action: 'marketing_inquiry_alert_failed',

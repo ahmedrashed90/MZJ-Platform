@@ -771,7 +771,7 @@ export async function deliverConversationMessage(input: Omit<Parameters<typeof d
   return deliverCrmMessage({ ...input, conversation });
 }
 
-export async function deliverDirectWhatsapp(input: { phone: string; text: string; template?: TemplateRow | null; idempotencyKey?: string; reason?: string }) {
+export async function deliverDirectWhatsapp(input: { phone: string; text: string; template?: TemplateRow | null; idempotencyKey?: string; reason?: string; waitForProvider?: boolean }) {
   const sql = getSql();
   const phone = normalizePhone(input.phone);
   if (!phone) throw new Error("رقم واتساب للإشعار غير صالح");
@@ -807,7 +807,23 @@ export async function deliverDirectWhatsapp(input: { phone: string; text: string
   if (job.processed_at) return { ok: job.status !== "failed", status: job.status, response: job.response_payload };
 
   const headers = gatewayHeaders(endpoint.secret_name);
-  startWorkerDelivery({ urls, headers, payload: workerPayload, jobId: job.id });
+  const deliveryInput = { urls, headers, payload: workerPayload, jobId: job.id };
+  if (input.waitForProvider) {
+    const result = await finishWorkerDelivery(deliveryInput);
+    return {
+      ok: result.providerStatus === "sent",
+      status: result.providerStatus,
+      response: result.providerResponse,
+      errorMessage: result.errorMessage || "",
+      errorCode: result.errorCode || "",
+      retryable: result.retryable === true,
+      workerRoute: result.workerRoute,
+      workerAttempts: result.attempts,
+      providerMessageId: result.providerMessageId,
+      httpStatus: result.httpStatus,
+    };
+  }
+  startWorkerDelivery(deliveryInput);
   return { ok: true, status: "queued", response: { ok: true, accepted: true, status: "queued" }, workerRoute: urls[0] || "", workerAttempts: [] };
 }
 
