@@ -101,6 +101,16 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const minutes = (value: unknown, fallback: number, min: number, max: number) => { const n = Math.floor(Number(value)); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback; };
     const templateId = clean(body.escalationTemplateId);
     const statusTemplateId = clean(body.statusEscalationTemplateId);
+    const marketingInquiryTemplateId = clean(body.marketingInquiryTemplateId);
+    const marketingInquiryFirstRaw = clean(body.marketingInquiryFirstPhone);
+    const marketingInquirySecondRaw = clean(body.marketingInquirySecondPhone);
+    const marketingInquiryFirstPhone = normalizePhone(marketingInquiryFirstRaw);
+    const marketingInquirySecondPhone = normalizePhone(marketingInquirySecondRaw);
+    if (marketingInquiryFirstRaw && !marketingInquiryFirstPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الأول للاستفسارات غير صالح" });
+    if (marketingInquirySecondRaw && !marketingInquirySecondPhone) return response.status(400).json({ ok: false, error: "رقم التنبيه الثاني للاستفسارات غير صالح" });
+    const marketingInquiryFirstDelay = minutes(body.marketingInquiryFirstDelayMinutes, 10, 1, 1439);
+    const marketingInquirySecondDelay = minutes(body.marketingInquirySecondDelayMinutes, 20, 2, 2880);
+    if (marketingInquirySecondDelay <= marketingInquiryFirstDelay) return response.status(400).json({ ok: false, error: "تنبيه الاستفسار الثاني لازم يكون بعد التنبيه الأول" });
     const unassignedAlertRaw = clean(body.unassignedAlertPhone);
     const unassignedAlertPhone = normalizePhone(unassignedAlertRaw);
     if (unassignedAlertRaw && !unassignedAlertPhone) return response.status(400).json({ ok: false, error: "رقم تنبيهات غير الموزعين غير صالح" });
@@ -119,6 +129,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
         unassigned_alert_phone=${unassignedAlertPhone||null},
         escalation_template_id=${templateId || null}::uuid,
         status_escalation_template_id=${statusTemplateId || null}::uuid,
+        marketing_inquiry_started_at=case
+          when ${Boolean(body.marketingInquiryEnabled)} and (marketing_inquiry_enabled=false or marketing_inquiry_started_at is null) then now()
+          else marketing_inquiry_started_at end,
+        marketing_inquiry_enabled=${Boolean(body.marketingInquiryEnabled)},
+        marketing_inquiry_first_delay_minutes=${marketingInquiryFirstDelay},
+        marketing_inquiry_first_phone=${marketingInquiryFirstPhone || null},
+        marketing_inquiry_second_delay_minutes=${marketingInquirySecondDelay},
+        marketing_inquiry_second_phone=${marketingInquirySecondPhone || null},
+        marketing_inquiry_template_id=${marketingInquiryTemplateId || null}::uuid,
         business_hours_only=${Boolean(body.businessHoursOnly)},business_start=${clean(body.businessStart)||"09:00"}::time,business_end=${clean(body.businessEnd)||"22:00"}::time,
         stop_keywords=${stopKeywords.length?stopKeywords:["إلغاء","خلاص","لا تتواصلون"]},
         social_enabled=true,social_platforms=${socialPlatforms.length?socialPlatforms:["instagram","facebook","tiktok","whatsapp"]},

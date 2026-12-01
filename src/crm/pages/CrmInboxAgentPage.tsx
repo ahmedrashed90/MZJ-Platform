@@ -25,6 +25,12 @@ const defaults = {
   disableCustomerMessage: false,
   escalationTemplateId: "",
   statusEscalationTemplateId: "",
+  marketingInquiryEnabled: false,
+  marketingInquiryFirstDelayMinutes: 10,
+  marketingInquiryFirstPhone: "",
+  marketingInquirySecondDelayMinutes: 20,
+  marketingInquirySecondPhone: "",
+  marketingInquiryTemplateId: "",
   excludedStatuses: [] as string[],
   socialPlatforms: ["instagram", "facebook", "tiktok", "whatsapp"],
 };
@@ -50,6 +56,9 @@ const actionLabels: Record<string, string> = {
   system_manager_escalation: "تصعيد مدير النظام",
   escalation_skipped: "تصعيد متخطى",
   escalation_failed: "فشل التصعيد",
+  marketing_inquiry_alert_stage1: "استفسار التنفيذ — التنبيه الأول",
+  marketing_inquiry_alert_stage2: "استفسار التنفيذ — التنبيه الثاني",
+  marketing_inquiry_alert_failed: "فشل تنبيه استفسار التنفيذ",
 };
 
 function fromApi(raw: any) {
@@ -77,6 +86,12 @@ function fromApi(raw: any) {
     disableCustomerMessage: Boolean(raw.disable_customer_message),
     escalationTemplateId: raw.escalation_template_id || "",
     statusEscalationTemplateId: raw.status_escalation_template_id || "",
+    marketingInquiryEnabled: Boolean(raw.marketing_inquiry_enabled),
+    marketingInquiryFirstDelayMinutes: raw.marketing_inquiry_first_delay_minutes ?? 10,
+    marketingInquiryFirstPhone: raw.marketing_inquiry_first_phone || "",
+    marketingInquirySecondDelayMinutes: raw.marketing_inquiry_second_delay_minutes ?? 20,
+    marketingInquirySecondPhone: raw.marketing_inquiry_second_phone || "",
+    marketingInquiryTemplateId: raw.marketing_inquiry_template_id || "",
     excludedStatuses: raw.excluded_statuses || [],
     socialPlatforms: raw.social_platforms || defaults.socialPlatforms,
   };
@@ -252,6 +267,7 @@ export function CrmInboxAgentPage() {
   }
 
   const selectedTemplate = templates.find((t) => t.id === settings.escalationTemplateId);
+  const selectedInquiryTemplate = templates.find((t) => t.id === settings.marketingInquiryTemplateId);
 
   const tabs = [
     { key: "general", label: "الإعدادات العامة" },
@@ -377,6 +393,32 @@ export function CrmInboxAgentPage() {
               </div>
             );
           })()}
+
+
+          {/* تنبيهات استفسارات قسم التنفيذ — نفس وكيل صندوق الوارد / نفس Mersal sender */}
+          <div className="ia-card ia-card-wide">
+            <div className="ia-card-title">تنبيهات استفسارات قسم التنفيذ</div>
+            <label className="ia-toggle-row" style={{marginBottom:"10px"}}>
+              <span>تفعيل تنبيهات الاستفسارات التي لم يتم الرد عليها</span>
+              <input type="checkbox" checked={settings.marketingInquiryEnabled} onChange={(e) => set("marketingInquiryEnabled", e.target.checked)} />
+            </label>
+            <div className="ia-fields">
+              <label className="ia-field"><span>التنبيه الأول بعد (دقيقة)</span><input type="number" min={1} max={1439} value={settings.marketingInquiryFirstDelayMinutes} onChange={(e) => set("marketingInquiryFirstDelayMinutes", Math.max(1, Number(e.target.value) || 10))} /></label>
+              <label className="ia-field"><span>رقم واتساب التنبيه الأول</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingInquiryFirstPhone} onChange={(e) => set("marketingInquiryFirstPhone", e.target.value)} /></label>
+              <label className="ia-field"><span>التنبيه الثاني بعد (دقيقة)</span><input type="number" min={2} max={2880} value={settings.marketingInquirySecondDelayMinutes} onChange={(e) => set("marketingInquirySecondDelayMinutes", Math.max(2, Number(e.target.value) || 20))} /></label>
+              <label className="ia-field"><span>رقم واتساب التنبيه الثاني</span><input type="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx" value={settings.marketingInquirySecondPhone} onChange={(e) => set("marketingInquirySecondPhone", e.target.value)} /></label>
+            </div>
+            <label className="ia-field ia-field-wide" style={{marginTop:"10px"}}>
+              <span>قالب مرسال الخاص بالاستفسار</span>
+              <select className="ia-select" value={settings.marketingInquiryTemplateId} onChange={(e) => set("marketingInquiryTemplateId", e.target.value)}>
+                <option value="">اختر القالب</option>
+                {templates.map((t) => <option key={t.id} value={t.id}>{t.display_name || t.name}</option>)}
+              </select>
+            </label>
+            {selectedInquiryTemplate ? <pre className="ia-template-preview">{selectedInquiryTemplate.content}</pre> : null}
+            <p className="ia-hint">متغيرات القالب: {"{{1}}"} رقم التاسك، {"{{2}}"} اسم التاسك، {"{{3}}"} المطلوب، {"{{4}}"} المنفذ، {"{{5}}"} نص الاستفسار، {"{{6}}"} مدة الانتظار.</p>
+            <p className="ia-hint">الافتراضي: الرقم الأول بعد 10 دقائق من وقت الاستفسار، والرقم الثاني بعد 20 دقيقة من وقت الاستفسار. بمجرد تسجيل الرد يتوقف أي تنبيه لاحق. تنبيهات الاستفسار داخلية وتعمل بتوقيتها حتى لو كان قيد «أوقات العمل فقط» مفعّلًا لتنبيهات العملاء.</p>
+          </div>
 
           {/* مديرو المبيعات والنظام */}
           <div className="ia-card">
@@ -677,7 +719,7 @@ export function CrmInboxAgentPage() {
                     <td>
                       {log.action === "customer_notice" ? (
                         <span className="ia-pill green"><CheckCircle size={13} />{actionLabels.customer_notice}</span>
-                      ) : log.action?.endsWith("_escalation") ? (
+                      ) : log.action?.endsWith("_escalation") || log.action?.startsWith("marketing_inquiry_alert_stage") ? (
                         <span className="ia-pill amber"><Robot size={13} />{actionLabels[log.action] || "تصعيد"}</span>
                       ) : (
                         <span className="ia-pill gray"><XCircle size={13} />{actionLabels[log.action] || log.action}</span>
