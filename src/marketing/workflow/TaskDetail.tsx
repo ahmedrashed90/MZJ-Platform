@@ -85,7 +85,7 @@ function StrategyIdeaBrief({ value }: { value: string }) {
   </div>;
 }
 
-export function TaskDetail({ id, onClose, onChanged, onlyItems, searchAssigneeNames, deliveryFilter = '', captureOnly = false, focusItemId, openRatingOnLoad = false, popup = false }: { id: string; onClose: () => void; onChanged?: () => void; onlyItems?: string[]; searchAssigneeNames?: string[]; deliveryFilter?: '' | 'on_time' | 'late'; captureOnly?: boolean; focusItemId?: string; openRatingOnLoad?: boolean; popup?: boolean }) {
+export function TaskDetail({ id, onClose, onChanged, onlyItems, searchAssigneeNames, focusRequirementNumber, deliveryFilter = '', captureOnly = false, focusItemId, openRatingOnLoad = false, popup = false }: { id: string; onClose: () => void; onChanged?: () => void; onlyItems?: string[]; searchAssigneeNames?: string[]; focusRequirementNumber?: number; deliveryFilter?: '' | 'on_time' | 'late'; captureOnly?: boolean; focusItemId?: string; openRatingOnLoad?: boolean; popup?: boolean }) {
   const query = useWorkQuery<Detail>('task', { id });
   const settings = useWorkQuery<WorkEvaluationSettings>('evaluation_settings');
   const [ratingItemId, setRatingItemId] = useState('');
@@ -137,6 +137,14 @@ export function TaskDetail({ id, onClose, onChanged, onlyItems, searchAssigneeNa
   // Deep-link from delivery-calendar ratings: expand the exact requirement
   // (including requirements due on other dates) and open its grading form once.
   // The existing review and permission gates remain authoritative.
+  // Search by "TSK-000084 / 2": open that requirement (position in the task's list).
+  useEffect(() => {
+    if (!focusRequirementNumber || !query.data) return;
+    const target = query.data.task.items[focusRequirementNumber - 1];
+    if (!target) return;
+    setOpenedRequirementId(target.id);
+    window.setTimeout(() => document.getElementById(`mkw-req-${target.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150);
+  }, [focusRequirementNumber, query.data]);
   useEffect(() => {
     if (!focusItemId || !query.data || focusedRequirementRef.current === focusItemId) return;
     const found = query.data.task.items.some(item => item.id === focusItemId);
@@ -192,7 +200,7 @@ export function TaskDetail({ id, onClose, onChanged, onlyItems, searchAssigneeNa
               const pending = reviews.filter(r => r.status === 'submitted').length;
               const approved = reviews.filter(r => r.status === 'approved').length;
               const gradeReady = canEvaluateItem(item);
-              return <section key={item.id} className={`mkw-requirement-review-entry ${opened ? 'is-open' : ''} ${item.status === 'rejected' ? 'is-rejected' : ''}`}>
+              return <section key={item.id} id={`mkw-req-${item.id}`} className={`mkw-requirement-review-entry ${opened ? 'is-open' : ''} ${item.status === 'rejected' ? 'is-rejected' : ''}`}>
                 <button type="button" className="mkw-requirement-review-toggle" aria-expanded={opened} onClick={() => setOpenedRequirementId(opened ? '' : item.id)}>
                   <span className="mkw-item-number">{index + 1}</span>
                   <span className="mkw-requirement-review-identify"><strong>{W.required} {index + 1}: {item.idea_name} </strong><small>{W.assignee}: {item.assignee_name} · {item.delivery_mode === 'drive_link' ? 'التصوير' : item.media_kind === 'video' ? W.video : W.image}</small><small className="mkw-requirement-due-on"><Clock size={14} aria-hidden="true" /> {item.due_on ? <>تاريخ تسليم المطلوب: <time dateTime={item.due_on} dir="ltr">{requirementDueLabel(item.due_on)}</time></> : <strong>بدون تاريخ تسليم</strong>}</small></span>

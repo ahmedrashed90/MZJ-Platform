@@ -3,13 +3,14 @@ import { FloppyDisk, ArrowClockwise, PaperPlaneTilt } from '@phosphor-icons/reac
 import { marketingFetch } from '../api';
 import '../marketing.css';
 
-type SmsRule = { status:'inquiry'|'submitted'; stage:1|2; enabled:boolean; minutes:number; phones:string[] };
+type SmsRule = { status:'inquiry'|'submitted'; stage:1|2; enabled:boolean; minutes:number; phones:string[]; channel:'whatsapp'|'sms'; templateId:string|null };
+type WaTemplate = { id:string; name:string; display_name?:string|null; content?:string|null };
 type SmsHealth = {cronConfigured:boolean;lastStartedAt:string|null;lastScheduledAt:string|null;lastTrigger:'scheduled'|'manual';lastFinishedAt:string|null;state:string;error:string|null;evaluated:number;queued:number;failed:number;activeRules:number};
 const initial: SmsRule[] = [
-  {status:'inquiry',stage:1,enabled:false,minutes:10,phones:[]},
-  {status:'inquiry',stage:2,enabled:false,minutes:20,phones:[]},
-  {status:'submitted',stage:1,enabled:false,minutes:10,phones:[]},
-  {status:'submitted',stage:2,enabled:false,minutes:20,phones:[]},
+  {status:'inquiry',stage:1,enabled:false,minutes:10,phones:[],channel:'whatsapp',templateId:null},
+  {status:'inquiry',stage:2,enabled:false,minutes:20,phones:[],channel:'whatsapp',templateId:null},
+  {status:'submitted',stage:1,enabled:false,minutes:10,phones:[],channel:'whatsapp',templateId:null},
+  {status:'submitted',stage:2,enabled:false,minutes:20,phones:[],channel:'whatsapp',templateId:null},
 ];
 export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }) {
   const [rows,setRows] = useState<SmsRule[]>(initial);
@@ -21,6 +22,7 @@ export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }
   const [testPhone,setTestPhone] = useState('');
   const [testing,setTesting] = useState(false);
   const [health,setHealth] = useState<SmsHealth|null>(null);
+  const [templates,setTemplates] = useState<WaTemplate[]>([]);
   const [checking,setChecking] = useState(false);
   const [checkResult,setCheckResult] = useState('');
   const [testError,setTestError] = useState('');
@@ -28,8 +30,8 @@ export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }
   async function load() {
     setLoading(true);setError('');
     try {
-      const result = await marketingFetch<{rows:SmsRule[];health?:SmsHealth}>('/api/marketing/sms-settings');
-      setRows(result.rows);
+      const result = await marketingFetch<{rows:SmsRule[];health?:SmsHealth;templates?:WaTemplate[]}>('/api/marketing/sms-settings');
+      setRows(result.rows);setTemplates(result.templates||[]);
       setPhoneDrafts(Object.fromEntries(result.rows.map(rule=>[`${rule.status}:${rule.stage}`,rule.phones.join('\n')])));
       setHealth(result.health||null);
     }
@@ -69,14 +71,14 @@ export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }
         '/api/marketing/sms-settings',{method:'POST',body:JSON.stringify({action:'run_due'})});
       setHealth(result.health);
       setCheckResult(result.run.busy ? 'يوجد فحص آخر قيد التنفيذ' :
-        `تم فحص ${result.run.evaluated} مطلوب، وإضافة ${result.run.queued} رسالة إلى SMS+، وفشل ${result.run.failed} إرسال. قواعد التنبيه المفعّلة: ${result.run.activeRules}.`);
+        `تم فحص ${result.run.evaluated} مطلوب، وإرسال ${result.run.queued} رسالة، وفشل ${result.run.failed} إرسال. قواعد التنبيه المفعّلة: ${result.run.activeRules}.`);
     } catch (failure) { setError(failure instanceof Error?failure.message:'تعذر تشغيل فحص التذكيرات'); }
     finally {setChecking(false);}
   }
   return <section className="marketing-sms-settings" aria-label="تنبيهات SMS+ للتسويق">
     <header className="marketing-sms-settings-head"><h3>SMS+ — تنبيهات التنفيذ</h3><button type="button" className="secondary" onClick={()=>void load()} disabled={loading||saving}><ArrowClockwise size={18}/>تحديث</button></header>
     {error && <p className="connection-banner" role="alert">{error}</p>}{message && <p className="success-banner">{message}</p>}
-    <p className="marketing-sms-settings-intro">يبدأ العداد من لحظة إرسال الاستفسار أو تسليم المطلوب للمراجعة. لا يُرسل تذكير إذا تم الرد أو اتخاذ قرار المراجعة. الرسائل تُضاف إلى SMS+ تلقائيًا من السيرفر.</p>
+    <p className="marketing-sms-settings-intro">يبدأ العداد من لحظة إرسال الاستفسار أو تسليم المطلوب للمراجعة. لا يُرسل تذكير إذا تم الرد أو اتخاذ قرار المراجعة. الرسائل تُرسل تلقائيًا من السيرفر عبر واتساب (قالب مرسال) أو SMS+ حسب القناة المختارة، وتحتوي على رقم المطلوب للبحث عنه في الداشبورد.</p>
     <div className="marketing-sms-test" aria-label="حالة فحص تذكيرات التسويق">
       <h4>حالة التذكيرات التلقائية</h4>
       {!health?.cronConfigured && <p role="alert" className="connection-banner">لم يتم العثور على CRON_SECRET في بيئة التشغيل. إرسال الاختبار اليدوي قد يعمل، لكن الفحص المجدول يحتاج إعداد المتغير في Vercel.</p>}
@@ -96,6 +98,8 @@ export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }
       <h4>{status==='inquiry'?'قيد الاستفسار':'قيد المراجعة'}</h4>
       <div className="marketing-sms-settings-pair">{rows.filter(row=>row.status===status).map(rule=><div className="marketing-sms-rule" key={rule.stage}>
         <label className="marketing-sms-active"><input type="checkbox" checked={rule.enabled} disabled={loading||saving||readOnly} onChange={event=>change(status,rule.stage,{enabled:event.target.checked})}/><strong>التذكير {rule.stage===1?'الأول':'الثاني'}</strong></label>
+        <label>قناة الإرسال<select value={rule.channel} disabled={loading||saving||readOnly} onChange={event=>change(status,rule.stage,{channel:event.target.value as SmsRule['channel']})}><option value="whatsapp">واتساب (قالب مرسال)</option><option value="sms">SMS+</option></select></label>
+        {rule.channel==='whatsapp' && <label>قالب الواتساب<select value={rule.templateId||''} disabled={loading||saving||readOnly} onChange={event=>change(status,rule.stage,{templateId:event.target.value||null})}><option value="">اختر القالب</option>{templates.map(template=><option key={template.id} value={template.id}>{template.display_name||template.name}</option>)}</select>{!templates.length&&<small>لا توجد قوالب مرسال. أنشئ القالب في مرسال ثم اضغط مزامنة القوالب من إعدادات CRM.</small>}</label>}
         <label>الإرسال بعد (دقيقة)<input type="number" min="1" max="10080" step="1" value={rule.minutes} disabled={loading||saving||readOnly} onChange={event=>change(status,rule.stage,{minutes:Number(event.target.value)})}/></label>
         <label>أرقام الجوال المستلمة (رقم لكل سطر)<textarea rows={3} dir="ltr" placeholder="05XXXXXXXX" value={phoneDrafts[`${status}:${rule.stage}`]??rule.phones.join('\n')} disabled={loading||saving||readOnly} onChange={event=>{setPhoneDrafts(current=>({...current,[`${status}:${rule.stage}`]:event.target.value}));setMessage('');}}/></label>
       </div>)}</div>

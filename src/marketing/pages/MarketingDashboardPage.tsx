@@ -49,6 +49,7 @@ export function MarketingDashboardPage() {
   const [deliveryFilter, setDeliveryFilter] = useState<'' | 'on_time' | 'late'>('');
   const [captureOnly,setCaptureOnly] = useState(false);
   const [searchTaskAssignees, setSearchTaskAssignees] = useState<string[]>([]);
+  const [searchRequirement, setSearchRequirement] = useState<number | undefined>(undefined);
   const [tableId, setTableId] = useState('');
   const [pdfError, setPdfError] = useState('');
   const [selectPlan, setSelectPlan] = useState(''), [prepareId, setPrepareId] = useState('');
@@ -111,7 +112,8 @@ export function MarketingDashboardPage() {
   }, [lines]);
   const publishingEntries = useMemo(() => publishingDashboardEntries(groups, drafts), [groups, drafts]);
 
-  function openTask(id: string, filter: '' | 'on_time' | 'late' = '', assigneeNames: string[] = [], capture = false) {
+  function openTask(id: string, filter: '' | 'on_time' | 'late' = '', assigneeNames: string[] = [], capture = false, requirementNumber?: number) {
+    setSearchRequirement(requirementNumber);
     setCaptureOnly(capture);
     setDeliveryFilter(filter);
     setSearchTaskAssignees(assigneeNames);
@@ -207,7 +209,7 @@ export function MarketingDashboardPage() {
       </div>
     </div>
     <DashboardSearchResults query={search} results={searchResults} loading={query.loading}
-      onOpenTask={(id, assigneeNames) => openTask(id, '', assigneeNames)} onOpenPlan={id => setParams({ plan: id })}
+      onOpenTask={(id, assigneeNames, requirementNumber) => openTask(id, '', assigneeNames, false, requirementNumber)} onOpenPlan={id => setParams({ plan: id })}
       onOpenPublication={id => setTableId(id)} />
     <div className="mkw-board mkw-dashboard-board">
       <section className="mkw-column"><header><div className="mkw-column-title"><ClipboardText size={21}/><h2>{W.execution}</h2></div><span>{tasks.length}</span></header>
@@ -330,8 +332,8 @@ export function MarketingDashboardPage() {
         </div>}
       </section>
     </div>
-    {taskId && <TaskDetail id={taskId} deliveryFilter={deliveryFilter} captureOnly={captureOnly} searchAssigneeNames={searchTaskAssignees}
-      onClose={() => { setParams({}); setDeliveryFilter(''); setCaptureOnly(false); setSearchTaskAssignees([]); }} onChanged={() => void query.reload()}/>}
+    {taskId && <TaskDetail id={taskId} deliveryFilter={deliveryFilter} captureOnly={captureOnly} searchAssigneeNames={searchTaskAssignees} focusRequirementNumber={searchRequirement}
+      onClose={() => { setParams({}); setDeliveryFilter(''); setCaptureOnly(false); setSearchTaskAssignees([]); setSearchRequirement(undefined); }} onChanged={() => void query.reload()}/>}
     {planId && <PlanDetail id={planId} onClose={() => setParams({})} onChanged={() => void query.reload()}/>}    
     {tableId && <PlanReport id={tableId} onClose={() => setTableId('')} onChanged={() => void query.reload()}/>}    
     {selectPlan && <Modal open title={`${W.prepare} — ${chooserSourceLines[0]?.name || ''}`} onClose={() => { reviewPosition.current = null; setSelectPlan(''); }} className="mkw-fullscreen mkw-publishing-chooser-fullscreen"><div ref={chooserContentRef} className="mkw mkw-publishing-chooser-content">

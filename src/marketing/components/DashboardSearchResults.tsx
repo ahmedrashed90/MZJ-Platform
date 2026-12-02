@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CalendarBlank, ClipboardText, ImageSquare, Megaphone, CaretLeft } from '@phosphor-icons/react';
 import type { WorkPlanLine, WorkTask } from '../../../shared/marketing-workflow';
-import { matchingTaskExecutors, type DashboardSearchPlan, type DashboardSearchResults as Results } from '../workflow/dashboardSearch';
+import { matchingTaskExecutors, parseRequirementQuery, type DashboardSearchPlan, type DashboardSearchResults as Results } from '../workflow/dashboardSearch';
 import { showDate, showRange } from '../workflow/api';
 import { Status } from '../workflow/components';
 import '../workflow/dashboardSearch.css';
@@ -33,7 +33,7 @@ export function DashboardSearchResults({ query, results, loading, onOpenTask, on
   query: string;
   results: Results;
   loading: boolean;
-  onOpenTask: (id: string, assigneeNames: string[]) => void;
+  onOpenTask: (id: string, assigneeNames: string[], requirementNumber?: number) => void;
   onOpenPlan: (id: string) => void;
   onOpenPublication: (planId: string) => void;
 }) {
@@ -56,17 +56,18 @@ export function DashboardSearchResults({ query, results, loading, onOpenTask, on
     {results.tasks.length > 0 && <section className="mkw-dashboard-result-group" aria-label="نتائج التاسكات">
       <h3><ClipboardText size={19} /> التاسكات <small>({results.tasks.length})</small></h3>
       <div className="mkw-dashboard-result-list">{results.tasks.slice(0, limits.tasks).map((task: WorkTask) => {
-        const matchedAssignees = matchingTaskExecutors(task, query);
+        const requirementNumber = parseRequirementQuery(query)?.requirement;
+        const matchedAssignees = requirementNumber ? [] : matchingTaskExecutors(task, query);
         const visibleAssignees = matchedAssignees.length ? matchedAssignees : task.assignee_names || [];
         return <article key={task.id} className="mkw-dashboard-result-row">
-        <div className="mkw-dashboard-result-primary"><span className="mkw-code">{task.task_no}</span><strong>{task.name}</strong></div>
+        <div className="mkw-dashboard-result-primary"><span className="mkw-code">{task.task_no}</span>{requirementNumber ? <span className="mkw-code">المطلوب {requirementNumber}</span> : null}<strong>{task.name}</strong></div>
         <div className="mkw-dashboard-result-details">
           <span>المنفذ: <b>{visibleAssignees.length ? visibleAssignees.join('، ') : '—'}</b></span>
           <span>تاريخ التسليم: <b>{showRange(task.due_from, task.due_to)}</b></span>
           <span>تاريخ الإنشاء: <b>{showDate(task.created_at)}</b></span>
           <Status value={task.status} />
         </div>
-        <button type="button" className="mkw-dashboard-result-open" onClick={() => onOpenTask(task.id, matchedAssignees)} aria-label={`فتح التاسك ${task.task_no}${matchedAssignees.length ? ` لمطلوبات ${matchedAssignees.join('، ')}` : ''}`}>فتح <CaretLeft size={16}/></button>
+        <button type="button" className="mkw-dashboard-result-open" onClick={() => onOpenTask(task.id, matchedAssignees, requirementNumber)} aria-label={`فتح التاسك ${task.task_no}${matchedAssignees.length ? ` لمطلوبات ${matchedAssignees.join('، ')}` : ''}`}>فتح <CaretLeft size={16}/></button>
       </article>;
       })}</div>
       {more('tasks', results.tasks.length)}

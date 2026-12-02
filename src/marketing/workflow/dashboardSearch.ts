@@ -62,6 +62,16 @@ export function dashboardDateKeywords(value: unknown): string[] {
   ];
 }
 
+/** "TSK-000084 / 2" (also TSK-000084-2, TSK84/2): a task number followed by the
+ * 1-based requirement position that SMS/WhatsApp alerts print as رقم المطلوب. */
+export function parseRequirementQuery(value: unknown): { taskDigits: string; requirement: number } | null {
+  const text = westernDigits(String(value ?? '').normalize('NFKC')).trim();
+  const match = /^tsk\s*[-_]?\s*0*(\d+)\s*[\/\\|:\-]\s*(\d{1,3})$/i.exec(text);
+  if (!match) return null;
+  const requirement = Number(match[2]);
+  return requirement >= 1 ? { taskDigits: match[1], requirement } : null;
+}
+
 const dateFragment = /^\d{1,4}[/.\-]\d{1,4}(?:[/.\-]\d{1,4})?$/;
 
 function matchesKeywords(query: string, texts: unknown[], dates: unknown[]): boolean {
@@ -184,6 +194,11 @@ export function searchMarketingDashboard(
   tasks: WorkTask[], lines: WorkPlanLine[], query: string, today = saudiDate(new Date()),
 ): DashboardSearchResults {
   if (!normalizeDashboardSearch(query)) return { tasks: [], publications: [], agendas: [], campaigns: [] };
+  const byRequirement = parseRequirementQuery(query);
+  if (byRequirement) {
+    const exact = tasks.filter(task => String(task.task_no || '').replace(/\D/g, '').replace(/^0+/, '') === byRequirement.taskDigits);
+    return { tasks: exact, publications: [], agendas: [], campaigns: [] };
+  }
   const taskMatches = tasks.filter(task => matchesKeywords(query, taskTexts(task), taskDates(task)))
     .sort((a, b) => timelineOrder(a.due_to || a.due_from || '', b.due_to || b.due_from || '', today));
   const publications = lines.filter(line => matchesKeywords(query, publicationTexts(line),

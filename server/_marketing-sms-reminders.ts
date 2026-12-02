@@ -4,12 +4,13 @@ import { queueFirebaseSms } from './_firebase-sms.js';
 import { normalizePhone } from './_phone-utils.js';
 
 export type MarketingSmsStatus = 'inquiry' | 'submitted';
-export type ReminderSetting = { status: MarketingSmsStatus; stage: 1 | 2; enabled: boolean; minutes: number; phones: string[] };
+export type MarketingReminderChannel = 'whatsapp' | 'sms';
+export type ReminderSetting = { status: MarketingSmsStatus; stage: 1 | 2; enabled: boolean; minutes: number; phones: string[]; channel: MarketingReminderChannel; templateId: string | null };
 
 const statuses: MarketingSmsStatus[] = ['inquiry', 'submitted'];
 const defaultSettings: ReminderSetting[] = statuses.flatMap(status => ([
-  { status, stage: 1 as const, enabled: false, minutes: 10, phones: [] },
-  { status, stage: 2 as const, enabled: false, minutes: 20, phones: [] },
+  { status, stage: 1 as const, enabled: false, minutes: 10, phones: [], channel: 'sms' as const, templateId: null },
+  { status, stage: 2 as const, enabled: false, minutes: 20, phones: [], channel: 'sms' as const, templateId: null },
 ]));
 
 /** DDL is isolated from Tracking's tables and from the Marketing workflow bootstrap. */
@@ -24,6 +25,8 @@ export async function ensureMarketingSmsSchema() {
     updated_by uuid references core.users(id), updated_at timestamptz not null default now(),
     primary key(item_status,stage)
   )`;
+  await sql`alter table marketing.sms_reminder_settings add column if not exists channel text not null default 'sms'`;
+  await sql`alter table marketing.sms_reminder_settings add column if not exists template_id uuid`;
   await sql`create table if not exists marketing.sms_reminder_deliveries (
     id uuid primary key default gen_random_uuid(), item_id uuid not null references marketing.work_items(id) on delete cascade,
     cycle_key text not null, item_status text not null, stage smallint not null,
@@ -31,6 +34,7 @@ export async function ensureMarketingSmsSchema() {
     firebase_document_id text, error text, reserved_at timestamptz not null default now(), queued_at timestamptz,
     unique(item_id,cycle_key,item_status,stage,phone)
   )`;
+  await sql`alter table marketing.sms_reminder_deliveries add column if not exists channel text not null default 'sms'`;
   await sql`create table if not exists marketing.sms_reminder_runner_status (
     id smallint primary key default 1 check(id=1),
     last_started_at timestamptz,
@@ -122,10 +126,10 @@ export async function sendMarketingSmsTest(phoneInput: unknown, actorId: string)
 
 export async function readMarketingSmsSettings(db?: ReturnType<typeof getSql>): Promise<ReminderSetting[]> {
   const sql = db ?? await ensureMarketingSmsSchema();
-  const rows = await sql<any[]>`select item_status as status,stage,enabled,delay_minutes as minutes,recipient_phones as phones from marketing.sms_reminder_settings order by item_status,stage`;
+  const rows = await sql<any[]>`select item_status as status,stage,enabled,delay_minutes as minutes,recipient_phones as phones,channel,template_id::text as "templateId" from marketing.sms_reminder_settings order by item_status,stage`;
   return defaultSettings.map(defaultRow => {
     const row = rows.find(r => r.status === defaultRow.status && Number(r.stage) === defaultRow.stage);
-    return row ? { status: defaultRow.status, stage: defaultRow.stage, enabled: row.enabled === true, minutes: Number(row.minutes), phones: row.phones || [] } : defaultRow;
+    return row ? { status: defaultRow.status, stage: defaultRow.stage, enabled: row.enabled === true, minutes: Number(row.minutes), phones: row.phones || [], channel: row.channel === 'whatsapp' ? 'whatsapp' : 'sms', templateId: row.templateId || null } : defaultRow;
   });
 }
 
@@ -144,18 +148,25 @@ export async function saveMarketingSmsSettings(input: unknown, actorId: string) 
       const hasInvalidPhone = rawPhones.some(raw => String(raw).trim() && !/^9665\d{8}$/.test(normalizePhone(String(raw))));
       if (hasInvalidPhone || phones.length > 20) throw new Error('أرقام المستلمين يجب أن تكون أرقام جوال سعودية صحيحة (حتى 20 رقمًا)');
       if (entry.enabled && !phones.length) throw new Error('أضف رقمًا واحدًا على الأقل للتذكير المفعّل');
-      normalized.push({status,stage,enabled:entry.enabled === true,minutes,phones});
+      const channel: MarketingReminderChannel = entry.channel === 'whatsapp' ? 'whatsapp' : 'sms';
+      const templateId = channel === 'whatsapp' && /^[0-9a-f-]{36}$/i.test(String(entry.templateId || '')) ? String(entry.templateId) : null;
+      if (entry.enabled && channel === 'whatsapp' && !templateId) throw new Error('اختر قالب واتساب للتذكير المفعّل');
+      normalized.push({status,stage,enabled:entry.enabled === true,minutes,phones,channel,templateId});
     }
     const [first,second] = normalized.slice(-2);
     if (second.minutes <= first.minutes) throw new Error('مدة التذكير الثاني يجب أن تكون أكبر من الأول');
   }
   const sql = await ensureMarketingSmsSchema();
+  for (const id of new Set(normalized.filter(r => r.templateId).map(r => r.templateId as string))) {
+    const [template] = await sql<any[]>`select 1 from crm.message_templates where id=${id}::uuid and is_active=true limit 1`;
+    if (!template) throw new Error('قالب واتساب المختار غير موجود أو غير مفعّل');
+  }
   await sql.begin(async tx => {
     for (const row of normalized) await tx`
-      insert into marketing.sms_reminder_settings(item_status,stage,enabled,delay_minutes,recipient_phones,updated_by)
-      values(${row.status},${row.stage},${row.enabled},${row.minutes},${row.phones},${actorId}::uuid)
+      insert into marketing.sms_reminder_settings(item_status,stage,enabled,delay_minutes,recipient_phones,channel,template_id,updated_by)
+      values(${row.status},${row.stage},${row.enabled},${row.minutes},${row.phones},${row.channel},${row.templateId}::uuid,${actorId}::uuid)
       on conflict(item_status,stage) do update set enabled=excluded.enabled,delay_minutes=excluded.delay_minutes,
-      recipient_phones=excluded.recipient_phones,updated_by=excluded.updated_by,updated_at=now()`;
+      recipient_phones=excluded.recipient_phones,channel=excluded.channel,template_id=excluded.template_id,updated_by=excluded.updated_by,updated_at=now()`;
   });
   return normalized;
 }
@@ -168,6 +179,26 @@ function smsBody(row: PendingRow) {
     ? `الاستفسار: ${row.question || 'يرجى مراجعة الاستفسار'}`
     : `قيد المراجعة منذ: ${Math.floor(row.elapsed_minutes)} دقيقة`;
   return `${prefix}\n\nرقم المطلوب: ${row.task_no} / ${row.requirement_no}\nرقم التكليف: ${row.task_no}\nاسم التاسك: ${row.task_name}\nالمنفذ: ${row.assignee_name}\n${details}\n\nيرجى مراجعة ${row.item_status === 'inquiry' ? 'الاستفسار والرد عليه' : 'المطلوب'} من خلال النظام`;
+}
+
+/** WhatsApp template parameters must be single-line and non-empty. */
+function waValue(value: unknown, max = 200) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  return text || '-';
+}
+
+/** Variable order of the Mersal template: {{1}} requirement no, {{2}} task, {{3}} assignee, {{4}} inquiry text / elapsed. */
+export function marketingWhatsappValues(row: PendingRow) {
+  return [
+    waValue(`${row.task_no} / ${row.requirement_no}`),
+    waValue(row.task_name),
+    waValue(row.assignee_name),
+    row.item_status === 'inquiry' ? waValue(row.question || 'يرجى مراجعة الاستفسار', 300) : waValue(`${Math.floor(row.elapsed_minutes)} دقيقة`),
+  ];
+}
+
+export function renderMarketingTemplate(content: string, values: string[]) {
+  return String(content || '').replace(/{{\s*(\d+)\s*}}/g, (_m, index) => values[Number(index) - 1] ?? '-');
 }
 
 /** Query unaddressed states from the database on every tick; status alone is not sufficient. */
@@ -204,6 +235,11 @@ async function isStillPending(row: PendingRow) {
   return Boolean(found);
 }
 
+async function loadTemplate(sql: ReturnType<typeof getSql>, id: string) {
+  const [template] = await sql<any[]>`select *,id::text from crm.message_templates where id=${id}::uuid and is_active=true limit 1`;
+  return template || null;
+}
+
 /** Once a delivery is reserved, do not resend blindly after an ambiguous network outcome. */
 export async function runMarketingSmsReminders(trigger: 'scheduled' | 'manual' = 'scheduled') {
   const lock = await tryWithDatabaseAdvisoryLock('marketing-sms-reminders',async () => {
@@ -212,6 +248,7 @@ export async function runMarketingSmsReminders(trigger: 'scheduled' | 'manual' =
       last_scheduled_at=case when ${trigger}='scheduled' then now() else last_scheduled_at end,
       last_trigger=${trigger},last_state='running',last_error=null where id=1`;
     let evaluated=0,queued=0,failed=0,activeRules=0;
+    const templates = new Map<string, any>();
     try {
       const settings = (await readMarketingSmsSettings(sql)).filter(s => s.enabled && s.phones.length);
       activeRules = settings.length;
@@ -230,6 +267,17 @@ export async function runMarketingSmsReminders(trigger: 'scheduled' | 'manual' =
               try {
                 if (!await isStillPending(row)) {
                   await sql`update marketing.sms_reminder_deliveries set state='failed',error='تم الرد أو إتمام المراجعة' where id=${reservation.id}::uuid`;
+                  continue;
+                }
+                if (rule.channel === 'whatsapp') {
+                  const template = rule.templateId ? templates.get(rule.templateId) ?? await loadTemplate(sql, rule.templateId) : null;
+                  templates.set(rule.templateId || '', template);
+                  if (!template) throw new Error('قالب واتساب غير موجود أو غير مفعّل');
+                  const text = renderMarketingTemplate(String(template.content || ''), marketingWhatsappValues(row));
+                  const { deliverDirectWhatsapp } = await import('./_crm-messaging.js');
+                  await deliverDirectWhatsapp({ phone, text, template, idempotencyKey:`marketing-wa:${row.item_id}:${row.cycle_key}:${rule.stage}:${phone}`, reason:`marketing_${row.item_status}_stage_${rule.stage}` });
+                  await sql`update marketing.sms_reminder_deliveries set state='queued',channel='whatsapp',queued_at=now() where id=${reservation.id}::uuid`;
+                  queued++;
                   continue;
                 }
                 const sent = await queueFirebaseSms({
