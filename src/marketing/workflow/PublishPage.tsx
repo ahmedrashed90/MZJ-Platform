@@ -190,7 +190,10 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     if (busy) return;
     if (!window.confirm('نشر هذا المنشور الآن علنًا على حساب MZJ الحقيقي؟ لا يمكن التراجع من السيستم بعد النشر.')) return;
     setBusy(true); setError(''); setMessage('');
-    try { const result = await workPost<{ message?: string }>('publish_line_now', { lineId: data.line.id }); await refresh(); setMessage(result?.message || W.published); }
+    try {
+      // Re-save first so the files linked to this post follow the current platform sizes (a size change after the first save would otherwise leave stale files).
+      if (data.capabilities.prepare && !locked && formatIds.length && caption.trim() && hashtags.trim()) await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube, ...(isTikTok ? { publishTime } : {}) });
+      const result = await workPost<{ message?: string }>('publish_line_now', { lineId: data.line.id }); await refresh(); setMessage(result?.message || W.published); }
     catch (failure) { await refresh().catch(() => undefined); setError(failure instanceof Error ? failure.message : W.invalid); }
     finally { setBusy(false); }
   }
