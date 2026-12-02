@@ -36,6 +36,10 @@
       "schedule": "*/15 * * * *"
     },
     {
+      "path": "/api/internal/marketing-sms-tick",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/internal/marketing-publish-tick",
       "schedule": "*/5 * * * *"
     },
