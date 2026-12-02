@@ -1,0 +1,19 @@
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { requireUser } from '../_auth.js';
+import { canAccessSystem, hasPermission } from '../../shared/system-access.js';
+import { readMarketingSmsSettings, saveMarketingSmsSettings } from '../_marketing-sms-reminders.js';
+
+export default async function marketingSmsSettingsHandler(request: VercelRequest, response: VercelResponse) {
+  response.setHeader('Cache-Control', 'no-store');
+  if (!['GET','PUT'].includes(request.method || '')) return response.status(405).json({ok:false,error:'Method not allowed'});
+  const user = await requireUser(request,response);
+  if (!user) return;
+  if (!canAccessSystem(user,'marketing') || !hasPermission(user,'settings.marketing.view') && !hasPermission(user,'settings.marketing.manage'))
+    return response.status(403).json({ok:false,error:'لا توجد صلاحية لعرض إعدادات التسويق'});
+  try {
+    if (request.method === 'GET') return response.status(200).json({ok:true,rows:await readMarketingSmsSettings()});
+    if (!hasPermission(user,'settings.marketing.manage')) return response.status(403).json({ok:false,error:'لا توجد صلاحية للحفظ'});
+    const body = typeof request.body==='string' ? JSON.parse(request.body) : request.body || {};
+    return response.status(200).json({ok:true,rows:await saveMarketingSmsSettings(body.rows,user.id)});
+  } catch (error) { return response.status(400).json({ok:false,error:error instanceof Error?error.message:'تعذر حفظ إعدادات SMS+'}); }
+}
