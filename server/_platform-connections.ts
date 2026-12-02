@@ -729,7 +729,15 @@ async function refreshYouTubeToken(refreshToken: string) {
     refresh_token: refreshToken,
     grant_type: "refresh_token",
   });
-  return fetchJson("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+  const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+  const payload: any = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    // invalid_grant = the stored refresh token was revoked/expired (an OAuth app in "Testing" mode expires it after
+    // 7 days). Google words it as a bare "Bad Request".
+    if (clean(payload?.error) === "invalid_grant") throw new Error("انتهت صلاحية ربط YouTube أو أُلغيت. أعد ربط القناة من إعدادات المنصات ثم أعد المحاولة");
+    throw new Error(clean(payload?.error_description || payload?.error?.message || payload?.message || `${response.status} ${response.statusText}`) || "فشل الاتصال بمزود المنصة");
+  }
+  return payload;
 }
 export async function getYouTubePublishSettings(sql: Sql): Promise<YouTubePublishSettings> {
   const [row] = await sql<any[]>`select settings from marketing.platform_publish_settings where platform='youtube'`;
