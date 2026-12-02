@@ -15,6 +15,8 @@ type InstagramPublishInput = {
   caption: string;
   format: MarketingPublishFormat;
   files: any[];
+  /** Signed public URL for a stored file (any provider); used when Meta refuses the binary upload. */
+  videoUrl?: (file: any) => Promise<string>;
 };
 
 type VideoUploadSource = {
@@ -228,7 +230,7 @@ async function publishReadyContainer(igId: string, containerId: string, token: s
 
 async function publishVideo(
   sql: Sql,
-  input: { igId: string; token: string; caption: string; file: any; mediaType: InstagramMediaType; shareToFeed?: boolean; label: string },
+  input: { igId: string; token: string; caption: string; file: any; mediaType: InstagramMediaType; shareToFeed?: boolean; label: string; videoUrl?: (file: any) => Promise<string> },
 ) {
   const params: Record<string, any> = {
     media_type: input.mediaType,
@@ -248,9 +250,12 @@ async function publishVideo(
   } catch (error) {
     // Meta sometimes refuses the binary upload ("Request processing failed") for files it would accept by URL. Nothing was published yet,
     // so a fresh container is built from a signed storage URL, which also gives a readable processing error if the file itself is bad.
+    if (!(error instanceof UploadRejected)) throw error;
     const storageKey = clean(input.file?.storage_key);
-    if (!(error instanceof UploadRejected) || !storageKey || ["google-drive", "zoho"].includes(clean(input.file?.storage_provider))) throw error;
-    const urlParams: Record<string, any> = { media_type: input.mediaType, video_url: createDownloadUrl(storageKey, 7200) };
+    let deliveryUrl = "";
+    try { deliveryUrl = input.videoUrl ? await input.videoUrl(input.file) : storageKey ? createDownloadUrl(storageKey, 7200) : ""; } catch { deliveryUrl = ""; }
+    if (!deliveryUrl) throw error;
+    const urlParams: Record<string, any> = { media_type: input.mediaType, video_url: deliveryUrl };
     if (input.mediaType === "REELS") { urlParams.caption = input.caption; urlParams.share_to_feed = input.shareToFeed !== false; }
     let urlCreate: any;
     try { urlCreate = await graphRequest(`/${input.igId}/media`, "POST", input.token, urlParams); }
@@ -326,6 +331,7 @@ export async function publishInstagramContent(sql: Sql, input: InstagramPublishI
           file,
           mediaType: "STORIES",
           label,
+          videoUrl: input.videoUrl,
         }));
       } else {
         stories.push(await publishImageStory(input.igId, input.token, file, label));
@@ -344,6 +350,7 @@ export async function publishInstagramContent(sql: Sql, input: InstagramPublishI
       mediaType: "REELS",
       shareToFeed: true,
       label: "Reel",
+      videoUrl: input.videoUrl,
     });
   }
 

@@ -159,6 +159,26 @@ async function testUploadRejectedFallsBackToVideoUrl() {
   assert.equal(created[1].get("upload_type"), null);
 }
 
+async function testDriveFileFallsBackThroughDeliveryUrl() {
+  const created = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    const method = init.method || "GET";
+    if (url.includes("/178900000000000/media_publish") && method === "POST") return Response.json({ id: "published-d" });
+    if (url.includes("/178900000000000/media") && method === "POST") { created.push(new URLSearchParams(init.body)); return Response.json({ id: created.length === 1 ? "d-1" : "d-2" }); }
+    if (url.includes("rupload.facebook.com")) return Response.json({ debug_info: { type: "ProcessingFailedError", message: "Request processing failed" } }, { status: 400 });
+    if (url.includes("/d-2?") && method === "GET") return Response.json({ id: "d-2", status_code: "FINISHED" });
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  };
+  const { publishInstagramContent } = loadPublisher();
+  const result = await publishInstagramContent({}, { igId: "178900000000000", token: "t", caption: "c", format: "reel",
+    videoUrl: async () => "https://mzj.local/api/marketing/google-drive-media?file=x",
+    files: [{ storage_provider: "google-drive", external_id: "drv", original_name: "a.mp4", mime_type: "video/mp4", file_size: 18 }] });
+  assert.equal(result.uploadMode, "video_url_fallback");
+  assert.equal(created[1].get("video_url"), "https://mzj.local/api/marketing/google-drive-media?file=x");
+  assert.equal(created[1].get("media_type"), "REELS");
+}
+
 async function testOrderedMultiImageStories() {
   const published = [];
   let containerIndex = 0;
@@ -242,6 +262,7 @@ async function testSignedProtectedImageDelivery() {
 
 await testBinaryReelFlow();
 await testUploadRejectedFallsBackToVideoUrl();
+await testDriveFileFallsBackThroughDeliveryUrl();
 await testOrderedMultiImageStories();
 await testSignedProtectedImageDelivery();
-console.log("Instagram publishing behavior tests: 4/4 passed");
+console.log("Instagram publishing behavior tests: 5/5 passed");
