@@ -259,7 +259,7 @@ async function publishSingleImage(igId: string, token: string, caption: string, 
   const creationId = clean(create?.id || create?.creation_id);
   if (!creationId) throw new Error("تعذر إنشاء بوست صور على Instagram");
   const { ready, publish } = await publishReadyContainer(igId, creationId, token, "بوست الصور");
-  return { create, ready, publish, creationId };
+  return { create, ready, publish, creationId, sentCaption: caption, sentCaptionLength: [...caption].length };
 }
 
 async function publishCarousel(igId: string, token: string, caption: string, files: any[]) {
@@ -281,7 +281,10 @@ async function publishCarousel(igId: string, token: string, caption: string, fil
   const creationId = clean(create?.id || create?.creation_id);
   if (!creationId) throw new Error("تعذر إنشاء Carousel على Instagram");
   const { ready, publish } = await publishReadyContainer(igId, creationId, token, "Carousel");
-  return { children, create, ready, publish, creationId };
+  // Diagnostic only: read back what Instagram actually stored, so a missing caption is visible in the publish result.
+  const storedCaption = await graphRequest(`/${clean(publish?.id)}`, "GET", token, { fields: "caption" })
+    .then((node: any) => clean(node?.caption)).catch(() => "");
+  return { children, create, ready, publish, creationId, sentCaption: caption, sentCaptionLength: [...caption].length, storedCaptionLength: [...storedCaption].length };
 }
 
 export async function publishInstagramContent(sql: Sql, input: InstagramPublishInput) {
