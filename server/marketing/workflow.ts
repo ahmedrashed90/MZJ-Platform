@@ -2960,7 +2960,7 @@ export async function workflowScheduleFiles(sql: Sql, schedule: Row): Promise<an
            (${sizeFallback}::boolean) or
            (profile.id is not null and profile.width is null and profile.height is null
             and profile.aspect_ratio=${aspect}::text and (profile.media_type is null or profile.media_type=i.media_kind)
-            and (profile.platform_codes='[]'::jsonb or profile.platform_codes @> to_jsonb(${platformCode}::text))))
+            and (profile.platform_codes='[]'::jsonb or profile.platform_codes @> to_jsonb(${platformCode}::text)))))
     order by link.sort_order,f.created_at,f.id`;
   if (!rows.length) throw new Error(W.productUnavailable);
   return rows;

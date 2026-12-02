@@ -86,6 +86,12 @@ test('UI: «نشر الآن» asks for confirmation and calls publish_line_now',
   assert.match(ui, /window\.confirm\('نشر هذا المنشور الآن/);
   assert.match(ui, /نشر الآن<\/button>/);
 });
+test('workflowScheduleFiles SQL is syntactically balanced (mocked SQL cannot catch a missing parenthesis)', () => {
+  const start = server.indexOf('export async function workflowScheduleFiles');
+  const q = server.slice(server.indexOf('select f.*', start), server.indexOf('order by link.sort_order', start))
+    .replace(/\$\{[^}]*\}/g, 'X').replace(/'[^']*'/g, '');
+  assert.equal((q.match(/\(/g) || []).length, (q.match(/\)/g) || []).length);
+});
 test('Cron honours per-post activation, Meta/YouTube only, and the approved hour', () => {
   const body = server.slice(server.indexOf('export async function runDueWorkflowPublications'), server.indexOf('export async function assertLegacyMarketingTarget'));
   assert.match(body, /code in\('facebook','instagram','youtube'\)/);
