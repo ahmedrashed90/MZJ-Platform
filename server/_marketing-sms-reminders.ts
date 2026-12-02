@@ -31,7 +31,38 @@ export async function ensureMarketingSmsSchema() {
     firebase_document_id text, error text, reserved_at timestamptz not null default now(), queued_at timestamptz,
     unique(item_id,cycle_key,item_status,stage,phone)
   )`;
+  await sql`create table if not exists marketing.sms_reminder_runner_status (
+    id smallint primary key default 1 check(id=1),
+    last_started_at timestamptz,
+    last_scheduled_at timestamptz,
+    last_trigger text not null default 'scheduled' check(last_trigger in ('scheduled','manual')),
+    last_finished_at timestamptz,
+    last_state text not null default 'never' check(last_state in ('never','running','ok','error')),
+    last_error text,
+    evaluated integer not null default 0,
+    queued integer not null default 0,
+    failed integer not null default 0,
+    active_rules integer not null default 0
+  )`;
+  await sql`insert into marketing.sms_reminder_runner_status(id) values(1) on conflict do nothing`;
   return sql;
+}
+
+export async function readMarketingSmsHealth() {
+  const sql = getSql();
+  const [row] = await sql<any[]>`select last_started_at,last_scheduled_at,last_trigger,last_finished_at,last_state,last_error,
+    evaluated,queued,failed,active_rules from marketing.sms_reminder_runner_status where id=1`;
+  return {
+    cronConfigured: Boolean(String(process.env.CRON_SECRET || '').trim()),
+    lastStartedAt: row?.last_started_at || null,
+    lastScheduledAt: row?.last_scheduled_at || null,
+    lastTrigger: row?.last_trigger || 'scheduled',
+    lastFinishedAt: row?.last_finished_at || null,
+    state: row?.last_state || 'never',
+    error: row?.last_error || null,
+    evaluated: Number(row?.evaluated || 0), queued: Number(row?.queued || 0),
+    failed: Number(row?.failed || 0), activeRules: Number(row?.active_rules || 0),
+  };
 }
 
 export class MarketingSmsTestInputError extends Error {
@@ -89,8 +120,8 @@ export async function sendMarketingSmsTest(phoneInput: unknown, actorId: string)
   }
 }
 
-export async function readMarketingSmsSettings(): Promise<ReminderSetting[]> {
-  const sql = await ensureMarketingSmsSchema();
+export async function readMarketingSmsSettings(db?: ReturnType<typeof getSql>): Promise<ReminderSetting[]> {
+  const sql = db ?? await ensureMarketingSmsSchema();
   const rows = await sql<any[]>`select item_status as status,stage,enabled,delay_minutes as minutes,recipient_phones as phones from marketing.sms_reminder_settings order by item_status,stage`;
   return defaultSettings.map(defaultRow => {
     const row = rows.find(r => r.status === defaultRow.status && Number(r.stage) === defaultRow.stage);
@@ -107,7 +138,8 @@ export async function saveMarketingSmsSettings(input: unknown, actorId: string) 
       if (!entry) throw new Error('إعدادات التذكيرات غير مكتملة');
       const minutes = Number(entry.minutes);
       if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080) throw new Error('المدة من دقيقة إلى 10080 دقيقة');
-      const rawPhones: string[] = Array.isArray(entry.phones) ? entry.phones : String(entry.phones || '').split(/[\s,;،]+/);
+      const rawPhones: string[] = (Array.isArray(entry.phones) ? entry.phones : [entry.phones || ''])
+        .flatMap((value: unknown) => String(value || '').split(/[\s,;،]+/)).filter(Boolean);
       const phones = [...new Set(rawPhones.map(value => normalizePhone(String(value))).filter(phone => /^9665\d{8}$/.test(phone)))];
       const hasInvalidPhone = rawPhones.some(raw => String(raw).trim() && !/^9665\d{8}$/.test(normalizePhone(String(raw))));
       if (hasInvalidPhone || phones.length > 20) throw new Error('أرقام المستلمين يجب أن تكون أرقام جوال سعودية صحيحة (حتى 20 رقمًا)');
@@ -173,42 +205,59 @@ async function isStillPending(row: PendingRow) {
 }
 
 /** Once a delivery is reserved, do not resend blindly after an ambiguous network outcome. */
-export async function runMarketingSmsReminders() {
+export async function runMarketingSmsReminders(trigger: 'scheduled' | 'manual' = 'scheduled') {
   const lock = await tryWithDatabaseAdvisoryLock('marketing-sms-reminders',async () => {
     const sql = await ensureMarketingSmsSchema();
-    const settings = (await readMarketingSmsSettings()).filter(s => s.enabled && s.phones.length);
-    if (!settings.length) return { evaluated: 0, queued: 0, failed: 0 };
-    const pending = await openPendingRows();
-    let queued=0,failed=0;
-    for (const row of pending.slice(0, 300)) {
-      for (const rule of settings.filter(s => s.status === row.item_status && row.elapsed_minutes >= s.minutes)) {
-        for (const phone of rule.phones) {
-          if (!await isStillPending(row)) continue;
-          const [reservation] = await sql<any[]>`
-            insert into marketing.sms_reminder_deliveries(item_id,cycle_key,item_status,stage,phone)
-            values(${row.item_id}::uuid,${row.cycle_key},${row.item_status},${rule.stage},${phone})
-            on conflict do nothing returning id::text`;
-          if (!reservation) continue;
-          try {
-            if (!await isStillPending(row)) {
-              await sql`update marketing.sms_reminder_deliveries set state='failed',error='تم الرد أو إتمام المراجعة' where id=${reservation.id}::uuid`;
-              continue;
+    await sql`update marketing.sms_reminder_runner_status set last_started_at=now(),
+      last_scheduled_at=case when ${trigger}='scheduled' then now() else last_scheduled_at end,
+      last_trigger=${trigger},last_state='running',last_error=null where id=1`;
+    let evaluated=0,queued=0,failed=0,activeRules=0;
+    try {
+      const settings = (await readMarketingSmsSettings(sql)).filter(s => s.enabled && s.phones.length);
+      activeRules = settings.length;
+      if (settings.length) {
+        const pending = await openPendingRows();
+        evaluated = pending.length;
+        for (const row of pending.slice(0, 300)) {
+          for (const rule of settings.filter(s => s.status === row.item_status && row.elapsed_minutes >= s.minutes)) {
+            for (const phone of rule.phones) {
+              if (!await isStillPending(row)) continue;
+              const [reservation] = await sql<any[]>`
+                insert into marketing.sms_reminder_deliveries(item_id,cycle_key,item_status,stage,phone)
+                values(${row.item_id}::uuid,${row.cycle_key},${row.item_status},${rule.stage},${phone})
+                on conflict do nothing returning id::text`;
+              if (!reservation) continue;
+              try {
+                if (!await isStillPending(row)) {
+                  await sql`update marketing.sms_reminder_deliveries set state='failed',error='تم الرد أو إتمام المراجعة' where id=${reservation.id}::uuid`;
+                  continue;
+                }
+                const sent = await queueFirebaseSms({
+                  byUid:'marketing-sms-scheduler', createdAt:new Date(), message:smsBody(row),
+                  meta:{ itemId:row.item_id, cycleKey:row.cycle_key, taskNo:row.task_no, status:row.item_status, reminderStage:rule.stage },
+                  phone, to:phone, source:'marketing', status:'queued',
+                });
+                await sql`update marketing.sms_reminder_deliveries set state='queued',firebase_document_id=${sent.documentId},queued_at=now() where id=${reservation.id}::uuid`;
+                queued++;
+              } catch (error) {
+                await sql`update marketing.sms_reminder_deliveries set state='failed',error=${String(error instanceof Error ? error.message : error).slice(0,500)} where id=${reservation.id}::uuid`;
+                failed++;
+              }
             }
-            const sent = await queueFirebaseSms({
-              byUid:'marketing-sms-scheduler', createdAt:new Date(), message:smsBody(row),
-              meta:{ itemId:row.item_id, cycleKey:row.cycle_key, taskNo:row.task_no, status:row.item_status, reminderStage:rule.stage },
-              phone, to:phone, source:'marketing', status:'queued',
-            });
-            await sql`update marketing.sms_reminder_deliveries set state='queued',firebase_document_id=${sent.documentId},queued_at=now() where id=${reservation.id}::uuid`;
-            queued++;
-          } catch (error) {
-            await sql`update marketing.sms_reminder_deliveries set state='failed',error=${String(error instanceof Error ? error.message : error).slice(0,500)} where id=${reservation.id}::uuid`;
-            failed++;
           }
         }
       }
+      await sql`update marketing.sms_reminder_runner_status set last_finished_at=now(),
+        last_state='ok',last_error=null,evaluated=${evaluated},queued=${queued},
+        failed=${failed},active_rules=${activeRules} where id=1`;
+      return { evaluated, queued, failed, activeRules };
+    } catch (error) {
+      const errorText = String(error instanceof Error ? error.message : error).slice(0,500);
+      await sql`update marketing.sms_reminder_runner_status set last_finished_at=now(),
+        last_state='error',last_error=${errorText},evaluated=${evaluated},queued=${queued},
+        failed=${failed},active_rules=${activeRules} where id=1`.catch(() => undefined);
+      throw error;
     }
-    return { evaluated:pending.length, queued, failed };
   });
-  return lock.acquired ? { busy:false, ...lock.result } : { busy:true, evaluated:0, queued:0, failed:0 };
+  return lock.acquired ? { busy:false, ...lock.result } : { busy:true, evaluated:0, queued:0, failed:0, activeRules:0 };
 }

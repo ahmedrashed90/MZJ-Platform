@@ -2813,7 +2813,9 @@ async function preparationDetail(sql: Sql, user: SessionUser, lineId: string, se
     if (target.status !== 'waiting' || !publishSettingFor(settingsNow, target.platform_code)) continue;
     const hour = defaultPublishTimeFor(settingsNow, target.platform_code, target.post_type_name);
     if (hour === text(target.publish_options?.publishTime)) continue;
-    await sql`update marketing.publish_schedule set publish_options=coalesce(publish_options,'{}'::jsonb) || ${sql.json({ publishTime: hour })}::jsonb,updated_at=now() where id=${target.schedule_id}::uuid and status='waiting'`;
+    // A GET work_prep request runs inside SET TRANSACTION READ ONLY.
+    // Present the current configured hour without mutating a schedule while reading.
+    // saveBulkPublishSettings synchronizes waiting schedules on the write path.
     target.publish_options = { ...(target.publish_options || {}), publishTime: hour };
   }
   const [draft] = await sql<any[]>`select format_ids from marketing.work_product_drafts where product_id=${product.id}::uuid`;

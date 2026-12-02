@@ -4,6 +4,7 @@ import { marketingFetch } from '../api';
 import '../marketing.css';
 
 type SmsRule = { status:'inquiry'|'submitted'; stage:1|2; enabled:boolean; minutes:number; phones:string[] };
+type SmsHealth = {cronConfigured:boolean;lastStartedAt:string|null;lastScheduledAt:string|null;lastTrigger:'scheduled'|'manual';lastFinishedAt:string|null;state:string;error:string|null;evaluated:number;queued:number;failed:number;activeRules:number};
 const initial: SmsRule[] = [
   {status:'inquiry',stage:1,enabled:false,minutes:10,phones:[]},
   {status:'inquiry',stage:2,enabled:false,minutes:20,phones:[]},
@@ -12,17 +13,26 @@ const initial: SmsRule[] = [
 ];
 export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }) {
   const [rows,setRows] = useState<SmsRule[]>(initial);
+  const [phoneDrafts,setPhoneDrafts] = useState<Record<string,string>>({});
   const [loading,setLoading] = useState(true);
   const [saving,setSaving] = useState(false);
   const [error,setError] = useState('');
   const [message,setMessage] = useState('');
   const [testPhone,setTestPhone] = useState('');
   const [testing,setTesting] = useState(false);
+  const [health,setHealth] = useState<SmsHealth|null>(null);
+  const [checking,setChecking] = useState(false);
+  const [checkResult,setCheckResult] = useState('');
   const [testError,setTestError] = useState('');
   const [testResult,setTestResult] = useState<{phone:string;documentId:string}|null>(null);
   async function load() {
     setLoading(true);setError('');
-    try { const result = await marketingFetch<{rows:SmsRule[]}>('/api/marketing/sms-settings');setRows(result.rows); }
+    try {
+      const result = await marketingFetch<{rows:SmsRule[];health?:SmsHealth}>('/api/marketing/sms-settings');
+      setRows(result.rows);
+      setPhoneDrafts(Object.fromEntries(result.rows.map(rule=>[`${rule.status}:${rule.stage}`,rule.phones.join('\n')])));
+      setHealth(result.health||null);
+    }
     catch(error) {setError(error instanceof Error?error.message:'تعذر تحميل الإعدادات');}
     finally {setLoading(false);}
   }
@@ -33,7 +43,13 @@ export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }
   }
   async function save() {
     setSaving(true);setError('');setMessage('');
-    try {const result=await marketingFetch<{rows:SmsRule[]}>('/api/marketing/sms-settings',{method:'PUT',body:JSON.stringify({rows})});setRows(result.rows);setMessage('تم حفظ إعدادات SMS+ الخاصة بالتسويق');}
+    try {
+      const payload = rows.map(rule=>({...rule,phones:phoneDrafts[`${rule.status}:${rule.stage}`]??rule.phones.join('\n')}));
+      const result=await marketingFetch<{rows:SmsRule[]}>('/api/marketing/sms-settings',{method:'PUT',body:JSON.stringify({rows:payload})});
+      setRows(result.rows);
+      setPhoneDrafts(Object.fromEntries(result.rows.map(rule=>[`${rule.status}:${rule.stage}`,rule.phones.join('\n')])));
+      setMessage('تم حفظ إعدادات SMS+ الخاصة بالتسويق');
+    }
     catch(error){setError(error instanceof Error?error.message:'تعذر الحفظ');}
     finally {setSaving(false);}
   }
@@ -46,16 +62,42 @@ export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }
     } catch (failure) { setTestError(failure instanceof Error ? failure.message : 'تعذر إضافة رسالة الاختبار إلى SMS+'); }
     finally { setTesting(false); }
   }
+  async function runDueCheck() {
+    setChecking(true);setError('');setCheckResult('');
+    try {
+      const result = await marketingFetch<{run:{busy:boolean;evaluated:number;queued:number;failed:number;activeRules:number};health:SmsHealth}>(
+        '/api/marketing/sms-settings',{method:'POST',body:JSON.stringify({action:'run_due'})});
+      setHealth(result.health);
+      setCheckResult(result.run.busy ? 'يوجد فحص آخر قيد التنفيذ' :
+        `تم فحص ${result.run.evaluated} مطلوب، وإضافة ${result.run.queued} رسالة إلى SMS+، وفشل ${result.run.failed} إرسال. قواعد التنبيه المفعّلة: ${result.run.activeRules}.`);
+    } catch (failure) { setError(failure instanceof Error?failure.message:'تعذر تشغيل فحص التذكيرات'); }
+    finally {setChecking(false);}
+  }
   return <section className="marketing-sms-settings" aria-label="تنبيهات SMS+ للتسويق">
     <header className="marketing-sms-settings-head"><h3>SMS+ — تنبيهات التنفيذ</h3><button type="button" className="secondary" onClick={()=>void load()} disabled={loading||saving}><ArrowClockwise size={18}/>تحديث</button></header>
     {error && <p className="connection-banner" role="alert">{error}</p>}{message && <p className="success-banner">{message}</p>}
     <p className="marketing-sms-settings-intro">يبدأ العداد من لحظة إرسال الاستفسار أو تسليم المطلوب للمراجعة. لا يُرسل تذكير إذا تم الرد أو اتخاذ قرار المراجعة. الرسائل تُضاف إلى SMS+ تلقائيًا من السيرفر.</p>
+    <div className="marketing-sms-test" aria-label="حالة فحص تذكيرات التسويق">
+      <h4>حالة التذكيرات التلقائية</h4>
+      {!health?.cronConfigured && <p role="alert" className="connection-banner">لم يتم العثور على CRON_SECRET في بيئة التشغيل. إرسال الاختبار اليدوي قد يعمل، لكن الفحص المجدول يحتاج إعداد المتغير في Vercel.</p>}
+      <p>{health?.lastScheduledAt
+        ? `آخر فحص مجدول: ${new Date(health.lastScheduledAt).toLocaleString('ar-SA',{timeZone:'Asia/Riyadh'})}`
+        : 'لم يتم رصد أي فحص مجدول حتى الآن.'}</p>
+      {health?.lastStartedAt && <p>آخر تشغيل ({health.lastTrigger==='manual'?'يدوي':'تلقائي'}): {new Date(health.lastStartedAt).toLocaleString('ar-SA',{timeZone:'Asia/Riyadh'})} · {health.state==='ok'?'مكتمل':health.state==='running'?'قيد التنفيذ':'فشل'}</p>}
+      {health?.lastStartedAt && <p>الطلبات المفحوصة: {health.evaluated} · الرسائل المضافة: {health.queued} · الفاشلة: {health.failed} · قواعد التنبيه المفعّلة: {health.activeRules}</p>}
+      {health?.error && <p className="connection-banner" role="alert">آخر خطأ: {health.error}</p>}
+      <button type="button" className="secondary" disabled={readOnly||loading||saving||checking} onClick={()=>void runDueCheck()}>
+        <ArrowClockwise size={18}/>{checking?'جارٍ الفحص':'فحص وإرسال التذكيرات المستحقة الآن'}
+      </button>
+      {checkResult && <p className="success-banner" role="status">{checkResult}</p>}
+      <small>الفحص اليدوي يرسل التذكيرات المستحقة الآن فقط، ولا يكرر التذكير المُسجّل. التشغيل التلقائي يعتمد على Cron.</small>
+    </div>
     <div className="marketing-sms-settings-groups">{(['inquiry','submitted'] as const).map(status=><div className="marketing-sms-settings-group" key={status}>
       <h4>{status==='inquiry'?'قيد الاستفسار':'قيد المراجعة'}</h4>
       <div className="marketing-sms-settings-pair">{rows.filter(row=>row.status===status).map(rule=><div className="marketing-sms-rule" key={rule.stage}>
         <label className="marketing-sms-active"><input type="checkbox" checked={rule.enabled} disabled={loading||saving||readOnly} onChange={event=>change(status,rule.stage,{enabled:event.target.checked})}/><strong>التذكير {rule.stage===1?'الأول':'الثاني'}</strong></label>
         <label>الإرسال بعد (دقيقة)<input type="number" min="1" max="10080" step="1" value={rule.minutes} disabled={loading||saving||readOnly} onChange={event=>change(status,rule.stage,{minutes:Number(event.target.value)})}/></label>
-        <label>أرقام الجوال المستلمة (رقم لكل سطر)<textarea rows={3} dir="ltr" placeholder="05XXXXXXXX" value={rule.phones.join('\n')} disabled={loading||saving||readOnly} onChange={event=>change(status,rule.stage,{phones:event.target.value.split(/[\n,;، ]+/).filter(Boolean)})}/></label>
+        <label>أرقام الجوال المستلمة (رقم لكل سطر)<textarea rows={3} dir="ltr" placeholder="05XXXXXXXX" value={phoneDrafts[`${status}:${rule.stage}`]??rule.phones.join('\n')} disabled={loading||saving||readOnly} onChange={event=>{setPhoneDrafts(current=>({...current,[`${status}:${rule.stage}`]:event.target.value}));setMessage('');}}/></label>
       </div>)}</div>
     </div>)}</div>
     <button type="button" className="primary" disabled={saving||loading||readOnly} onClick={()=>void save()}><FloppyDisk size={18}/>{saving?'جاري الحفظ':'حفظ إعدادات SMS+'}</button>
