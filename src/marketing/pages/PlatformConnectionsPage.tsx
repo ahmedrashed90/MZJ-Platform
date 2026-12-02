@@ -38,6 +38,7 @@ import {
 } from "../../../shared/youtube-publishing";
 import { marketingDate, marketingFetch } from "../api";
 import { MarketingAlert, MarketingPage } from "../components/MarketingPage";
+import { BulkPublishSettingsPanel } from "../components/BulkPublishSettingsPanel";
 
 type ProviderCode = "meta" | "tiktok" | "youtube" | "google_ads";
 type GoogleAdAccount = { id: string; name: string; currency: string; timeZone: string; manager: boolean; loginCustomerId: string };
@@ -511,6 +512,8 @@ export function PlatformConnectionsPage({ embedded = false }: { embedded?: boole
           <footer><button type="button" className="primary" onClick={() => void selectPage()} disabled={!selectedPageId || loading === "page"}>{loading === "page" ? <SpinnerGap className="marketing-spin" size={17} /> : <ShieldCheck size={17} />}حفظ الصفحة وإكمال الربط</button><button type="button" className="danger" onClick={() => void cancelPending("meta")} disabled={loading === "page"}><LinkBreak size={17} />إلغاء عملية الربط</button></footer>
         </section>
       ) : null}
+
+      <BulkPublishSettingsPanel canManage={Boolean(payload?.canManage)} />
 
       <section className="marketing-connection-history">
         <header><div><ClockCounterClockwise size={22} /><span><h2>سجل ربط المنصات</h2><p>آخر عمليات الربط والفحص والفصل بدون تسجيل أي توكنات.</p></span></div></header>

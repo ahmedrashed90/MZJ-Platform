@@ -1,0 +1,96 @@
+import type { getSql } from "./_db.js";
+import type { SessionUser } from "./_auth.js";
+import { defaultWorkPublishTime, workBulkPublishKey, WORK_BULKPUBLISH_PLATFORM_ALIASES, type WorkBulkPublishKey } from "../shared/marketing-workflow.js";
+import { normalizeMarketingPublishFormat } from "../shared/marketing-publishing.js";
+
+type Sql = ReturnType<typeof getSql>;
+
+/** queued: the post is sent to BulkPublish ahead of time and BulkPublish publishes it at the approved hour.
+ *  at_time: the platform holds the post and sends it to BulkPublish when the approved hour arrives (BulkPublish publishes within minutes). */
+export type BulkPublishMode = "queued" | "at_time";
+export type BulkPublishTimes = { video: string; story: string; post: string };
+export type BulkPublishPlatformSettings = { mode: BulkPublishMode; times: BulkPublishTimes };
+export type BulkPublishSettings = Record<WorkBulkPublishKey, BulkPublishPlatformSettings>;
+
+export const BULKPUBLISH_SETTING_KEYS = Object.keys(WORK_BULKPUBLISH_PLATFORM_ALIASES) as WorkBulkPublishKey[];
+
+// Approved hours (Asia/Riyadh) per platform. «video» = reel/video/Spotlight, «story», «post» = photo post/carousel.
+const DEFAULT_TIMES: Record<WorkBulkPublishKey, BulkPublishTimes> = {
+  tiktok: { video: "20:00", story: "11:30", post: "20:00" },
+  snapchat: { video: "19:30", story: "17:45", post: "17:45" },
+  linkedin: { video: "10:00", story: "10:00", post: "10:00" },
+  google_my_business: { video: "10:00", story: "10:00", post: "10:00" },
+  x: { video: "12:00", story: "12:00", post: "12:00" },
+};
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function defaultBulkPublishSettings(): BulkPublishSettings {
+  const out = {} as BulkPublishSettings;
+  for (const key of BULKPUBLISH_SETTING_KEYS) out[key] = { mode: "queued", times: { ...DEFAULT_TIMES[key] } };
+  return out;
+}
+
+export function normalizeBulkPublishSettings(value: unknown, strict = false): BulkPublishSettings {
+  const source = value && typeof value === "object" ? (value as Record<string, any>) : {};
+  const out = defaultBulkPublishSettings();
+  for (const key of BULKPUBLISH_SETTING_KEYS) {
+    const entry = source[key] && typeof source[key] === "object" ? source[key] : {};
+    if (entry.mode === "queued" || entry.mode === "at_time") out[key].mode = entry.mode;
+    else if (strict && entry.mode !== undefined) throw new Error("طريقة الجدولة غير صالحة");
+    const times = entry.times && typeof entry.times === "object" ? entry.times : {};
+    for (const slot of ["video", "story", "post"] as const) {
+      const raw = typeof times[slot] === "string" ? times[slot].trim() : "";
+      if (TIME.test(raw)) out[key].times[slot] = raw;
+      else if (strict && raw) throw new Error("وقت النشر الافتراضي يجب أن يكون بصيغة ساعة ودقيقة");
+    }
+  }
+  return out;
+}
+
+/** A missing table (SQL not run yet) means "defaults": publishing must never depend on this table existing. */
+export async function getBulkPublishSettings(sql: Sql): Promise<BulkPublishSettings> {
+  try {
+    const rows = await sql<any[]>`select platform,settings from marketing.bulkpublish_settings`;
+    const merged: Record<string, unknown> = {};
+    for (const row of rows) merged[String(row.platform)] = row.settings;
+    return normalizeBulkPublishSettings(merged);
+  } catch {
+    return defaultBulkPublishSettings();
+  }
+}
+
+export async function saveBulkPublishSettings(sql: Sql, user: SessionUser, value: unknown) {
+  const settings = normalizeBulkPublishSettings(value, true);
+  await sql`create table if not exists marketing.bulkpublish_settings (
+    platform text primary key,
+    settings jsonb not null default '{}'::jsonb,
+    updated_by uuid references core.users(id) on delete set null,
+    updated_at timestamptz not null default now()
+  )`;
+  for (const key of BULKPUBLISH_SETTING_KEYS) {
+    await sql`insert into marketing.bulkpublish_settings(platform,settings,updated_by,updated_at)
+      values(${key},${sql.json(JSON.parse(JSON.stringify(settings[key])))},${user.id}::uuid,now())
+      on conflict(platform) do update set settings=excluded.settings,updated_by=excluded.updated_by,updated_at=now()`;
+  }
+  return { ok: true, settings, message: "تم حفظ إعدادات جدولة BulkPublish" };
+}
+
+export function bulkPublishSettingFor(settings: BulkPublishSettings, platformCode: unknown): BulkPublishPlatformSettings | null {
+  const key = workBulkPublishKey(platformCode);
+  return key ? settings[key] : null;
+}
+
+/** Platform codes (all aliases) whose posts are held until the approved hour. */
+export function bulkPublishAtTimeCodes(settings: BulkPublishSettings): string[] {
+  return BULKPUBLISH_SETTING_KEYS.filter(key => settings[key].mode === "at_time").flatMap(key => [...WORK_BULKPUBLISH_PLATFORM_ALIASES[key]] as string[]);
+}
+
+/** Default hour for a new post of a BulkPublish platform; other platforms keep the approved code defaults. */
+export function defaultPublishTimeFor(settings: BulkPublishSettings, platformCode: string | null | undefined, formatName: string | null | undefined): string {
+  const entry = bulkPublishSettingFor(settings, platformCode);
+  if (!entry) return defaultWorkPublishTime(platformCode, formatName);
+  const format = normalizeMarketingPublishFormat(String(formatName || ""));
+  if (format === "story") return entry.times.story;
+  if (format === "photo_post" || format === "carousel" || format === "post") return entry.times.post;
+  return entry.times.video;
+}

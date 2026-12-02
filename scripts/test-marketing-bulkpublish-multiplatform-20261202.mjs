@@ -49,7 +49,7 @@ try {
   for (const code of ['facebook', 'instagram', 'youtube', '', null]) assert.throws(() => m.bulkPublishPlatform(code), /BulkPublish/);
   const sharedSource = fs.readFileSync('shared/marketing-workflow.ts', 'utf8');
   const adapterSource = fs.readFileSync('server/_marketing-bulkpublish.ts', 'utf8');
-  for (const [key, list] of Object.entries({ tiktok: ['tiktok'], linkedin: ['linkedin'], snapchat: ['snapchat', 'snap'], google_my_business: ['google', 'google_business', 'google_my_business', 'gmb', 'googlebusiness'], x: ['x', 'twitter'] })) {
+  for (const [key, list] of Object.entries({ tiktok: ['tiktok'], linkedin: ['linkedin'], snapchat: ['snapchat', 'snap'], google_my_business: ['google', 'google-ads', 'google_business', 'google_my_business', 'gmb', 'googlebusiness'], x: ['x', 'twitter'] })) {
     const quoted = list.map(a => `'${a}'`).join(', ');
     assert.ok(sharedSource.includes(`${key}: [${quoted}]`), `shared aliases for ${key}`);
     assert.ok(adapterSource.includes(`${key}: [${quoted}]`), `adapter aliases for ${key}`);
@@ -136,3 +136,7 @@ try {
   globalThis.fetch = originalFetch;
   if (originalKey === undefined) delete process.env.BULKPUBLISH_API_KEY; else process.env.BULKPUBLISH_API_KEY = originalKey;
 }
+
+// The agenda stores Google under the platform code «google-ads»; it must route to Google Business via BulkPublish.
+assert.equal(m.bulkPublishPlatform('google-ads'), 'google_my_business');
+console.log('PASS: google-ads platform code routes to Google Business');

@@ -105,7 +105,7 @@ export const WORK_BULKPUBLISH_PLATFORM_ALIASES = {
   tiktok: ['tiktok'],
   linkedin: ['linkedin'],
   snapchat: ['snapchat', 'snap'],
-  google_my_business: ['google', 'google_business', 'google_my_business', 'gmb', 'googlebusiness'],
+  google_my_business: ['google', 'google-ads', 'google_business', 'google_my_business', 'gmb', 'googlebusiness'],
   x: ['x', 'twitter'],
 } as const;
 export type WorkBulkPublishKey = keyof typeof WORK_BULKPUBLISH_PLATFORM_ALIASES;

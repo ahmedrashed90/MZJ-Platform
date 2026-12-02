@@ -47,6 +47,7 @@ import { autoRefreshExternalMetaMetrics, refreshExternalMetaMetrics, syncMetaEng
 import { metaAdsData, saveMetaAdsCampaignManager } from "../_marketing-meta-ads.js";
 import { googleAdsData, createPausedGoogleAdsSearchCampaign, changeGoogleAdsCampaignStatus } from "../_marketing-google-ads.js";
 import { marketingSocialAccountsOverview } from "../_marketing-social-accounts.js";
+import { getBulkPublishSettings, bulkPublishSettingFor } from "../_marketing-bulkpublish-settings.js";
 import { bulkPublishConfigured, scheduleBulkPublish, bulkPublishPlatform, bulkPublishMediaKind } from "../_marketing-bulkpublish.js";
 import { tiktokAdsData, linkTikTokAdsToken, disconnectTikTokAds, changeTikTokAdsCampaignStatus, createPausedTikTokAdsCampaign, tiktokAdsBuilderOptions, createPausedTikTokAdsAdGroup, createPausedTikTokAdsAd } from "../_marketing-tiktok-ads.js";
 import { backfillPublishedPosts, engagementData, engagementResultsData, manageEngagementItem, recordPublishedPost, refreshEngagementMetrics, subscribeMetaEngagementWebhooks } from "../_marketing-engagement.js";
@@ -3756,7 +3757,8 @@ async function publishScheduleItem(sql:ReturnType<typeof getSql>,schedule:any,us
     for(const approved of files)approvedMedia.push({fileName:clean(approved.original_name),mimeType:clean(approved.mime_type),fileUrl:await finalMediaDeliveryUrl(sql,approved)});
     // «نشر الآن» schedules a few minutes ahead (BulkPublish only accepts future times); otherwise use the approved date/time.
     let publishDay=isoDate(schedule.publish_date),publishAt=clean(publishOptions.publishTime)||'20:00';
-    if(publishOptions.publishNow===true){
+    const holdUntilTime=bulkPublishSettingFor(await getBulkPublishSettings(sql),schedule.platform_code)?.mode==='at_time';
+    if(publishOptions.publishNow===true||holdUntilTime){
       const soon=new Date(Date.now()+4*60_000).toLocaleString('sv-SE',{timeZone:'Asia/Riyadh'});
       publishDay=soon.slice(0,10);publishAt=soon.slice(11,16);
     }

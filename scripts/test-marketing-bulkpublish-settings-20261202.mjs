@@ -1,0 +1,51 @@
+/** Offline checks: per-platform BulkPublish scheduling settings (mode + default hours). */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+let out = ts.transpileModule(fs.readFileSync('server/_marketing-bulkpublish-settings.ts', 'utf8'), { fileName: 'x.ts', compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
+// Standalone: stub the two shared imports with the same contract.
+out = out.replace(/import \{[^}]*\} from "\.\.\/shared\/marketing-workflow\.js";/, `
+const WORK_BULKPUBLISH_PLATFORM_ALIASES = { tiktok: ['tiktok'], linkedin: ['linkedin'], snapchat: ['snapchat','snap'], google_my_business: ['google','google-ads','google_business','google_my_business','gmb','googlebusiness'], x: ['x','twitter'] };
+const workBulkPublishKey = c => Object.entries(WORK_BULKPUBLISH_PLATFORM_ALIASES).find(([, a]) => a.includes(c))?.[0] ?? null;
+const defaultWorkPublishTime = () => '20:00';`).replace(/import \{[^}]*\} from "\.\.\/shared\/marketing-publishing\.js";/, `const normalizeMarketingPublishFormat = n => /story|ستوري/i.test(n) ? 'story' : /صور|photo|post|بوست/i.test(n) ? 'photo_post' : 'reel';`);
+const m = await import(`data:text/javascript;base64,${Buffer.from(out).toString('base64')}`);
+
+const d = m.defaultBulkPublishSettings();
+assert.deepEqual(Object.keys(d).sort(), ['google_my_business', 'linkedin', 'snapchat', 'tiktok', 'x']);
+assert.equal(d.tiktok.mode, 'queued');
+assert.equal(m.defaultPublishTimeFor(d, 'tiktok', 'ريل / فيديو'), '20:00');
+assert.equal(m.defaultPublishTimeFor(d, 'tiktok', 'ستوري'), '11:30');
+assert.equal(m.defaultPublishTimeFor(d, 'snap', 'ستوري'), '17:45');
+assert.equal(m.defaultPublishTimeFor(d, 'google-ads', 'منشور'), '10:00');
+assert.equal(m.defaultPublishTimeFor(d, 'instagram', 'ريل'), '20:00', 'non-BulkPublish platforms keep the code default');
+
+const custom = m.normalizeBulkPublishSettings({ tiktok: { mode: 'at_time', times: { video: '21:15' } }, linkedin: { mode: 'bogus', times: { video: '25:99' } } });
+assert.equal(custom.tiktok.mode, 'at_time');
+assert.equal(custom.tiktok.times.video, '21:15');
+assert.equal(custom.tiktok.times.story, '11:30', 'unset slots keep defaults');
+assert.equal(custom.linkedin.mode, 'queued', 'invalid values fall back when reading');
+assert.equal(custom.linkedin.times.video, '10:00');
+assert.throws(() => m.normalizeBulkPublishSettings({ tiktok: { mode: 'bogus' } }, true), /طريقة الجدولة/);
+assert.throws(() => m.normalizeBulkPublishSettings({ tiktok: { times: { video: '25:99' } } }, true), /وقت النشر/);
+assert.deepEqual(m.bulkPublishAtTimeCodes(custom), ['tiktok']);
+assert.equal(m.bulkPublishSettingFor(custom, 'snap').mode, 'queued');
+assert.equal(m.bulkPublishSettingFor(custom, 'facebook'), null);
+
+// A missing table must never break publishing: reads fall back to defaults.
+const broken = async () => { throw new Error('relation does not exist'); };
+broken.json = v => v;
+assert.deepEqual(await m.getBulkPublishSettings(broken), d);
+
+// Wiring.
+const wf = fs.readFileSync('server/marketing/workflow.ts', 'utf8');
+assert.match(wf, /defaultPublishTimeFor\(await getBulkPublishSettings\(sql\)/);
+assert.match(wf, /publish_platform\.code not in \$\{sql\(heldCodes\)\}/);
+assert.match(wf, /mode === 'at_time'/);
+const idx = fs.readFileSync('server/marketing/index.ts', 'utf8');
+assert.match(idx, /holdUntilTime/);
+const api = fs.readFileSync('server/marketing/platform-connections.ts', 'utf8');
+assert.match(api, /save_bulkpublish_settings/);
+assert.match(fs.readFileSync('src/marketing/pages/PlatformConnectionsPage.tsx', 'utf8'), /BulkPublishSettingsPanel/);
+console.log('PASS: BulkPublish scheduling settings (mode, default hours, fallback, wiring)');

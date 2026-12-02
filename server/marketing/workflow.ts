@@ -1,5 +1,6 @@
 import { getPlanExecutorDates, savePlanExecutorDates, planExecutorDatesSchemaReady } from './plan-executor-dates.js';
 import { applyApprovedPlanExecutorDates } from './approved-executor-dates.js';
+import { getBulkPublishSettings, bulkPublishSettingFor, bulkPublishAtTimeCodes, defaultPublishTimeFor } from '../_marketing-bulkpublish-settings.js';
 import { bulkPublishConfigured, riyadhPublishIso, bulkPublishStatus, rescheduleBulkPublish, bulkPublishLabel } from '../_marketing-bulkpublish.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { randomUUID } from 'node:crypto';
@@ -2893,7 +2894,7 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
       if (!currentFormat) throw new Error(W.selectFormats);
       const old = existing.find(t => t.post_type_id === formatId);
       if (old && ['published', 'scheduled', 'processing', 'verification_required'].includes(old.status)) continue;
-      const publishTime = requestedTime || defaultWorkPublishTime(format.platform_code, format.name);
+      const publishTime = requestedTime || (workPlatformUsesBulkPublish(format.platform_code) ? defaultPublishTimeFor(await getBulkPublishSettings(sql), format.platform_code, format.name) : defaultWorkPublishTime(format.platform_code, format.name));
       const options = { workflowProductId: line.product_id, workflowLineId: lineId, workflowKind: line.kind,
         format: normalizeMarketingPublishFormat(format.name), youtube, publishTime, manualOnly: !autoPublishReady, sizeFallback,
         aspectRatio: workTargetAspectRatio(format, product.media_kind), platformCode: format.platform_code,
@@ -3010,7 +3011,12 @@ async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: W
       if (!activePlan) throw new Error('النشر غير مفعل أو تم إلغاء جدول النشر');
       if (!workPlatformPublishable(schedule.platform_code)) throw new Error(W.invalid);
       if (!text(schedule.caption) || !text(schedule.hashtags)) throw new Error(W.requiredFields);
-      if (workPlatformUsesBulkPublish(schedule.platform_code)) { if (!immediate) riyadhPublishIso(workDate(schedule.publish_date), text(schedule.publish_options?.publishTime || '20:00')); }
+      if (workPlatformUsesBulkPublish(schedule.platform_code)) {
+        // «at_time» posts reach this point only when their hour has come; BulkPublish then publishes within a few minutes.
+        if (bulkPublishSettingFor(await getBulkPublishSettings(sql), schedule.platform_code)?.mode === 'at_time') {
+          const riyadhNow = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Riyadh' }).slice(0, 16).replace(' ', 'T');
+          if (!immediate && `${workDate(schedule.publish_date)}T${text(schedule.publish_options?.publishTime) || '00:00'}` > riyadhNow) throw new Error('موعد النشر لم يحن بعد');
+        } else if (!immediate) riyadhPublishIso(workDate(schedule.publish_date), text(schedule.publish_options?.publishTime || '20:00')); }
       else {
         const riyadhNow = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Riyadh' }).slice(0, 16).replace(' ', 'T');
         const publishDate = workDate(schedule.publish_date);
@@ -3261,6 +3267,8 @@ async function activateWorkflowPlan(sql: Sql, user: SessionUser, body: Row, serv
  * ambiguous provider responses must remain verification_required, not retried. */
 export async function runDueWorkflowPublications(sql: Sql, services: WorkflowServices) {
   await assertMarketingWorkflowReady(sql);
+  const atTimeCodes = bulkPublishAtTimeCodes(await getBulkPublishSettings(sql));
+  const heldCodes = atTimeCodes.length ? atTimeCodes : ['__none__'];
   const due = await sql<any[]>`select target.schedule_id::text,coalesce(nullif(s.publish_options->>'activatedBy','')::uuid,p.activated_by,p.created_by)::text as publisher_id
     from marketing.work_publish_targets target
     join marketing.work_plan_items line on line.id=target.line_id
@@ -3276,7 +3284,7 @@ export async function runDueWorkflowPublications(sql: Sql, services: WorkflowSer
       and coalesce(line.manual_post_url,'')='' and s.publish_options->>'manualOnly' is distinct from 'true'
       -- Meta/YouTube: date AND the approved hour (Asia/Riyadh): nothing goes out before its time.
       -- BulkPublish platforms are queued at the provider ahead of time, so they are not time-gated here.
-      and (publish_platform.code in ${sql(WORK_BULKPUBLISH_PLATFORM_CODES)} or (s.publish_date + coalesce(nullif(s.publish_options->>'publishTime','')::time,time '00:00')) <= (now() at time zone 'Asia/Riyadh'))
+      and ((publish_platform.code in ${sql(WORK_BULKPUBLISH_PLATFORM_CODES)} and publish_platform.code not in ${sql(heldCodes)}) or (s.publish_date + coalesce(nullif(s.publish_options->>'publishTime','')::time,time '00:00')) <= (now() at time zone 'Asia/Riyadh'))
     order by s.publish_date,s.created_at,s.id limit 12`;
   const results: { scheduleId: string; ok: boolean; error?: string }[] = [];
   for (const target of due) {
@@ -3308,7 +3316,25 @@ export async function runDueWorkflowPublications(sql: Sql, services: WorkflowSer
       if (checked?.status === 'published') confirmed++;
     } catch { /* leave scheduled; a person can verify manually */ }
   }
-  return { ok: true, checked: due.length, published: results.filter(r => r.ok).length, errors: results.filter(r => !r.ok).length, bulkChecked: pending.length, bulkConfirmed: confirmed };
+  // Some platforms (TikTok especially) confirm the post before the public link exists. Keep asking for a few hours until the link is stored.
+  const missingLink = await sql<any[]>`select s.id::text as schedule_id,s.publish_result->>'postId' as post_id,pl.code as platform_code
+    from marketing.work_publish_targets target
+    join marketing.publish_schedule s on s.id=target.schedule_id
+    join marketing.platforms pl on pl.id=s.platform_id
+    where s.status='published' and s.publish_result->>'provider'='bulkpublish' and pl.code in ${sql(WORK_BULKPUBLISH_PLATFORM_CODES)}
+      and coalesce(s.publish_result->>'url','')='' and s.published_at > now() - interval '6 hours'
+    order by s.updated_at limit 10`;
+  let linked = 0;
+  for (const row of missingLink) {
+    try {
+      const latest = await bulkPublishStatus(row.platform_code, Number(row.post_id));
+      if (!latest.url) continue;
+      await sql`update marketing.publish_schedule set publish_result=coalesce(publish_result,'{}'::jsonb) || ${sql.json({ url: latest.url, provider_post_url: latest.url })}::jsonb,updated_at=now()
+        where id=${row.schedule_id}::uuid and status='published' and coalesce(publish_result->>'url','')=''`;
+      linked++;
+    } catch { /* try again on the next tick */ }
+  }
+  return { ok: true, checked: due.length, published: results.filter(r => r.ok).length, errors: results.filter(r => !r.ok).length, bulkChecked: pending.length, bulkConfirmed: confirmed, bulkLinked: linked };
 }
 
 /** Old native endpoints must not mutate records owned by the rebuilt workflow. */

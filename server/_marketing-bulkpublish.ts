@@ -10,7 +10,7 @@ const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
 
 export type BulkPublishPlatform = 'tiktok' | 'linkedin' | 'snapchat' | 'google_my_business' | 'x';
 /** Must stay identical to WORK_BULKPUBLISH_PLATFORM_ALIASES in shared/marketing-workflow.ts (a test enforces it). */
-const CODE_ALIASES: Record<BulkPublishPlatform, string[]> = { tiktok: ['tiktok'], linkedin: ['linkedin'], snapchat: ['snapchat', 'snap'], google_my_business: ['google', 'google_business', 'google_my_business', 'gmb', 'googlebusiness'], x: ['x', 'twitter'] };
+const CODE_ALIASES: Record<BulkPublishPlatform, string[]> = { tiktok: ['tiktok'], linkedin: ['linkedin'], snapchat: ['snapchat', 'snap'], google_my_business: ['google', 'google-ads', 'google_business', 'google_my_business', 'gmb', 'googlebusiness'], x: ['x', 'twitter'] };
 type FinalMedia = { fileName: string; mimeType: string; fileUrl: string };
 type Kind = 'video' | 'images';
 
