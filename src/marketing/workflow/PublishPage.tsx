@@ -9,7 +9,7 @@ import { fileUrl, showDate, useWorkQuery, workPost } from './api';
 import { AgendaSyncButton } from './AgendaSyncButton';
 import { ProductReference } from './ProductReference';
 import type { WorkCapabilities, WorkPlanLine, WorkProduct, WorkFormat } from '../../../shared/marketing-workflow';
-import { workPlatformUsesBulkPublish } from '../../../shared/marketing-workflow';
+import { workPlatformUsesBulkPublish, workPlatformPublishable } from '../../../shared/marketing-workflow';
 import { normalizeYouTubePublishOptions, YOUTUBE_CATEGORY_FALLBACKS, type YouTubePublishOptions, type YouTubePublishSettings, type YouTubeOptionItem } from '../../../shared/youtube-publishing';
 const ManualPublishPage = lazy(() => import('../pages/ManualPublishPage').then(module => ({ default: module.ManualPublishPage })));
 
@@ -194,6 +194,22 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     catch (failure) { await refresh().catch(() => undefined); setError(failure instanceof Error ? failure.message : W.invalid); }
     finally { setBusy(false); }
   }
+  /** «نشر الآن» before the prep was ever saved: save the prep (creates the platform targets), then publish now.
+   * Same server gates as the saved flow (approved plan, saved copy, compatible approved files, publish setting, permission). */
+  const hasLiveTarget = data.targets.some(target => target.status !== 'cancelled');
+  const selectedPublishable = availableFormats.some(format => formatIds.includes(format.id) && workPlatformPublishable(format.platform_code));
+  async function savePrepAndPublishNow() {
+    if (busy) return;
+    if (!caption.trim() || !hashtags.trim()) { setError('احفظ الكابشن والهاشتاج أولًا'); return; }
+    if (!window.confirm('حفظ تجهيز النشر ثم نشر هذا المنشور الآن علنًا على حساب MZJ الحقيقي؟ لا يمكن التراجع من السيستم بعد النشر.')) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube, ...(isTikTok ? { publishTime } : {}) });
+      const result = await workPost<{ message?: string }>('publish_line_now', { lineId: data.line.id });
+      await refresh(); setMessage(result?.message || W.published);
+    } catch (failure) { await refresh().catch(() => undefined); setError(failure instanceof Error ? failure.message : W.invalid); }
+    finally { setBusy(false); }
+  }
   async function saveLink() {
     if (busy || !data.canSaveLinks || linkFinalized) return;
     if (!postUrl.trim()) { setError('أدخل رابط المنشور قبل الحفظ.'); return; }
@@ -321,6 +337,11 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
               <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void toggleAuto(true)}>تفعيل النشر</button>
               <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void publishNow()}>نشر الآن</button>
             </>}
+      </div>}
+      {!hasLiveTarget && selectedPublishable && !linkFinalized && data.autoPublish?.enabled && <div className="mkw-auto-publish" data-testid="line-publish-now-unsaved">
+        <strong>النشر التلقائي من المنصة</strong>
+        <small>يحفظ التجهيز الحالي ثم ينشر فورًا، دون انتظار موعد النشر المعتمد.</small>
+        <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !caption.trim() || !hashtags.trim()} onClick={() => void savePrepAndPublishNow()}>نشر الآن</button>
       </div>}
       {!autoTarget && data.targets.some(target => target.status !== 'cancelled') && !linkFinalized && <small>هذه المنصة تُنشر خارج المنصة (Zernio أو يدويًا)؛ انشر ثم احفظ الرابط.</small>}
       {data.canSaveLinks && !linkFinalized && !orphanedOriginalUrl && <button type="button" className="secondary" disabled={busy || !postUrl.trim()} onClick={() => void saveLink()}>حفظ رابط المنشور نهائيًا</button>}

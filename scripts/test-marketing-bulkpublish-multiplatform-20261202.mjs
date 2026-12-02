@@ -115,6 +115,11 @@ try {
   assert.match(index, /workPlatformUsesBulkPublish\(schedule\.platform_code\)/); assert.match(index, /scheduleBulkPublish\(\{platform:bulkPlatform/);
   assert.match(index, /publishOptions\.publishNow===true/);
   assert.match(ui, /workPlatformUsesBulkPublish/); assert.doesNotMatch(ui, /platform_code === 'tiktok'/);
+  // «نشر الآن» shows on every publishable post even before the prep was saved: save_prep then publish_line_now.
+  assert.match(ui, /savePrepAndPublishNow/); assert.match(ui, /line-publish-now-unsaved/);
+  const fn = ui.slice(ui.indexOf('async function savePrepAndPublishNow'), ui.indexOf('async function saveLink'));
+  assert.ok(fn.indexOf("'save_prep'") > -1 && fn.indexOf("'save_prep'") < fn.indexOf("'publish_line_now'"), 'prep is saved before publishing');
+  assert.match(fn, /window\.confirm/);
   console.log('PASS: BulkPublish multi-platform (TikTok, LinkedIn, Snapchat, Google Business, X): discovery, post types, limits, status, wiring');
 } finally {
   globalThis.fetch = originalFetch;
