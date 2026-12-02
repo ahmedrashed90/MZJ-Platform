@@ -185,6 +185,14 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     catch (failure) { setError(failure instanceof Error ? failure.message : W.invalid); }
     finally { setBusy(false); }
   }
+  async function publishNow() {
+    if (busy) return;
+    if (!window.confirm('نشر هذا المنشور الآن علنًا على حساب MZJ الحقيقي؟ لا يمكن التراجع من السيستم بعد النشر.')) return;
+    setBusy(true); setError(''); setMessage('');
+    try { const result = await workPost<{ message?: string }>('publish_line_now', { lineId: data.line.id }); await refresh(); setMessage(result?.message || W.published); }
+    catch (failure) { await refresh().catch(() => undefined); setError(failure instanceof Error ? failure.message : W.invalid); }
+    finally { setBusy(false); }
+  }
   async function saveLink() {
     if (busy || !data.canSaveLinks || linkFinalized) return;
     if (!postUrl.trim()) { setError('أدخل رابط المنشور قبل الحفظ.'); return; }
@@ -305,10 +313,12 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
           : autoTarget.publish_options?.autoPublish ? <>
               <small>مفعّل: يُنشر يوم {String(data.line.scheduled_on).slice(0, 10)} الساعة {autoTarget.publish_options?.publishTime || '—'} بتوقيت السعودية.</small>
               {autoTarget.status === 'waiting' && <button type="button" className="secondary" disabled={busy || !data.autoPublish?.canActivate} onClick={() => void toggleAuto(false)}>إيقاف النشر التلقائي</button>}
+              {autoTarget.status === 'waiting' && <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate} onClick={() => void publishNow()}>نشر الآن</button>}
             </>
           : <>
               <small>سيُنشر يوم {String(data.line.scheduled_on).slice(0, 10)} الساعة {autoTarget.publish_options?.publishTime || '—'} بتوقيت السعودية بعد التفعيل.</small>
               <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void toggleAuto(true)}>تفعيل النشر</button>
+              <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void publishNow()}>نشر الآن</button>
             </>}
       </div>}
       {!autoTarget && data.targets.some(target => target.status !== 'cancelled') && !linkFinalized && <small>هذه المنصة تُنشر خارج المنصة (Zernio أو يدويًا)؛ انشر ثم احفظ الرابط.</small>}

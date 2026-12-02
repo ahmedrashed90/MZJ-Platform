@@ -2966,7 +2966,7 @@ export async function workflowScheduleFiles(sql: Sql, schedule: Row): Promise<an
   return rows;
 }
 
-async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: WorkflowServices) {
+async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: WorkflowServices, immediate = false) {
   requirePermission(user, 'marketing.publish.now');
   requirePermission(user, 'marketing.publish_prep.view');
   const scheduleId = id(body.scheduleId);
@@ -3009,7 +3009,8 @@ async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: W
         const riyadhNow = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Riyadh' }).slice(0, 16).replace(' ', 'T');
         const publishDate = workDate(schedule.publish_date);
         const due = `${publishDate}T${text(schedule.publish_options?.publishTime) || '00:00'}`;
-        if (publishDate && due > riyadhNow) throw new Error('موعد النشر لم يحن بعد');
+        // `immediate` is passed only by the explicit «نشر الآن» action, never read from a request body or the cron.
+        if (!immediate && publishDate && due > riyadhNow) throw new Error('موعد النشر لم يحن بعد');
       }
       await services.validatePublishItem(tx as any, schedule);
       await tx`update marketing.publish_schedule set status='processing',updated_at=now()
@@ -3143,7 +3144,7 @@ async function rescheduleWorkflowTikTok(sql: Sql, user: SessionUser, body: Row) 
 
 /** Per-post activation inside «تجهيز النشر»: only Meta + YouTube auto-publish, only with approved
  * compatible files, saved copy, and the publish-button setting on. The cron publishes at the approved hour. */
-async function setLineAutoPublish(sql: Sql, user: SessionUser, body: Row, on: boolean) {
+async function setLineAutoPublish(sql: Sql, user: SessionUser, body: Row, on: boolean, publishNow = false) {
   requirePermission(user, 'marketing.publish.now');
   requirePermission(user, 'marketing.publish_prep.view');
   const settings = await publishControlSettings(sql);
@@ -3168,7 +3169,7 @@ async function setLineAutoPublish(sql: Sql, user: SessionUser, body: Row, on: bo
     if (!row) throw new Error('احفظ تجهيز النشر أولًا');
     if (!on) {
       if (row.status !== 'waiting') throw new Error('لا يمكن إيقاف منشور بدأ نشره أو جُدول فعليًا');
-      await tx`update marketing.publish_schedule set publish_options=publish_options-'autoPublish'-'activatedBy'-'activatedAt',updated_at=now() where id=${row.id}::uuid`;
+      await tx`update marketing.publish_schedule set publish_options=publish_options-'autoPublish'-'activatedBy'-'activatedAt'-'publishNow',updated_at=now() where id=${row.id}::uuid`;
       return { ok: true, message: 'تم إيقاف النشر التلقائي لهذا المنشور' };
     }
     if (!workPlatformSupportsAutoPublish(row.platform_code)) throw new Error('هذه المنصة تُنشر خارج المنصة (Zernio أو يدويًا)؛ احفظ رابط المنشور بعد نشره.');
@@ -3176,12 +3177,26 @@ async function setLineAutoPublish(sql: Sql, user: SessionUser, body: Row, on: bo
     if (coalesce(row.manual_post_url)) throw new Error('تم تسجيل رابط هذا المنشور بالفعل');
     if (row.publish_options?.manualOnly === true || !row.has_files) throw new Error('لا توجد ملفات معتمدة بمقاس متوافق مع هذه المنصة ونوع النشر؛ لا يمكن النشر التلقائي.');
     if (!text(row.caption) || !text(row.hashtags)) throw new Error('احفظ الكابشن والهاشتاج أولًا');
-    await tx`update marketing.publish_schedule set publish_options=publish_options || ${tx.json({ autoPublish: true, activatedBy: user.id, activatedAt: new Date().toISOString() })}::jsonb,
+    await tx`update marketing.publish_schedule set publish_options=publish_options || ${tx.json({ autoPublish: true, activatedBy: user.id, activatedAt: new Date().toISOString(), ...(publishNow ? { publishNow: true } : {}) })}::jsonb,
       updated_at=now() where id=${row.id}::uuid`;
-    return { ok: true, message: `تم تفعيل النشر التلقائي: ${row.publish_date} الساعة ${text(row.publish_options?.publishTime) || '—'} بتوقيت السعودية` };
+    return { ok: true, scheduleId: String(row.id), message: `تم تفعيل النشر التلقائي: ${row.publish_date} الساعة ${text(row.publish_options?.publishTime) || '—'} بتوقيت السعودية` };
   });
 }
 function coalesce(value: unknown) { return String(value ?? '').trim(); }
+
+/** «نشر الآن» inside «تجهيز النشر»: same checks as activation (approved plan, saved copy, compatible files,
+ * publish-button setting, Meta/YouTube only) but publishes immediately instead of waiting for the approved hour.
+ * If the provider call is never made (validation fails), the activation is rolled back so the cron cannot publish it later. */
+async function publishLineNow(sql: Sql, user: SessionUser, body: Row, services: WorkflowServices) {
+  const activated: any = await setLineAutoPublish(sql, user, body, true, true);
+  try {
+    return await publishTarget(sql, user, { scheduleId: activated.scheduleId }, services, true);
+  } catch (error) {
+    await sql`update marketing.publish_schedule set publish_options=publish_options-'autoPublish'-'activatedBy'-'activatedAt'-'publishNow',updated_at=now()
+      where id=${activated.scheduleId}::uuid and status='waiting'`;
+    throw error;
+  }
+}
 
 async function activateWorkflowPlan(sql: Sql, user: SessionUser, body: Row, services: WorkflowServices) {
   requirePermission(user, 'marketing.publish.now');
@@ -3523,6 +3538,7 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
     else if (action === 'work_correct_plan_published_on') result = await correctPlanPublicationDate(sql, user, body);
     else if (action === 'work_activate_line') result = await setLineAutoPublish(sql, user, body, true);
     else if (action === 'work_deactivate_line') result = await setLineAutoPublish(sql, user, body, false);
+    else if (action === 'work_publish_line_now') result = await publishLineNow(sql, user, body, services);
     else if (action === 'work_activate_plan') {
       const settings = await publishControlSettings(sql);
       if (!settings.enabled) throw new Error('زر النشر التلقائي متوقف من إعدادات التسويق');

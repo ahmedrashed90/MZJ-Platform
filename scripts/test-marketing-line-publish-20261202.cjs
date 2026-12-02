@@ -68,6 +68,24 @@ test('Per-post activation actions exist and are gated by the publish setting and
   assert.match(body, /workPlatformSupportsAutoPublish/);
   assert.match(body, /manualOnly/);
 });
+test('«نشر الآن»: same gates as activation, skips only the hour check, rolls back if never sent', () => {
+  assert.match(server, /action === 'work_publish_line_now'/);
+  const now = server.slice(server.indexOf('async function publishLineNow'), server.indexOf('async function activateWorkflowPlan'));
+  assert.match(now, /setLineAutoPublish\(sql, user, body, true, true\)/);
+  assert.match(now, /publishTarget\(sql, user, \{ scheduleId: activated\.scheduleId \}, services, true\)/);
+  assert.match(now, /-'autoPublish'/);
+  const target = server.slice(server.indexOf('async function publishTarget'), server.indexOf('async function resetPublicationAfterCheck'));
+  assert.match(target, /!immediate && publishDate && due > riyadhNow/);
+  // the immediate flag is a function argument only: never taken from the request body, never passed by the cron
+  assert.doesNotMatch(target, /body\.immediate|body\.publishNow/);
+  const cron = server.slice(server.indexOf('export async function runDueWorkflowPublications'), server.indexOf('export async function assertLegacyMarketingTarget'));
+  assert.doesNotMatch(cron, /publishTarget\([^)]*true\)/);
+});
+test('UI: «نشر الآن» asks for confirmation and calls publish_line_now', () => {
+  assert.match(ui, /publish_line_now/);
+  assert.match(ui, /window\.confirm\('نشر هذا المنشور الآن/);
+  assert.match(ui, /نشر الآن<\/button>/);
+});
 test('Cron honours per-post activation, Meta/YouTube only, and the approved hour', () => {
   const body = server.slice(server.indexOf('export async function runDueWorkflowPublications'), server.indexOf('export async function assertLegacyMarketingTarget'));
   assert.match(body, /code in\('facebook','instagram','youtube'\)/);
