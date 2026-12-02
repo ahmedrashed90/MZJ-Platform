@@ -92,11 +92,12 @@ test('workflowScheduleFiles SQL is syntactically balanced (mocked SQL cannot cat
     .replace(/\$\{[^}]*\}/g, 'X').replace(/'[^']*'/g, '');
   assert.equal((q.match(/\(/g) || []).length, (q.match(/\)/g) || []).length);
 });
-test('publishTarget never blocks on the advisory lock (a stuck attempt must not hold a request for 120 s)', () => {
-  const target = server.slice(server.indexOf('async function publishTarget'), server.indexOf('async function resetPublicationAfterCheck'));
-  assert.match(target, /tryWithDatabaseAdvisoryLock\(`mzj:marketing:work-publish/);
-  assert.doesNotMatch(target, /withDatabaseAdvisoryLock\(`mzj:marketing:work-publish/);
-  assert.match(target, /!guarded\.acquired/);
+test('publishTarget and reset hold no session advisory lock (a killed invocation leaks it and blocks every retry)', () => {
+  const target = server.slice(server.indexOf('async function publishTarget'), server.indexOf('/** Read provider status only'));
+  assert.doesNotMatch(target, /AdvisoryLock/);
+  assert.match(target, /for update of s/);
+  assert.match(target, /status='processing'/);
+  assert.match(target, /status='verification_required' or \(status='processing' and updated_at<now\(\)-interval '15 minutes'\)/);
 });
 test('Cron honours per-post activation, Meta/YouTube only, and the approved hour', () => {
   const body = server.slice(server.indexOf('export async function runDueWorkflowPublications'), server.indexOf('export async function assertLegacyMarketingTarget'));

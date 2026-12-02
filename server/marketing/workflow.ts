@@ -3,7 +3,7 @@ import { applyApprovedPlanExecutorDates } from './approved-executor-dates.js';
 import { bulkPublishConfigured, riyadhPublishIso, bulkPublishTikTokStatus, rescheduleBulkPublishTikTok } from '../_marketing-bulkpublish.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { randomUUID } from 'node:crypto';
-import { getSql, tryWithDatabaseAdvisoryLock, withDatabaseAdvisoryLock } from '../_db.js';
+import { getSql, withDatabaseAdvisoryLock } from '../_db.js';
 import { loadUserProfile, type SessionUser } from '../_auth.js';
 import { hasPermission } from '../../shared/system-access.js';
 import { sizeMixSlot, sizeMixProblems } from '../../shared/marketing-size-mix.js';
@@ -2976,8 +2976,10 @@ async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: W
   if (!target || !(await planLines(sql, user)).some(line => line.id === target.line_id)) throw new Error(W.notFound);
   // Publishing a campaign posts organically on supported connected accounts;
   // the campaign budget is a plan only and NEVER triggers paid ad spending.
-  // Non-blocking: a manual publish must never sit for the whole 120 s function limit behind another attempt.
-  const guarded = await tryWithDatabaseAdvisoryLock(`mzj:marketing:work-publish:${scheduleId}`, async () => {
+  // No session advisory lock here: a serverless invocation killed at the function limit leaves such a lock held
+  // on a dead connection, which then blocks every later attempt. The row lock + 'processing' claim below is the
+  // atomic guard against concurrent or duplicate publishing.
+  return await (async () => {
     // The snapshot and claim are atomic with the preparation editor. A save
     // cannot change caption/files between the read and the provider request.
     const claimed = await sql.begin(async tx => {
@@ -3033,9 +3035,7 @@ async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: W
         values(${scheduleId}::uuid,${claimed.schedule.platform_code},'verification_required',${message},${user.id}::uuid)`;
       throw new Error(message);
     }
-  });
-  if (!guarded.acquired) throw new Error('هذا المنشور قيد المعالجة الآن في طلب آخر. انتظر دقيقة ثم حدّث الصفحة قبل المحاولة مرة أخرى.');
-  return guarded.result;
+  })();
 }
 
 async function resetPublicationAfterCheck(sql: Sql, user: SessionUser, body: Row) {
@@ -3043,7 +3043,7 @@ async function resetPublicationAfterCheck(sql: Sql, user: SessionUser, body: Row
   requirePermission(user, 'marketing.publish_prep.manage');
   if (body.confirmedNotPublished !== true) throw new Error(W.invalid);
   const scheduleId = id(body.scheduleId);
-  return withDatabaseAdvisoryLock(`mzj:marketing:work-publish:${scheduleId}`, async () => {
+  return (async () => {
     const [target] = await sql<any[]>`select line_id from marketing.work_publish_targets where schedule_id=${scheduleId}::uuid`;
     if (!target || !(await planLines(sql, user)).some(line => line.id === target.line_id)) throw new Error(W.notFound);
     const [changed] = await sql<any[]>`update marketing.publish_schedule set status='waiting',updated_at=now(),
@@ -3055,7 +3055,7 @@ async function resetPublicationAfterCheck(sql: Sql, user: SessionUser, body: Row
       select ${scheduleId}::uuid,code,'reset_after_verification',${W.resetAfterCheck},${user.id}::uuid
       from marketing.platforms where id=${changed.platform_id}::uuid`;
     return { ok: true, message: W.saved };
-  });
+  })();
 }
 
 
