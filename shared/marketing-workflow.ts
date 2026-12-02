@@ -332,6 +332,29 @@ export function isWorkDate(value: unknown): value is string {
 export function isTerminalApproval(name: unknown): boolean {
   return String(name || '').replace(/[\s\-\u2013\u2014_]+/g, '').includes('\u0627\u0639\u062a\u0645\u0627\u062f\u0627\u0644\u0645\u0646\u062a\u062c100%');
 }
+/** The preview is intentionally NOT an inventory of uploaded final assets.
+ * A normal image/video post displays only its first matching approved file;
+ * a genuinely carousel-labelled work item can display its ordered image set.
+ * Publishing itself still uses its full original approved file selection. */
+export function selectWorkflowPreviewFiles(
+  files: WorkFile[], kind: WorkMediaKind,
+  labels: { postTypeName?: string | null; formatName?: string | null; ideaName?: string | null; taskName?: string | null },
+): { files: WorkFile[]; carousel: boolean } {
+  const carousel = kind === 'image' && Object.values(labels).some(value =>
+    normalizeMarketingPublishFormat(value) === 'carousel');
+  const suitable = files.filter(file => file.category === 'final' && file.status === 'ready' &&
+    workFileMatches(kind, file.name, file.mime_type));
+  const ordered = suitable.map((file, position) => ({ file, position }))
+    .sort((a, b) => (a.file.order_index ?? a.position) - (b.file.order_index ?? b.position) || a.position - b.position)
+    .map(entry => entry.file);
+  // When the stored plan has several final output formats, carousel frames must
+  // come from ONE source format rather than duplicate every format's exports.
+  const sets = new Map<string, WorkFile[]>();
+  if (carousel) for (const file of ordered) sets.set(file.format_id, [...(sets.get(file.format_id) || []), file]);
+  const carouselFiles = carousel ? [...sets.values()].sort((a, b) => b.length - a.length)[0] || [] : [];
+  return { files: carousel ? carouselFiles : ordered.slice(0, 1), carousel: carouselFiles.length > 1 };
+}
+
 export function workFileMatches(kind: WorkMediaKind, name: string, mime: string): boolean {
   return kind === 'image'
     ? /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(name) && (!mime || mime === 'application/octet-stream' || mime.startsWith('image/'))

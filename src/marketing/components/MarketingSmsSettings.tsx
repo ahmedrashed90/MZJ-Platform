@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FloppyDisk, ArrowClockwise } from '@phosphor-icons/react';
+import { FloppyDisk, ArrowClockwise, PaperPlaneTilt } from '@phosphor-icons/react';
 import { marketingFetch } from '../api';
 import '../marketing.css';
 
@@ -16,6 +16,10 @@ export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }
   const [saving,setSaving] = useState(false);
   const [error,setError] = useState('');
   const [message,setMessage] = useState('');
+  const [testPhone,setTestPhone] = useState('');
+  const [testing,setTesting] = useState(false);
+  const [testError,setTestError] = useState('');
+  const [testResult,setTestResult] = useState<{phone:string;documentId:string}|null>(null);
   async function load() {
     setLoading(true);setError('');
     try { const result = await marketingFetch<{rows:SmsRule[]}>('/api/marketing/sms-settings');setRows(result.rows); }
@@ -33,6 +37,15 @@ export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }
     catch(error){setError(error instanceof Error?error.message:'تعذر الحفظ');}
     finally {setSaving(false);}
   }
+  async function sendTest() {
+    setTesting(true); setTestError(''); setTestResult(null);
+    try {
+      const result = await marketingFetch<{ok:boolean;status:'queued';phone:string;documentId:string}>(
+        '/api/marketing/sms-settings',{method:'POST',body:JSON.stringify({action:'test',phone:testPhone})});
+      setTestResult({phone:result.phone,documentId:result.documentId});
+    } catch (failure) { setTestError(failure instanceof Error ? failure.message : 'تعذر إضافة رسالة الاختبار إلى SMS+'); }
+    finally { setTesting(false); }
+  }
   return <section className="marketing-sms-settings" aria-label="تنبيهات SMS+ للتسويق">
     <header className="marketing-sms-settings-head"><h3>SMS+ — تنبيهات التنفيذ</h3><button type="button" className="secondary" onClick={()=>void load()} disabled={loading||saving}><ArrowClockwise size={18}/>تحديث</button></header>
     {error && <p className="connection-banner" role="alert">{error}</p>}{message && <p className="success-banner">{message}</p>}
@@ -46,5 +59,16 @@ export function MarketingSmsSettings({ readOnly = false }: { readOnly?:boolean }
       </div>)}</div>
     </div>)}</div>
     <button type="button" className="primary" disabled={saving||loading||readOnly} onClick={()=>void save()}><FloppyDisk size={18}/>{saving?'جاري الحفظ':'حفظ إعدادات SMS+'}</button>
+    <div className="marketing-sms-test" aria-label="اختبار خدمة SMS+ للتسويق">
+      <h4>اختبار إرسال SMS+</h4>
+      <div className="marketing-sms-test-form">
+        <label htmlFor="marketing-sms-test-phone">رقم جوال الاختبار
+          <input id="marketing-sms-test-phone" type="tel" inputMode="tel" autoComplete="tel" dir="ltr" placeholder="05XXXXXXXX" value={testPhone} maxLength={18} disabled={readOnly||testing} onChange={event=>{setTestPhone(event.target.value);setTestResult(null);setTestError('');}} />
+        </label>
+        <button type="button" className="secondary" disabled={readOnly||loading||saving||testing||!testPhone.trim()} onClick={()=>void sendTest()}><PaperPlaneTilt size={18}/>{testing?'جارٍ إرسال الاختبار':'إرسال رسالة اختبار'}</button>
+      </div>
+      {testError && <p className="connection-banner" role="alert">{testError}</p>}
+      {testResult && <div className="success-banner" role="status">تم قبول رسالة الاختبار وإضافتها إلى قائمة SMS+ للرقم <bdi dir="ltr">{testResult.phone}</bdi>. هذا لا يؤكد وصولها للجوال؛ تحقق من استلام الرسالة فعليًا. <small dir="ltr">{testResult.documentId}</small></div>}
+    </div>
   </section>;
 }

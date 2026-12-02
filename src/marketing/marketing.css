@@ -6855,5 +6855,12 @@
 .marketing-sms-settings-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.marketing-sms-settings-head h3{margin:0}
 .marketing-sms-settings-intro{margin:0;color:#75645f;font-size:13px}
 .marketing-sms-settings-groups{display:grid;gap:24px}.marketing-sms-settings-group{display:grid;gap:12px;border-top:1px solid #e5d8cc;padding-top:15px}.marketing-sms-settings-group h4{margin:0;font-weight:800}
+.marketing-sms-test{display:grid;gap:12px;border-top:1px solid #e5d8cc;padding-top:18px}
+.marketing-sms-test h4{margin:0;color:#4a211c}
+.marketing-sms-test-form{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
+.marketing-sms-test-form label{display:grid;gap:7px;flex:1 1 240px;font-weight:700;font-size:13px}
+.marketing-sms-test-form input{width:100%;border:1px solid #d9cabd;border-radius:10px;padding:11px;background:#fff;color:#4a211c;font:inherit;box-sizing:border-box;text-align:left}
+.marketing-sms-test-form button{min-height:43px}
+.marketing-sms-test .success-banner{overflow-wrap:anywhere}
 .marketing-sms-settings-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.marketing-sms-rule{display:grid;gap:14px;border:1px solid #e9ded2;border-radius:12px;padding:16px;background:white}.marketing-sms-rule label{display:grid;gap:7px;font-weight:700;font-size:13px}.marketing-sms-rule input[type=number],.marketing-sms-rule textarea{border:1px solid #d9cabd;border-radius:10px;padding:10px;background:#fff;color:#4a211c;width:100%;font:inherit;box-sizing:border-box}.marketing-sms-rule .marketing-sms-active{display:flex;align-items:center;gap:10px}.marketing-sms-active input{accent-color:#4a211c}
 @media(max-width:740px){.marketing-sms-settings-pair{grid-template-columns:1fr}}

@@ -34,6 +34,61 @@ export async function ensureMarketingSmsSchema() {
   return sql;
 }
 
+export class MarketingSmsTestInputError extends Error {
+  constructor() { super('أدخل رقم جوال سعودي صحيح للاختبار'); }
+}
+
+export class MarketingSmsTestRateLimitError extends Error {
+  constructor() { super('تم إرسال اختبار خلال الدقيقة الحالية. انتظر دقيقة قبل تجربة إرسال رسالة أخرى.'); }
+}
+
+/** Manual diagnostic from Marketing Settings; no Tracking SMS+ state is touched.
+ * A successful queue response confirms Firestore acceptance, not delivery to the handset. */
+export async function sendMarketingSmsTest(phoneInput: unknown, actorId: string) {
+  const phone = normalizePhone(phoneInput);
+  if (!/^9665\d{8}$/.test(phone)) throw new MarketingSmsTestInputError();
+  // Independent from the recurring reminders: creating a test log never changes
+  // their bootstrap, schedule, or Tracking's SMS+ tables.
+  const sql = getSql();
+  await sql`create table if not exists marketing.sms_test_deliveries (
+    id uuid primary key default gen_random_uuid(),
+    actor_id uuid not null references core.users(id),
+    phone text not null,
+    minute_bucket timestamptz not null,
+    state text not null default 'reserved' check(state in ('reserved','queued','failed')),
+    firebase_document_id text,
+    error text,
+    created_at timestamptz not null default now(),
+    unique(actor_id, minute_bucket)
+  )`;
+  const [reservation] = await sql<{id: string}[]>`
+    insert into marketing.sms_test_deliveries(actor_id,phone,minute_bucket)
+    values(${actorId}::uuid,${phone},date_trunc('minute',now()))
+    on conflict(actor_id,minute_bucket) do nothing returning id::text
+  `;
+  if (!reservation) throw new MarketingSmsTestRateLimitError();
+  try {
+    const queued = await queueFirebaseSms({
+      byUid: actorId,
+      createdAt: new Date(),
+      message: 'رسالة اختبار SMS+ من نظام التسويق MZJ. إذا وصلتك هذه الرسالة، فإن استقبال الرسائل على هذا الجوال يعمل.',
+      meta: { test: true, system: 'marketing', initiatedFrom: 'marketing-sms-settings' },
+      phone, to: phone, source: 'marketing', status: 'queued',
+    });
+    await sql`
+      update marketing.sms_test_deliveries set state='queued',firebase_document_id=${queued.documentId}
+      where id=${reservation.id}::uuid
+    `;
+    return { status: 'queued' as const, phone, documentId: queued.documentId };
+  } catch (error) {
+    await sql`
+      update marketing.sms_test_deliveries set state='failed',error=${String(error instanceof Error ? error.message : error).slice(0,500)}
+      where id=${reservation.id}::uuid
+    `.catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function readMarketingSmsSettings(): Promise<ReminderSetting[]> {
   const sql = await ensureMarketingSmsSchema();
   const rows = await sql<any[]>`select item_status as status,stage,enabled,delay_minutes as minutes,recipient_phones as phones from marketing.sms_reminder_settings order by item_status,stage`;
