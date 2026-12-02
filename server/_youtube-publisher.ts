@@ -104,7 +104,12 @@ async function apiError(response: Response, action: string) {
     forbiddenLicenseSetting: "إعداد ترخيص فيديو YouTube غير مسموح لهذه القناة",
     playlistItemsNotAccessible: "قائمة تشغيل YouTube المحددة غير متاحة للحساب المربوط",
   };
-  return new Error(reasonMessages[reason] || providerMessage || `${action} (${response.status})`);
+  if (reasonMessages[reason]) return new Error(reasonMessages[reason]);
+  // Keep the failing step, HTTP status and Google's reason: a bare "Bad Request" cannot be diagnosed.
+  const providerReason = clean(payload?.error?.errors?.[0]?.reason);
+  const detail = [response.status, providerReason].filter(Boolean).join(" / ");
+  console.error("YouTube API error", { action, status: response.status, body: raw.slice(0, 1000) });
+  return new Error(`${action}: ${providerMessage || raw.slice(0, 200) || "لا توجد تفاصيل من YouTube"} (${detail})`);
 }
 
 async function addToPlaylist(accessToken: string, playlistId: string, videoId: string) {
