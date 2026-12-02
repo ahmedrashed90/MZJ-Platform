@@ -99,6 +99,26 @@ test('publishTarget and reset hold no session advisory lock (a killed invocation
   assert.match(target, /status='processing'/);
   assert.match(target, /status='verification_required' or \(status='processing' and updated_at<now\(\)-interval '15 minutes'\)/);
 });
+test('Meta publish stores the real permalink in publish_result.url (best effort, never fails a published post)', async () => {
+  const index = read('server/marketing/index.ts');
+  assert.match(index, /resolveMetaPostUrl\(schedule\.platform_code,result,/);
+  assert.match(index, /\.catch\(\(\)=>''\)/);
+  assert.ok(index.indexOf('resolveMetaPostUrl(schedule.platform_code') < index.indexOf("update marketing.publish_schedule set status='published'"));
+  const mod = load('server/_meta-post-url.ts');
+  const wait = async () => {};
+  const calls = [];
+  const fb = await mod.resolveMetaPostUrl('facebook', { id: '1', post_id: '9_8', publishFormat: 'photo_post' },
+    async (path, params) => { calls.push([path, params.fields]); if (params.fields === 'permalink_url') return { permalink_url: '/9/posts/8' }; throw new Error('x'); }, wait);
+  assert.equal(fb, 'https://www.facebook.com/9/posts/8');
+  assert.equal(calls[0][0], '/9_8');
+  const ig = await mod.resolveMetaPostUrl('instagram', { publish: { id: '17' } },
+    async (path, params) => { assert.equal(path, '/17'); assert.equal(params.fields, 'permalink'); return { permalink: 'https://www.instagram.com/p/AbC/' }; }, wait);
+  assert.equal(ig, 'https://www.instagram.com/p/AbC/');
+  const none = await mod.resolveMetaPostUrl('instagram', { publish: { id: '17' } }, async () => { throw new Error('down'); }, wait);
+  assert.equal(none, '');
+  assert.equal(await mod.resolveMetaPostUrl('facebook', {}, async () => ({ permalink_url: 'https://x' }), wait), '');
+  assert.equal(await mod.resolveMetaPostUrl('youtube', { id: 'a' }, async () => ({}), wait), '');
+});
 test('Cron honours per-post activation, Meta/YouTube only, and the approved hour', () => {
   const body = server.slice(server.indexOf('export async function runDueWorkflowPublications'), server.indexOf('export async function assertLegacyMarketingTarget'));
   assert.match(body, /code in\('facebook','instagram','youtube'\)/);
@@ -115,7 +135,9 @@ test('UI: activation lives in the preparation editor; outer card button is gone'
   assert.match(ui, /deactivate_line/);
   assert.doesNotMatch(dash, /activate_plan/);
 });
-let failed = 0;
-for (const [n, f] of tests) { try { f(); console.log('PASS ' + n); } catch (e) { failed++; console.error('FAIL ' + n, e.message); } }
-console.log(`${tests.length - failed}/${tests.length} line-publish checks passed`);
-process.exitCode = failed ? 1 : 0;
+(async () => {
+  let failed = 0;
+  for (const [n, f] of tests) { try { await f(); console.log('PASS ' + n); } catch (e) { failed++; console.error('FAIL ' + n, e.message); } }
+  console.log(`${tests.length - failed}/${tests.length} line-publish checks passed`);
+  process.exitCode = failed ? 1 : 0;
+})();

@@ -25,6 +25,7 @@ import { normalizeYouTubePublishOptions } from "../../shared/youtube-publishing.
 import { normalizeMarketingPublishFormat, publishFormatRequiresImages, publishFormatRequiresVideo, type MarketingPublishFormat } from "../../shared/marketing-publishing.js";
 import { publishYouTubeVideo } from "../_youtube-publisher.js";
 import { publishInstagramContent } from "../_instagram-publisher.js";
+import { resolveMetaPostUrl } from "../_meta-post-url.js";
 import { publishFacebookReel, publishFacebookVideoStory } from "../_facebook-video-publisher.js";
 import { getZohoFileInfo, getZohoRuntime } from "../_zoho-workdrive.js";
 import {
@@ -3745,6 +3746,7 @@ async function publishScheduleItem(sql:ReturnType<typeof getSql>,schedule:any,us
   assertPublishMedia(clean(schedule.platform_code),publishFormat,files);
   const file=files[0],caption=[clean(schedule.caption),clean(schedule.hashtags)].filter(Boolean).join("\n\n"),multipleImages=files.length>1;
   let result:any;
+  let metaToken='';
 
   if(isBulkPublishTikTok){
     if(publishFormat==='story')throw new Error('TikTok لا يدعم Story مباشرًا عبر BulkPublish؛ اختر فيديو أو منشور صور');
@@ -3762,6 +3764,7 @@ async function publishScheduleItem(sql:ReturnType<typeof getSql>,schedule:any,us
   if(schedule.platform_code==='facebook'){
     const pageId=clean(conn.page_id),token=decryptPlatformToken(conn.page_access_token_encrypted||conn.access_token_encrypted||conn.user_access_token_encrypted);
     if(!pageId||!token)throw new Error("بيانات Facebook غير مكتملة");
+    metaToken=token;
     if(publishFormat==='story'){
       if(looksVideo(file)){
         result=await publishFacebookVideoStory(sql,{pageId,token,file});
@@ -3803,6 +3806,7 @@ async function publishScheduleItem(sql:ReturnType<typeof getSql>,schedule:any,us
   }else if(schedule.platform_code==='instagram'){
     const igId=clean(conn.ig_user_id||conn.account_id),token=decryptPlatformToken(conn.page_access_token_encrypted||conn.access_token_encrypted||conn.user_access_token_encrypted);
     if(!igId||!token)throw new Error("بيانات Instagram غير مكتملة");
+    metaToken=token;
     result=await publishInstagramContent(sql,{
       igId,
       token,
@@ -3824,6 +3828,11 @@ async function publishScheduleItem(sql:ReturnType<typeof getSql>,schedule:any,us
   }else throw new Error("المنصة غير مدعومة");
 
   result={...objectValue(result),publishFormat,postTypeName:clean(schedule.post_type_name)};
+  // Save the real public link returned by Meta so the post is marked as having a link without manual pasting.
+  if(metaToken&&(schedule.platform_code==='facebook'||schedule.platform_code==='instagram')&&!clean(result.url)){
+    const postUrl=await resolveMetaPostUrl(schedule.platform_code,result,(path,params)=>graphRequest(path,'GET',metaToken,params)).catch(()=>'');
+    if(postUrl)result={...result,url:postUrl};
+  }
   await sql.begin(async tx=>{
     await tx`update marketing.publish_schedule set status='published',published_at=now(),publish_result=${tx.json(dbJson(result))},updated_at=now() where id=${schedule.id}::uuid`;
     await tx`insert into marketing.publish_logs(schedule_id,platform,status,result,published_by) values(${schedule.id}::uuid,${schedule.platform_code},'published',${tx.json(dbJson(result))},${user.id}::uuid)`;
