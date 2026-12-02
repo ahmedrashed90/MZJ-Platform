@@ -2813,6 +2813,13 @@ async function preparationDetail(sql: Sql, user: SessionUser, lineId: string, se
     youtubeDefaults: await services.youtubeDefaults(sql), capabilities: workflowCapabilities(user),
     autoPublish: { enabled: (await publishControlSettings(sql)).enabled === true, canActivate: hasPermission(user, 'marketing.publish.now'),
       platforms: [...WORK_AUTO_PUBLISH_PLATFORMS, ...WORK_BULKPUBLISH_PLATFORM_CODES] },
+    // BulkPublish platforms publish by the marketing settings (mode + hour per platform): the preparation page only displays them.
+    bulkSchedule: await (async () => {
+      if (!workPlatformUsesBulkPublish(line.platform_code)) return null;
+      const settings = await getBulkPublishSettings(sql);
+      const entry = bulkPublishSettingFor(settings, line.platform_code);
+      return entry ? { mode: entry.mode, time: defaultPublishTimeFor(settings, line.platform_code, plannedFormat?.name || line.post_type_name) } : null;
+    })(),
     canSaveLinks: ['publishing', 'published'].includes(line.review_status) &&
       (line.created_by === user.id || await canReviewPlan(sql,user) || hasPermission(user, 'marketing.publish.now')),
     canCorrectPublishedDate: ['publishing', 'published'].includes(line.review_status) &&

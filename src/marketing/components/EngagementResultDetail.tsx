@@ -19,6 +19,8 @@ import {
   type EngagementResultGroup,
   type MarketingResultPlatform,
 } from "../engagementResults";
+import { publishTypeLabel } from '../../../shared/marketing-publish-kinds';
+
 
 type ResultTab = "overview" | MarketingResultPlatform | "crm";
 
@@ -63,7 +65,7 @@ function PostsTable({ posts }: { posts: EngagementPostResult[] }) {
       <tbody>
         {posts.map((post) => <tr key={post.id}>
           <td><span className={`marketing-result-platform-chip ${post.platform}`}>{marketingResultPlatformLabel(post.platform)}</span></td>
-          <td><b>{post.creativeName || "—"}</b><small>{post.postTypeName || "—"}</small></td>
+          <td><b>{post.creativeName || "—"}</b><small>{post.postTypeName ? publishTypeLabel(post.postTypeName) : "—"}</small></td>
           <td>{marketingDate(post.publishedAt, true)}</td>
           <td>{marketingResultCount(post.views)}</td>
           <td>{marketingResultCount(post.likes)}</td>

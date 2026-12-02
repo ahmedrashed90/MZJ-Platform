@@ -8,20 +8,23 @@ type Sql = ReturnType<typeof getSql>;
 /** queued: the post is sent to BulkPublish ahead of time and BulkPublish publishes it at the approved hour.
  *  at_time: the platform holds the post and sends it to BulkPublish when the approved hour arrives (BulkPublish publishes within minutes). */
 export type BulkPublishMode = "queued" | "at_time";
-export type BulkPublishTimes = { video: string; story: string; post: string };
+/** Two kinds only, everywhere in the system: «video» (reel / video / Spotlight) and «image» (photo post / story). */
+export type BulkPublishTimes = { video: string; image: string };
 export type BulkPublishPlatformSettings = { mode: BulkPublishMode; times: BulkPublishTimes };
 export type BulkPublishSettings = Record<WorkBulkPublishKey, BulkPublishPlatformSettings>;
 
 export const BULKPUBLISH_SETTING_KEYS = Object.keys(WORK_BULKPUBLISH_PLATFORM_ALIASES) as WorkBulkPublishKey[];
 
-// Approved hours (Asia/Riyadh) per platform. «video» = reel/video/Spotlight, «story», «post» = photo post/carousel.
+// Approved hours (Asia/Riyadh) per platform and kind. «video» = reel/video/Spotlight, «image» = photo post / story.
 const DEFAULT_TIMES: Record<WorkBulkPublishKey, BulkPublishTimes> = {
-  tiktok: { video: "20:00", story: "11:30", post: "20:00" },
-  snapchat: { video: "19:30", story: "17:45", post: "17:45" },
-  linkedin: { video: "10:00", story: "10:00", post: "10:00" },
-  google_my_business: { video: "10:00", story: "10:00", post: "10:00" },
-  x: { video: "12:00", story: "12:00", post: "12:00" },
+  tiktok: { video: "20:00", image: "11:30" },
+  snapchat: { video: "19:30", image: "17:45" },
+  linkedin: { video: "10:00", image: "10:00" },
+  google_my_business: { video: "10:00", image: "10:00" },
+  x: { video: "12:00", image: "12:00" },
 };
+// Settings saved before the two-kind naming stored «story» and «post»: the image hour comes from the one that platform used for images.
+const LEGACY_IMAGE_SLOT: Record<WorkBulkPublishKey, "story" | "post"> = { tiktok: "story", snapchat: "story", linkedin: "post", google_my_business: "post", x: "post" };
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function defaultBulkPublishSettings(): BulkPublishSettings {
@@ -38,11 +41,13 @@ export function normalizeBulkPublishSettings(value: unknown, strict = false): Bu
     if (entry.mode === "queued" || entry.mode === "at_time") out[key].mode = entry.mode;
     else if (strict && entry.mode !== undefined) throw new Error("طريقة الجدولة غير صالحة");
     const times = entry.times && typeof entry.times === "object" ? entry.times : {};
-    for (const slot of ["video", "story", "post"] as const) {
+    for (const slot of ["video", "image"] as const) {
       const raw = typeof times[slot] === "string" ? times[slot].trim() : "";
       if (TIME.test(raw)) out[key].times[slot] = raw;
       else if (strict && raw) throw new Error("وقت النشر الافتراضي يجب أن يكون بصيغة ساعة ودقيقة");
     }
+    const legacy = typeof times[LEGACY_IMAGE_SLOT[key]] === "string" ? times[LEGACY_IMAGE_SLOT[key]].trim() : "";
+    if (!(typeof times.image === "string" && TIME.test(times.image.trim())) && TIME.test(legacy)) out[key].times.image = legacy;
   }
   return out;
 }
@@ -89,8 +94,9 @@ export function bulkPublishAtTimeCodes(settings: BulkPublishSettings): string[] 
 export function defaultPublishTimeFor(settings: BulkPublishSettings, platformCode: string | null | undefined, formatName: string | null | undefined): string {
   const entry = bulkPublishSettingFor(settings, platformCode);
   if (!entry) return defaultWorkPublishTime(platformCode, formatName);
-  const format = normalizeMarketingPublishFormat(String(formatName || ""));
-  if (format === "story") return entry.times.story;
-  if (format === "photo_post" || format === "carousel" || format === "post") return entry.times.post;
+  const name = String(formatName || "");
+  if (/spotlight|سبوت\s*لايت/i.test(name)) return entry.times.video;
+  const format = normalizeMarketingPublishFormat(name);
+  if (format === "story" || format === "photo_post" || format === "carousel" || format === "post") return entry.times.image;
   return entry.times.video;
 }

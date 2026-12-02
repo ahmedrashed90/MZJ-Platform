@@ -85,9 +85,9 @@ test('«نشر الآن»: same gates as activation, skips only the hour check, 
   const cron = server.slice(server.indexOf('export async function runDueWorkflowPublications'), server.indexOf('export async function assertLegacyMarketingTarget'));
   assert.doesNotMatch(cron, /publishTarget\([^)]*true\)/);
 });
-test('UI: «نشر الآن» asks for confirmation and calls publish_line_now', () => {
+test('UI: «نشر الآن» publishes directly (no confirmation popup) and calls publish_line_now', () => {
   assert.match(ui, /publish_line_now/);
-  assert.match(ui, /window\.confirm\('نشر هذا المنشور الآن/);
+  assert.doesNotMatch(ui, /window\.confirm\('(حفظ تجهيز النشر ثم )?نشر هذا المنشور الآن/);
   assert.match(ui, /نشر الآن<\/button>/);
 });
 test('workflowScheduleFiles SQL is syntactically balanced (mocked SQL cannot catch a missing parenthesis)', () => {

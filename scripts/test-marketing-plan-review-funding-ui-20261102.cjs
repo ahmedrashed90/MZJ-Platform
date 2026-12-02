@@ -30,7 +30,7 @@ async function scenario(kind,role){
     './planComposer':{availablePlanPostTypes:()=>[]},'./PlanStatus':{PlanStatusBadges:()=>{},planStateLabels:{in_progress:'Draft'}},'./campaignOverview':{CampaignOverview:()=>{}},
     './CampaignGoals':{CampaignGoalPicker:GoalPicker},'./AgendaIdeaDateEditor':{AgendaIdeaDateEditor},'./PlanExecutorDates':{PlanExecutorDates},'./ProductReference':{ProductReference:()=>null},
     './productChoice':{productChoiceGroups:()=>[],productChoiceLabel:()=>''},'../../../shared/marketing-campaign-goals':{campaignPlatformGoalRows:lines=>[...new Map(lines.map(row=>[row.platform_id,{platformId:row.platform_id,platformName:row.platform_name,goals:[]}])).values()]},
-    '../../../shared/marketing-workflow':{isWorkDate:date=>/^\d{4}-\d{2}-\d{2}$/.test(date)}};
+    '../../../shared/marketing-publish-kinds':{publishTypeLabel:name=>name},'../../../shared/marketing-workflow':{isWorkDate:date=>/^\d{4}-\d{2}-\d{2}$/.test(date)}};
   const out={exports:{}};new Function('require','module','exports',compiled.outputText)(n=>{if(n in mods)return mods[n];throw Error('Missing mock '+n);},out,out.exports);
   function render(){state.render();const v=out.exports.PlanDetail({id:'id',onClose:()=>{},onChanged:()=>{}});state.commit();return v;}
   render();let view=render();

@@ -8,13 +8,14 @@ import { W, Empty, Field, FormatSelector, MediaLabel, ProductViewButton, Search,
 import { fileUrl, showDate, useWorkQuery, workPost } from './api';
 import { AgendaSyncButton } from './AgendaSyncButton';
 import { ProductReference } from './ProductReference';
+import { publishTypeLabel, publishTargetLabel } from '../../../shared/marketing-publish-kinds';
 import type { WorkCapabilities, WorkPlanLine, WorkProduct, WorkFormat } from '../../../shared/marketing-workflow';
 import { workPlatformUsesBulkPublish, workPlatformPublishable, workManualOnlyPublish, matchingWorkflowPublishFiles, fallbackWorkPublishFiles } from '../../../shared/marketing-workflow';
 import { normalizeYouTubePublishOptions, YOUTUBE_CATEGORY_FALLBACKS, type YouTubePublishOptions, type YouTubePublishSettings, type YouTubeOptionItem } from '../../../shared/youtube-publishing';
 const ManualPublishPage = lazy(() => import('../pages/ManualPublishPage').then(module => ({ default: module.ManualPublishPage })));
 
 type PublishTarget = { id: string; post_type_id: string; schedule_id: string; status: string; publish_result: { error?: string; postId?: number; scheduledAt?: string; url?: string }; updated_at?: string; platform_code: string; platform_name: string; post_type_name: string; publish_options: { youtube?: YouTubePublishOptions; publishTime?: string; manualOnly?: boolean; autoPublish?: boolean } };
-type PrepData = { draftFormatIds?: string[]; plannedFormat?: WorkFormat | null; line: WorkPlanLine & { caption: string; hashtags: string; version: number; missing_persisted_url?: boolean }; product: WorkProduct; targets: PublishTarget[]; youtubeDefaults: YouTubePublishSettings; capabilities: WorkCapabilities; autoPublish?: { enabled: boolean; canActivate: boolean; platforms: string[] }; canSaveLinks: boolean; canCorrectPublishedDate: boolean; canRestoreOriginalUrl?: boolean };
+type PrepData = { draftFormatIds?: string[]; plannedFormat?: WorkFormat | null; line: WorkPlanLine & { caption: string; hashtags: string; version: number; missing_persisted_url?: boolean }; product: WorkProduct; targets: PublishTarget[]; youtubeDefaults: YouTubePublishSettings; capabilities: WorkCapabilities; autoPublish?: { enabled: boolean; canActivate: boolean; platforms: string[] }; bulkSchedule?: { mode: 'queued' | 'at_time'; time: string } | null; canSaveLinks: boolean; canCorrectPublishedDate: boolean; canRestoreOriginalUrl?: boolean };
 type ProductDraft = { product_id: string; format_ids: string[]; caption: string; hashtags: string; updated_at: string };
 type PublishingData = { products: WorkProduct[]; lines: WorkPlanLine[]; drafts: ProductDraft[]; capabilities: WorkCapabilities };
 
@@ -72,7 +73,7 @@ export function PublishPage() {
                 {query.data?.capabilities.createAgenda && <Link className="mkw-link-button" to={`/marketing/create?mode=agenda&product=${encodeURIComponent(product.id)}`}>{W.createAgenda}</Link>}
                 {query.data?.capabilities.createCampaign && <Link className="mkw-link-button" to={`/marketing/create?mode=campaign&product=${encodeURIComponent(product.id)}`}>{W.createCampaign}</Link>}
               </div></header>
-                {plans.length ? plans.map(line => <div key={line.id} className="mkw-publish-plan-row"><div><strong>{line.name}</strong><span className="mkw-muted">{line.kind === 'agenda' ? W.publishDate : W.fundingDate}: {showDate(line.scheduled_on)} · {[line.platform_name,line.post_type_name].filter(Boolean).join(' / ')}</span></div><Status value={line.status}/><button type="button" className="secondary" onClick={() => setParams({ line: line.id })}>{W.prepare}</button></div>) : <p className="mkw-muted">اختر المنتج في {W.createAgenda} أو {W.createCampaign} لتحديد تاريخ النشر أو التمويل.</p>}
+                {plans.length ? plans.map(line => <div key={line.id} className="mkw-publish-plan-row"><div><strong>{line.name}</strong><span className="mkw-muted">{line.kind === 'agenda' ? W.publishDate : W.fundingDate}: {showDate(line.scheduled_on)} · {publishTargetLabel(line.platform_name, line.post_type_name, line.media_kind)}</span></div><Status value={line.status}/><button type="button" className="secondary" onClick={() => setParams({ line: line.id })}>{W.prepare}</button></div>) : <p className="mkw-muted">اختر المنتج في {W.createAgenda} أو {W.createCampaign} لتحديد تاريخ النشر أو التمويل.</p>}
               </div>
             </div></td></tr>}</Fragment>;
           })}
@@ -125,7 +126,7 @@ function ProductDraftEditor({ product, draft, canSave, onSaved }: {
       <header><strong>{formats[0].platform_name || "مقاسات الملفات"}</strong><span className="mkw-muted">{formats.filter(f => selected.includes(f.id)).length} / {formats.length}</span></header>
       <div className="mkw-publish-format-grid">{formats.map(format => <label key={format.id} className={`mkw-publish-format ${selected.includes(format.id) ? 'selected' : ''}`}>
         <input type="checkbox" disabled={!canSave || busy} checked={selected.includes(format.id)} onChange={event => setSelected(current => event.target.checked ? [...current, format.id] : current.filter(id => id !== format.id))}/>
-        <span>{format.name}{format.width && format.height ? <small dir="ltr">{format.width} × {format.height}</small> : null}</span>
+        <span>{publishTypeLabel(format.name, product.media_kind)}{format.width && format.height ? <small dir="ltr">{format.width} × {format.height}</small> : null}</span>
       </label>)}</div>
     </section>)}</div>
     </details>
@@ -153,7 +154,6 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   const [correctionReason, setCorrectionReason] = useState('');
   const orphanedOriginalUrl = Boolean(data.line.manual_published_on && data.line.missing_persisted_url);
   const linkFinalized = Boolean(String(data.line.effective_post_url || '').trim() || data.line.manual_published_on);
-  const [publishTime, setPublishTime] = useState(data.targets.find(target => workPlatformUsesBulkPublish(target.platform_code))?.publish_options?.publishTime || '20:00');
   const [rescheduleDate, setRescheduleDate] = useState(String(data.line.scheduled_on).slice(0, 10));
   const [rescheduleTime, setRescheduleTime] = useState(data.targets.find(target => workPlatformUsesBulkPublish(target.platform_code))?.publish_options?.publishTime || '20:00');
   const originalYouTube = normalizeYouTubePublishOptions(data.targets.find(target => target.platform_code === 'youtube')?.publish_options?.youtube || {}, data.youtubeDefaults, { title: data.line.caption, description: [data.line.caption, data.line.hashtags].filter(Boolean).join('\n\n') });
@@ -174,7 +174,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   async function save(event: FormEvent) {
     event.preventDefault(); if (busy) return;
     setBusy(true); setError(''); setMessage('');
-    try { await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube, ...(isTikTok ? { publishTime } : {}) }); await refresh(); setMessage(W.saved); }
+    try { await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube }); await refresh(); setMessage(W.saved); }
     catch (e) { setError(e instanceof Error ? e.message : W.invalid); }
     finally { setBusy(false); }
   }
@@ -188,11 +188,10 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   }
   async function publishNow() {
     if (busy) return;
-    if (!window.confirm('نشر هذا المنشور الآن علنًا على حساب MZJ الحقيقي؟ لا يمكن التراجع من السيستم بعد النشر.')) return;
     setBusy(true); setError(''); setMessage('');
     try {
       // Re-save first so the files linked to this post follow the current platform sizes (a size change after the first save would otherwise leave stale files).
-      if (data.capabilities.prepare && !locked && formatIds.length && caption.trim() && hashtags.trim()) await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube, ...(isTikTok ? { publishTime } : {}) });
+      if (data.capabilities.prepare && !locked && formatIds.length && caption.trim() && hashtags.trim()) await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube });
       const result = await workPost<{ message?: string }>('publish_line_now', { lineId: data.line.id }); await refresh(); setMessage(result?.message || W.published); }
     catch (failure) { await refresh().catch(() => undefined); setError(failure instanceof Error ? failure.message : W.invalid); }
     finally { setBusy(false); }
@@ -212,10 +211,9 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   async function savePrepAndPublishNow() {
     if (busy) return;
     if (!caption.trim() || !hashtags.trim()) { setError('احفظ الكابشن والهاشتاج أولًا'); return; }
-    if (!window.confirm('حفظ تجهيز النشر ثم نشر هذا المنشور الآن علنًا على حساب MZJ الحقيقي؟ لا يمكن التراجع من السيستم بعد النشر.')) return;
     setBusy(true); setError(''); setMessage('');
     try {
-      await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube, ...(isTikTok ? { publishTime } : {}) });
+      await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube });
       const result = await workPost<{ message?: string }>('publish_line_now', { lineId: data.line.id });
       await refresh(); setMessage(result?.message || W.published);
     } catch (failure) { await refresh().catch(() => undefined); setError(failure instanceof Error ? failure.message : W.invalid); }
@@ -263,11 +261,10 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   }
   async function activateTikTok() {
     if (busy || !isTikTok || !data.capabilities.publish) return;
-    if (caption !== data.line.caption || hashtags !== data.line.hashtags ||
-      tiktokTargets.some(target => (target.publish_options?.publishTime || '20:00') !== publishTime)) {
-      setError('احفظ الكابشن والهاشتاج ووقت النشر أولًا قبل الضغط على نشر.'); return;
+    if (caption !== data.line.caption || hashtags !== data.line.hashtags) {
+      setError('احفظ الكابشن والهاشتاج أولًا قبل الضغط على نشر.'); return;
     }
-    if (!window.confirm(`جدولة المنشور على التاريخ ${showDate(data.line.scheduled_on)} الساعة ${publishTime} بتوقيت السعودية؟\nلن يتم نشره الآن. سيتم تفعيل جدول النشر بالكامل حسب تواريخه.`)) return;
+    if (!window.confirm(`جدولة المنشور على التاريخ ${showDate(data.line.scheduled_on)} الساعة ${scheduleTime} بتوقيت السعودية؟\nلن يتم نشره الآن. سيتم تفعيل جدول النشر بالكامل حسب تواريخه.`)) return;
     setBusy(true); setError(''); setMessage('');
     try {
       const result = await workPost<{ message?: string; errors?: string[] }>('activate_plan', { planId: data.line.plan_id });
@@ -314,13 +311,88 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     catch (e) { setError(e instanceof Error ? e.message : W.invalid); }
     finally { setBusy(false); }
   }
-  return <form className="mkw" onSubmit={save}><WorkAlert>{error}</WorkAlert><WorkAlert success>{message}</WorkAlert><div className="mkw-summary"><div><small>{W.name}</small><strong>{data.line.name}</strong></div><div><small>اسم المطلوب</small><strong>{data.product.idea_name}</strong></div><div><small>{data.line.kind === 'agenda' ? W.publishDate : W.fundingDate}</small><strong>{showDate(data.line.scheduled_on)}</strong></div><div><small>{W.taskNo}</small><strong>{data.product.task_no}</strong></div></div><section className="mkw-preparation-idea"><strong>الفكرة — فكرة المطلوب</strong><p>{data.product.idea || '—'}</p></section>
-    <div className="mkw-actions"><ProductViewButton id={data.product.id} /><MediaLabel kind={data.product.media_kind} /></div>
-    <div className="mkw-preparation-copy-status"><ProductReference title={data.product.idea_name} details={data.product}/><span>{data.line.platform_name} · {data.line.post_type_name}</span>{data.line.published_ready && <strong className="mkw-publish-final-link-notice"><CheckCircle size={17} weight="fill"/> تم النشر</strong>}{data.line.kind === 'campaign' && <span className="mkw-budget-value">الميزانية: {Number(data.line.budget_amount || 0).toLocaleString('ar-SA-u-nu-latn', { minimumFractionDigits: 2 })} ر.س</span>}</div>
-    <div className="mkw-publish-copy"><div className="mkw-publish-copy-field"><div className="mkw-publish-field-state"><strong>{W.caption}</strong>{data.line.caption?.trim() && caption === data.line.caption ? <span className="is-saved"><CheckCircle size={17} weight="fill"/> محفوظ</span> : <span>بانتظار الحفظ</span>}</div><Field label={W.caption}><textarea value={caption} maxLength={10000} readOnly={!data.capabilities.prepare || locked} disabled={busy} onChange={event => setCaption(event.target.value)} /></Field></div>
-    <div className="mkw-publish-copy-field"><div className="mkw-publish-field-state"><strong>{W.hashtags}</strong>{data.line.hashtags?.trim() && hashtags === data.line.hashtags ? <span className="is-saved"><CheckCircle size={17} weight="fill"/> محفوظ</span> : <span>بانتظار الحفظ</span>}</div><Field label={W.hashtags}><textarea value={hashtags} maxLength={3000} readOnly={!data.capabilities.prepare || locked} disabled={busy} onChange={event => setHashtags(event.target.value)} /></Field></div></div>
-    <section className="mkw-post-link-entry" aria-label="بيانات النشر الفعلي">
-      <h3>رابط المنشور وتاريخ النشر الفعلي</h3>
+  const typeLabel = publishTypeLabel(data.line.post_type_name, data.product.media_kind);
+  const bulkTarget = tiktokTargets[0];
+  const scheduleTime = (autoTarget?.publish_options?.publishTime || bulkTarget?.publish_options?.publishTime || data.bulkSchedule?.time || '—');
+  const settingsDrifted = Boolean(data.bulkSchedule && bulkTarget?.publish_options?.publishTime && bulkTarget.publish_options.publishTime !== data.bulkSchedule.time && bulkTarget.status === 'waiting');
+  const modeText = data.bulkSchedule
+    ? (data.bulkSchedule.mode === 'at_time' ? 'عند الموعد: تحتفظ به المنصة وترسله عند حلول الساعة ثم ينشر خلال دقائق' : 'إرسال مسبق: يُرسل لـBulkPublish فور التفعيل وينشره في موعده')
+    : 'تحتفظ به المنصة وتنشره عند حلول الموعد';
+  const captionSaved = Boolean(data.line.caption?.trim() && caption === data.line.caption), hashtagsSaved = Boolean(data.line.hashtags?.trim() && hashtags === data.line.hashtags);
+  const copyReady = Boolean(data.line.caption?.trim() && data.line.hashtags?.trim());
+  const dateLabel = data.line.kind === 'agenda' ? W.publishDate : W.fundingDate;
+  return <form className="mkw mkp" onSubmit={save}><WorkAlert>{error}</WorkAlert><WorkAlert success>{message}</WorkAlert>
+    <header className="mkp-head">
+      <div className="mkp-head-main">
+        <small>{data.line.kind === 'agenda' ? W.agenda : W.campaign} · {data.line.name}</small>
+        <h2>{data.product.idea_name}</h2>
+        <div className="mkp-chips">
+          <span className="mkp-chip is-strong">{data.line.platform_name || '—'}</span>
+          <span className="mkp-chip">{typeLabel}</span>
+          <span className="mkp-chip">{dateLabel}: {showDate(data.line.scheduled_on)}</span>
+          <span className="mkp-chip mkp-code">{data.product.task_no}</span>
+          {data.line.kind === 'campaign' && <span className="mkp-chip">الميزانية: {Number(data.line.budget_amount || 0).toLocaleString('ar-SA-u-nu-latn', { minimumFractionDigits: 2 })} ر.س</span>}
+          {data.line.published_ready && <span className="mkp-chip is-ok"><CheckCircle size={15} weight="fill"/> تم النشر</span>}
+        </div>
+      </div>
+      <div className="mkp-head-actions"><ProductViewButton id={data.product.id} /><MediaLabel kind={data.product.media_kind} /><ProductReference title={data.product.idea_name} details={data.product}/></div>
+    </header>
+    <section className="mkw-preparation-idea mkp-idea"><strong>الفكرة — فكرة المطلوب</strong><p>{data.product.idea || '—'}</p></section>
+    <div className="mkp-grid">
+      <section className="mkp-card mkp-copy" aria-label="الكابشن والهاشتاج">
+        <div className="mkp-card-title"><h3>النص المنشور</h3><span className={`mkp-state ${copyReady && captionSaved && hashtagsSaved ? 'is-ok' : ''}`}>{copyReady && captionSaved && hashtagsSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : 'بانتظار الحفظ'}</span></div>
+        <div className="mkw-publish-copy-field"><div className="mkw-publish-field-state"><strong>{W.caption}</strong><span className={captionSaved ? 'is-saved' : ''}>{captionSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : caption.trim() ? 'غير محفوظ' : 'لم يُكتب'}</span></div><Field label={W.caption}><textarea value={caption} rows={6} maxLength={10000} readOnly={!data.capabilities.prepare || locked} disabled={busy} onChange={event => setCaption(event.target.value)} /></Field><small className="mkp-count">{caption.length.toLocaleString('en-US')} / 10,000</small></div>
+        <div className="mkw-publish-copy-field"><div className="mkw-publish-field-state"><strong>{W.hashtags}</strong><span className={hashtagsSaved ? 'is-saved' : ''}>{hashtagsSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : hashtags.trim() ? 'غير محفوظ' : 'لم يُكتب'}</span></div><Field label={W.hashtags}><textarea value={hashtags} rows={3} maxLength={3000} readOnly={!data.capabilities.prepare || locked} disabled={busy} onChange={event => setHashtags(event.target.value)} /></Field><small className="mkp-count">{hashtags.length.toLocaleString('en-US')} / 3,000</small></div>
+        {data.capabilities.prepare && !locked && <footer className="mkp-card-footer"><button type="submit" className="primary" disabled={busy}>{busy ? W.loading : W.save}</button></footer>}
+      </section>
+      <section className="mkp-card mkp-publish" aria-label="النشر">
+        <div className="mkp-card-title"><h3>النشر</h3></div>
+        <dl className="mkp-facts">
+          <div><dt>المنصة ونوع النشر</dt><dd>{data.line.platform_name || '—'} · {typeLabel}</dd></div>
+          <div><dt>{dateLabel}</dt><dd>{showDate(data.line.scheduled_on)}</dd></div>
+          <div><dt>الساعة (السعودية)</dt><dd dir="ltr">{scheduleTime}</dd></div>
+          <div><dt>طريقة النشر</dt><dd>{modeText}</dd></div>
+        </dl>
+        {data.bulkSchedule && <small className="mkp-note">الساعة وطريقة الجدولة تُقرأ من «إعدادات جدولة BulkPublish» في إعدادات التسويق.{settingsDrifted ? ` الإعدادات الحالية ${data.bulkSchedule.time}؛ احفظ التجهيز لتطبيقها على هذا المنشور.` : ''}</small>}
+        {autoTarget && !linkFinalized && <div className="mkw-auto-publish" data-testid="line-auto-publish">
+          <strong>النشر التلقائي من المنصة</strong>
+          {autoTarget.status === 'published' ? <small>تم نشر هذا المنشور.</small>
+            : manualReason(autoTarget.platform_code, autoTarget.post_type_name) ? <small>{manualReason(autoTarget.platform_code, autoTarget.post_type_name)}</small>
+            : !data.autoPublish?.enabled ? <small>زر النشر متوقف من إعدادات التسويق.</small>
+            : autoTarget.publish_options?.manualOnly ? <small>لا توجد ملفات معتمدة بمقاس متوافق مع هذه المنصة ونوع النشر؛ انشره يدويًا واحفظ رابطه.</small>
+            : autoTarget.publish_options?.autoPublish ? <>
+                <small>مفعّل: يُنشر يوم {String(data.line.scheduled_on).slice(0, 10)} الساعة {autoTarget.publish_options?.publishTime || '—'} بتوقيت السعودية.</small>
+                <div className="mkp-actions">
+                  {autoTarget.status === 'waiting' && <button type="button" className="secondary" disabled={busy || !data.autoPublish?.canActivate} onClick={() => void toggleAuto(false)}>إيقاف النشر التلقائي</button>}
+                  {autoTarget.status === 'waiting' && <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate} onClick={() => void publishNow()}>نشر الآن</button>}
+                </div>
+              </>
+            : <>
+                <small>سيُنشر يوم {String(data.line.scheduled_on).slice(0, 10)} الساعة {autoTarget.publish_options?.publishTime || '—'} بتوقيت السعودية بعد التفعيل.</small>
+                <div className="mkp-actions">
+                  <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void toggleAuto(true)}>تفعيل النشر</button>
+                  <button type="button" className="secondary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void publishNow()}>نشر الآن</button>
+                </div>
+              </>}
+        </div>}
+        {!hasLiveTarget && selectedPublishable && !linkFinalized && data.autoPublish?.enabled && <div className="mkw-auto-publish" data-testid="line-publish-now-unsaved">
+          <strong>النشر التلقائي من المنصة</strong>
+          <small>يحفظ التجهيز الحالي ثم ينشر فورًا، دون انتظار موعد النشر المعتمد.</small>
+          <div className="mkp-actions"><button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !caption.trim() || !hashtags.trim()} onClick={() => void savePrepAndPublishNow()}>نشر الآن</button></div>
+        </div>}
+        {!linkFinalized && manualFormats.map(format => { const files = manualFiles(format); return <div className="mkw-auto-publish" data-testid="manual-publish-files" key={`manual-${format.id}`}>
+          <strong>{format.platform_name} - {publishTypeLabel(format.name, data.product.media_kind)}: يُنشر يدويًا</strong>
+          <small>{manualReason(format.platform_code, format.name)}</small>
+          {files.length ? <div className="mkp-files">{files.map(file => <a key={file.id} className="mkw-publish-file" href={fileUrl(file.id, true)} target="_blank" rel="noreferrer">تحميل الملف: {file.name}</a>)}</div> : <small>لا يوجد ملف معتمد مناسب لهذا النوع بعد.</small>}
+        </div>; })}
+        {!autoTarget && data.targets.some(target => target.status !== 'cancelled') && !linkFinalized && <small className="mkp-note">هذه المنصة تُنشر خارج المنصة (Zernio أو يدويًا)؛ انشر ثم احفظ الرابط.</small>}
+        {isTikTok && data.capabilities.publish && hasTikTokWaiting && <div className="mkw-tiktok-publish-actions"><button type="button" className="secondary" disabled={busy || !data.capabilities.prepare} onClick={() => void activateTikTok()}><PaperPlaneTilt size={17}/> تفعيل جدول النشر كاملًا</button><small>يلزم تجهيز جميع بنود جدول النشر قبل التفعيل.</small></div>}
+        {data.line.platform_code && !['facebook', 'instagram', 'youtube'].includes(data.line.platform_code) && !workPlatformUsesBulkPublish(data.line.platform_code) && <WorkAlert>يمكن حفظ التجهيز لهذه المنصة، لكن النشر التلقائي غير متاح لها عبر الربط الحالي. لا يُعتبر تجهيز المحتوى نشرًا فعليًا.</WorkAlert>}
+        <div className="mkw-upload-section mkp-targets">{data.targets.filter(target => target.status !== 'cancelled').map(target => <article className="mkw-upload-format" key={target.id}><div className="mkw-section-title"><strong>{publishTargetLabel(target.platform_name, target.post_type_name, data.product.media_kind).replace(' · ', ' - ')}</strong><Status value={target.status} /></div>{target.publish_result?.error && <WorkAlert>{target.publish_result.error}</WorkAlert>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'scheduled' && <div className="mkw-tiktok-scheduled-state"><p>المنشور مجدول عبر BulkPublish{target.publish_result.scheduledAt ? ` · ${new Date(target.publish_result.scheduledAt).toLocaleString('ar-SA-u-ca-gregory-nu-latn', { timeZone: 'Asia/Riyadh', hour12: true })}` : ''}. لم يتم تأكيد نشره بعد.</p><button type="button" className="secondary" disabled={busy} onClick={() => void checkTikTok(target)}>التحقق من حالة النشر</button>{data.capabilities.publish && data.capabilities.prepare && <div className="mkw-tiktok-reschedule"><Field label="تاريخ النشر الجديد"><input type="date" value={rescheduleDate} disabled={busy || data.targets.filter(item => item.status !== 'cancelled').length > 1} onChange={event => setRescheduleDate(event.target.value)} /></Field><Field label="وقت النشر الجديد (السعودية)"><input type="time" value={rescheduleTime} disabled={busy} onChange={event => setRescheduleTime(event.target.value)} /></Field><button type="button" className="secondary" disabled={busy || (rescheduleDate === String(data.line.scheduled_on).slice(0,10) && rescheduleTime === (target.publish_options?.publishTime || '20:00'))} onClick={() => void updateTikTokSchedule(target)}>تحديث الموعد دون تكرار</button></div>}</div>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'published' && !!target.publish_result?.url && <a href={target.publish_result.url} target="_blank" rel="noreferrer">فتح المنشور</a>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'published' && data.capabilities.publish && data.capabilities.prepare && <button type="button" className="secondary" disabled={busy} onClick={() => void republishAfterDelete(target)}>حذفته من المنصة — إعادة النشر</button>}{data.capabilities.publish && data.capabilities.prepare && (target.status === 'verification_required' || (target.status === 'processing' && !!target.updated_at && Date.now() - new Date(target.updated_at).getTime() > 900000)) && <button type="button" className="secondary" disabled={busy} onClick={() => void resetAfterCheck(target)}>{W.resetAfterCheck}</button>}</article>)}</div>
+      </section>
+    </div>
+    <section className="mkp-card mkw-post-link-entry mkp-link" aria-label="بيانات النشر الفعلي">
+      <div className="mkp-card-title"><h3>رابط المنشور وتاريخ النشر الفعلي</h3>{linkFinalized && <span className="mkp-state is-ok"><CheckCircle size={16} weight="fill"/> تم النشر</span>}</div>
       <div className="mkw-post-link-fields">
         <label>رابط المنشور<input type="url" value={postUrl} disabled={busy || ((!data.canSaveLinks || linkFinalized) && !data.canRestoreOriginalUrl)} readOnly={linkFinalized && !data.canRestoreOriginalUrl} placeholder="https://..." onChange={event => setPostUrl(event.target.value)} /></label>
         <label>تاريخ النشر الفعلي (ثابت)<input type="date" value={String(data.line.manual_published_on || '').slice(0, 10)} readOnly disabled aria-label="تاريخ النشر الفعلي المسجل تلقائيًا" /></label>
@@ -328,7 +400,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
       {orphanedOriginalUrl && <small className="mkw-publish-legacy-link-warning">هذا سجل منشور قديم: تاريخ النشر الأصلي محفوظ لكن رابط المنشور مفقود من السجل الأساسي. لا تُغيّر التاريخ؛ استعد الرابط الأصلي فقط.</small>}
       {data.canRestoreOriginalUrl && orphanedOriginalUrl && <button type="button" className="secondary" disabled={busy || !postUrl.trim()} onClick={() => void restoreOriginalUrl()}>استعادة رابط المنشور الأصلي دون تغيير التاريخ</button>}
       {!orphanedOriginalUrl && (linkFinalized ? <small className="mkw-publish-final-link-notice"><CheckCircle size={18} weight="fill"/> تم حفظ رابط المنشور وتاريخ نشره الفعلي؛ الكابشن والهاشتاج اختياريان ولا يغيران حالة النشر.</small>
-        : <small>يُسجل تاريخ أول حفظ للرابط تلقائيًا بتوقيت السعودية، ويُعتبر المنشور منشورًا فور حفظ الرابط دون اشتراط كابشن أو هاشتاج.</small>)}
+        : <small>يُسجل تاريخ أول حفظ للرابط تلقائيًا بتوقيت السعودية، ويُعتبر المنشور منشورًا فور حفظ الرابط دون اشتراط كابشن أو هاشتاج. المنشورات التلقائية يُحفظ رابطها تلقائيًا بعد النشر.</small>)}
       {data.canCorrectPublishedDate && linkFinalized && <div className="mkw-published-date-correction">
         {!correctingDate ? <button type="button" className="secondary" disabled={busy} onClick={() => setCorrectingDate(true)}>تصحيح تاريخ النشر الفعلي</button> : <>
           <strong>تصحيح التاريخ — للمراجعين المعتمدين فقط</strong>
@@ -340,46 +412,13 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
       </div>}
       {!data.canSaveLinks && !linkFinalized && !data.canRestoreOriginalUrl && <small>يُتاح تسجيل الرابط بعد اعتماد الأجندة أو الحملة.</small>}
       {data.line.effective_post_url && <a href={data.line.effective_post_url} target="_blank" rel="noopener noreferrer">فتح المنشور المحفوظ</a>}
-      {autoTarget && !linkFinalized && <div className="mkw-auto-publish" data-testid="line-auto-publish">
-        <strong>النشر التلقائي من المنصة</strong>
-        {autoTarget.status === 'published' ? <small>تم نشر هذا المنشور.</small>
-          : manualReason(autoTarget.platform_code, autoTarget.post_type_name) ? <small>{manualReason(autoTarget.platform_code, autoTarget.post_type_name)}</small>
-          : !data.autoPublish?.enabled ? <small>زر النشر متوقف من إعدادات التسويق.</small>
-          : autoTarget.publish_options?.manualOnly ? <small>لا توجد ملفات معتمدة بمقاس متوافق مع هذه المنصة ونوع النشر؛ انشره يدويًا واحفظ رابطه.</small>
-          : autoTarget.publish_options?.autoPublish ? <>
-              <small>مفعّل: يُنشر يوم {String(data.line.scheduled_on).slice(0, 10)} الساعة {autoTarget.publish_options?.publishTime || '—'} بتوقيت السعودية.</small>
-              {autoTarget.status === 'waiting' && <button type="button" className="secondary" disabled={busy || !data.autoPublish?.canActivate} onClick={() => void toggleAuto(false)}>إيقاف النشر التلقائي</button>}
-              {autoTarget.status === 'waiting' && <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate} onClick={() => void publishNow()}>نشر الآن</button>}
-            </>
-          : <>
-              <small>سيُنشر يوم {String(data.line.scheduled_on).slice(0, 10)} الساعة {autoTarget.publish_options?.publishTime || '—'} بتوقيت السعودية بعد التفعيل.</small>
-              <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void toggleAuto(true)}>تفعيل النشر</button>
-              <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void publishNow()}>نشر الآن</button>
-            </>}
-      </div>}
-      {!hasLiveTarget && selectedPublishable && !linkFinalized && data.autoPublish?.enabled && <div className="mkw-auto-publish" data-testid="line-publish-now-unsaved">
-        <strong>النشر التلقائي من المنصة</strong>
-        <small>يحفظ التجهيز الحالي ثم ينشر فورًا، دون انتظار موعد النشر المعتمد.</small>
-        <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !caption.trim() || !hashtags.trim()} onClick={() => void savePrepAndPublishNow()}>نشر الآن</button>
-      </div>}
-      {!linkFinalized && manualFormats.map(format => { const files = manualFiles(format); return <div className="mkw-auto-publish" data-testid="manual-publish-files" key={`manual-${format.id}`}>
-        <strong>{format.platform_name} - {format.name}: يُنشر يدويًا</strong>
-        <small>{manualReason(format.platform_code, format.name)}</small>
-        {files.length ? <div>{files.map(file => <a key={file.id} className="mkw-publish-file" href={fileUrl(file.id, true)} target="_blank" rel="noreferrer">تحميل الملف: {file.name}</a>)}</div> : <small>لا يوجد ملف معتمد مناسب لهذا النوع بعد.</small>}
-      </div>; })}
-      {!autoTarget && data.targets.some(target => target.status !== 'cancelled') && !linkFinalized && <small>هذه المنصة تُنشر خارج المنصة (Zernio أو يدويًا)؛ انشر ثم احفظ الرابط.</small>}
       {data.canSaveLinks && !linkFinalized && !orphanedOriginalUrl && <button type="button" className="secondary" disabled={busy || !postUrl.trim()} onClick={() => void saveLink()}>حفظ رابط المنشور نهائيًا</button>}
     </section>
-    <details className="mkw-publish-format-details"><summary><strong>المقاس ونوع النشر</strong><span>{formatIds.length} محدد ▾</span></summary>
-    <FormatSelector formats={data.line.post_type_id ? availableFormats.filter(format => format.id === data.line.post_type_id) : availableFormats} selected={formatIds} onChange={setFormatIds} disabled={busy || !data.capabilities.prepare || locked || !!data.line.post_type_id} />
-    <small className="mkw-muted">يمكن حفظ التجهيز ورابط المنشور اليدوي حتى لو مقاس الملف المعتمد مختلف. النشر التلقائي فقط يحتاج ملفات متوافقة.</small>
+    <details className="mkw-publish-format-details mkp-advanced"><summary><strong>المقاس والخيارات المتقدمة</strong><span>{formatIds.length} محدد ▾</span></summary>
+      <FormatSelector formats={data.line.post_type_id ? availableFormats.filter(format => format.id === data.line.post_type_id) : availableFormats} selected={formatIds} onChange={setFormatIds} disabled={busy || !data.capabilities.prepare || locked || !!data.line.post_type_id} />
+      <small className="mkw-muted">يمكن حفظ التجهيز ورابط المنشور اليدوي حتى لو مقاس الملف المعتمد مختلف. النشر التلقائي فقط يحتاج ملفات متوافقة.</small>
+      {isYouTube && <fieldset disabled={busy || !data.capabilities.prepare || locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><YouTubeOptionsFields value={youtube} onChange={setYouTube} categories={categories} playlists={playlists} loading={false} /></fieldset>}
     </details>
-    {isTikTok && <div className="mkw-tiktok-schedule-editor"><div><strong>جدولة BulkPublish</strong><p>اختر وقت النشر مع تاريخ الجدول. الضغط على نشر يرسل المنشور إلى BulkPublish لينشر تلقائيًا في موعده، وليس فورًا.</p></div><Field label="وقت النشر (السعودية)"><input type="time" required value={publishTime} disabled={busy || !data.capabilities.prepare || locked} onChange={event => setPublishTime(event.target.value)} /></Field></div>}
-    {isYouTube && <fieldset disabled={busy || !data.capabilities.prepare || locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><YouTubeOptionsFields value={youtube} onChange={setYouTube} categories={categories} playlists={playlists} loading={false} /></fieldset>}
-    {data.capabilities.prepare && !locked && <footer className="mkw-form-footer"><button type="submit" className="primary" disabled={busy}>{busy ? W.loading : W.save}</button></footer>}
-    {isTikTok && data.capabilities.publish && hasTikTokWaiting && <div className="mkw-tiktok-publish-actions"><button type="button" className="primary" disabled={busy || !data.capabilities.prepare} onClick={() => void activateTikTok()}><PaperPlaneTilt size={17}/> نشر في التاريخ والوقت المحددين</button><small>يلزم تجهيز جميع بنود جدول النشر قبل التفعيل.</small></div>}
     {data.line.kind === 'campaign' && <div className="mkw-muted">{W.fundingPlan}</div>}
-    {data.line.platform_code && !['facebook', 'instagram', 'youtube'].includes(data.line.platform_code) && !workPlatformUsesBulkPublish(data.line.platform_code) && <WorkAlert>يمكن حفظ التجهيز لهذه المنصة، لكن النشر التلقائي غير متاح لها عبر الربط الحالي. لا يُعتبر تجهيز المحتوى نشرًا فعليًا.</WorkAlert>}
-    <div className="mkw-upload-section">{data.targets.filter(target => target.status !== 'cancelled').map(target => <article className="mkw-upload-format" key={target.id}><div className="mkw-section-title"><strong>{target.platform_name} - {target.post_type_name}</strong><Status value={target.status} /></div>{target.publish_result?.error && <WorkAlert>{target.publish_result.error}</WorkAlert>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'scheduled' && <div className="mkw-tiktok-scheduled-state"><p>المنشور مجدول عبر BulkPublish{target.publish_result.scheduledAt ? ` · ${new Date(target.publish_result.scheduledAt).toLocaleString('ar-SA-u-ca-gregory-nu-latn', { timeZone: 'Asia/Riyadh', hour12: true })}` : ''}. لم يتم تأكيد نشره بعد.</p><button type="button" className="secondary" disabled={busy} onClick={() => void checkTikTok(target)}>التحقق من حالة النشر</button>{data.capabilities.publish && data.capabilities.prepare && <div className="mkw-tiktok-reschedule"><Field label="تاريخ النشر الجديد"><input type="date" value={rescheduleDate} disabled={busy || data.targets.filter(item => item.status !== 'cancelled').length > 1} onChange={event => setRescheduleDate(event.target.value)} /></Field><Field label="وقت النشر الجديد (السعودية)"><input type="time" value={rescheduleTime} disabled={busy} onChange={event => setRescheduleTime(event.target.value)} /></Field><button type="button" className="secondary" disabled={busy || (rescheduleDate === String(data.line.scheduled_on).slice(0,10) && rescheduleTime === (target.publish_options?.publishTime || '20:00'))} onClick={() => void updateTikTokSchedule(target)}>تحديث الموعد دون تكرار</button></div>}</div>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'published' && !!target.publish_result?.url && <a href={target.publish_result.url} target="_blank" rel="noreferrer">فتح المنشور</a>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'published' && data.capabilities.publish && data.capabilities.prepare && <button type="button" className="secondary" disabled={busy} onClick={() => void republishAfterDelete(target)}>حذفته من المنصة — إعادة النشر</button>}{data.capabilities.publish && data.capabilities.prepare && (target.status === 'verification_required' || (target.status === 'processing' && !!target.updated_at && Date.now() - new Date(target.updated_at).getTime() > 900000)) && <button type="button" className="secondary" disabled={busy} onClick={() => void resetAfterCheck(target)}>{W.resetAfterCheck}</button>}</article>)}</div>
   </form>;
 }

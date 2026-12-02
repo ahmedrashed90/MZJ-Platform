@@ -24,7 +24,13 @@ assert.equal(m.defaultPublishTimeFor(d, 'instagram', 'ريل'), '20:00', 'non-Bu
 const custom = m.normalizeBulkPublishSettings({ tiktok: { mode: 'at_time', times: { video: '21:15' } }, linkedin: { mode: 'bogus', times: { video: '25:99' } } });
 assert.equal(custom.tiktok.mode, 'at_time');
 assert.equal(custom.tiktok.times.video, '21:15');
-assert.equal(custom.tiktok.times.story, '11:30', 'unset slots keep defaults');
+assert.equal(custom.tiktok.times.image, '11:30', 'unset slots keep defaults');
+assert.deepEqual(Object.keys(custom.tiktok.times).sort(), ['image', 'video'], 'only the two kinds exist');
+// Settings saved with the old three slots keep their image hour (story for TikTok/Snapchat, post for the others).
+const legacy = m.normalizeBulkPublishSettings({ tiktok: { times: { story: '12:10', post: '09:00' } }, linkedin: { times: { story: '08:00', post: '09:30' } } });
+assert.equal(legacy.tiktok.times.image, '12:10');
+assert.equal(legacy.linkedin.times.image, '09:30');
+assert.equal(m.defaultPublishTimeFor(d, 'snap', 'Spotlight'), '19:30', 'Spotlight is a video');
 assert.equal(custom.linkedin.mode, 'queued', 'invalid values fall back when reading');
 assert.equal(custom.linkedin.times.video, '10:00');
 assert.throws(() => m.normalizeBulkPublishSettings({ tiktok: { mode: 'bogus' } }, true), /طريقة الجدولة/);

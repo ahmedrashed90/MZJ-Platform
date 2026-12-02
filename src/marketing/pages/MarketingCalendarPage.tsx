@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { marketingFetch, marketingQuery } from "../api";
 import { MonthCalendar } from "../components/MonthCalendar";
 import { MarketingAlert, MarketingPage } from "../components/MarketingPage";
+import { publishTypeLabel } from '../../../shared/marketing-publish-kinds';
+
 
 export function MarketingCalendarPage() {
   const [month, setMonth] = useState(new Date());
@@ -29,7 +31,7 @@ export function MarketingCalendarPage() {
             </div>
             <strong>{event.task_title || event.creative_name || "تاسك تنفيذي"}</strong>
             <p>{event.source_name || "—"}</p>
-            <small>{event.creative_name || "—"} · {event.post_type_name || "نوع نشر غير محدد"}</small>
+            <small>{event.creative_name || "—"} · {event.post_type_name ? publishTypeLabel(event.post_type_name) : "نوع نشر غير محدد"}</small>
             <footer>{event.assigned_name || "لم يحدد المسؤول"}</footer>
           </article>
         )}

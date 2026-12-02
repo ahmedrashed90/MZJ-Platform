@@ -130,7 +130,7 @@ try {
   assert.match(ui, /savePrepAndPublishNow/); assert.match(ui, /line-publish-now-unsaved/);
   const fn = ui.slice(ui.indexOf('async function savePrepAndPublishNow'), ui.indexOf('async function saveLink'));
   assert.ok(fn.indexOf("'save_prep'") > -1 && fn.indexOf("'save_prep'") < fn.indexOf("'publish_line_now'"), 'prep is saved before publishing');
-  assert.match(fn, /window\.confirm/);
+  assert.doesNotMatch(fn, /window\.confirm/, '«نشر الآن» has no approval popup');
   console.log('PASS: BulkPublish multi-platform (TikTok, LinkedIn, Snapchat, Google Business, X): discovery, post types, limits, status, wiring');
 } finally {
   globalThis.fetch = originalFetch;

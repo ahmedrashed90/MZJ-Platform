@@ -1413,3 +1413,38 @@ button.mkw-plan-approval-tag{cursor:pointer}button.mkw-plan-approval-tag:hover{b
 .mkw-inquiry-compose{display:grid;gap:8px}
 .mkw-inquiry-compose label{display:grid;gap:6px;font-weight:600}
 .mkw-inquiry-compose textarea{width:100%;resize:vertical}
+
+/* Publish preparation page (تجهيز النشر): header, two cards (text / publishing), post link, advanced options. */
+.mkp { display:grid; gap:16px; align-content:start; }
+.mkp-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; padding:18px 20px; border:1px solid var(--line); border-radius:14px; background:var(--surface); }
+.mkp-head-main { display:grid; gap:8px; min-width:0; flex:1 1 360px; }
+.mkp-head-main small { color:var(--muted); font-size:12px; }
+.mkp-head-main h2 { margin:0; font-size:20px; line-height:1.5; overflow-wrap:anywhere; }
+.mkp-head-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.mkp-chips { display:flex; flex-wrap:wrap; gap:7px; }
+.mkp-chip { display:inline-flex; align-items:center; gap:5px; padding:4px 11px; border-radius:999px; background:var(--surface-soft); border:1px solid var(--line); font-size:12px; font-weight:700; color:var(--ink, inherit); }
+.mkp-chip.is-strong { background:#4a211c; border-color:#4a211c; color:#f3e8dc; }
+.mkp-chip.is-ok { background:#ecfdf3; border-color:#abefc6; color:#067647; }
+.mkp-code { direction:ltr; }
+.mkp-idea { margin:0; }
+.mkp-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:16px; align-items:start; }
+.mkp-card { display:grid; gap:14px; padding:18px 20px; border:1px solid var(--line); border-radius:14px; background:var(--surface); min-width:0; }
+.mkp-card-title { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.mkp-card-title h3 { margin:0; font-size:15px; }
+.mkp-state { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; color:var(--muted); }
+.mkp-state.is-ok { color:#067647; }
+.mkp-count { justify-self:end; color:var(--muted); font-size:11px; }
+.mkp-card-footer { display:flex; justify-content:flex-end; margin:0; padding:0; border:0; }
+.mkp-facts { display:grid; gap:0; margin:0; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+.mkp-facts>div { display:grid; grid-template-columns:minmax(110px,150px) minmax(0,1fr); gap:10px; padding:10px 14px; border-bottom:1px solid var(--line); }
+.mkp-facts>div:last-child { border-bottom:0; }
+.mkp-facts dt { color:var(--muted); font-size:12px; font-weight:700; }
+.mkp-facts dd { margin:0; font-size:13px; font-weight:700; overflow-wrap:anywhere; }
+.mkp-note { color:var(--muted); line-height:1.8; }
+.mkp-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.mkp-files { display:grid; gap:6px; }
+.mkp-publish .mkw-auto-publish { display:grid; gap:9px; padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--surface-soft); }
+.mkp-link .mkw-post-link-fields { grid-template-columns:minmax(0,2fr) minmax(160px,1fr); }
+.mkp-advanced { margin:0; }
+.mkp-targets { display:grid; gap:10px; }
+@media (max-width:900px) { .mkp-grid { grid-template-columns:1fr; } .mkp-facts>div { grid-template-columns:1fr; gap:2px; } .mkp-head { padding:14px; } }

@@ -13,6 +13,8 @@ import { ProductReference } from './ProductReference';
 import { AgendaIdeaDateEditor } from './AgendaIdeaDateEditor';
 import { PlanProductsSection, planProductReadiness, type PlanProductsData } from './StrategyProductsTable';
 import type { CampaignPlatformGoals } from '../../../shared/marketing-campaign-goals';
+import { publishTypeLabel } from '../../../shared/marketing-publish-kinds';
+
 
 type ReportPlan = {
   id: string; plan_no: string; name: string; kind: 'agenda' | 'campaign';
@@ -152,7 +154,7 @@ export function PlanReport({ id, onClose, onChanged }: { id: string; onClose: ()
               <td className="mkw-plan-report-product"><ProductReference title={line.idea_name} details={line}/></td>
               <td className="mkw-plan-idea-cell">{line.product_idea || '—'}</td>
               <td>{line.platform_name || '—'}</td>
-              <td>{line.post_type_name || '—'}</td>
+              <td>{(line.post_type_name ? publishTypeLabel(line.post_type_name, line.media_kind) : '—')}</td>
               <td className="mkw-budget-value">{isCampaign || Number(line.budget_amount || 0) !== 0
                 ? Number(line.budget_amount || 0).toLocaleString('ar-SA-u-nu-latn', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
                 : <span className="mkw-muted">—</span>}</td>

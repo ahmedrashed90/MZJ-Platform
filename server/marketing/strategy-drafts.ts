@@ -13,6 +13,7 @@ import { hasPermission } from '../../shared/system-access.js';
 import { getSystemAccess } from '../_access-control.js';
 import { finalCoverage, isWorkDate, supportsWorkMediaOn, workItemReadiness, type WorkItem, type WorkFormat } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
+import { canonicalPostTypeId, type PublishKind } from '../../shared/marketing-publish-kinds.js';
 import { classifyWorkPublicationTiming, saudiCalendarDay } from '../../shared/marketing-publication-timing.js';
 import { marketingStrategyDraftsReady } from '../_marketing-workflow-schema.js';
 import type { getSql } from '../_db.js';
@@ -175,10 +176,20 @@ async function postTypeCatalog(sql: Sql): Promise<CatalogType[]> {
 }
 function catalogPlatforms(catalog: CatalogType[]) {
   const map = new Map<string, { platformId: string; platformName: string; platformCode: string; postTypes: any[] }>();
+  // One publish type per kind on each platform («فيديو» / «صورة»): the other stored types (story, reel...) are not offered for new selections.
+  const typesByPlatform = new Map<string, CatalogType[]>();
+  for (const type of catalog) typesByPlatform.set(type.platformId, [...(typesByPlatform.get(type.platformId) || []), type]);
+  const winners = new Map<string, Set<PublishKind>>();
+  for (const types of typesByPlatform.values()) {
+    for (const kind of ['image', 'video'] as const) {
+      const id = canonicalPostTypeId(types[0].platformCode, kind, types, (k, name) => supportsWorkMediaOn(k, name));
+      if (id) winners.set(id, new Set([...(winners.get(id) || []), kind]));
+    }
+  }
   for (const type of catalog) {
     const row = map.get(type.platformId) || { platformId: type.platformId, platformName: type.platformName, platformCode: type.platformCode, postTypes: [] };
     row.postTypes.push({ id: type.id, name: type.name, width: type.width, height: type.height,
-      mediaKinds: (['image', 'video'] as const).filter(kind => supportsWorkMediaOn(kind, type.name)) });
+      mediaKinds: (['image', 'video'] as const).filter(kind => winners.get(type.id)?.has(kind)) });
     map.set(type.platformId, row);
   }
   return [...map.values()];

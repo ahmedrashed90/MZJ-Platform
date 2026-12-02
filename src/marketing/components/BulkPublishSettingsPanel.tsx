@@ -3,7 +3,7 @@ import { FloppyDisk, SpinnerGap } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
 
 type Mode = "queued" | "at_time";
-type Times = { video: string; story: string; post: string };
+type Times = { video: string; image: string };
 type Entry = { mode: Mode; times: Times };
 type Settings = Record<string, Entry>;
 
@@ -15,9 +15,8 @@ const PLATFORMS: { key: string; label: string }[] = [
   { key: "x", label: "X" },
 ];
 const SLOTS: { key: keyof Times; label: string }[] = [
-  { key: "video", label: "ريل / فيديو" },
-  { key: "story", label: "ستوري" },
-  { key: "post", label: "صور / بوست" },
+  { key: "video", label: "فيديو" },
+  { key: "image", label: "صورة" },
 ];
 
 /** Per-platform control of how BulkPublish posts are scheduled, and the default hour for new posts. */

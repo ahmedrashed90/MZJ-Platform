@@ -16,6 +16,8 @@ import './strategyDrafts.css';
 /** Strategy flow (second flow). Native agenda/campaign screens are unchanged;
  * these components only render drafts created from «إنشاء التكليفات». */
 import { StrategyProductsTable, type StrategyDraft, type StrategyDraftIdea, type StrategyDraftPlatform } from './StrategyProductsTable';
+import { publishTypeLabel } from '../../../shared/marketing-publish-kinds';
+
 export { PlanProductsSection, PlanProductsTable, StrategyProductsTable } from './StrategyProductsTable';
 export type { StrategyDraft, StrategyDraftIdea, StrategyDraftPlatform } from './StrategyProductsTable';
 
@@ -412,7 +414,7 @@ export function StrategyLineCopyModal({ line, onClose, onChanged }: { line: Work
   }
   return <Modal open level={1} title={`الكابشن والهاشتاج — ${line.idea_name}`} onClose={onClose} className="mkw-modal">
     <div className="mkw mkw-strategy-copy">
-      <div className="mkw-sd-chips"><span>{line.platform_name || '—'} · {line.post_type_name || '—'}</span><span>تاريخ النشر: {showDate(line.scheduled_on)}</span>{line.strategy_funding_on && <span>تاريخ التمويل: {showDate(line.strategy_funding_on)}</span>}</div>
+      <div className="mkw-sd-chips"><span>{line.platform_name || '—'} · {(line.post_type_name ? publishTypeLabel(line.post_type_name, line.media_kind) : '—')}</span><span>تاريخ النشر: {showDate(line.scheduled_on)}</span>{line.strategy_funding_on && <span>تاريخ التمويل: {showDate(line.strategy_funding_on)}</span>}</div>
       <WorkAlert>{error}</WorkAlert><WorkAlert success>{message}</WorkAlert>
       <label className="mkw-field"><span>الكابشن</span><textarea rows={6} value={caption} disabled={busy} onChange={event => setCaption(event.target.value)}/></label>
       <label className="mkw-field"><span>الهاشتاج</span><textarea rows={3} value={hashtags} disabled={busy} onChange={event => setHashtags(event.target.value)}/></label>
@@ -509,7 +511,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
         <thead><tr><th>اختيار</th><th>الفكرة</th><th>المنصة · نوع النشر</th><th>تاريخ التمويل</th><th>الحالة</th></tr></thead>
         <tbody>{lines.map(line => <tr key={line.id}>
           <td><input type="checkbox" aria-label={`اختيار ${line.idea_name}`} checked={lineIds.includes(line.id)} onChange={event => setLineIds(current => event.target.checked ? [...current, line.id] : current.filter(value => value !== line.id))}/></td>
-          <td>{line.idea_name}</td><td>{line.platform_name || '—'} · {line.post_type_name || '—'}</td>
+          <td>{line.idea_name}</td><td>{line.platform_name || '—'} · {(line.post_type_name ? publishTypeLabel(line.post_type_name, line.media_kind) : '—')}</td>
           <td>{showDate(line.strategy_funding_on || line.scheduled_on)}</td>
           <td>{line.strategy_campaign_link ? <span className={`mkw-publish-timing ${line.publication_timing === 'late' ? 'is-late' : 'is-on-time'}`}>مرتبطة: {line.strategy_campaign_link.campaignName} · {showDate(line.strategy_campaign_link.linkedOn)}</span> : <span className="mkw-publish-timing is-pending">غير مرتبطة</span>}</td>
         </tr>)}</tbody>
