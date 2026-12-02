@@ -199,7 +199,7 @@ test('Scheduled preparation checks cross-platform media links against approved f
   const api=fs.readFileSync(path.join(root,'server/marketing/workflow.ts'),'utf8');
   assert(api.includes('matchingWorkflowPublishFiles(product.files, taskFormats, format, product.media_kind)'));
   assert(api.includes('join marketing.platform_post_types destination_format'));
-  assert(api.includes('source_format.width=destination_format.width'));
+  assert(api.includes('coalesce(source_format.width,item_format.width)=destination_format.width'));
   assert(api.includes("and jf.category='final'"));
 });
 test('Publishing page starts collapsed with a compact row table',()=>{

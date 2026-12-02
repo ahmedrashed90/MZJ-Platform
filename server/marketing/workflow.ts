@@ -2881,8 +2881,8 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
       // no file matching this platform's configured dimensions. Only STRICTLY
       // compatible approved outputs may be attached for automatic publishing.
       let files = matchingWorkflowPublishFiles(product.files, taskFormats, format, product.media_kind);
-      // Approved files in other sizes are still accepted for Meta/YouTube (closest ratio); never for other platforms.
-      const sizeFallback = !files.length && workPlatformSupportsAutoPublish(format.platform_code);
+      // Approved files in other sizes are still accepted (closest ratio) for every platform the system publishes (Meta, YouTube, BulkPublish).
+      const sizeFallback = !files.length && workPlatformPublishable(format.platform_code);
       if (sizeFallback) files = fallbackWorkPublishFiles(product.files, taskFormats, format, product.media_kind);
       const autoPublishReady = files.length > 0 &&
         (product.media_kind !== 'video' || files.length === 1) &&
@@ -2950,13 +2950,16 @@ export async function workflowScheduleFiles(sql: Sql, schedule: Row): Promise<an
     where link.schedule_id=${schedule.id}::uuid and f.status='ready' and i.status='approved' and t.is_deleted=false
       and exists(select 1 from marketing.work_item_files jf
         left join marketing.platform_post_types source_format on source_format.id::text=jf.format_id
+        -- Sizes of task formats live inside work_items.formats (own ids), not in the platform catalog.
+        left join lateral (select nullif(e->>'width','')::numeric as width,nullif(e->>'height','')::numeric as height
+          from jsonb_array_elements(i.formats) e where e->>'id'=jf.format_id limit 1) item_format on true
         join marketing.platform_post_types destination_format on destination_format.id=target.post_type_id
         left join marketing.production_dimensions profile on profile.id::text=jf.format_id
         where jf.item_id=i.id and jf.file_id=f.id and jf.category='final' and
           (jf.format_id=target.post_type_id::text or
-           (source_format.width is not null and source_format.height is not null and
+           (coalesce(source_format.width,item_format.width) is not null and coalesce(source_format.height,item_format.height) is not null and
             destination_format.width is not null and destination_format.height is not null and
-            source_format.width=destination_format.width and source_format.height=destination_format.height) or
+            coalesce(source_format.width,item_format.width)=destination_format.width and coalesce(source_format.height,item_format.height)=destination_format.height) or
            (${sizeFallback}::boolean) or
            (profile.id is not null and profile.width is null and profile.height is null
             and profile.aspect_ratio=${aspect}::text and (profile.media_type is null or profile.media_type=i.media_kind)
