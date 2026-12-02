@@ -12,7 +12,7 @@ const checks = [
   ["Instagram publishing is centralized in one service", marketingApi.includes('import { publishInstagramContent } from "../_instagram-publisher.js"') && marketingApi.includes("result=await publishInstagramContent(sql")],
   ["the old direct video_url Reel flow is removed", !marketingApi.includes("{caption,video_url:mediaUrl,media_type:'REELS'")],
   ["video containers start a resumable upload session", publisher.includes('upload_type: "resumable"') && publisher.includes('media_type: input.mediaType')],
-  ["Zoho/R2 video bytes are uploaded directly to Meta", publisher.includes("openVideoUploadSource") && publisher.includes("rupload.facebook.com/ig-api-upload") && publisher.includes('offset: "0"') && publisher.includes("file_size: String(source.contentLength)")],
+  ["Zoho/R2 video bytes are uploaded directly to Meta", publisher.includes("openVideoUploadSource") && publisher.includes("rupload.facebook.com/ig-api-upload") && publisher.includes('offset: "0"') && publisher.includes("file_size: String(bytes.byteLength)")],
   ["container readiness is checked before media_publish", publisher.includes("waitForContainer") && publisher.includes('fields: "status_code,status"') && publisher.indexOf("waitForContainer(containerId") < publisher.indexOf("media_publish")],
   ["processing ERROR and EXPIRED states stop publishing", publisher.includes('statusCode === "ERROR"') && publisher.includes('statusCode === "EXPIRED"')],
   ["Media ID race is retried only after readiness", publisher.includes("isMediaNotReady") && publisher.includes("attempt <= 3") && publisher.includes("await waitForContainer(containerId, token, label)")],

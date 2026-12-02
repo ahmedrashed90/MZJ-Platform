@@ -8,6 +8,13 @@ const ts = require('typescript');
 const compile = file => ts.transpileModule(fs.readFileSync(path.resolve(file), 'utf8'), { fileName: file, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
 const m = await import(`data:text/javascript;base64,${Buffer.from(compile('server/_marketing-bulkpublish.ts')).toString('base64')}`);
 
+// Upload responses: BulkPublish returns the item under `file`; every known shape must yield the id, and garbage must yield 0.
+assert.equal(m.uploadedMediaId({ file: { id: 77 } }), 77);
+assert.equal(m.uploadedMediaId({ id: 5 }), 5);
+assert.equal(m.uploadedMediaId({ files: [{ id: 9 }] }), 9);
+assert.equal(m.uploadedMediaId({ data: { file: { id: '12' } } }), 12);
+assert.equal(m.uploadedMediaId({ success: true }), 0);
+
 const day = n => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
 const video = Buffer.from([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0]);
 const photo = Buffer.from([255, 216, 255, 224, 0, 16]);

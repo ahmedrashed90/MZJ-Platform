@@ -3713,7 +3713,7 @@ async function validateWorkflowPublication(sql:ReturnType<typeof getSql>,schedul
   if(workPlatformUsesBulkPublish(schedule.platform_code)) {
     if(!bulkPublishConfigured())throw new Error('النشر عبر BulkPublish يحتاج BULKPUBLISH_API_KEY في إعدادات Vercel');
     const platform=bulkPublishPlatform(schedule.platform_code);
-    if(platform==='tiktok'&&format==='story')throw new Error('TikTok لا يدعم نشر Story مباشرًا عبر BulkPublish؛ اختر فيديو أو منشور صور');
+    if(platform==='tiktok'&&format==='story')throw new Error('ستوري تيك توك غير مدعوم في BulkPublish؛ يُنشر من Storrito يدويًا، أو اختر فيديو أو منشور صور');
     bulkPublishMediaKind(platform,files.map((file:any)=>({fileName:clean(file.original_name),mimeType:clean(file.mime_type),fileUrl:''})));
     return;
   }
@@ -3751,7 +3751,7 @@ async function publishScheduleItem(sql:ReturnType<typeof getSql>,schedule:any,us
 
   if(isBulkPublishTikTok){
     const bulkPlatform=bulkPublishPlatform(schedule.platform_code);
-    if(bulkPlatform==='tiktok'&&publishFormat==='story')throw new Error('TikTok لا يدعم Story مباشرًا عبر BulkPublish؛ اختر فيديو أو منشور صور');
+    if(bulkPlatform==='tiktok'&&publishFormat==='story')throw new Error('ستوري تيك توك غير مدعوم في BulkPublish؛ يُنشر من Storrito يدويًا، أو اختر فيديو أو منشور صور');
     const approvedMedia=[];
     for(const approved of files)approvedMedia.push({fileName:clean(approved.original_name),mimeType:clean(approved.mime_type),fileUrl:await finalMediaDeliveryUrl(sql,approved)});
     // «نشر الآن» schedules a few minutes ahead (BulkPublish only accepts future times); otherwise use the approved date/time.

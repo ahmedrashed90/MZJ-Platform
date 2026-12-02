@@ -48,7 +48,7 @@ function apiKey() {
 }
 export function bulkPublishConfigured() { return Boolean(clean(process.env.BULKPUBLISH_API_KEY)); }
 
-async function request(method: 'GET' | 'POST' | 'PUT', path: string, key: string, body?: BodyInit, json = false, timeout = 40_000): Promise<Record<string, any>> {
+async function request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, key: string, body?: BodyInit, json = false, timeout = 40_000): Promise<Record<string, any>> {
   const response = await fetch(`${ORIGIN}${path}`, {
     method,
     headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', ...(json ? { 'Content-Type': 'application/json' } : {}) },
@@ -60,6 +60,9 @@ async function request(method: 'GET' | 'POST' | 'PUT', path: string, key: string
   if (!response.ok || payload.error || payload.success === false) {
     const error = item(payload.error);
     const explanation = clean(payload.message || error.message || payload.error).slice(0, 240);
+    if (response.status === 403 && /storage|quota/i.test(explanation)) {
+      throw new Error(`مساحة ملفات BulkPublish ممتلئة (${explanation}). احذف الملفات القديمة من Media في BulkPublish أو رقّ الخطة، ثم أعد المحاولة`);
+    }
     throw new Error(`BulkPublish رفض الطلب (${response.status})${explanation ? `: ${explanation}` : ''}`);
   }
   return payload;
@@ -147,6 +150,24 @@ function mediaMime(bytes: Uint8Array, kind: Kind): string {
   throw new Error('رابط الصورة لم يرجع ملف JPG/PNG/WebP صالحًا');
 }
 
+/** BulkPublish returns the new media item under `file` (same shape as PATCH /api/media/{id}); older shapes are kept for safety. */
+export function uploadedMediaId(upload: Record<string, any>): number {
+  const files = Array.isArray(upload.files) ? upload.files : [];
+  const candidates = [upload.id, upload.mediaId, item(upload.file).id, item(upload.media).id, item(upload.mediaFile).id, item(upload.data).id, item(item(upload.data).file).id, item(files[0]).id];
+  for (const candidate of candidates) {
+    const value = Number(candidate);
+    if (Number.isSafeInteger(value) && value > 0) return value;
+  }
+  return 0;
+}
+
+/** Best-effort removal of media we uploaded for a post that was never created, so failed attempts never fill the plan's storage. */
+async function discardMedia(key: string, mediaIds: number[]) {
+  for (const id of mediaIds) {
+    try { await request('DELETE', `/api/media/${id}`, key, undefined, false, 15_000); } catch { /* storage cleanup must never hide the real error */ }
+  }
+}
+
 async function uploadFinalMedia(key: string, file: FinalMedia, kind: Kind): Promise<number> {
   let url: URL;
   try { url = new URL(file.fileUrl); }
@@ -165,8 +186,8 @@ async function uploadFinalMedia(key: string, file: FinalMedia, kind: Kind): Prom
   const form = new FormData();
   form.append('file', new Blob([owned], { type: detectedType === 'video/mp4' && /quicktime/i.test(file.mimeType) ? 'video/quicktime' : detectedType }), file.fileName);
   const upload = await request('POST', '/api/media', key, form, false, 90_000);
-  const mediaId = Number(upload.id || item(upload.media).id || item(upload.data).id);
-  if (!Number.isSafeInteger(mediaId) || mediaId < 1) throw new Error('BulkPublish استقبل الملف لكنه لم يرجع Media ID؛ راجعه قبل إعادة المحاولة');
+  const mediaId = uploadedMediaId(upload);
+  if (!Number.isSafeInteger(mediaId) || mediaId < 1) throw new Error(`BulkPublish استقبل الملف لكنه لم يرجع Media ID (الحقول المرجعة: ${Object.keys(upload).slice(0, 8).join(', ') || 'لا شيء'})؛ راجعه قبل إعادة المحاولة`);
   return mediaId;
 }
 
@@ -209,16 +230,24 @@ export async function scheduleBulkPublish(input: {
   const { content, truncated } = bulkPublishContent(platform, input.caption, input.hashtags, postType);
   const channel = await resolveBulkPublishChannel(platform, key);
   const mediaIds: number[] = [];
-  for (const file of input.files) mediaIds.push(await uploadFinalMedia(key, file, kind));
-  const specific = platformSpecific(platform);
-  const result = await request('POST', '/api/posts', key, JSON.stringify({
+  let result: Record<string, any>;
+  try {
+    for (const file of input.files) mediaIds.push(await uploadFinalMedia(key, file, kind));
+    const specific = platformSpecific(platform);
+    result = await request('POST', '/api/posts', key, JSON.stringify({
     ...(content ? { content } : {}),
     channels: [{ channelId: channel.channelId, platform: channel.platform }],
     mediaFiles: mediaIds,
     ...(postType ? { postTypeOverrides: { [channel.platform]: postType } } : {}),
     status: 'scheduled', scheduledAt, timezone: 'Asia/Riyadh',
     ...(specific ? { platformSpecific: specific } : {}),
+    deleteMediaAfterPublish: true,
   }), true, 35_000);
+  } catch (error) {
+    // Only a definite rejection frees the media. A timeout may still have created the post, so its files must stay.
+    if (error instanceof Error && /^BulkPublish رفض الطلب|^مساحة ملفات BulkPublish|Media ID/.test(error.message)) await discardMedia(key, mediaIds);
+    throw error;
+  }
   const post = postData(result);
   const postId = Number(post.id);
   if (!Number.isSafeInteger(postId) || postId < 1) throw new Error('BulkPublish ربما استقبل المنشور لكنه لم يرجع Post ID؛ تحقق قبل إعادة الإرسال');

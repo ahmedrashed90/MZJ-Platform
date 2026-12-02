@@ -1,0 +1,1 @@
+function t(r){const n=Math.max(0,Number(r||0));return n>=2500?"special":n>=1500?"gold":n>=1e3?"distinction":"none"}function e(r){return r==="special"?"خاصة":r==="gold"?"ذهبي":r==="distinction"?"تميز":"—"}function o(r){const n=t(r);return{category:n,label:e(n)}}export{o};

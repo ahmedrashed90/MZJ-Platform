@@ -129,6 +129,36 @@ async function testBinaryReelFlow() {
   assert.ok(calls.some((call) => call.url.includes("rupload.facebook.com")));
 }
 
+async function testUploadRejectedFallsBackToVideoUrl() {
+  const created = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    const method = init.method || "GET";
+    if (url === "https://download.local/video.mp4") return new Response(Buffer.from("test-video-bytes"), { status: 200, headers: { "content-type": "video/mp4", "content-length": "16" } });
+    if (url.includes("/178900000000000/media_publish") && method === "POST") {
+      assert.equal(new URLSearchParams(init.body).get("creation_id"), "container-2");
+      return Response.json({ id: "published-2" });
+    }
+    if (url.includes("/178900000000000/media") && method === "POST") {
+      const params = new URLSearchParams(init.body);
+      created.push(params);
+      return Response.json({ id: created.length === 1 ? "container-1" : "container-2" });
+    }
+    if (url.includes("rupload.facebook.com")) return Response.json({ debug_info: { type: "ProcessingFailedError", message: "Request processing failed" } }, { status: 400 });
+    if (url.includes("/container-2?") && method === "GET") return Response.json({ id: "container-2", status_code: "FINISHED" });
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  };
+  const { publishInstagramContent } = loadPublisher();
+  const result = await publishInstagramContent({}, { igId: "178900000000000", token: "meta-token", caption: "c", format: "story",
+    files: [{ storage_provider: "r2", storage_key: "video.mp4", original_name: "video.mp4", mime_type: "video/mp4", file_size: 16 }] });
+  const fallback = result.stories[0];
+  assert.equal(fallback.uploadMode, "video_url_fallback");
+  assert.match(fallback.firstUploadError, /Request processing failed/);
+  assert.equal(created[1].get("video_url"), "https://download.local/video.mp4");
+  assert.equal(created[1].get("media_type"), "STORIES");
+  assert.equal(created[1].get("upload_type"), null);
+}
+
 async function testOrderedMultiImageStories() {
   const published = [];
   let containerIndex = 0;
@@ -211,6 +241,7 @@ async function testSignedProtectedImageDelivery() {
 }
 
 await testBinaryReelFlow();
+await testUploadRejectedFallsBackToVideoUrl();
 await testOrderedMultiImageStories();
 await testSignedProtectedImageDelivery();
-console.log("Instagram publishing behavior tests: 3/3 passed");
+console.log("Instagram publishing behavior tests: 4/4 passed");

@@ -161,28 +161,31 @@ async function openVideoUploadSource(sql: Sql, file: any): Promise<VideoUploadSo
 }
 
 async function uploadVideoToInstagram(containerId: string, token: string, source: VideoUploadSource) {
-  const request: RequestInit & { duplex: "half" } = {
+  // Send the exact bytes in one request: Meta rejects a body whose length differs from file_size, and a streamed body cannot be checked.
+  const bytes = Buffer.isBuffer(source.body) ? source.body : Buffer.from(await new Response(source.body).arrayBuffer());
+  if (!bytes.byteLength) throw new Error(`ملف الفيديو ${source.fileName} فارغ`);
+  const response = await fetch(`https://rupload.facebook.com/ig-api-upload/${graphVersion()}/${encodeURIComponent(containerId)}`, {
     method: "POST",
     redirect: "manual",
     headers: {
       Authorization: `OAuth ${token}`,
       offset: "0",
-      file_size: String(source.contentLength),
-      "Content-Type": source.mimeType,
-      "Content-Length": String(source.contentLength),
+      file_size: String(bytes.byteLength),
+      "Content-Type": "application/octet-stream",
     },
-    body: source.body,
-    duplex: "half",
-  };
-  const response = await fetch(`https://rupload.facebook.com/ig-api-upload/${graphVersion()}/${encodeURIComponent(containerId)}`, request);
+    body: bytes,
+  });
   const raw = await response.text().catch(() => "");
   const payload = parseJson(raw);
   if (!response.ok || payload?.success === false || payload?.error || payload?.debug_info) {
-    throw new Error(resumableUploadMessage(payload, response.status));
+    const type = clean(payload?.debug_info?.type);
+    throw new UploadRejected(`${resumableUploadMessage(payload, response.status)}${type ? ` [${type}]` : ""}`);
   }
   if (payload?.success !== true) throw new Error("Meta لم تؤكد اكتمال رفع فيديو Instagram");
   return payload;
 }
+
+class UploadRejected extends Error {}
 
 async function waitForContainer(containerId: string, token: string, label: string) {
   const configuredTimeout = positiveInteger(process.env.INSTAGRAM_MEDIA_READY_TIMEOUT_MS);
@@ -239,7 +242,26 @@ async function publishVideo(
   const creationId = clean(create?.id || create?.creation_id);
   if (!creationId) throw new Error(`تعذر إنشاء حاوية ${input.label} على Instagram`);
   const source = await openVideoUploadSource(sql, input.file);
-  const upload = await uploadVideoToInstagram(creationId, input.token, source);
+  let upload: any;
+  try {
+    upload = await uploadVideoToInstagram(creationId, input.token, source);
+  } catch (error) {
+    // Meta sometimes refuses the binary upload ("Request processing failed") for files it would accept by URL. Nothing was published yet,
+    // so a fresh container is built from a signed storage URL, which also gives a readable processing error if the file itself is bad.
+    const storageKey = clean(input.file?.storage_key);
+    if (!(error instanceof UploadRejected) || !storageKey || ["google-drive", "zoho"].includes(clean(input.file?.storage_provider))) throw error;
+    const urlParams: Record<string, any> = { media_type: input.mediaType, video_url: createDownloadUrl(storageKey, 7200) };
+    if (input.mediaType === "REELS") { urlParams.caption = input.caption; urlParams.share_to_feed = input.shareToFeed !== false; }
+    let urlCreate: any;
+    try { urlCreate = await graphRequest(`/${input.igId}/media`, "POST", input.token, urlParams); }
+    catch (urlError) { throw new Error(`${(error as Error).message} | وبالرابط المباشر: ${(urlError as Error).message}`); }
+    const urlCreationId = clean(urlCreate?.id || urlCreate?.creation_id);
+    if (!urlCreationId) throw error;
+    try {
+      const { ready, publish } = await publishReadyContainer(input.igId, urlCreationId, input.token, input.label);
+      return { create: urlCreate, ready, publish, creationId: urlCreationId, fileName: source.fileName, uploadMode: "video_url_fallback", firstUploadError: (error as Error).message };
+    } catch (urlError) { throw new Error(`${(error as Error).message} | وبالرابط المباشر: ${(urlError as Error).message}`); }
+  }
   const { ready, publish } = await publishReadyContainer(input.igId, creationId, input.token, input.label);
   return { create, upload, ready, publish, creationId, fileName: source.fileName, uploadMode: "resumable_binary" };
 }
