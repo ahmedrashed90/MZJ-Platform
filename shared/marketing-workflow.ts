@@ -214,6 +214,27 @@ export function matchingWorkflowPublishFiles(
   return [];
 }
 
+/** Existing tasks (December onwards) may carry sizes that differ from the new catalog. Such an
+ * approved product is still accepted for automatic publishing: the ready final files of the
+ * format whose aspect ratio is closest to what the post type needs are used. */
+export function fallbackWorkPublishFiles(
+  files: WorkFile[], taskFormats: WorkFormat[], target: WorkFormat, kind: WorkMediaKind,
+): WorkFile[] {
+  const wanted = workTargetAspectRatio(target, kind);
+  const ratio = (value: string | null | undefined) => { const [w, h] = String(value || '').split(':').map(Number); return w > 0 && h > 0 ? w / h : null; };
+  const want = ratio(wanted);
+  let best: { files: WorkFile[]; distance: number } | null = null;
+  for (const source of taskFormats) {
+    const ready = files.filter(file => file.category === 'final' && file.status === 'ready' && file.format_id === source.id &&
+      workFileMatches(kind, file.name, file.mime_type));
+    if (!ready.length) continue;
+    const have = Number(source.width) > 0 && Number(source.height) > 0 ? Number(source.width) / Number(source.height) : ratio(source.aspect_ratio);
+    const distance = want != null && have != null ? Math.abs(Math.log(have / want)) : 5;
+    if (!best || distance < best.distance) best = { files: ready, distance };
+  }
+  return best ? best.files : [];
+}
+
 /**
  * Each requirement contributes equally to the parent task: 0 before its
  * final outputs are complete, 50 after complete final uploads, and 100 once

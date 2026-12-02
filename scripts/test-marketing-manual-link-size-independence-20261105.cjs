@@ -23,7 +23,7 @@ const sourceFormat = { id: uid(11), platform_id: uid(21), platform_name: 'Instag
 const sourceFile = { id: uid(41), name: 'approved.jpg', mime_type: 'image/jpeg', file_size: 421, category: 'final', format_id: sourceFormat.id, status: 'ready' };
 const item = { id: uid(51), task_id: uid(52), department_id: uid(53), media_kind: 'image', formats: [sourceFormat], files: [sourceFile], status: 'approved', idea_name: 'Car', task_no: 'TSK-1' };
 async function scenario(kind, matchSize) {
-  const targetFormat = { ...sourceFormat, id: uid(12), platform_id: uid(22), platform_code: 'facebook', platform_name: 'Facebook', width: matchSize ? 1080 : 1080, height: matchSize ? 1080 : 1920 };
+  const targetFormat = { ...sourceFormat, id: uid(12), platform_id: uid(22), platform_code: 'tiktok', platform_name: 'TikTok', width: matchSize ? 1080 : 1080, height: matchSize ? 1080 : 1920 };
   const line = { id: uid(61), plan_id: uid(62), product_id: item.id, post_type_id: targetFormat.id,
     review_status: 'publishing', scheduled_on: '2026-11-05', version: 3, kind, name: 'Campaign', caption: '', hashtags: '',
     manual_post_url: '', manual_published_on: null, created_by: admin.id, platform_code: targetFormat.platform_code };

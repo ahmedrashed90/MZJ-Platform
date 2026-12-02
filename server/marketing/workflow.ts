@@ -15,7 +15,7 @@ import { createGoogleDriveResumableUpload, verifyGoogleDriveUploadedFile } from 
 import { normalizeMarketingPublishFormat } from '../../shared/marketing-publishing.js';
 import { normalizeYouTubePublishOptions } from '../../shared/youtube-publishing.js';
 import { WORK_INQUIRY_RETURN_STATES } from '../../shared/marketing-workflow.js';
-import { finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
+import { finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { assertFinalMediaDimensions, ENFORCE_FINAL_MEDIA_DIMENSIONS } from '../../shared/marketing-media-dimensions.js';
 import { mediaByteRange } from './media-range.js';
@@ -2880,7 +2880,10 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
       // output size. Preparation remains editable when an approved product has
       // no file matching this platform's configured dimensions. Only STRICTLY
       // compatible approved outputs may be attached for automatic publishing.
-      const files = matchingWorkflowPublishFiles(product.files, taskFormats, format, product.media_kind);
+      let files = matchingWorkflowPublishFiles(product.files, taskFormats, format, product.media_kind);
+      // Approved files in other sizes are still accepted for Meta/YouTube (closest ratio); never for other platforms.
+      const sizeFallback = !files.length && workPlatformSupportsAutoPublish(format.platform_code);
+      if (sizeFallback) files = fallbackWorkPublishFiles(product.files, taskFormats, format, product.media_kind);
       const autoPublishReady = files.length > 0 &&
         (product.media_kind !== 'video' || files.length === 1) &&
         (normalizeMarketingPublishFormat(format.name) !== 'carousel' || files.length >= 2);
@@ -2892,7 +2895,7 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
       if (old && ['published', 'scheduled', 'processing', 'verification_required'].includes(old.status)) continue;
       const publishTime = requestedTime || defaultWorkPublishTime(format.platform_code, format.name);
       const options = { workflowProductId: line.product_id, workflowLineId: lineId, workflowKind: line.kind,
-        format: normalizeMarketingPublishFormat(format.name), youtube, publishTime, manualOnly: !autoPublishReady,
+        format: normalizeMarketingPublishFormat(format.name), youtube, publishTime, manualOnly: !autoPublishReady, sizeFallback,
         aspectRatio: workTargetAspectRatio(format, product.media_kind), platformCode: format.platform_code,
         // A per-line activation survives caption edits until the post is published.
         ...(old?.publish_options?.autoPublish === true ? { autoPublish: true, activatedBy: old.publish_options.activatedBy, activatedAt: old.publish_options.activatedAt } : {}) };
@@ -2939,7 +2942,7 @@ async function withDimensionProfiles(db: any, formats: WorkFormat[]): Promise<Wo
 /** Publication adapter: the existing provider engines consume approved files only. */
 export async function workflowScheduleFiles(sql: Sql, schedule: Row): Promise<any[] | null> {
   if (!schedule.publish_options?.workflowProductId) return null;
-  const aspect = String(schedule.publish_options?.aspectRatio || ''), platformCode = String(schedule.publish_options?.platformCode || '');
+  const sizeFallback = schedule.publish_options?.sizeFallback === true, aspect = String(schedule.publish_options?.aspectRatio || ''), platformCode = String(schedule.publish_options?.platformCode || '');
   const rows = await sql<any[]>`select f.* from marketing.work_publish_files link
     join marketing.files f on f.id=link.file_id join marketing.work_publish_targets target on target.schedule_id=link.schedule_id
     join marketing.work_plan_items l on l.id=target.line_id join marketing.work_items i on i.id=l.product_id
@@ -2954,6 +2957,7 @@ export async function workflowScheduleFiles(sql: Sql, schedule: Row): Promise<an
            (source_format.width is not null and source_format.height is not null and
             destination_format.width is not null and destination_format.height is not null and
             source_format.width=destination_format.width and source_format.height=destination_format.height) or
+           (${sizeFallback}::boolean) or
            (profile.id is not null and profile.width is null and profile.height is null
             and profile.aspect_ratio=${aspect}::text and (profile.media_type is null or profile.media_type=i.media_kind)
             and (profile.platform_codes='[]'::jsonb or profile.platform_codes @> to_jsonb(${platformCode}::text))))

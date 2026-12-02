@@ -50,6 +50,14 @@ test('Legacy pixel formats keep exact pixel matching (November tasks untouched)'
   assert.equal(d.matchingWorkflowPublishFiles([file('f5', 'l1')], [legacy], t, 'image').length, 0);
   assert.equal(d.matchingWorkflowPublishFiles([file('f5', 'l1')], [legacy], target('instagram', 'Story', { width: 1080, height: 1920 }), 'image').length, 1);
 });
+test('Older/other-size approved files are still accepted for Meta/YouTube using the closest ratio', () => {
+  const a = fmt('a', { width: 1080, height: 1350 }), b = fmt('b', { width: 1080, height: 1920 });
+  const files = [file('fa', 'a'), file('fb', 'b')];
+  assert.deepEqual(d.fallbackWorkPublishFiles(files, [a, b], target('instagram', 'Story'), 'image').map(f => f.id), ['fb']);
+  assert.deepEqual(d.fallbackWorkPublishFiles(files, [a, b], target('instagram', 'Photo post'), 'image').map(f => f.id), ['fa']);
+  assert.deepEqual(d.fallbackWorkPublishFiles([file('v', 'a', 'v.mp4', 'video/mp4')], [a], target('youtube', 'Shorts'), 'video').map(f => f.id), ['v']);
+  assert.deepEqual(d.fallbackWorkPublishFiles(files, [a, b], target('instagram', 'Story'), 'video'), []);
+});
 const server = read('server/marketing/workflow.ts'), ui = read('src/marketing/workflow/PublishPage.tsx'), dash = read('src/marketing/pages/MarketingDashboardPage.tsx');
 test('Per-post activation actions exist and are gated by the publish setting and permission', () => {
   assert.match(server, /action === 'work_activate_line'/);
@@ -66,6 +74,7 @@ test('Cron honours per-post activation, Meta/YouTube only, and the approved hour
   assert.match(body, /publish_options->>'autoPublish'='true'/);
   assert.match(body, /publishTime/);
 });
+test('Server marks and honours the size fallback', () => { assert.match(server, /sizeFallback/); assert.match(server, /fallbackWorkPublishFiles\(product\.files/); });
 test('Server matches typed profiles when scheduling files', () => {
   assert.match(server, /profile\.aspect_ratio=\$\{aspect\}/);
   assert.match(server, /withDimensionProfiles/);
