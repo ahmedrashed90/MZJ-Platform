@@ -9,7 +9,7 @@ import { fileUrl, showDate, useWorkQuery, workPost } from './api';
 import { AgendaSyncButton } from './AgendaSyncButton';
 import { ProductReference } from './ProductReference';
 import type { WorkCapabilities, WorkPlanLine, WorkProduct, WorkFormat } from '../../../shared/marketing-workflow';
-import { workPlatformUsesBulkPublish, workPlatformPublishable, workBulkPublishKey } from '../../../shared/marketing-workflow';
+import { workPlatformUsesBulkPublish, workPlatformPublishable, workManualOnlyPublish, matchingWorkflowPublishFiles, fallbackWorkPublishFiles } from '../../../shared/marketing-workflow';
 import { normalizeYouTubePublishOptions, YOUTUBE_CATEGORY_FALLBACKS, type YouTubePublishOptions, type YouTubePublishSettings, type YouTubeOptionItem } from '../../../shared/youtube-publishing';
 const ManualPublishPage = lazy(() => import('../pages/ManualPublishPage').then(module => ({ default: module.ManualPublishPage })));
 
@@ -200,9 +200,15 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   /** «نشر الآن» before the prep was ever saved: save the prep (creates the platform targets), then publish now.
    * Same server gates as the saved flow (approved plan, saved copy, compatible approved files, publish setting, permission). */
   const hasLiveTarget = data.targets.some(target => target.status !== 'cancelled');
-  // Google Business takes images only: a video for Google is published by hand and its link saved.
-  const isGoogleVideo = (code: string | null | undefined) => workBulkPublishKey(code) === 'google_my_business' && data.product.media_kind === 'video';
-  const selectedPublishable = availableFormats.some(format => formatIds.includes(format.id) && workPlatformPublishable(format.platform_code) && !isGoogleVideo(format.platform_code));
+  // TikTok Stories and Google Business video cannot be published by any scheduler: they are published by hand from the downloaded file.
+  const manualReason = (code: string | null | undefined, formatName: string | null | undefined) => workManualOnlyPublish(code, formatName, data.product.media_kind);
+  const selectedPublishable = availableFormats.some(format => formatIds.includes(format.id) && workPlatformPublishable(format.platform_code) && !manualReason(format.platform_code, format.name));
+  const manualFormats = availableFormats.filter(format => formatIds.includes(format.id) && manualReason(format.platform_code, format.name));
+  const manualFiles = (format: WorkFormat) => {
+    const approved = data.product.files.filter(file => file.category === 'final' && file.status === 'ready');
+    const exact = matchingWorkflowPublishFiles(approved, data.product.formats, format, data.product.media_kind);
+    return exact.length ? exact : fallbackWorkPublishFiles(approved, data.product.formats, format, data.product.media_kind);
+  };
   async function savePrepAndPublishNow() {
     if (busy) return;
     if (!caption.trim() || !hashtags.trim()) { setError('احفظ الكابشن والهاشتاج أولًا'); return; }
@@ -337,7 +343,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
       {autoTarget && !linkFinalized && <div className="mkw-auto-publish" data-testid="line-auto-publish">
         <strong>النشر التلقائي من المنصة</strong>
         {autoTarget.status === 'published' ? <small>تم نشر هذا المنشور.</small>
-          : isGoogleVideo(autoTarget.platform_code) ? <small>Google Business لا يدعم الفيديو عبر BulkPublish؛ انشره يدويًا واحفظ رابط المنشور.</small>
+          : manualReason(autoTarget.platform_code, autoTarget.post_type_name) ? <small>{manualReason(autoTarget.platform_code, autoTarget.post_type_name)}</small>
           : !data.autoPublish?.enabled ? <small>زر النشر متوقف من إعدادات التسويق.</small>
           : autoTarget.publish_options?.manualOnly ? <small>لا توجد ملفات معتمدة بمقاس متوافق مع هذه المنصة ونوع النشر؛ انشره يدويًا واحفظ رابطه.</small>
           : autoTarget.publish_options?.autoPublish ? <>
@@ -356,6 +362,11 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
         <small>يحفظ التجهيز الحالي ثم ينشر فورًا، دون انتظار موعد النشر المعتمد.</small>
         <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !caption.trim() || !hashtags.trim()} onClick={() => void savePrepAndPublishNow()}>نشر الآن</button>
       </div>}
+      {!linkFinalized && manualFormats.map(format => { const files = manualFiles(format); return <div className="mkw-auto-publish" data-testid="manual-publish-files" key={`manual-${format.id}`}>
+        <strong>{format.platform_name} - {format.name}: يُنشر يدويًا</strong>
+        <small>{manualReason(format.platform_code, format.name)}</small>
+        {files.length ? <div>{files.map(file => <a key={file.id} className="mkw-publish-file" href={fileUrl(file.id, true)} target="_blank" rel="noreferrer">تحميل الملف: {file.name}</a>)}</div> : <small>لا يوجد ملف معتمد مناسب لهذا النوع بعد.</small>}
+      </div>; })}
       {!autoTarget && data.targets.some(target => target.status !== 'cancelled') && !linkFinalized && <small>هذه المنصة تُنشر خارج المنصة (Zernio أو يدويًا)؛ انشر ثم احفظ الرابط.</small>}
       {data.canSaveLinks && !linkFinalized && !orphanedOriginalUrl && <button type="button" className="secondary" disabled={busy || !postUrl.trim()} onClick={() => void saveLink()}>حفظ رابط المنشور نهائيًا</button>}
     </section>

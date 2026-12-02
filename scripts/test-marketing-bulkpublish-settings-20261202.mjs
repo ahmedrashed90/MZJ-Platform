@@ -60,7 +60,9 @@ console.log('PASS: BulkPublish scheduling settings (mode, default hours, fallbac
   assert.match(wf, /work_reset_published_repost/);
   const ui = fs.readFileSync('src/marketing/workflow/PublishPage.tsx', 'utf8');
   assert.match(ui, /reset_published_repost/);
-  assert.match(ui, /isGoogleVideo/);
+  assert.match(ui, /manualReason/);
+  assert.match(ui, /manual-publish-files/);
+  assert.match(fs.readFileSync('shared/marketing-workflow.ts', 'utf8'), /export function workManualOnlyPublish/);
   assert.ok(ui.slice(ui.indexOf('async function publishNow'), ui.indexOf('async function savePrepAndPublishNow')).includes("'save_prep'"), 'publish now re-saves the prep first');
   console.log('PASS: re-publish after delete and Google video guard');
 }

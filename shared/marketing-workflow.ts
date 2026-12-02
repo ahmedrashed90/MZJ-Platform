@@ -123,6 +123,14 @@ export function workPlatformPublishable(platformCode: unknown): boolean {
   return workPlatformSupportsAutoPublish(platformCode as string) || workPlatformUsesBulkPublish(platformCode);
 }
 
+/** Post types no scheduler can publish: TikTok Stories and Google Business video. They are published by hand, then the link is saved. */
+export function workManualOnlyPublish(platformCode: unknown, formatName: unknown, mediaKind: unknown): string | null {
+  const key = workBulkPublishKey(platformCode);
+  if (key === 'tiktok' && normalizeMarketingPublishFormat(String(formatName || '')) === 'story') return 'ستوري تيك توك غير مدعومة في أي أداة جدولة؛ انشرها من تطبيق تيك توك ثم احفظ الرابط.';
+  if (key === 'google_my_business' && mediaKind === 'video') return 'Google Business لا يدعم منشورات الفيديو؛ أضف الفيديو يدويًا في قسم الصور في الملف التجاري ثم احفظ الرابط.';
+  return null;
+}
+
 /** Approved publishing hours (Asia/Riyadh) per platform and format. */
 export function defaultWorkPublishTime(platformCode: string | null | undefined, formatName: string | null | undefined): string {
   const format = normalizeMarketingPublishFormat(String(formatName || ''));
