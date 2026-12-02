@@ -13,13 +13,22 @@ const defaultWorkPublishTime = () => '20:00';`).replace(/import \{[^}]*\} from "
 const m = await import(`data:text/javascript;base64,${Buffer.from(out).toString('base64')}`);
 
 const d = m.defaultBulkPublishSettings();
-assert.deepEqual(Object.keys(d).sort(), ['google_my_business', 'linkedin', 'snapchat', 'tiktok', 'x']);
+assert.deepEqual(Object.keys(d).sort(), ['facebook', 'google_my_business', 'instagram', 'linkedin', 'snapchat', 'tiktok', 'x', 'youtube']);
 assert.equal(d.tiktok.mode, 'queued');
 assert.equal(m.defaultPublishTimeFor(d, 'tiktok', 'ريل / فيديو'), '20:00');
 assert.equal(m.defaultPublishTimeFor(d, 'tiktok', 'ستوري'), '11:30');
 assert.equal(m.defaultPublishTimeFor(d, 'snap', 'ستوري'), '17:45');
 assert.equal(m.defaultPublishTimeFor(d, 'google-ads', 'منشور'), '10:00');
-assert.equal(m.defaultPublishTimeFor(d, 'instagram', 'ريل'), '20:00', 'non-BulkPublish platforms keep the code default');
+assert.equal(m.defaultPublishTimeFor(d, 'instagram', 'ريل'), '19:00');
+assert.equal(m.defaultPublishTimeFor(d, 'instagram', 'بوست صور'), '12:00');
+assert.equal(m.defaultPublishTimeFor(d, 'facebook', 'ريل'), '17:00');
+assert.equal(m.defaultPublishTimeFor(d, 'facebook', 'بوست صور'), '12:30');
+assert.equal(m.defaultPublishTimeFor(d, 'youtube', 'Shorts'), '18:00');
+assert.equal(m.defaultPublishTimeFor(d, 'pinterest', 'ريل'), '20:00', 'platforms without settings keep the code default');
+const direct = m.normalizeBulkPublishSettings({ instagram: { mode: 'queued', times: { video: '21:00' } } });
+assert.equal(direct.instagram.times.video, '21:00');
+assert.equal(direct.instagram.mode, 'at_time', 'direct platforms have no scheduling mode');
+assert.deepEqual(m.bulkPublishAtTimeCodes(direct), [], 'direct platforms are never held for BulkPublish');
 
 const custom = m.normalizeBulkPublishSettings({ tiktok: { mode: 'at_time', times: { video: '21:15' } }, linkedin: { mode: 'bogus', times: { video: '25:99' } } });
 assert.equal(custom.tiktok.mode, 'at_time');

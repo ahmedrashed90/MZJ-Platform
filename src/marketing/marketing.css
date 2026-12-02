@@ -6849,3 +6849,4 @@
 .mkbp-times input { width: 100%; min-width: 0; box-sizing: border-box; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
 .mkbp-save { justify-self: start; }
 .mkbp-ok { color: #1f7a3f; font-weight: 800; }
+.mkbp-direct { margin:0; padding:9px 12px; border-radius:10px; background:var(--surface-soft, #f3e8dc); color:var(--muted, #6b5a52); font-size:12px; font-weight:700; }

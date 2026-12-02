@@ -15,7 +15,7 @@ import { normalizeYouTubePublishOptions, YOUTUBE_CATEGORY_FALLBACKS, type YouTub
 const ManualPublishPage = lazy(() => import('../pages/ManualPublishPage').then(module => ({ default: module.ManualPublishPage })));
 
 type PublishTarget = { id: string; post_type_id: string; schedule_id: string; status: string; publish_result: { error?: string; postId?: number; scheduledAt?: string; url?: string }; updated_at?: string; platform_code: string; platform_name: string; post_type_name: string; publish_options: { youtube?: YouTubePublishOptions; publishTime?: string; manualOnly?: boolean; autoPublish?: boolean } };
-type PrepData = { draftFormatIds?: string[]; plannedFormat?: WorkFormat | null; line: WorkPlanLine & { caption: string; hashtags: string; version: number; missing_persisted_url?: boolean }; product: WorkProduct; targets: PublishTarget[]; youtubeDefaults: YouTubePublishSettings; capabilities: WorkCapabilities; autoPublish?: { enabled: boolean; canActivate: boolean; platforms: string[] }; bulkSchedule?: { mode: 'queued' | 'at_time'; time: string } | null; canSaveLinks: boolean; canCorrectPublishedDate: boolean; canRestoreOriginalUrl?: boolean };
+type PrepData = { draftFormatIds?: string[]; plannedFormat?: WorkFormat | null; line: WorkPlanLine & { caption: string; hashtags: string; version: number; missing_persisted_url?: boolean }; product: WorkProduct; targets: PublishTarget[]; youtubeDefaults: YouTubePublishSettings; capabilities: WorkCapabilities; autoPublish?: { enabled: boolean; canActivate: boolean; platforms: string[] }; bulkSchedule?: { mode: 'queued' | 'at_time' | 'direct'; time: string } | null; canSaveLinks: boolean; canCorrectPublishedDate: boolean; canRestoreOriginalUrl?: boolean };
 type ProductDraft = { product_id: string; format_ids: string[]; caption: string; hashtags: string; updated_at: string };
 type PublishingData = { products: WorkProduct[]; lines: WorkPlanLine[]; drafts: ProductDraft[]; capabilities: WorkCapabilities };
 
@@ -312,10 +312,11 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     finally { setBusy(false); }
   }
   const typeLabel = publishTypeLabel(data.line.post_type_name, data.product.media_kind);
-  const bulkTarget = tiktokTargets[0];
-  const scheduleTime = (autoTarget?.publish_options?.publishTime || bulkTarget?.publish_options?.publishTime || data.bulkSchedule?.time || '—');
-  const settingsDrifted = Boolean(data.bulkSchedule && bulkTarget?.publish_options?.publishTime && bulkTarget.publish_options.publishTime !== data.bulkSchedule.time && bulkTarget.status === 'waiting');
-  const modeText = data.bulkSchedule
+  const liveTargets = data.targets.filter(target => target.status !== 'cancelled');
+  const firstTarget = liveTargets[0];
+  const scheduleTime = (autoTarget?.publish_options?.publishTime || firstTarget?.publish_options?.publishTime || data.bulkSchedule?.time || '—');
+  const settingsDrifted = Boolean(data.bulkSchedule && firstTarget?.publish_options?.publishTime && firstTarget.publish_options.publishTime !== data.bulkSchedule.time && firstTarget.status === 'waiting');
+  const modeText = data.bulkSchedule && data.bulkSchedule.mode !== 'direct'
     ? (data.bulkSchedule.mode === 'at_time' ? 'عند الموعد: تحتفظ به المنصة وترسله عند حلول الساعة ثم ينشر خلال دقائق' : 'إرسال مسبق: يُرسل لـBulkPublish فور التفعيل وينشره في موعده')
     : 'تحتفظ به المنصة وتنشره عند حلول الموعد';
   const captionSaved = Boolean(data.line.caption?.trim() && caption === data.line.caption), hashtagsSaved = Boolean(data.line.hashtags?.trim() && hashtags === data.line.hashtags);
@@ -337,6 +338,14 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
       </div>
       <div className="mkp-head-actions"><ProductViewButton id={data.product.id} /><MediaLabel kind={data.product.media_kind} /><ProductReference title={data.product.idea_name} details={data.product}/></div>
     </header>
+    <ol className="mkp-steps" aria-label="مراحل النشر">
+      {[
+        { label: 'النص', hint: 'كابشن وهاشتاج', done: copyReady && captionSaved && hashtagsSaved },
+        { label: 'الجدولة', hint: 'موعد النشر', done: Boolean(autoTarget?.publish_options?.autoPublish) || liveTargets.some(target => ['scheduled', 'published', 'processing'].includes(target.status)) },
+        { label: 'النشر', hint: 'على المنصة', done: liveTargets.some(target => target.status === 'published') || Boolean(data.line.published_ready) || linkFinalized },
+        { label: 'الرابط', hint: 'رابط المنشور', done: linkFinalized },
+      ].map((step, index, all) => <li key={step.label} className={`${step.done ? 'is-done' : ''} ${!step.done && all.slice(0, index).every(prev => prev.done) ? 'is-current' : ''}`}><span className="mkp-step-dot">{step.done ? <CheckCircle size={18} weight="fill"/> : index + 1}</span><span><strong>{step.label}</strong><small>{step.hint}</small></span></li>)}
+    </ol>
     <section className="mkw-preparation-idea mkp-idea"><strong>الفكرة — فكرة المطلوب</strong><p>{data.product.idea || '—'}</p></section>
     <div className="mkp-grid">
       <section className="mkp-card mkp-copy" aria-label="الكابشن والهاشتاج">
@@ -347,13 +356,13 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
       </section>
       <section className="mkp-card mkp-publish" aria-label="النشر">
         <div className="mkp-card-title"><h3>النشر</h3></div>
-        <dl className="mkp-facts">
+        <dl className="mkp-facts mkp-tiles">
           <div><dt>المنصة ونوع النشر</dt><dd>{data.line.platform_name || '—'} · {typeLabel}</dd></div>
           <div><dt>{dateLabel}</dt><dd>{showDate(data.line.scheduled_on)}</dd></div>
-          <div><dt>الساعة (السعودية)</dt><dd dir="ltr">{scheduleTime}</dd></div>
+          <div className="is-time"><dt>الساعة (السعودية)</dt><dd dir="ltr">{scheduleTime}</dd></div>
           <div><dt>طريقة النشر</dt><dd>{modeText}</dd></div>
         </dl>
-        {data.bulkSchedule && <small className="mkp-note">الساعة وطريقة الجدولة تُقرأ من «إعدادات جدولة BulkPublish» في إعدادات التسويق.{settingsDrifted ? ` الإعدادات الحالية ${data.bulkSchedule.time}؛ احفظ التجهيز لتطبيقها على هذا المنشور.` : ''}</small>}
+        {data.bulkSchedule && <small className="mkp-note">الساعة{data.bulkSchedule.mode === 'direct' ? '' : ' وطريقة الجدولة'} تُقرأ من «جدولة النشر» في إعدادات التسويق.{settingsDrifted ? ` الإعدادات الحالية ${data.bulkSchedule.time}؛ احفظ التجهيز لتطبيقها على هذا المنشور.` : ''}</small>}
         {autoTarget && !linkFinalized && <div className="mkw-auto-publish" data-testid="line-auto-publish">
           <strong>النشر التلقائي من المنصة</strong>
           {autoTarget.status === 'published' ? <small>تم نشر هذا المنشور.</small>

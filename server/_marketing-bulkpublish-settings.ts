@@ -11,12 +11,28 @@ export type BulkPublishMode = "queued" | "at_time";
 /** Two kinds only, everywhere in the system: «video» (reel / video / Spotlight) and «image» (photo post / story). */
 export type BulkPublishTimes = { video: string; image: string };
 export type BulkPublishPlatformSettings = { mode: BulkPublishMode; times: BulkPublishTimes };
-export type BulkPublishSettings = Record<WorkBulkPublishKey, BulkPublishPlatformSettings>;
+/** Platforms the system publishes to directly (Meta / YouTube APIs): only their hours are configurable, they always publish at the hour. */
+export type DirectPublishKey = "instagram" | "facebook" | "youtube";
+export const DIRECT_PUBLISH_KEYS: DirectPublishKey[] = ["instagram", "facebook", "youtube"];
+export type PublishSettingKey = WorkBulkPublishKey | DirectPublishKey;
+export type BulkPublishSettings = Record<PublishSettingKey, BulkPublishPlatformSettings>;
 
 export const BULKPUBLISH_SETTING_KEYS = Object.keys(WORK_BULKPUBLISH_PLATFORM_ALIASES) as WorkBulkPublishKey[];
+export const ALL_SETTING_KEYS: PublishSettingKey[] = [...BULKPUBLISH_SETTING_KEYS, ...DIRECT_PUBLISH_KEYS];
+
+export function directPublishKey(platformCode: unknown): DirectPublishKey | null {
+  const text = String(platformCode ?? "").trim().toLowerCase();
+  if (text.includes("insta")) return "instagram";
+  if (text.includes("face") || text === "fb") return "facebook";
+  if (text.includes("you")) return "youtube";
+  return null;
+}
 
 // Approved hours (Asia/Riyadh) per platform and kind. «video» = reel/video/Spotlight, «image» = photo post / story.
-const DEFAULT_TIMES: Record<WorkBulkPublishKey, BulkPublishTimes> = {
+const DEFAULT_TIMES: Record<PublishSettingKey, BulkPublishTimes> = {
+  instagram: { video: "19:00", image: "12:00" },
+  facebook: { video: "17:00", image: "12:30" },
+  youtube: { video: "18:00", image: "18:00" },
   tiktok: { video: "20:00", image: "11:30" },
   snapchat: { video: "19:30", image: "17:45" },
   linkedin: { video: "10:00", image: "10:00" },
@@ -29,16 +45,18 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function defaultBulkPublishSettings(): BulkPublishSettings {
   const out = {} as BulkPublishSettings;
-  for (const key of BULKPUBLISH_SETTING_KEYS) out[key] = { mode: "queued", times: { ...DEFAULT_TIMES[key] } };
+  for (const key of ALL_SETTING_KEYS) out[key] = { mode: DIRECT_PUBLISH_KEYS.includes(key as DirectPublishKey) ? "at_time" : "queued", times: { ...DEFAULT_TIMES[key] } };
   return out;
 }
 
 export function normalizeBulkPublishSettings(value: unknown, strict = false): BulkPublishSettings {
   const source = value && typeof value === "object" ? (value as Record<string, any>) : {};
   const out = defaultBulkPublishSettings();
-  for (const key of BULKPUBLISH_SETTING_KEYS) {
+  for (const key of ALL_SETTING_KEYS) {
+    const direct = DIRECT_PUBLISH_KEYS.includes(key as DirectPublishKey);
     const entry = source[key] && typeof source[key] === "object" ? source[key] : {};
-    if (entry.mode === "queued" || entry.mode === "at_time") out[key].mode = entry.mode;
+    if (direct) { /* direct platforms always publish at the hour: no mode to choose */ }
+    else if (entry.mode === "queued" || entry.mode === "at_time") out[key].mode = entry.mode;
     else if (strict && entry.mode !== undefined) throw new Error("طريقة الجدولة غير صالحة");
     const times = entry.times && typeof entry.times === "object" ? entry.times : {};
     for (const slot of ["video", "image"] as const) {
@@ -46,7 +64,8 @@ export function normalizeBulkPublishSettings(value: unknown, strict = false): Bu
       if (TIME.test(raw)) out[key].times[slot] = raw;
       else if (strict && raw) throw new Error("وقت النشر الافتراضي يجب أن يكون بصيغة ساعة ودقيقة");
     }
-    const legacy = typeof times[LEGACY_IMAGE_SLOT[key]] === "string" ? times[LEGACY_IMAGE_SLOT[key]].trim() : "";
+    const legacySlot = direct ? null : LEGACY_IMAGE_SLOT[key as WorkBulkPublishKey];
+    const legacy = legacySlot && typeof times[legacySlot] === "string" ? times[legacySlot].trim() : "";
     if (!(typeof times.image === "string" && TIME.test(times.image.trim())) && TIME.test(legacy)) out[key].times.image = legacy;
   }
   return out;
@@ -72,7 +91,7 @@ export async function saveBulkPublishSettings(sql: Sql, user: SessionUser, value
     updated_by uuid references core.users(id) on delete set null,
     updated_at timestamptz not null default now()
   )`;
-  for (const key of BULKPUBLISH_SETTING_KEYS) {
+  for (const key of ALL_SETTING_KEYS) {
     await sql`insert into marketing.bulkpublish_settings(platform,settings,updated_by,updated_at)
       values(${key},${sql.json(JSON.parse(JSON.stringify(settings[key])))},${user.id}::uuid,now())
       on conflict(platform) do update set settings=excluded.settings,updated_by=excluded.updated_by,updated_at=now()`;
@@ -90,9 +109,15 @@ export function bulkPublishAtTimeCodes(settings: BulkPublishSettings): string[] 
   return BULKPUBLISH_SETTING_KEYS.filter(key => settings[key].mode === "at_time").flatMap(key => [...WORK_BULKPUBLISH_PLATFORM_ALIASES[key]] as string[]);
 }
 
-/** Default hour for a new post of a BulkPublish platform; other platforms keep the approved code defaults. */
+/** Settings entry (mode + hours) of a platform: BulkPublish platforms and the directly published ones. */
+export function publishSettingFor(settings: BulkPublishSettings, platformCode: unknown): BulkPublishPlatformSettings | null {
+  const key = workBulkPublishKey(platformCode) ?? directPublishKey(platformCode);
+  return key ? settings[key] : null;
+}
+
+/** Default hour for a new post of a platform that has configurable hours; other platforms keep the approved code defaults. */
 export function defaultPublishTimeFor(settings: BulkPublishSettings, platformCode: string | null | undefined, formatName: string | null | undefined): string {
-  const entry = bulkPublishSettingFor(settings, platformCode);
+  const entry = publishSettingFor(settings, platformCode);
   if (!entry) return defaultWorkPublishTime(platformCode, formatName);
   const name = String(formatName || "");
   if (/spotlight|سبوت\s*لايت/i.test(name)) return entry.times.video;

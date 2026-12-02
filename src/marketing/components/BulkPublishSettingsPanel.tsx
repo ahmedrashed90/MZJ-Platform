@@ -7,7 +7,10 @@ type Times = { video: string; image: string };
 type Entry = { mode: Mode; times: Times };
 type Settings = Record<string, Entry>;
 
-const PLATFORMS: { key: string; label: string }[] = [
+const PLATFORMS: { key: string; label: string; direct?: boolean; videoOnly?: boolean }[] = [
+  { key: "instagram", label: "إنستجرام", direct: true },
+  { key: "facebook", label: "فيسبوك", direct: true },
+  { key: "youtube", label: "يوتيوب", direct: true, videoOnly: true },
   { key: "tiktok", label: "تيك توك" },
   { key: "snapchat", label: "سناب شات" },
   { key: "linkedin", label: "لينكد إن" },
@@ -50,7 +53,7 @@ export function BulkPublishSettingsPanel({ canManage }: { canManage: boolean }) 
   }
 
   return <section className="marketing-connection-history mkbp" data-testid="bulkpublish-settings">
-    <header><div><span><h2>جدولة BulkPublish</h2><p>تحكم لكل منصة في طريقة الجدولة والساعة الافتراضية للنشر (بتوقيت السعودية). تسري الساعة الجديدة على المنشورات التي تُجهَّز بعد الحفظ، ولا تغيّر منشورًا محفوظًا أو مجدولًا.</p></span></div></header>
+    <header><div><span><h2>جدولة النشر</h2><p>ساعة النشر الافتراضية لكل منصة ولكل نوع (فيديو / صورة) بتوقيت السعودية، وطريقة الجدولة لمنصات BulkPublish. فيسبوك وإنستجرام ويوتيوب تُنشر مباشرة في الساعة المحددة. تسري الساعة الجديدة على المنشورات التي تُجهَّز بعد الحفظ، ولا تغيّر منشورًا محفوظًا أو مجدولًا.</p></span></div></header>
     <div className="mkbp-body">
       {error && <p className="marketing-connection-error">{error}</p>}
       {message && <p className="mkbp-ok">{message}</p>}
@@ -61,7 +64,7 @@ export function BulkPublishSettingsPanel({ canManage }: { canManage: boolean }) 
             if (!entry) return null;
             return <article key={platform.key} className="mkbp-card">
               <h3>{platform.label}</h3>
-              <div className="mkbp-modes" role="radiogroup" aria-label={`طريقة الجدولة - ${platform.label}`}>
+              {platform.direct ? <p className="mkbp-direct">نشر مباشر من المنصة في الساعة المحددة</p> : <div className="mkbp-modes" role="radiogroup" aria-label={`طريقة الجدولة - ${platform.label}`}>
                 <label className={entry.mode === "queued" ? "selected" : ""}>
                   <input type="radio" name={`mode-${platform.key}`} checked={entry.mode === "queued"} disabled={!canManage || busy} onChange={() => update(platform.key, { mode: "queued" })} />
                   <span><strong>إرسال مسبق</strong><small>يُرسل لـBulkPublish فور التفعيل وينشره في موعده</small></span>
@@ -70,9 +73,9 @@ export function BulkPublishSettingsPanel({ canManage }: { canManage: boolean }) 
                   <input type="radio" name={`mode-${platform.key}`} checked={entry.mode === "at_time"} disabled={!canManage || busy} onChange={() => update(platform.key, { mode: "at_time" })} />
                   <span><strong>عند الموعد</strong><small>تحتفظ به المنصة وترسله عند حلول الساعة، وينشر خلال دقائق</small></span>
                 </label>
-              </div>
+              </div>}
               <div className="mkbp-times">
-                {SLOTS.map(slot => <label key={slot.key}>
+                {SLOTS.filter(slot => !(platform.videoOnly && slot.key === "image")).map(slot => <label key={slot.key}>
                   <span>{slot.label}</span>
                   <input type="time" value={entry.times[slot.key]} disabled={!canManage || busy} onChange={event => update(platform.key, { times: { ...entry.times, [slot.key]: event.target.value } })} />
                 </label>)}
@@ -80,7 +83,7 @@ export function BulkPublishSettingsPanel({ canManage }: { canManage: boolean }) 
             </article>;
           })}
         </div>
-        {canManage && <button type="button" className="primary mkbp-save" disabled={busy} onClick={() => void save()}>{busy ? <SpinnerGap size={17} className="marketing-spin" /> : <FloppyDisk size={17} />}حفظ إعدادات BulkPublish</button>}
+        {canManage && <button type="button" className="primary mkbp-save" disabled={busy} onClick={() => void save()}>{busy ? <SpinnerGap size={17} className="marketing-spin" /> : <FloppyDisk size={17} />}حفظ إعدادات الجدولة</button>}
       </>}
     </div>
   </section>;
