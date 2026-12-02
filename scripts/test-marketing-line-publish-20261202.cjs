@@ -92,6 +92,12 @@ test('workflowScheduleFiles SQL is syntactically balanced (mocked SQL cannot cat
     .replace(/\$\{[^}]*\}/g, 'X').replace(/'[^']*'/g, '');
   assert.equal((q.match(/\(/g) || []).length, (q.match(/\)/g) || []).length);
 });
+test('publishTarget never blocks on the advisory lock (a stuck attempt must not hold a request for 120 s)', () => {
+  const target = server.slice(server.indexOf('async function publishTarget'), server.indexOf('async function resetPublicationAfterCheck'));
+  assert.match(target, /tryWithDatabaseAdvisoryLock\(`mzj:marketing:work-publish/);
+  assert.doesNotMatch(target, /withDatabaseAdvisoryLock\(`mzj:marketing:work-publish/);
+  assert.match(target, /!guarded\.acquired/);
+});
 test('Cron honours per-post activation, Meta/YouTube only, and the approved hour', () => {
   const body = server.slice(server.indexOf('export async function runDueWorkflowPublications'), server.indexOf('export async function assertLegacyMarketingTarget'));
   assert.match(body, /code in\('facebook','instagram','youtube'\)/);

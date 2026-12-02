@@ -8,7 +8,7 @@ const system = { enabled:true, dataScope:'all', roleCode:'admin', branchCodes:[]
 const admin = {id:uid(1),fullName:'Admin',permissions:['platform.superadmin'],deniedPermissions:[],systemAccess:{marketing:system}};
 const worker = {id:uid(2),fullName:'Worker',permissions:['system.marketing.access','marketing.task.view_assigned','marketing.task.final_file.upload','marketing.receipt_calendar.view'],deniedPermissions:[],systemAccess:{marketing:{...system,dataScope:'assigned'}}};
 const stubs = {
-  '../_db.js': { getSql:()=>{throw Error('No live database in tests');},withDatabaseAdvisoryLock:async(k,fn)=>fn() },
+  '../_db.js': { getSql:()=>{throw Error('No live database in tests');},withDatabaseAdvisoryLock:async(k,fn)=>fn(),tryWithDatabaseAdvisoryLock:async(k,fn)=>({acquired:true,result:await fn()}) },
   '../_auth.js': { loadUserProfile:async()=>null },
   '../_access-control.js': { getSystemAccess:u=>u.systemAccess.marketing },
   // Strategy draft tables absent: native plan lines must stay byte-for-byte unchanged.
