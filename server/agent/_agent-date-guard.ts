@@ -19,6 +19,7 @@ export const DATE_MUTATING_ACTIONS: ReadonlySet<string> = new Set([
   "work_update_plan_agenda_window",
   "work_reschedule_agenda_ideas",
   "work_tiktok_reschedule",
+  "work_bulk_reschedule",
   "work_save_plan",
   "work_update_task",
   "work_update_item",

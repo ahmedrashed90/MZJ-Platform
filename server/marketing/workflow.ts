@@ -1,6 +1,6 @@
 import { getPlanExecutorDates, savePlanExecutorDates, planExecutorDatesSchemaReady } from './plan-executor-dates.js';
 import { applyApprovedPlanExecutorDates } from './approved-executor-dates.js';
-import { bulkPublishConfigured, riyadhPublishIso, bulkPublishTikTokStatus, rescheduleBulkPublishTikTok } from '../_marketing-bulkpublish.js';
+import { bulkPublishConfigured, riyadhPublishIso, bulkPublishStatus, rescheduleBulkPublish, bulkPublishLabel } from '../_marketing-bulkpublish.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { randomUUID } from 'node:crypto';
 import { getSql, withDatabaseAdvisoryLock } from '../_db.js';
@@ -15,7 +15,7 @@ import { createGoogleDriveResumableUpload, verifyGoogleDriveUploadedFile } from 
 import { normalizeMarketingPublishFormat } from '../../shared/marketing-publishing.js';
 import { normalizeYouTubePublishOptions } from '../../shared/youtube-publishing.js';
 import { WORK_INQUIRY_RETURN_STATES } from '../../shared/marketing-workflow.js';
-import { finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
+import { finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workPlatformUsesBulkPublish, workPlatformPublishable, WORK_BULKPUBLISH_PLATFORM_CODES, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { assertFinalMediaDimensions, ENFORCE_FINAL_MEDIA_DIMENSIONS } from '../../shared/marketing-media-dimensions.js';
 import { mediaByteRange } from './media-range.js';
@@ -2811,7 +2811,7 @@ async function preparationDetail(sql: Sql, user: SessionUser, lineId: string, se
   return { ok: true, line: { ...line }, product, targets, plannedFormat: plannedFormat || null, draftFormatIds: list(draft?.format_ids),
     youtubeDefaults: await services.youtubeDefaults(sql), capabilities: workflowCapabilities(user),
     autoPublish: { enabled: (await publishControlSettings(sql)).enabled === true, canActivate: hasPermission(user, 'marketing.publish.now'),
-      platforms: [...WORK_AUTO_PUBLISH_PLATFORMS] },
+      platforms: [...WORK_AUTO_PUBLISH_PLATFORMS, ...WORK_BULKPUBLISH_PLATFORM_CODES] },
     canSaveLinks: ['publishing', 'published'].includes(line.review_status) &&
       (line.created_by === user.id || await canReviewPlan(sql,user) || hasPermission(user, 'marketing.publish.now')),
     canCorrectPublishedDate: ['publishing', 'published'].includes(line.review_status) &&
@@ -3005,9 +3005,9 @@ async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: W
           and coalesce(line.manual_post_url,'')=''
           and plan.is_deleted=false and line.is_deleted=false and task.is_deleted=false`;
       if (!activePlan) throw new Error('النشر غير مفعل أو تم إلغاء جدول النشر');
-      if (!['facebook', 'instagram', 'youtube', 'tiktok'].includes(schedule.platform_code)) throw new Error(W.invalid);
+      if (!workPlatformPublishable(schedule.platform_code)) throw new Error(W.invalid);
       if (!text(schedule.caption) || !text(schedule.hashtags)) throw new Error(W.requiredFields);
-      if (schedule.platform_code === 'tiktok') riyadhPublishIso(workDate(schedule.publish_date), text(schedule.publish_options?.publishTime || '20:00'));
+      if (workPlatformUsesBulkPublish(schedule.platform_code)) { if (!immediate) riyadhPublishIso(workDate(schedule.publish_date), text(schedule.publish_options?.publishTime || '20:00')); }
       else {
         const riyadhNow = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Riyadh' }).slice(0, 16).replace(' ', 'T');
         const publishDate = workDate(schedule.publish_date);
@@ -3060,7 +3060,7 @@ async function resetPublicationAfterCheck(sql: Sql, user: SessionUser, body: Row
 
 
 /** Read provider status only when a user explicitly requests verification. */
-async function checkScheduledTikTok(sql: Sql, user: SessionUser, body: Row) {
+async function checkScheduledBulkPublish(sql: Sql, user: SessionUser, body: Row) {
   requirePermission(user, 'marketing.publish_prep.view');
   const scheduleId = id(body.scheduleId);
   const [target] = await sql<any[]>`select target.line_id,s.status,s.publish_result,p.code as platform_code
@@ -3068,18 +3068,18 @@ async function checkScheduledTikTok(sql: Sql, user: SessionUser, body: Row) {
     join marketing.publish_schedule s on s.id=target.schedule_id
     join marketing.platforms p on p.id=s.platform_id
     where target.schedule_id=${scheduleId}::uuid`;
-  if (!target || target.platform_code !== 'tiktok' || !(await planLines(sql, user)).some(line => line.id === target.line_id)) throw new Error(W.notFound);
+  if (!target || !workPlatformUsesBulkPublish(target.platform_code) || !(await planLines(sql, user)).some(line => line.id === target.line_id)) throw new Error(W.notFound);
   if (target.status === 'published') return { ok: true, status: 'published', result: target.publish_result };
-  if (target.status !== 'scheduled' || target.publish_result?.provider !== 'bulkpublish') throw new Error('لا يوجد منشور TikTok مجدول للتحقق منه');
+  if (target.status !== 'scheduled' || target.publish_result?.provider !== 'bulkpublish') throw new Error('لا يوجد منشور مجدول عبر BulkPublish للتحقق منه');
   const postId = Number(target.publish_result.postId);
-  const latest = await bulkPublishTikTokStatus(postId);
+  const latest = await bulkPublishStatus(target.platform_code, postId);
   if (latest.status === 'published') {
     const [changed] = await sql<any[]>`update marketing.publish_schedule
-      set status='published', published_at=coalesce(${latest.publishedAt || null}::timestamptz,now()), publish_result=coalesce(publish_result,'{}'::jsonb) || ${sql.json({ providerStatus:'published', verifiedAt:new Date().toISOString(), url:latest.url })}::jsonb, updated_at=now()
+      set status='published', published_at=coalesce(${latest.publishedAt || null}::timestamptz,now()), publish_result=coalesce(publish_result,'{}'::jsonb) || ${sql.json({ providerStatus:'published', verifiedAt:new Date().toISOString(), url:latest.url, ...(latest.url ? { provider_post_url: latest.url } : {}) })}::jsonb, updated_at=now()
       where id=${scheduleId}::uuid and status='scheduled' and publish_result->>'postId'=${String(postId)} returning id`;
     if (changed) await sql`insert into marketing.publish_logs(schedule_id,platform,status,result,published_by)
-      values(${scheduleId}::uuid,'tiktok','published',${sql.json({ postId, url:latest.url })},${user.id}::uuid)`;
-    return { ok: true, status: 'published', result: latest, message: 'أكد BulkPublish نشر المنشور على TikTok' };
+      values(${scheduleId}::uuid,${target.platform_code},'published',${sql.json({ postId, url:latest.url })},${user.id}::uuid)`;
+    return { ok: true, status: 'published', result: latest, message: `أكد BulkPublish نشر المنشور على ${bulkPublishLabel(target.platform_code)}` };
   }
   if (['failed','error','rejected'].includes(latest.status) || ['failed','error','rejected'].includes(latest.providerStatus)) {
     await sql`update marketing.publish_schedule set status='verification_required',
@@ -3090,8 +3090,8 @@ async function checkScheduledTikTok(sql: Sql, user: SessionUser, body: Row) {
   return { ok: true, status:'scheduled', result:latest, message:latest.status ? `حالة BulkPublish الحالية: ${latest.status}` : 'لم يرجع BulkPublish حالة نهائية؛ يظل المنشور مجدولًا' };
 }
 
-/** Reschedule an already queued TikTok post in place: never create a second post. */
-async function rescheduleWorkflowTikTok(sql: Sql, user: SessionUser, body: Row) {
+/** Reschedule an already queued BulkPublish post in place: never create a second post. */
+async function rescheduleWorkflowBulkPublish(sql: Sql, user: SessionUser, body: Row) {
   requirePermission(user, 'marketing.publish.now');
   requirePermission(user, 'marketing.publish_prep.manage');
   const scheduleId = id(body.scheduleId);
@@ -3109,18 +3109,18 @@ async function rescheduleWorkflowTikTok(sql: Sql, user: SessionUser, body: Row) 
       join marketing.platforms platform on platform.id=s.platform_id
       where target.schedule_id=${scheduleId}::uuid and p.is_deleted=false and l.is_deleted=false`;
     if (!target || !(await planLines(sql, user)).some(line => line.id === target.line_id)) throw new Error(W.notFound);
-    if (target.platform_code !== 'tiktok' || target.status !== 'scheduled' || target.publish_result?.provider !== 'bulkpublish') {
-      throw new Error('يمكن تعديل موعد منشور TikTok مجدول فقط، قبل اكتمال النشر');
+    if (!workPlatformUsesBulkPublish(target.platform_code) || target.status !== 'scheduled' || target.publish_result?.provider !== 'bulkpublish') {
+      throw new Error('يمكن تعديل موعد منشور مجدول عبر BulkPublish فقط، قبل اكتمال النشر');
     }
     if (newDate !== target.publish_date && Number(target.active_targets) !== 1) {
-      throw new Error('هذا المنتج له أكثر من منصة نشر؛ لتغيير التاريخ عدّل موعد الجدول المشترك أولًا. يمكنك تغيير وقت TikTok فقط هنا.');
+      throw new Error('هذا المنتج له أكثر من منصة نشر؛ لتغيير التاريخ عدّل موعد الجدول المشترك أولًا. يمكنك تغيير الوقت فقط هنا.');
     }
     const result = target.publish_result;
     const mediaIds = Array.isArray(result.mediaIds) ? result.mediaIds.map(Number) : [Number(result.mediaId)];
     const postId = Number(result.postId);
     let providerResult: { postId: number; status: 'scheduled'; scheduledAt: string };
     try {
-      providerResult = await rescheduleBulkPublishTikTok({ postId, channelId: Number(result.channelId), mediaIds,
+      providerResult = await rescheduleBulkPublish({ platform: target.platform_code, postId, channelId: Number(result.channelId), mediaIds,
         date: newDate, time: newTime, caption: [text(target.caption), text(target.hashtags)].filter(Boolean).join('\n\n') });
     } catch (error) {
       // PUT may have succeeded despite a network timeout. Never retry blindly.
@@ -3140,9 +3140,9 @@ async function rescheduleWorkflowTikTok(sql: Sql, user: SessionUser, body: Row) 
         await tx`update marketing.creatives set schedule_day=${newDate}::date where id=${target.creative_id}::uuid`;
       }
       await tx`insert into marketing.publish_logs(schedule_id,platform,status,result,published_by)
-        values(${scheduleId}::uuid,'tiktok','rescheduled',${tx.json({ postId, scheduledAt: providerResult.scheduledAt })},${user.id}::uuid)`;
+        values(${scheduleId}::uuid,${target.platform_code},'rescheduled',${tx.json({ postId, scheduledAt: providerResult.scheduledAt })},${user.id}::uuid)`;
     });
-    return { ok: true, id: scheduleId, status: 'scheduled', scheduledAt: newInstant, message: 'تم تغيير موعد TikTok المجدول دون إنشاء منشور جديد' };
+    return { ok: true, id: scheduleId, status: 'scheduled', scheduledAt: newInstant, message: `تم تغيير موعد ${bulkPublishLabel(target.platform_code)} المجدول دون إنشاء منشور جديد` };
   });
 }
 
@@ -3176,7 +3176,8 @@ async function setLineAutoPublish(sql: Sql, user: SessionUser, body: Row, on: bo
       await tx`update marketing.publish_schedule set publish_options=publish_options-'autoPublish'-'activatedBy'-'activatedAt'-'publishNow',updated_at=now() where id=${row.id}::uuid`;
       return { ok: true, message: 'تم إيقاف النشر التلقائي لهذا المنشور' };
     }
-    if (!workPlatformSupportsAutoPublish(row.platform_code)) throw new Error('هذه المنصة تُنشر خارج المنصة (Zernio أو يدويًا)؛ احفظ رابط المنشور بعد نشره.');
+    if (!workPlatformPublishable(row.platform_code)) throw new Error('هذه المنصة تُنشر خارج المنصة (يدويًا)؛ احفظ رابط المنشور بعد نشره.');
+    if (workPlatformUsesBulkPublish(row.platform_code) && !bulkPublishConfigured()) throw new Error('أضف BULKPUBLISH_API_KEY إلى Vercel للنشر عبر BulkPublish');
     if (row.status !== 'waiting') throw new Error('المنشور ليس في حالة انتظار');
     if (coalesce(row.manual_post_url)) throw new Error('تم تسجيل رابط هذا المنشور بالفعل');
     if (row.publish_options?.manualOnly === true || !row.has_files) throw new Error('لا توجد ملفات معتمدة بمقاس متوافق مع هذه المنصة ونوع النشر؛ لا يمكن النشر التلقائي.');
@@ -3233,24 +3234,24 @@ async function activateWorkflowPlan(sql: Sql, user: SessionUser, body: Row, serv
       join marketing.publish_schedule s on s.id=target.schedule_id
       join marketing.platforms p on p.id=s.platform_id
       where line.plan_id=${planId}::uuid and line.is_deleted=false
-        and (p.code not in ('facebook','instagram','youtube','tiktok') or s.status='cancelled') limit 1`;
+        and (p.code <> all(${['facebook','instagram','youtube',...WORK_BULKPUBLISH_PLATFORM_CODES]}) or s.status='cancelled') limit 1`;
     if (unsupported) throw new Error('المنصة المحددة لا تدعم النشر التلقائي عبر الربط الحالي');
-    const [hasTikTok] = await tx<any[]>`select 1 from marketing.work_publish_targets target join marketing.work_plan_items line on line.id=target.line_id join marketing.publish_schedule s on s.id=target.schedule_id join marketing.platforms p on p.id=s.platform_id where line.plan_id=${planId}::uuid and s.status='waiting' and p.code='tiktok'
+    const [hasTikTok] = await tx<any[]>`select 1 from marketing.work_publish_targets target join marketing.work_plan_items line on line.id=target.line_id join marketing.publish_schedule s on s.id=target.schedule_id join marketing.platforms p on p.id=s.platform_id where line.plan_id=${planId}::uuid and s.status='waiting' and p.code=any(${WORK_BULKPUBLISH_PLATFORM_CODES})
       and coalesce(line.manual_post_url,'')='' limit 1`;
-    if (hasTikTok && !bulkPublishConfigured()) throw new Error('أضف BULKPUBLISH_API_KEY إلى Vercel لتفعيل الجدولة على TikTok');
+    if (hasTikTok && !bulkPublishConfigured()) throw new Error('أضف BULKPUBLISH_API_KEY إلى Vercel لتفعيل الجدولة عبر BulkPublish (TikTok وLinkedIn وSnapchat)');
     await tx`update marketing.work_plans set activated_at=coalesce(activated_at,now()),
       activated_by=${user.id}::uuid,updated_at=now() where id=${planId}::uuid`;
-    const tiktokTargets = await tx<any[]>`select target.schedule_id::text from marketing.work_publish_targets target join marketing.work_plan_items line on line.id=target.line_id join marketing.publish_schedule s on s.id=target.schedule_id join marketing.platforms platform on platform.id=s.platform_id where line.plan_id=${planId}::uuid and s.status='waiting' and platform.code='tiktok'
+    const bulkTargets = await tx<any[]>`select target.schedule_id::text from marketing.work_publish_targets target join marketing.work_plan_items line on line.id=target.line_id join marketing.publish_schedule s on s.id=target.schedule_id join marketing.platforms platform on platform.id=s.platform_id where line.plan_id=${planId}::uuid and s.status='waiting' and platform.code=any(${WORK_BULKPUBLISH_PLATFORM_CODES})
       and coalesce(line.manual_post_url,'')='' order by s.publish_date,s.id`;
-    return { ok: true, id: planId, tiktokTargets, message: 'تم تفعيل النشر حسب تواريخ جدول النشر' };
+    return { ok: true, id: planId, bulkTargets, message: 'تم تفعيل النشر حسب تواريخ جدول النشر' };
   });
   const outcomes: string[] = [];
-  for (const target of activated.tiktokTargets) {
+  for (const target of activated.bulkTargets) {
     try { await publishTarget(sql, user, { scheduleId: target.schedule_id }, services); }
     catch (error) { outcomes.push(error instanceof Error ? error.message : W.failed); }
   }
-  return { ok: true, id: planId, scheduledTikTok: activated.tiktokTargets.length - outcomes.length, errors: outcomes,
-    message: outcomes.length ? `تم تفعيل الخطة وجدولة ${activated.tiktokTargets.length - outcomes.length} منشور TikTok، وتعذر جدولة ${outcomes.length}؛ راجع التفاصيل قبل إعادة المحاولة.` : activated.tiktokTargets.length ? `تم تفعيل الخطة وجدولة ${activated.tiktokTargets.length} منشور TikTok عبر BulkPublish في مواعيدها المحددة.` : activated.message };
+  return { ok: true, id: planId, scheduledBulkPublish: activated.bulkTargets.length - outcomes.length, errors: outcomes,
+    message: outcomes.length ? `تم تفعيل الخطة وجدولة ${activated.bulkTargets.length - outcomes.length} منشور عبر BulkPublish، وتعذر جدولة ${outcomes.length}؛ راجع التفاصيل قبل إعادة المحاولة.` : activated.bulkTargets.length ? `تم تفعيل الخطة وجدولة ${activated.bulkTargets.length} منشور عبر BulkPublish في مواعيدها المحددة.` : activated.message };
 }
 
 /** Invoked by protected cron only. A pending scheduled post is attempted once;
@@ -3265,13 +3266,14 @@ export async function runDueWorkflowPublications(sql: Sql, services: WorkflowSer
     join marketing.work_tasks task on task.id=item.task_id
     join marketing.publish_schedule s on s.id=target.schedule_id
     join marketing.platforms publish_platform on publish_platform.id=s.platform_id
-    where publish_platform.code in('facebook','instagram','youtube')
+    where publish_platform.code in ${sql(['facebook','instagram','youtube',...WORK_BULKPUBLISH_PLATFORM_CODES])}
       and (p.activated_at is not null or s.publish_options->>'autoPublish'='true')
       and p.is_deleted=false and line.is_deleted=false
       and task.is_deleted=false and s.status='waiting'
       and coalesce(line.manual_post_url,'')='' and s.publish_options->>'manualOnly' is distinct from 'true'
-      -- date AND the approved hour (Asia/Riyadh): nothing goes out before its time
-      and (s.publish_date + coalesce(nullif(s.publish_options->>'publishTime','')::time,time '00:00')) <= (now() at time zone 'Asia/Riyadh')
+      -- Meta/YouTube: date AND the approved hour (Asia/Riyadh): nothing goes out before its time.
+      -- BulkPublish platforms are queued at the provider ahead of time, so they are not time-gated here.
+      and (publish_platform.code in ${sql(WORK_BULKPUBLISH_PLATFORM_CODES)} or (s.publish_date + coalesce(nullif(s.publish_options->>'publishTime','')::time,time '00:00')) <= (now() at time zone 'Asia/Riyadh'))
     order by s.publish_date,s.created_at,s.id limit 12`;
   const results: { scheduleId: string; ok: boolean; error?: string }[] = [];
   for (const target of due) {
@@ -3284,7 +3286,26 @@ export async function runDueWorkflowPublications(sql: Sql, services: WorkflowSer
       results.push({ scheduleId: target.schedule_id, ok: false, error: failure instanceof Error ? failure.message : W.failed });
     }
   }
-  return { ok: true, checked: due.length, published: results.filter(r => r.ok).length, errors: results.filter(r => !r.ok).length };
+  // Confirm BulkPublish posts whose time has passed so «scheduled» becomes «published» and the link is recorded automatically.
+  const pending = await sql<any[]>`select target.schedule_id::text,coalesce(p.activated_by,p.created_by)::text as publisher_id
+    from marketing.work_publish_targets target
+    join marketing.publish_schedule s on s.id=target.schedule_id
+    join marketing.platforms pl on pl.id=s.platform_id
+    join marketing.work_plan_items line on line.id=target.line_id
+    join marketing.work_plans p on p.id=line.plan_id
+    where s.status='scheduled' and s.publish_result->>'provider'='bulkpublish' and pl.code in ${sql(WORK_BULKPUBLISH_PLATFORM_CODES)}
+      and nullif(s.publish_result->>'scheduledAt','')::timestamptz < now() - interval '3 minutes'
+    order by s.updated_at limit 10`;
+  let confirmed = 0;
+  for (const target of pending) {
+    try {
+      const owner = await loadUserProfile(target.publisher_id);
+      if (!owner) continue;
+      const checked: any = await checkScheduledBulkPublish(sql, owner, { scheduleId: target.schedule_id });
+      if (checked?.status === 'published') confirmed++;
+    } catch { /* leave scheduled; a person can verify manually */ }
+  }
+  return { ok: true, checked: due.length, published: results.filter(r => r.ok).length, errors: results.filter(r => !r.ok).length, bulkChecked: pending.length, bulkConfirmed: confirmed };
 }
 
 /** Old native endpoints must not mutate records owned by the rebuilt workflow. */
@@ -3562,8 +3583,8 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
     else if (action === 'work_save_prep') result = await savePreparation(sql, user, body, services);
     else if (action === 'work_reset_publication') result = await resetPublicationAfterCheck(sql, user, body);
     else if (action === 'work_publish') result = await publishTarget(sql, user, body, services);
-    else if (action === 'work_tiktok_status') result = await checkScheduledTikTok(sql, user, body);
-    else if (action === 'work_tiktok_reschedule') result = await rescheduleWorkflowTikTok(sql, user, body);
+    else if (action === 'work_tiktok_status' || action === 'work_bulk_status') result = await checkScheduledBulkPublish(sql, user, body);
+    else if (action === 'work_tiktok_reschedule' || action === 'work_bulk_reschedule') result = await rescheduleWorkflowBulkPublish(sql, user, body);
     else { response.status(404).json({ ok: false, error: W.notFound }); return true; }
     // Audit metadata, never inline attachment bytes or provider credentials.
     await sql`insert into audit.activity_log(user_id,system_code,action,entity_type,entity_id,after_data)

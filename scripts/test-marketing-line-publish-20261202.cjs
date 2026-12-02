@@ -14,9 +14,13 @@ const fmt = (id, extra = {}) => ({ id, platform_id: '', platform_name: '', platf
 const file = (id, format_id, name = 'a.jpg', mime = 'image/jpeg') => ({ id, name, mime_type: mime, file_size: 1, category: 'final', format_id, status: 'ready' });
 const target = (code, name, extra = {}) => ({ id: 't-' + code + name, platform_id: 'p', platform_name: code, platform_code: code, name, ...extra });
 
-test('Only Meta and YouTube auto-publish; TikTok/Snapchat/LinkedIn/Google do not', () => {
+test('Only Meta and YouTube publish directly; TikTok/Snapchat/LinkedIn/Google/X go through BulkPublish', () => {
   for (const c of ['facebook', 'instagram', 'youtube']) assert.equal(d.workPlatformSupportsAutoPublish(c), true);
-  for (const c of ['tiktok', 'snapchat', 'linkedin', 'google', '', null]) assert.equal(d.workPlatformSupportsAutoPublish(c), false);
+  for (const c of ['tiktok', 'snapchat', 'linkedin', 'google', 'x', '', null]) assert.equal(d.workPlatformSupportsAutoPublish(c), false);
+  for (const c of ['tiktok', 'snapchat', 'linkedin', 'google', 'x']) { assert.equal(d.workPlatformUsesBulkPublish(c), true, c); assert.equal(d.workPlatformPublishable(c), true, c); }
+  for (const c of ['facebook', 'instagram', 'youtube']) { assert.equal(d.workPlatformUsesBulkPublish(c), false, c); assert.equal(d.workPlatformPublishable(c), true, c); }
+  for (const c of ['pinterest', '', null, 'TIKTOK']) assert.equal(d.workPlatformPublishable(c), false, String(c));
+  assert.equal(d.workBulkPublishKey('google'), 'google_my_business');
 });
 test('Approved publishing hours per platform and format', () => {
   assert.equal(d.defaultWorkPublishTime('instagram', 'Story'), '11:00');
@@ -65,7 +69,7 @@ test('Per-post activation actions exist and are gated by the publish setting and
   const body = server.slice(server.indexOf('async function setLineAutoPublish'), server.indexOf('async function activateWorkflowPlan'));
   assert.match(body, /marketing\.publish\.now/);
   assert.match(body, /settings\.enabled/);
-  assert.match(body, /workPlatformSupportsAutoPublish/);
+  assert.match(body, /workPlatformPublishable/);
   assert.match(body, /manualOnly/);
 });
 test('«نشر الآن»: same gates as activation, skips only the hour check, rolls back if never sent', () => {
@@ -119,9 +123,10 @@ test('Meta publish stores the real permalink in publish_result.url (best effort,
   assert.equal(await mod.resolveMetaPostUrl('facebook', {}, async () => ({ permalink_url: 'https://x' }), wait), '');
   assert.equal(await mod.resolveMetaPostUrl('youtube', { id: 'a' }, async () => ({}), wait), '');
 });
-test('Cron honours per-post activation, Meta/YouTube only, and the approved hour', () => {
+test('Cron honours per-post activation; Meta/YouTube wait for the approved hour, BulkPublish queues ahead', () => {
   const body = server.slice(server.indexOf('export async function runDueWorkflowPublications'), server.indexOf('export async function assertLegacyMarketingTarget'));
-  assert.match(body, /code in\('facebook','instagram','youtube'\)/);
+  assert.match(body, /'facebook','instagram','youtube',\.\.\.WORK_BULKPUBLISH_PLATFORM_CODES/);
+  assert.match(body, /bulkConfirmed/);
   assert.match(body, /publish_options->>'autoPublish'='true'/);
   assert.match(body, /publishTime/);
 });

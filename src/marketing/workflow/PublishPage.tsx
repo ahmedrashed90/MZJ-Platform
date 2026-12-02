@@ -9,6 +9,7 @@ import { fileUrl, showDate, useWorkQuery, workPost } from './api';
 import { AgendaSyncButton } from './AgendaSyncButton';
 import { ProductReference } from './ProductReference';
 import type { WorkCapabilities, WorkPlanLine, WorkProduct, WorkFormat } from '../../../shared/marketing-workflow';
+import { workPlatformUsesBulkPublish } from '../../../shared/marketing-workflow';
 import { normalizeYouTubePublishOptions, YOUTUBE_CATEGORY_FALLBACKS, type YouTubePublishOptions, type YouTubePublishSettings, type YouTubeOptionItem } from '../../../shared/youtube-publishing';
 const ManualPublishPage = lazy(() => import('../pages/ManualPublishPage').then(module => ({ default: module.ManualPublishPage })));
 
@@ -152,16 +153,16 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   const [correctionReason, setCorrectionReason] = useState('');
   const orphanedOriginalUrl = Boolean(data.line.manual_published_on && data.line.missing_persisted_url);
   const linkFinalized = Boolean(String(data.line.effective_post_url || '').trim() || data.line.manual_published_on);
-  const [publishTime, setPublishTime] = useState(data.targets.find(target => target.platform_code === 'tiktok')?.publish_options?.publishTime || '20:00');
+  const [publishTime, setPublishTime] = useState(data.targets.find(target => workPlatformUsesBulkPublish(target.platform_code))?.publish_options?.publishTime || '20:00');
   const [rescheduleDate, setRescheduleDate] = useState(String(data.line.scheduled_on).slice(0, 10));
-  const [rescheduleTime, setRescheduleTime] = useState(data.targets.find(target => target.platform_code === 'tiktok')?.publish_options?.publishTime || '20:00');
+  const [rescheduleTime, setRescheduleTime] = useState(data.targets.find(target => workPlatformUsesBulkPublish(target.platform_code))?.publish_options?.publishTime || '20:00');
   const originalYouTube = normalizeYouTubePublishOptions(data.targets.find(target => target.platform_code === 'youtube')?.publish_options?.youtube || {}, data.youtubeDefaults, { title: data.line.caption, description: [data.line.caption, data.line.hashtags].filter(Boolean).join('\n\n') });
   const [youtube, setYouTube] = useState(originalYouTube);
   const [categories, setCategories] = useState<YouTubeOptionItem[]>(YOUTUBE_CATEGORY_FALLBACKS), [playlists, setPlaylists] = useState<YouTubeOptionItem[]>([]);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const isYouTube = availableFormats.some(format => format.platform_code === 'youtube' && formatIds.includes(format.id));
-  const isTikTok = availableFormats.some(format => format.platform_code === 'tiktok' && formatIds.includes(format.id));
-  const tiktokTargets = data.targets.filter(target => target.platform_code === 'tiktok' && target.status !== 'cancelled');
+  const isTikTok = availableFormats.some(format => workPlatformUsesBulkPublish(format.platform_code) && formatIds.includes(format.id));
+  const tiktokTargets = data.targets.filter(target => workPlatformUsesBulkPublish(target.platform_code) && target.status !== 'cancelled');
   const hasTikTokWaiting = tiktokTargets.some(target => target.status === 'waiting');
   const locked = data.targets.some(target => ['published', 'scheduled', 'processing', 'verification_required'].includes(target.status));
   useEffect(() => {
@@ -239,7 +240,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
       tiktokTargets.some(target => (target.publish_options?.publishTime || '20:00') !== publishTime)) {
       setError('احفظ الكابشن والهاشتاج ووقت النشر أولًا قبل الضغط على نشر.'); return;
     }
-    if (!window.confirm(`جدولة فيديو TikTok على التاريخ ${showDate(data.line.scheduled_on)} الساعة ${publishTime} بتوقيت السعودية؟\nلن يتم نشره الآن. سيتم تفعيل جدول النشر بالكامل حسب تواريخه.`)) return;
+    if (!window.confirm(`جدولة المنشور على التاريخ ${showDate(data.line.scheduled_on)} الساعة ${publishTime} بتوقيت السعودية؟\nلن يتم نشره الآن. سيتم تفعيل جدول النشر بالكامل حسب تواريخه.`)) return;
     setBusy(true); setError(''); setMessage('');
     try {
       const result = await workPost<{ message?: string; errors?: string[] }>('activate_plan', { planId: data.line.plan_id });
@@ -253,7 +254,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     if (busy) return;
     setBusy(true); setError(''); setMessage('');
     try {
-      const result = await workPost<{ message?: string; status: string }>('tiktok_status', { scheduleId: target.schedule_id });
+      const result = await workPost<{ message?: string; status: string }>('bulk_status', { scheduleId: target.schedule_id });
       setMessage(result.message || (result.status === 'published' ? 'تم النشر' : 'لم يحن موعد النشر بعد'));
       await refresh();
     } catch (failure) { setError(failure instanceof Error ? failure.message : W.invalid); }
@@ -261,10 +262,10 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   }
   async function updateTikTokSchedule(target: PublishTarget) {
     if (busy || !data.capabilities.publish || !data.capabilities.prepare) return;
-    if (!window.confirm(`تغيير موعد المنشور المجدول نفسه إلى ${rescheduleDate} الساعة ${rescheduleTime} بتوقيت السعودية؟\nلن يتم إنشاء منشور TikTok جديد.`)) return;
+    if (!window.confirm(`تغيير موعد المنشور المجدول نفسه إلى ${rescheduleDate} الساعة ${rescheduleTime} بتوقيت السعودية؟\nلن يتم إنشاء منشور جديد.`)) return;
     setBusy(true); setError(''); setMessage('');
     try {
-      const result = await workPost<{ message?: string }>('tiktok_reschedule', {
+      const result = await workPost<{ message?: string }>('bulk_reschedule', {
         scheduleId: target.schedule_id, date: rescheduleDate, time: rescheduleTime,
       });
       setMessage(result.message || 'تم تعديل موعد الجدولة');
@@ -328,12 +329,12 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     <FormatSelector formats={data.line.post_type_id ? availableFormats.filter(format => format.id === data.line.post_type_id) : availableFormats} selected={formatIds} onChange={setFormatIds} disabled={busy || !data.capabilities.prepare || locked || !!data.line.post_type_id} />
     <small className="mkw-muted">يمكن حفظ التجهيز ورابط المنشور اليدوي حتى لو مقاس الملف المعتمد مختلف. النشر التلقائي فقط يحتاج ملفات متوافقة.</small>
     </details>
-    {isTikTok && <div className="mkw-tiktok-schedule-editor"><div><strong>جدولة TikTok</strong><p>اختر وقت النشر مع تاريخ الجدول. الضغط على نشر يرسل الفيديو إلى BulkPublish لينشر تلقائيًا في موعده، وليس فورًا.</p></div><Field label="وقت نشر TikTok (السعودية)"><input type="time" required value={publishTime} disabled={busy || !data.capabilities.prepare || locked} onChange={event => setPublishTime(event.target.value)} /></Field></div>}
+    {isTikTok && <div className="mkw-tiktok-schedule-editor"><div><strong>جدولة BulkPublish</strong><p>اختر وقت النشر مع تاريخ الجدول. الضغط على نشر يرسل المنشور إلى BulkPublish لينشر تلقائيًا في موعده، وليس فورًا.</p></div><Field label="وقت النشر (السعودية)"><input type="time" required value={publishTime} disabled={busy || !data.capabilities.prepare || locked} onChange={event => setPublishTime(event.target.value)} /></Field></div>}
     {isYouTube && <fieldset disabled={busy || !data.capabilities.prepare || locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><YouTubeOptionsFields value={youtube} onChange={setYouTube} categories={categories} playlists={playlists} loading={false} /></fieldset>}
     {data.capabilities.prepare && !locked && <footer className="mkw-form-footer"><button type="submit" className="primary" disabled={busy}>{busy ? W.loading : W.save}</button></footer>}
     {isTikTok && data.capabilities.publish && hasTikTokWaiting && <div className="mkw-tiktok-publish-actions"><button type="button" className="primary" disabled={busy || !data.capabilities.prepare} onClick={() => void activateTikTok()}><PaperPlaneTilt size={17}/> نشر في التاريخ والوقت المحددين</button><small>يلزم تجهيز جميع بنود جدول النشر قبل التفعيل.</small></div>}
     {data.line.kind === 'campaign' && <div className="mkw-muted">{W.fundingPlan}</div>}
-    {data.line.platform_code && !['facebook', 'instagram', 'youtube', 'tiktok'].includes(data.line.platform_code) && <WorkAlert>يمكن حفظ التجهيز لهذه المنصة، لكن النشر التلقائي غير متاح لها عبر الربط الحالي. لا يُعتبر تجهيز المحتوى نشرًا فعليًا.</WorkAlert>}
-    <div className="mkw-upload-section">{data.targets.filter(target => target.status !== 'cancelled').map(target => <article className="mkw-upload-format" key={target.id}><div className="mkw-section-title"><strong>{target.platform_name} - {target.post_type_name}</strong><Status value={target.status} /></div>{target.publish_result?.error && <WorkAlert>{target.publish_result.error}</WorkAlert>}{target.platform_code === 'tiktok' && target.status === 'scheduled' && <div className="mkw-tiktok-scheduled-state"><p>المنشور مجدول عبر BulkPublish{target.publish_result.scheduledAt ? ` · ${new Date(target.publish_result.scheduledAt).toLocaleString('ar-SA-u-ca-gregory-nu-latn', { timeZone: 'Asia/Riyadh', hour12: true })}` : ''}. لم يتم تأكيد نشره بعد.</p><button type="button" className="secondary" disabled={busy} onClick={() => void checkTikTok(target)}>التحقق من حالة النشر</button>{data.capabilities.publish && data.capabilities.prepare && <div className="mkw-tiktok-reschedule"><Field label="تاريخ النشر الجديد"><input type="date" value={rescheduleDate} disabled={busy || data.targets.filter(item => item.status !== 'cancelled').length > 1} onChange={event => setRescheduleDate(event.target.value)} /></Field><Field label="وقت النشر الجديد (السعودية)"><input type="time" value={rescheduleTime} disabled={busy} onChange={event => setRescheduleTime(event.target.value)} /></Field><button type="button" className="secondary" disabled={busy || (rescheduleDate === String(data.line.scheduled_on).slice(0,10) && rescheduleTime === (target.publish_options?.publishTime || '20:00'))} onClick={() => void updateTikTokSchedule(target)}>تحديث الموعد دون تكرار</button></div>}</div>}{target.platform_code === 'tiktok' && target.status === 'published' && !!target.publish_result?.url && <a href={target.publish_result.url} target="_blank" rel="noreferrer">فتح فيديو TikTok المنشور</a>}{data.capabilities.publish && data.capabilities.prepare && (target.status === 'verification_required' || (target.status === 'processing' && !!target.updated_at && Date.now() - new Date(target.updated_at).getTime() > 900000)) && <button type="button" className="secondary" disabled={busy} onClick={() => void resetAfterCheck(target)}>{W.resetAfterCheck}</button>}</article>)}</div>
+    {data.line.platform_code && !['facebook', 'instagram', 'youtube'].includes(data.line.platform_code) && !workPlatformUsesBulkPublish(data.line.platform_code) && <WorkAlert>يمكن حفظ التجهيز لهذه المنصة، لكن النشر التلقائي غير متاح لها عبر الربط الحالي. لا يُعتبر تجهيز المحتوى نشرًا فعليًا.</WorkAlert>}
+    <div className="mkw-upload-section">{data.targets.filter(target => target.status !== 'cancelled').map(target => <article className="mkw-upload-format" key={target.id}><div className="mkw-section-title"><strong>{target.platform_name} - {target.post_type_name}</strong><Status value={target.status} /></div>{target.publish_result?.error && <WorkAlert>{target.publish_result.error}</WorkAlert>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'scheduled' && <div className="mkw-tiktok-scheduled-state"><p>المنشور مجدول عبر BulkPublish{target.publish_result.scheduledAt ? ` · ${new Date(target.publish_result.scheduledAt).toLocaleString('ar-SA-u-ca-gregory-nu-latn', { timeZone: 'Asia/Riyadh', hour12: true })}` : ''}. لم يتم تأكيد نشره بعد.</p><button type="button" className="secondary" disabled={busy} onClick={() => void checkTikTok(target)}>التحقق من حالة النشر</button>{data.capabilities.publish && data.capabilities.prepare && <div className="mkw-tiktok-reschedule"><Field label="تاريخ النشر الجديد"><input type="date" value={rescheduleDate} disabled={busy || data.targets.filter(item => item.status !== 'cancelled').length > 1} onChange={event => setRescheduleDate(event.target.value)} /></Field><Field label="وقت النشر الجديد (السعودية)"><input type="time" value={rescheduleTime} disabled={busy} onChange={event => setRescheduleTime(event.target.value)} /></Field><button type="button" className="secondary" disabled={busy || (rescheduleDate === String(data.line.scheduled_on).slice(0,10) && rescheduleTime === (target.publish_options?.publishTime || '20:00'))} onClick={() => void updateTikTokSchedule(target)}>تحديث الموعد دون تكرار</button></div>}</div>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'published' && !!target.publish_result?.url && <a href={target.publish_result.url} target="_blank" rel="noreferrer">فتح المنشور</a>}{data.capabilities.publish && data.capabilities.prepare && (target.status === 'verification_required' || (target.status === 'processing' && !!target.updated_at && Date.now() - new Date(target.updated_at).getTime() > 900000)) && <button type="button" className="secondary" disabled={busy} onClick={() => void resetAfterCheck(target)}>{W.resetAfterCheck}</button>}</article>)}</div>
   </form>;
 }

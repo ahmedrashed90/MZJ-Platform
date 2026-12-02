@@ -2,7 +2,7 @@ import { inlineMediaMime, mediaResponseRange } from './media-range.js';
 import { consolidatedCampaignReport, saveCampaignReportManager } from '../_marketing-campaign-report.js';
 import { handleMarketingWorkflow, assertWorkflowFileAccess, workflowScheduleFiles, assertLegacyMarketingTarget, runDueWorkflowPublications } from './workflow.js';
 import { assertMarketingWorkflowReady } from '../_marketing-workflow-schema.js';
-import { isTerminalApproval } from '../../shared/marketing-workflow.js';
+import { isTerminalApproval, workPlatformUsesBulkPublish } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { Readable } from "node:stream";
@@ -47,7 +47,7 @@ import { autoRefreshExternalMetaMetrics, refreshExternalMetaMetrics, syncMetaEng
 import { metaAdsData, saveMetaAdsCampaignManager } from "../_marketing-meta-ads.js";
 import { googleAdsData, createPausedGoogleAdsSearchCampaign, changeGoogleAdsCampaignStatus } from "../_marketing-google-ads.js";
 import { marketingSocialAccountsOverview } from "../_marketing-social-accounts.js";
-import { bulkPublishConfigured, scheduleBulkPublishTikTok } from "../_marketing-bulkpublish.js";
+import { bulkPublishConfigured, scheduleBulkPublish, bulkPublishPlatform, bulkPublishMediaKind } from "../_marketing-bulkpublish.js";
 import { tiktokAdsData, linkTikTokAdsToken, disconnectTikTokAds, changeTikTokAdsCampaignStatus, createPausedTikTokAdsCampaign, tiktokAdsBuilderOptions, createPausedTikTokAdsAdGroup, createPausedTikTokAdsAd } from "../_marketing-tiktok-ads.js";
 import { backfillPublishedPosts, engagementData, engagementResultsData, manageEngagementItem, recordPublishedPost, refreshEngagementMetrics, subscribeMetaEngagementWebhooks } from "../_marketing-engagement.js";
 
@@ -3710,10 +3710,11 @@ async function validateWorkflowPublication(sql:ReturnType<typeof getSql>,schedul
   if(!files.length)throw new Error(W.incompleteFiles);
   const format=normalizeMarketingPublishFormat(schedule.publish_options?.format||schedule.post_type_name);
   assertPublishMedia(clean(schedule.platform_code),format,files);
-  if(schedule.platform_code==='tiktok') {
-    if(!bulkPublishConfigured())throw new Error('النشر المجدول على TikTok يحتاج BULKPUBLISH_API_KEY في إعدادات Vercel');
-    if(format==='story')throw new Error('TikTok لا يدعم نشر Story مباشرًا عبر BulkPublish؛ اختر فيديو أو منشور صور');
-    if(files.length>35 || (files.some(looksVideo)&&files.length!==1))throw new Error('TikTok يقبل فيديو واحدًا أو من 1 إلى 35 صورة في المنشور');
+  if(workPlatformUsesBulkPublish(schedule.platform_code)) {
+    if(!bulkPublishConfigured())throw new Error('النشر عبر BulkPublish يحتاج BULKPUBLISH_API_KEY في إعدادات Vercel');
+    const platform=bulkPublishPlatform(schedule.platform_code);
+    if(platform==='tiktok'&&format==='story')throw new Error('TikTok لا يدعم نشر Story مباشرًا عبر BulkPublish؛ اختر فيديو أو منشور صور');
+    bulkPublishMediaKind(platform,files.map((file:any)=>({fileName:clean(file.original_name),mimeType:clean(file.mime_type),fileUrl:''})));
     return;
   }
   const [connection]=await sql<any[]>`select * from marketing.platform_connections where platform=${schedule.platform_code}`;
@@ -3736,7 +3737,7 @@ async function publishScheduleItem(sql:ReturnType<typeof getSql>,schedule:any,us
   if(!clean(schedule.post_type_name))throw new Error(`نوع النشر غير محدد لمنصة ${schedule.platform_name||schedule.platform_code}`);
   if(!clean(schedule.caption))throw new Error("الكابشن غير موجود");
   if(!clean(schedule.hashtags))throw new Error("الهاشتاج غير موجود");
-  const isBulkPublishTikTok=schedule.platform_code==='tiktok';
+  const isBulkPublishTikTok=workPlatformUsesBulkPublish(schedule.platform_code);
   const [conn]=isBulkPublishTikTok?[]:await sql<any[]>`select * from marketing.platform_connections where platform=${schedule.platform_code}`;
   if(!isBulkPublishTikTok&&(!conn||!conn.connected))throw new Error(`منصة ${schedule.platform_name||schedule.platform_code} غير مربوطة`);
   const files=await finalMediaFilesForSchedule(sql,schedule);
@@ -3749,15 +3750,21 @@ async function publishScheduleItem(sql:ReturnType<typeof getSql>,schedule:any,us
   let metaToken='';
 
   if(isBulkPublishTikTok){
-    if(publishFormat==='story')throw new Error('TikTok لا يدعم Story مباشرًا عبر BulkPublish؛ اختر فيديو أو منشور صور');
-    if(files.length>35 || (files.some(looksVideo)&&files.length!==1))throw new Error('TikTok يقبل فيديو واحدًا أو من 1 إلى 35 صورة');
+    const bulkPlatform=bulkPublishPlatform(schedule.platform_code);
+    if(bulkPlatform==='tiktok'&&publishFormat==='story')throw new Error('TikTok لا يدعم Story مباشرًا عبر BulkPublish؛ اختر فيديو أو منشور صور');
     const approvedMedia=[];
     for(const approved of files)approvedMedia.push({fileName:clean(approved.original_name),mimeType:clean(approved.mime_type),fileUrl:await finalMediaDeliveryUrl(sql,approved)});
-    result=await scheduleBulkPublishTikTok({date:isoDate(schedule.publish_date),time:clean(publishOptions.publishTime)||'20:00',caption:clean(schedule.caption),hashtags:clean(schedule.hashtags),files:approvedMedia});
+    // «نشر الآن» schedules a few minutes ahead (BulkPublish only accepts future times); otherwise use the approved date/time.
+    let publishDay=isoDate(schedule.publish_date),publishAt=clean(publishOptions.publishTime)||'20:00';
+    if(publishOptions.publishNow===true){
+      const soon=new Date(Date.now()+4*60_000).toLocaleString('sv-SE',{timeZone:'Asia/Riyadh'});
+      publishDay=soon.slice(0,10);publishAt=soon.slice(11,16);
+    }
+    result=await scheduleBulkPublish({platform:bulkPlatform,date:publishDay,time:publishAt,caption:clean(schedule.caption),hashtags:clean(schedule.hashtags),files:approvedMedia,format:publishFormat,postTypeName:clean(schedule.post_type_name)});
     const scheduledResult={...result,publishFormat,postTypeName:clean(schedule.post_type_name)};
     await sql.begin(async tx=>{
       await tx`update marketing.publish_schedule set status='scheduled',publish_result=${tx.json(dbJson(scheduledResult))},updated_at=now() where id=${schedule.id}::uuid and status='processing'`;
-      await tx`insert into marketing.publish_logs(schedule_id,platform,status,result,published_by) values(${schedule.id}::uuid,'tiktok','scheduled',${tx.json(dbJson(scheduledResult))},${user.id}::uuid)`;
+      await tx`insert into marketing.publish_logs(schedule_id,platform,status,result,published_by) values(${schedule.id}::uuid,${clean(schedule.platform_code)},'scheduled',${tx.json(dbJson(scheduledResult))},${user.id}::uuid)`;
     });
     return scheduledResult;
   }

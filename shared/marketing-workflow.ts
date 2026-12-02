@@ -99,6 +99,30 @@ export function workPlatformSupportsAutoPublish(platformCode: WorkPlanLine['plat
  * LinkedIn and Google are handled outside (Zernio / manual) and never auto-publish here. */
 export const WORK_AUTO_PUBLISH_PLATFORMS = ['facebook', 'instagram', 'youtube'] as const;
 
+/** Platforms published through BulkPublish (scheduled there; never the direct Meta/YouTube APIs).
+ * Keys are the BulkPublish provider keys; `aliases` are the marketing.platforms.code spellings that map to each. */
+export const WORK_BULKPUBLISH_PLATFORM_ALIASES = {
+  tiktok: ['tiktok'],
+  linkedin: ['linkedin'],
+  snapchat: ['snapchat', 'snap'],
+  google_my_business: ['google', 'google_business', 'google_my_business', 'gmb', 'googlebusiness'],
+  x: ['x', 'twitter'],
+} as const;
+export type WorkBulkPublishKey = keyof typeof WORK_BULKPUBLISH_PLATFORM_ALIASES;
+export const WORK_BULKPUBLISH_PLATFORM_CODES: string[] = Object.values(WORK_BULKPUBLISH_PLATFORM_ALIASES).flat();
+
+/** Maps a platform code to its BulkPublish provider key, or null for platforms published directly (Meta, YouTube) or manually. */
+export function workBulkPublishKey(platformCode: unknown): WorkBulkPublishKey | null {
+  const code = typeof platformCode === 'string' ? platformCode : '';
+  for (const [key, aliases] of Object.entries(WORK_BULKPUBLISH_PLATFORM_ALIASES)) if ((aliases as readonly string[]).includes(code)) return key as WorkBulkPublishKey;
+  return null;
+}
+export function workPlatformUsesBulkPublish(platformCode: unknown): boolean { return workBulkPublishKey(platformCode) !== null; }
+/** True when the platform can be published by the platform itself, directly or through BulkPublish. */
+export function workPlatformPublishable(platformCode: unknown): boolean {
+  return workPlatformSupportsAutoPublish(platformCode as string) || workPlatformUsesBulkPublish(platformCode);
+}
+
 /** Approved publishing hours (Asia/Riyadh) per platform and format. */
 export function defaultWorkPublishTime(platformCode: string | null | undefined, formatName: string | null | undefined): string {
   const format = normalizeMarketingPublishFormat(String(formatName || ''));

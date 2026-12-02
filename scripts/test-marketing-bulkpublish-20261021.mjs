@@ -11,8 +11,10 @@ assert.equal((output.diagnostics || []).filter(d => d.category === ts.Diagnostic
 const m = await import(`data:text/javascript;base64,${Buffer.from(output.outputText).toString('base64')}`);
 const originalFetch = globalThis.fetch;
 const originalKey = process.env.BULKPUBLISH_API_KEY;
-const originalChannel = process.env.BULKPUBLISH_TIKTOK_CHANNEL_ID;
-const date = '2026-10-25';
+const originalChannel = process.env.BULKPUBLISH_PUBLISH_TIKTOK_CHANNEL_ID;
+const day = n => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
+const date = day(10);
+const date2 = day(11);
 const time = '20:00';
 const video = Buffer.from([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0]);
 const photo = Buffer.from([255, 216, 255, 224, 0, 16]);
@@ -23,7 +25,7 @@ let nextPostId = 10076;
 const response = (value, code=200) => new Response(JSON.stringify(value), {status:code, headers:{'content-type':'application/json'}});
 try {
   process.env.BULKPUBLISH_API_KEY = 'bp_TEST_ONLY_NOT_REAL';
-  process.env.BULKPUBLISH_TIKTOK_CHANNEL_ID = '2042';
+  delete process.env.BULKPUBLISH_PUBLISH_TIKTOK_CHANNEL_ID; // channel is discovered automatically
   globalThis.fetch = async (uri, options = {}) => {
     const urlValue = String(uri);
     actions.push({ url: urlValue, method: options.method || 'GET', body: options.body });
@@ -36,9 +38,9 @@ try {
     if (/\/api\/posts\/\d+$/.test(urlValue) && options.method === 'PUT') return response({post:{id:10076,status:'scheduled'}});
     throw new Error(`Unexpected mock request: ${options.method || 'GET'} ${urlValue}`);
   };
-  assert.equal(m.riyadhPublishIso(date, time), '2026-10-25T17:00:00.000Z');
+  assert.equal(m.riyadhPublishIso(date, time), `${date}T17:00:00.000Z`);
   assert.throws(() => m.riyadhPublishIso('2026-02-30', '20:00'), /غير صالح/);
-  assert.throws(() => m.riyadhPublishIso('2026-10-25', '29:00'), /صحيحين/);
+  assert.throws(() => m.riyadhPublishIso(date, '29:00'), /صحيحين/);
   assert.throws(() => m.riyadhPublishIso('2025-10-25', '20:00'), /دقيقتين/);
   const videoResult = await m.scheduleBulkPublishTikTok({date,time,caption:'سوناتا 2026',hashtags:'#MZJ',files:[{fileName:'sonata.mp4',mimeType:'video/mp4',fileUrl:`${url}/final.mp4`}]});
   assert.equal(videoResult.status, 'scheduled');
@@ -48,7 +50,7 @@ try {
   const videoCreate = actions.find(a => a.url.endsWith('/api/posts') && a.method === 'POST');
   const videoBody = JSON.parse(videoCreate.body);
   assert.equal(videoBody.status, 'scheduled');
-  assert.equal(videoBody.scheduledAt, '2026-10-25T17:00:00.000Z');
+  assert.equal(videoBody.scheduledAt, `${date}T17:00:00.000Z`);
   assert.equal(videoBody.timezone, 'Asia/Riyadh');
   assert.deepEqual(videoBody.channels,[{channelId:2042,platform:'tiktok'}]);
   assert.deepEqual(videoBody.mediaFiles,[12047]);
@@ -57,9 +59,9 @@ try {
   assert(!actions.some(a => a.url.endsWith('/publish')),'Never use immediate publication endpoint');
   const status = await m.bulkPublishTikTokStatus(10076);
   assert.equal(status.status,'scheduled');
-  const updated = await m.rescheduleBulkPublishTikTok({postId:10076,channelId:2042,mediaIds:[12047],date:'2026-10-26',time:'21:15',caption:'سوناتا 2026\n\n#MZJ'});
+  const updated = await m.rescheduleBulkPublishTikTok({postId:10076,channelId:2042,mediaIds:[12047],date:date2,time:'21:15',caption:'سوناتا 2026\n\n#MZJ'});
   assert.equal(updated.postId,10076);
-  assert.equal(updated.scheduledAt,'2026-10-26T18:15:00.000Z');
+  assert.equal(updated.scheduledAt,`${date2}T18:15:00.000Z`);
   const put = actions.find(a => /\/api\/posts\/10076$/.test(a.url) && a.method==='PUT');
   const putBody=JSON.parse(put.body);
   assert.equal(putBody.status,'scheduled');
@@ -78,5 +80,5 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
   if (originalKey === undefined) delete process.env.BULKPUBLISH_API_KEY; else process.env.BULKPUBLISH_API_KEY=originalKey;
-  if (originalChannel === undefined) delete process.env.BULKPUBLISH_TIKTOK_CHANNEL_ID; else process.env.BULKPUBLISH_TIKTOK_CHANNEL_ID=originalChannel;
+  if (originalChannel === undefined) delete process.env.BULKPUBLISH_PUBLISH_TIKTOK_CHANNEL_ID; else process.env.BULKPUBLISH_PUBLISH_TIKTOK_CHANNEL_ID=originalChannel;
 }
