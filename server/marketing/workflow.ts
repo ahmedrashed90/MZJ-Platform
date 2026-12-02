@@ -2806,6 +2806,16 @@ async function preparationDetail(sql: Sql, user: SessionUser, lineId: string, se
     from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id
     join marketing.platforms p on p.id=s.platform_id join marketing.platform_post_types pt on pt.id=s.post_type_id
     where target.line_id=${lineId}::uuid order by p.name,pt.name`;
+  // The hour in the marketing settings is the single source of truth: a post still waiting under an older hour follows it,
+  // so what this page shows is exactly when the post publishes.
+  const settingsNow = await getBulkPublishSettings(sql);
+  for (const target of targets) {
+    if (target.status !== 'waiting' || !publishSettingFor(settingsNow, target.platform_code)) continue;
+    const hour = defaultPublishTimeFor(settingsNow, target.platform_code, target.post_type_name);
+    if (hour === text(target.publish_options?.publishTime)) continue;
+    await sql`update marketing.publish_schedule set publish_options=coalesce(publish_options,'{}'::jsonb) || ${sql.json({ publishTime: hour })}::jsonb,updated_at=now() where id=${target.schedule_id}::uuid and status='waiting'`;
+    target.publish_options = { ...(target.publish_options || {}), publishTime: hour };
+  }
   const [draft] = await sql<any[]>`select format_ids from marketing.work_product_drafts where product_id=${product.id}::uuid`;
   const [plannedFormat] = line.post_type_id ? await sql<any[]>`select pt.id::text,pt.platform_id::text,pt.name,pt.width,pt.height,p.name as platform_name,p.code as platform_code
     from marketing.platform_post_types pt join marketing.platforms p on p.id=pt.platform_id where pt.id=${line.post_type_id}::uuid` : [];
@@ -2815,7 +2825,7 @@ async function preparationDetail(sql: Sql, user: SessionUser, lineId: string, se
       platforms: [...WORK_AUTO_PUBLISH_PLATFORMS, ...WORK_BULKPUBLISH_PLATFORM_CODES] },
     // BulkPublish platforms publish by the marketing settings (mode + hour per platform): the preparation page only displays them.
     bulkSchedule: await (async () => {
-      const settings = await getBulkPublishSettings(sql);
+      const settings = settingsNow;
       const entry = publishSettingFor(settings, line.platform_code);
       if (!entry) return null;
       const bulk = workPlatformUsesBulkPublish(line.platform_code);

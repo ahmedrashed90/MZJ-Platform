@@ -333,20 +333,12 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
           <span className="mkp-chip">{dateLabel}: {showDate(data.line.scheduled_on)}</span>
           <span className="mkp-chip mkp-code">{data.product.task_no}</span>
           {data.line.kind === 'campaign' && <span className="mkp-chip">الميزانية: {Number(data.line.budget_amount || 0).toLocaleString('ar-SA-u-nu-latn', { minimumFractionDigits: 2 })} ر.س</span>}
-          {data.line.published_ready && <span className="mkp-chip is-ok"><CheckCircle size={15} weight="fill"/> تم النشر</span>}
+          {(data.line.published_ready || linkFinalized) ? <span className="mkp-chip is-ok"><CheckCircle size={14} weight="fill"/> تم النشر</span> : autoTarget?.publish_options?.autoPublish ? <span className="mkp-chip is-ok">مفعّل · {scheduleTime}</span> : <span className="mkp-chip">{copyReady ? 'جاهز للتفعيل' : 'بانتظار النص'}</span>}
         </div>
       </div>
       <div className="mkp-head-actions"><ProductViewButton id={data.product.id} /><MediaLabel kind={data.product.media_kind} /><ProductReference title={data.product.idea_name} details={data.product}/></div>
     </header>
-    <ol className="mkp-steps" aria-label="مراحل النشر">
-      {[
-        { label: 'النص', hint: 'كابشن وهاشتاج', done: copyReady && captionSaved && hashtagsSaved },
-        { label: 'الجدولة', hint: 'موعد النشر', done: Boolean(autoTarget?.publish_options?.autoPublish) || liveTargets.some(target => ['scheduled', 'published', 'processing'].includes(target.status)) },
-        { label: 'النشر', hint: 'على المنصة', done: liveTargets.some(target => target.status === 'published') || Boolean(data.line.published_ready) || linkFinalized },
-        { label: 'الرابط', hint: 'رابط المنشور', done: linkFinalized },
-      ].map((step, index, all) => <li key={step.label} className={`${step.done ? 'is-done' : ''} ${!step.done && all.slice(0, index).every(prev => prev.done) ? 'is-current' : ''}`}><span className="mkp-step-dot">{step.done ? <CheckCircle size={18} weight="fill"/> : index + 1}</span><span><strong>{step.label}</strong><small>{step.hint}</small></span></li>)}
-    </ol>
-    <section className="mkw-preparation-idea mkp-idea"><strong>الفكرة — فكرة المطلوب</strong><p>{data.product.idea || '—'}</p></section>
+    <details className="mkp-idea"><summary>الفكرة — فكرة المطلوب</summary><p>{data.product.idea || '—'}</p></details>
     <div className="mkp-grid">
       <section className="mkp-card mkp-copy" aria-label="الكابشن والهاشتاج">
         <div className="mkp-card-title"><h3>النص المنشور</h3><span className={`mkp-state ${copyReady && captionSaved && hashtagsSaved ? 'is-ok' : ''}`}>{copyReady && captionSaved && hashtagsSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : 'بانتظار الحفظ'}</span></div>
@@ -356,10 +348,9 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
       </section>
       <section className="mkp-card mkp-publish" aria-label="النشر">
         <div className="mkp-card-title"><h3>النشر</h3></div>
-        <dl className="mkp-facts mkp-tiles">
-          <div><dt>المنصة ونوع النشر</dt><dd>{data.line.platform_name || '—'} · {typeLabel}</dd></div>
+        <dl className="mkp-facts">
           <div><dt>{dateLabel}</dt><dd>{showDate(data.line.scheduled_on)}</dd></div>
-          <div className="is-time"><dt>الساعة (السعودية)</dt><dd dir="ltr">{scheduleTime}</dd></div>
+          <div><dt>الساعة (السعودية)</dt><dd dir="ltr">{scheduleTime}</dd></div>
           <div><dt>طريقة النشر</dt><dd>{modeText}</dd></div>
         </dl>
         {data.bulkSchedule && <small className="mkp-note">الساعة{data.bulkSchedule.mode === 'direct' ? '' : ' وطريقة الجدولة'} تُقرأ من «جدولة النشر» في إعدادات التسويق.{settingsDrifted ? ` الإعدادات الحالية ${data.bulkSchedule.time}؛ احفظ التجهيز لتطبيقها على هذا المنشور.` : ''}</small>}

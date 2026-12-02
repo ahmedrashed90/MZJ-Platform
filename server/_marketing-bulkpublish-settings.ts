@@ -96,7 +96,8 @@ export async function saveBulkPublishSettings(sql: Sql, user: SessionUser, value
       values(${key},${sql.json(JSON.parse(JSON.stringify(settings[key])))},${user.id}::uuid,now())
       on conflict(platform) do update set settings=excluded.settings,updated_by=excluded.updated_by,updated_at=now()`;
   }
-  return { ok: true, settings, message: "تم حفظ إعدادات جدولة BulkPublish" };
+  const moved = await syncWaitingPublishTimes(sql, settings);
+  return { ok: true, settings, message: moved ? `تم حفظ إعدادات الجدولة وتحديث ساعة ${moved} منشور بانتظار النشر` : "تم حفظ إعدادات الجدولة" };
 }
 
 export function bulkPublishSettingFor(settings: BulkPublishSettings, platformCode: unknown): BulkPublishPlatformSettings | null {
@@ -124,4 +125,20 @@ export function defaultPublishTimeFor(settings: BulkPublishSettings, platformCod
   const format = normalizeMarketingPublishFormat(name);
   if (format === "story" || format === "photo_post" || format === "carousel" || format === "post") return entry.times.image;
   return entry.times.video;
+}
+
+/** The hour in the settings is the single source of truth: every post still waiting to be published (workflow posts only)
+ *  takes the current hour for its platform and kind. Posts already sent to a provider or published are never touched. */
+export async function syncWaitingPublishTimes(sql: Sql, settings: BulkPublishSettings): Promise<number> {
+  const rows = await sql<any[]>`select s.id::text,coalesce(s.publish_options->>'publishTime','') as publish_time,lower(p.code) as code,pt.name
+    from marketing.publish_schedule s join marketing.platforms p on p.id=s.platform_id join marketing.platform_post_types pt on pt.id=s.post_type_id
+    where s.status='waiting' and s.publish_options->>'workflowLineId' is not null`;
+  let moved = 0;
+  for (const row of rows) {
+    const time = defaultPublishTimeFor(settings, row.code, row.name);
+    if (!publishSettingFor(settings, row.code) || time === row.publish_time) continue;
+    await sql`update marketing.publish_schedule set publish_options=coalesce(publish_options,'{}'::jsonb) || ${sql.json({ publishTime: time })}::jsonb,updated_at=now() where id=${row.id}::uuid and status='waiting'`;
+    moved++;
+  }
+  return moved;
 }

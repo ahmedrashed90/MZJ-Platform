@@ -58,5 +58,8 @@ assert.doesNotMatch(prep, /window\.confirm\('(حفظ تجهيز النشر ثم 
 assert.match(prep, /data\.bulkSchedule/);
 assert.match(fs.readFileSync('server/marketing/workflow.ts', 'utf8'), /bulkSchedule:/);
 for (const f of ['PlanReport', 'PlanDetail', 'StrategyDrafts', 'publishingDaySummary']) assert.match(fs.readFileSync(`src/marketing/workflow/${f}.ts${f === 'publishingDaySummary' ? '' : 'x'}`, 'utf8'), /publishTypeLabel/, f);
+const st = fs.readFileSync('server/_marketing-bulkpublish-settings.ts', 'utf8');
+assert.match(st, /syncWaitingPublishTimes\(sql, settings\)/, 'saving settings moves waiting posts to the new hour');
+assert.match(fs.readFileSync('server/marketing/workflow.ts', 'utf8'), /const settingsNow = await getBulkPublishSettings\(sql\)/, 'the prep page re-reads the hour from settings');
 void wf;
 console.log('PASS: unified publish type names (فيديو / صورة), one type per kind per platform, no popup, settings-driven schedule');
