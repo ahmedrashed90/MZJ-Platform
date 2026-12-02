@@ -50,32 +50,39 @@ export function BulkPublishSettingsPanel({ canManage }: { canManage: boolean }) 
     setSettings(current => current ? { ...current, [key]: { ...current[key], ...patch } } : current);
   }
 
-  return <section className="marketing-connection-history" data-testid="bulkpublish-settings">
-    <header><div><span><h2>جدولة BulkPublish</h2><p>تحكم لكل منصة في طريقة الجدولة والساعة الافتراضية للنشر (بتوقيت السعودية). الساعة الجديدة تسري على المنشورات التي تُجهَّز بعد الحفظ، ولا تغيّر منشورًا محفوظًا أو مجدولًا.</p></span></div></header>
-    {error && <p className="marketing-connection-error">{error}</p>}
-    {message && <p>{message}</p>}
-    {!settings ? <p><SpinnerGap size={17} className="marketing-spin" /> جارٍ التحميل…</p> : <div style={{ display: "grid", gap: 14 }}>
-      {PLATFORMS.map(platform => {
-        const entry = settings[platform.key];
-        if (!entry) return null;
-        return <article key={platform.key} style={{ display: "grid", gap: 8, padding: 12, border: "1px solid var(--border, #e6dccf)", borderRadius: 10 }}>
-          <strong>{platform.label}</strong>
-          <label style={{ display: "grid", gap: 4 }}>
-            <span>طريقة الجدولة</span>
-            <select value={entry.mode} disabled={!canManage || busy} onChange={event => update(platform.key, { mode: event.target.value as Mode })}>
-              <option value="queued">إرسال مسبق: يُرسل المنشور لـBulkPublish فور التفعيل وينشره في موعده</option>
-              <option value="at_time">عند الموعد: المنصة تحتفظ به وترسله عند حلول الساعة (ينشر خلال دقائق)</option>
-            </select>
-          </label>
-          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-            {SLOTS.map(slot => <label key={slot.key} style={{ display: "grid", gap: 4 }}>
-              <span>{slot.label}</span>
-              <input type="time" value={entry.times[slot.key]} disabled={!canManage || busy} onChange={event => update(platform.key, { times: { ...entry.times, [slot.key]: event.target.value } })} />
-            </label>)}
-          </div>
-        </article>;
-      })}
-      {canManage && <button type="button" className="primary" disabled={busy} onClick={() => void save()}>{busy ? <SpinnerGap size={17} className="marketing-spin" /> : <FloppyDisk size={17} />}حفظ إعدادات BulkPublish</button>}
-    </div>}
+  return <section className="marketing-connection-history mkbp" data-testid="bulkpublish-settings">
+    <header><div><span><h2>جدولة BulkPublish</h2><p>تحكم لكل منصة في طريقة الجدولة والساعة الافتراضية للنشر (بتوقيت السعودية). تسري الساعة الجديدة على المنشورات التي تُجهَّز بعد الحفظ، ولا تغيّر منشورًا محفوظًا أو مجدولًا.</p></span></div></header>
+    <div className="mkbp-body">
+      {error && <p className="marketing-connection-error">{error}</p>}
+      {message && <p className="mkbp-ok">{message}</p>}
+      {!settings ? <p><SpinnerGap size={17} className="marketing-spin" /> جارٍ التحميل…</p> : <>
+        <div className="mkbp-grid">
+          {PLATFORMS.map(platform => {
+            const entry = settings[platform.key];
+            if (!entry) return null;
+            return <article key={platform.key} className="mkbp-card">
+              <h3>{platform.label}</h3>
+              <div className="mkbp-modes" role="radiogroup" aria-label={`طريقة الجدولة - ${platform.label}`}>
+                <label className={entry.mode === "queued" ? "selected" : ""}>
+                  <input type="radio" name={`mode-${platform.key}`} checked={entry.mode === "queued"} disabled={!canManage || busy} onChange={() => update(platform.key, { mode: "queued" })} />
+                  <span><strong>إرسال مسبق</strong><small>يُرسل لـBulkPublish فور التفعيل وينشره في موعده</small></span>
+                </label>
+                <label className={entry.mode === "at_time" ? "selected" : ""}>
+                  <input type="radio" name={`mode-${platform.key}`} checked={entry.mode === "at_time"} disabled={!canManage || busy} onChange={() => update(platform.key, { mode: "at_time" })} />
+                  <span><strong>عند الموعد</strong><small>تحتفظ به المنصة وترسله عند حلول الساعة، وينشر خلال دقائق</small></span>
+                </label>
+              </div>
+              <div className="mkbp-times">
+                {SLOTS.map(slot => <label key={slot.key}>
+                  <span>{slot.label}</span>
+                  <input type="time" value={entry.times[slot.key]} disabled={!canManage || busy} onChange={event => update(platform.key, { times: { ...entry.times, [slot.key]: event.target.value } })} />
+                </label>)}
+              </div>
+            </article>;
+          })}
+        </div>
+        {canManage && <button type="button" className="primary mkbp-save" disabled={busy} onClick={() => void save()}>{busy ? <SpinnerGap size={17} className="marketing-spin" /> : <FloppyDisk size={17} />}حفظ إعدادات BulkPublish</button>}
+      </>}
+    </div>
   </section>;
 }

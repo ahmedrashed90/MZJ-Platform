@@ -9,7 +9,7 @@ import { fileUrl, showDate, useWorkQuery, workPost } from './api';
 import { AgendaSyncButton } from './AgendaSyncButton';
 import { ProductReference } from './ProductReference';
 import type { WorkCapabilities, WorkPlanLine, WorkProduct, WorkFormat } from '../../../shared/marketing-workflow';
-import { workPlatformUsesBulkPublish, workPlatformPublishable } from '../../../shared/marketing-workflow';
+import { workPlatformUsesBulkPublish, workPlatformPublishable, workBulkPublishKey } from '../../../shared/marketing-workflow';
 import { normalizeYouTubePublishOptions, YOUTUBE_CATEGORY_FALLBACKS, type YouTubePublishOptions, type YouTubePublishSettings, type YouTubeOptionItem } from '../../../shared/youtube-publishing';
 const ManualPublishPage = lazy(() => import('../pages/ManualPublishPage').then(module => ({ default: module.ManualPublishPage })));
 
@@ -197,7 +197,9 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   /** «نشر الآن» before the prep was ever saved: save the prep (creates the platform targets), then publish now.
    * Same server gates as the saved flow (approved plan, saved copy, compatible approved files, publish setting, permission). */
   const hasLiveTarget = data.targets.some(target => target.status !== 'cancelled');
-  const selectedPublishable = availableFormats.some(format => formatIds.includes(format.id) && workPlatformPublishable(format.platform_code));
+  // Google Business takes images only: a video for Google is published by hand and its link saved.
+  const isGoogleVideo = (code: string | null | undefined) => workBulkPublishKey(code) === 'google_my_business' && data.product.media_kind === 'video';
+  const selectedPublishable = availableFormats.some(format => formatIds.includes(format.id) && workPlatformPublishable(format.platform_code) && !isGoogleVideo(format.platform_code));
   async function savePrepAndPublishNow() {
     if (busy) return;
     if (!caption.trim() || !hashtags.trim()) { setError('احفظ الكابشن والهاشتاج أولًا'); return; }
@@ -289,6 +291,13 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     } catch (failure) { setError(failure instanceof Error ? failure.message : W.invalid); }
     finally { setBusy(false); }
   }
+  async function republishAfterDelete(target: PublishTarget) {
+    if (busy || !window.confirm('هل حذفت هذا المنشور فعلًا من المنصة؟\nسيُعاد المنشور إلى حالة الانتظار ويلزم الضغط على «نشر الآن» مرة أخرى. لا تكمل إن كان المنشور ما زال ظاهرًا على المنصة.')) return;
+    setBusy(true); setError('');
+    try { await workPost('reset_published_repost', { scheduleId: target.schedule_id, confirmedDeletedFromPlatform: true }); await refresh(); setMessage('أُعيد المنشور لحالة الانتظار. احفظ التجهيز ثم اضغط «نشر الآن».'); }
+    catch (e) { setError(e instanceof Error ? e.message : W.invalid); }
+    finally { setBusy(false); }
+  }
   async function resetAfterCheck(target: PublishTarget) {
     if (busy || !window.confirm(W.confirmNotPublished)) return;
     setBusy(true); setError('');
@@ -325,6 +334,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
       {autoTarget && !linkFinalized && <div className="mkw-auto-publish" data-testid="line-auto-publish">
         <strong>النشر التلقائي من المنصة</strong>
         {autoTarget.status === 'published' ? <small>تم نشر هذا المنشور.</small>
+          : isGoogleVideo(autoTarget.platform_code) ? <small>Google Business لا يدعم الفيديو عبر BulkPublish؛ انشره يدويًا واحفظ رابط المنشور.</small>
           : !data.autoPublish?.enabled ? <small>زر النشر متوقف من إعدادات التسويق.</small>
           : autoTarget.publish_options?.manualOnly ? <small>لا توجد ملفات معتمدة بمقاس متوافق مع هذه المنصة ونوع النشر؛ انشره يدويًا واحفظ رابطه.</small>
           : autoTarget.publish_options?.autoPublish ? <>
@@ -356,6 +366,6 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     {isTikTok && data.capabilities.publish && hasTikTokWaiting && <div className="mkw-tiktok-publish-actions"><button type="button" className="primary" disabled={busy || !data.capabilities.prepare} onClick={() => void activateTikTok()}><PaperPlaneTilt size={17}/> نشر في التاريخ والوقت المحددين</button><small>يلزم تجهيز جميع بنود جدول النشر قبل التفعيل.</small></div>}
     {data.line.kind === 'campaign' && <div className="mkw-muted">{W.fundingPlan}</div>}
     {data.line.platform_code && !['facebook', 'instagram', 'youtube'].includes(data.line.platform_code) && !workPlatformUsesBulkPublish(data.line.platform_code) && <WorkAlert>يمكن حفظ التجهيز لهذه المنصة، لكن النشر التلقائي غير متاح لها عبر الربط الحالي. لا يُعتبر تجهيز المحتوى نشرًا فعليًا.</WorkAlert>}
-    <div className="mkw-upload-section">{data.targets.filter(target => target.status !== 'cancelled').map(target => <article className="mkw-upload-format" key={target.id}><div className="mkw-section-title"><strong>{target.platform_name} - {target.post_type_name}</strong><Status value={target.status} /></div>{target.publish_result?.error && <WorkAlert>{target.publish_result.error}</WorkAlert>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'scheduled' && <div className="mkw-tiktok-scheduled-state"><p>المنشور مجدول عبر BulkPublish{target.publish_result.scheduledAt ? ` · ${new Date(target.publish_result.scheduledAt).toLocaleString('ar-SA-u-ca-gregory-nu-latn', { timeZone: 'Asia/Riyadh', hour12: true })}` : ''}. لم يتم تأكيد نشره بعد.</p><button type="button" className="secondary" disabled={busy} onClick={() => void checkTikTok(target)}>التحقق من حالة النشر</button>{data.capabilities.publish && data.capabilities.prepare && <div className="mkw-tiktok-reschedule"><Field label="تاريخ النشر الجديد"><input type="date" value={rescheduleDate} disabled={busy || data.targets.filter(item => item.status !== 'cancelled').length > 1} onChange={event => setRescheduleDate(event.target.value)} /></Field><Field label="وقت النشر الجديد (السعودية)"><input type="time" value={rescheduleTime} disabled={busy} onChange={event => setRescheduleTime(event.target.value)} /></Field><button type="button" className="secondary" disabled={busy || (rescheduleDate === String(data.line.scheduled_on).slice(0,10) && rescheduleTime === (target.publish_options?.publishTime || '20:00'))} onClick={() => void updateTikTokSchedule(target)}>تحديث الموعد دون تكرار</button></div>}</div>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'published' && !!target.publish_result?.url && <a href={target.publish_result.url} target="_blank" rel="noreferrer">فتح المنشور</a>}{data.capabilities.publish && data.capabilities.prepare && (target.status === 'verification_required' || (target.status === 'processing' && !!target.updated_at && Date.now() - new Date(target.updated_at).getTime() > 900000)) && <button type="button" className="secondary" disabled={busy} onClick={() => void resetAfterCheck(target)}>{W.resetAfterCheck}</button>}</article>)}</div>
+    <div className="mkw-upload-section">{data.targets.filter(target => target.status !== 'cancelled').map(target => <article className="mkw-upload-format" key={target.id}><div className="mkw-section-title"><strong>{target.platform_name} - {target.post_type_name}</strong><Status value={target.status} /></div>{target.publish_result?.error && <WorkAlert>{target.publish_result.error}</WorkAlert>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'scheduled' && <div className="mkw-tiktok-scheduled-state"><p>المنشور مجدول عبر BulkPublish{target.publish_result.scheduledAt ? ` · ${new Date(target.publish_result.scheduledAt).toLocaleString('ar-SA-u-ca-gregory-nu-latn', { timeZone: 'Asia/Riyadh', hour12: true })}` : ''}. لم يتم تأكيد نشره بعد.</p><button type="button" className="secondary" disabled={busy} onClick={() => void checkTikTok(target)}>التحقق من حالة النشر</button>{data.capabilities.publish && data.capabilities.prepare && <div className="mkw-tiktok-reschedule"><Field label="تاريخ النشر الجديد"><input type="date" value={rescheduleDate} disabled={busy || data.targets.filter(item => item.status !== 'cancelled').length > 1} onChange={event => setRescheduleDate(event.target.value)} /></Field><Field label="وقت النشر الجديد (السعودية)"><input type="time" value={rescheduleTime} disabled={busy} onChange={event => setRescheduleTime(event.target.value)} /></Field><button type="button" className="secondary" disabled={busy || (rescheduleDate === String(data.line.scheduled_on).slice(0,10) && rescheduleTime === (target.publish_options?.publishTime || '20:00'))} onClick={() => void updateTikTokSchedule(target)}>تحديث الموعد دون تكرار</button></div>}</div>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'published' && !!target.publish_result?.url && <a href={target.publish_result.url} target="_blank" rel="noreferrer">فتح المنشور</a>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'published' && data.capabilities.publish && data.capabilities.prepare && <button type="button" className="secondary" disabled={busy} onClick={() => void republishAfterDelete(target)}>حذفته من المنصة — إعادة النشر</button>}{data.capabilities.publish && data.capabilities.prepare && (target.status === 'verification_required' || (target.status === 'processing' && !!target.updated_at && Date.now() - new Date(target.updated_at).getTime() > 900000)) && <button type="button" className="secondary" disabled={busy} onClick={() => void resetAfterCheck(target)}>{W.resetAfterCheck}</button>}</article>)}</div>
   </form>;
 }

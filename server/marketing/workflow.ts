@@ -3068,6 +3068,32 @@ async function resetPublicationAfterCheck(sql: Sql, user: SessionUser, body: Row
 }
 
 
+/** A BulkPublish post that was published wrongly and then deleted on the platform: put it back to «waiting» so it can be published again.
+ * Auto-publish flags are cleared, so nothing goes out until a person presses «نشر الآن» again. */
+async function resetPublishedBulkForRepost(sql: Sql, user: SessionUser, body: Row) {
+  requirePermission(user, 'marketing.publish.now');
+  requirePermission(user, 'marketing.publish_prep.manage');
+  if (body.confirmedDeletedFromPlatform !== true) throw new Error(W.invalid);
+  const scheduleId = id(body.scheduleId);
+  const [target] = await sql<any[]>`select target.line_id,s.status,s.publish_result,p.code as platform_code
+    from marketing.work_publish_targets target
+    join marketing.publish_schedule s on s.id=target.schedule_id
+    join marketing.platforms p on p.id=s.platform_id
+    where target.schedule_id=${scheduleId}::uuid`;
+  if (!target || !(await planLines(sql, user)).some(line => line.id === target.line_id)) throw new Error(W.notFound);
+  if (!workPlatformUsesBulkPublish(target.platform_code) || target.status !== 'published' || target.publish_result?.provider !== 'bulkpublish') {
+    throw new Error('إعادة النشر بعد الحذف متاحة لمنشورات BulkPublish المنشورة فقط');
+  }
+  const [changed] = await sql<any[]>`update marketing.publish_schedule set status='waiting',published_at=null,updated_at=now(),
+    publish_options=publish_options-'autoPublish'-'activatedBy'-'activatedAt'-'publishNow',
+    publish_result=${sql.json({ previousPublish: target.publish_result, resetForRepostBy: user.id, resetForRepostAt: new Date().toISOString() })}
+    where id=${scheduleId}::uuid and status='published' returning id`;
+  if (!changed) throw new Error(W.immutable);
+  await sql`insert into marketing.publish_logs(schedule_id,platform,status,result,published_by)
+    values(${scheduleId}::uuid,${target.platform_code},'reset_for_repost',${sql.json({ previousPostId: target.publish_result?.postId ?? null, url: target.publish_result?.url ?? null })},${user.id}::uuid)`;
+  return { ok: true, message: W.saved };
+}
+
 /** Read provider status only when a user explicitly requests verification. */
 async function checkScheduledBulkPublish(sql: Sql, user: SessionUser, body: Row) {
   requirePermission(user, 'marketing.publish_prep.view');
@@ -3611,6 +3637,7 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
     }
     else if (action === 'work_save_prep') result = await savePreparation(sql, user, body, services);
     else if (action === 'work_reset_publication') result = await resetPublicationAfterCheck(sql, user, body);
+    else if (action === 'work_reset_published_repost') result = await resetPublishedBulkForRepost(sql, user, body);
     else if (action === 'work_publish') result = await publishTarget(sql, user, body, services);
     else if (action === 'work_tiktok_status' || action === 'work_bulk_status') result = await checkScheduledBulkPublish(sql, user, body);
     else if (action === 'work_tiktok_reschedule' || action === 'work_bulk_reschedule') result = await rescheduleWorkflowBulkPublish(sql, user, body);

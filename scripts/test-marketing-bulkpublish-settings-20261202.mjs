@@ -49,3 +49,17 @@ const api = fs.readFileSync('server/marketing/platform-connections.ts', 'utf8');
 assert.match(api, /save_bulkpublish_settings/);
 assert.match(fs.readFileSync('src/marketing/pages/PlatformConnectionsPage.tsx', 'utf8'), /BulkPublishSettingsPanel/);
 console.log('PASS: BulkPublish scheduling settings (mode, default hours, fallback, wiring)');
+
+// Re-publish after deleting a wrongly published BulkPublish post; Google Business never offers publishing for video.
+{
+  const wf = fs.readFileSync('server/marketing/workflow.ts', 'utf8');
+  const fn = wf.slice(wf.indexOf('async function resetPublishedBulkForRepost'), wf.indexOf('/** Read provider status only when'));
+  assert.match(fn, /confirmedDeletedFromPlatform !== true/);
+  assert.match(fn, /target\.status !== 'published'/);
+  assert.match(fn, /-'autoPublish'-'activatedBy'-'activatedAt'-'publishNow'/, 'activation flags are cleared so nothing republishes by itself');
+  assert.match(wf, /work_reset_published_repost/);
+  const ui = fs.readFileSync('src/marketing/workflow/PublishPage.tsx', 'utf8');
+  assert.match(ui, /reset_published_repost/);
+  assert.match(ui, /isGoogleVideo/);
+  console.log('PASS: re-publish after delete and Google video guard');
+}

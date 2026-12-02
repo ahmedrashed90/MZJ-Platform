@@ -6831,3 +6831,21 @@
 /* TikTok Ads OAuth file import is accessible from Engagement > Campaign Report. */
 .marketing-engagement-tiktok-import-action { display: flex; justify-content: flex-start; margin: 12px 0 18px; }
 .marketing-engagement-tiktok-import-action .secondary-button { display: inline-flex; align-items: center; gap: 8px; }
+
+/* BulkPublish scheduling settings */
+.mkbp-body { padding: 16px 18px 18px; display: grid; gap: 14px; }
+.mkbp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.mkbp-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: #fffdfb; display: grid; gap: 12px; align-content: start; }
+.mkbp-card h3 { margin: 0; font-size: 15px; }
+.mkbp-modes { display: grid; gap: 8px; }
+.mkbp-modes label { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; }
+.mkbp-modes label.selected { border-color: #6b3a2e; background: #fbf3ee; }
+.mkbp-modes input { margin-top: 3px; accent-color: #6b3a2e; }
+.mkbp-modes span { display: grid; gap: 2px; }
+.mkbp-modes strong { font-size: 12.5px; }
+.mkbp-modes small { color: var(--muted); font-size: 11px; line-height: 1.6; }
+.mkbp-times { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.mkbp-times label { display: grid; gap: 4px; font-size: 11px; font-weight: 800; color: var(--muted); }
+.mkbp-times input { width: 100%; min-width: 0; box-sizing: border-box; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+.mkbp-save { justify-self: start; }
+.mkbp-ok { color: #1f7a3f; font-weight: 800; }
