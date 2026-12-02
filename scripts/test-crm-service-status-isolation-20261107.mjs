@@ -196,6 +196,11 @@ function harness({ initialService = 'cash', customerStatus = 'مؤهل', initial
       },
     },
     './_db.js': { getSql: () => sql, withDatabaseAdvisoryLock: lock },
+    // CRM contact merging owns its schema. This isolated lifecycle test must never
+    // run schema setup or open a real database connection.
+    './_crm-contact-merges.js': { ensureCrmContactMergeSchema: async () => {
+      throw new Error('Unexpected contact-merge schema setup during service classification');
+    } },
     './_crm-auto-template.js': { dispatchAutomaticEntryTemplate: async () => ({ skipped: true }) },
     'node:crypto': require('node:crypto'),
   };
