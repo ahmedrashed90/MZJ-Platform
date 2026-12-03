@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Robot, PaperPlaneRight, CheckCircle, XCircle, ArrowClockwise, Tray, BookOpen, ClockCounterClockwise, ChartBar, Sparkle } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
 import { LiveDashboard } from "./LiveDashboard";
+import { PublishBrief } from "./PublishBrief";
 import "./agent.css";
 
 type Msg = { role: "user" | "assistant"; content: string };
@@ -166,6 +167,7 @@ export function AgentPage() {
       </div>
       {error ? <p className="agent-warn">{error}</p> : null}
 
+      {tab === "inbox" ? <PublishBrief /> : null}
       {tab === "inbox" ? <LiveDashboard /> : null}
 
       {tab === "inbox" ? (

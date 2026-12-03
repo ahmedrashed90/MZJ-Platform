@@ -1,5 +1,6 @@
 import { createNotification, notificationDedupe } from "../_notifications.js";
 import { liveSnapshot, riyadhToday, type LiveSnapshot } from "./_agent-live.js";
+import { briefNotificationBody, missingLinks, missingLinksBody, publishBrief } from "./_agent-publish-brief.js";
 
 /**
  * Turns the live dashboard's "needs attention" items into bell notifications (marketing system).
@@ -54,6 +55,28 @@ export async function runAgentAlerts(now = new Date()) {
       entityType: "agent_alert", actionUrl: ACTION_URL, severity: alert.severity, actorName: "مدير التسويق الذكي",
       audienceUserIds: audience, metadata: { count: alert.count, day },
       dedupeKey: notificationDedupe("agent-alert", alert.key, day),
+    });
+    if (id) created += 1;
+  }
+  // Morning publishing brief: once per Riyadh day, listing today's posts and any that would not publish on time.
+  const brief = await publishBrief({ from: day, to: day });
+  if (brief.checked) {
+    const id = await createNotification({
+      systemCode: "marketing", eventType: "agent_publish_brief", title: `بيان نشر اليوم: ${brief.checked} منشور${brief.problems ? ` · ${brief.problems} فيه مشكلة` : ""}`,
+      body: briefNotificationBody(brief), entityType: "agent_alert", actionUrl: ACTION_URL, severity: brief.problems ? "danger" : "warning",
+      actorName: "مدير التسويق الذكي", audienceUserIds: audience, metadata: { checked: brief.checked, problems: brief.problems, day },
+      dedupeKey: notificationDedupe("agent-alert", "publish-brief", day),
+    });
+    if (id) created += 1;
+  }
+  // Missing post links (last 7 days): re-alerts when the number changes, so it never repeats the same count.
+  const missing = await missingLinks(day, 7);
+  if (missing.length) {
+    const id = await createNotification({
+      systemCode: "marketing", eventType: "agent_missing_links", title: `${missing.length} منشور رابطه غير مسجّل`,
+      body: missingLinksBody(missing), entityType: "agent_alert", actionUrl: ACTION_URL, severity: "danger",
+      actorName: "مدير التسويق الذكي", audienceUserIds: audience, metadata: { count: missing.length, day },
+      dedupeKey: notificationDedupe("agent-alert", `missing-links-${missing.length}`, day),
     });
     if (id) created += 1;
   }

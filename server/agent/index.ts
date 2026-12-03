@@ -7,6 +7,8 @@ import { approveExperience, experiencePlan, runExperienceBatch, synthesizeExperi
 import { getKnowledgeFull, listKnowledgeAdmin, resetKnowledge, saveKnowledge } from "./_agent-knowledge.js";
 import { strategyRead } from "./_agent-strategy-client.js";
 import { attentionLines, liveSnapshot } from "./_agent-live.js";
+import { missingLinks, publishBrief } from "./_agent-publish-brief.js";
+import { riyadhToday } from "./_agent-live.js";
 import { approveProposal, decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
 
 /** /api/agent — owner (platform.superadmin) only. Phase 1: read-only chat + status + audit view. */
@@ -31,6 +33,17 @@ export default async function handler(request: VercelRequest, response: VercelRe
       if (request.query.live === "1") {
         try { const snap = await liveSnapshot(); return response.status(200).json({ ...snap, attention: attentionLines(snap) }); }
         catch (error) { return response.status(200).json({ ok: false, error: error instanceof Error ? error.message : "تعذر قراءة اللوحة الحية" }); }
+      }
+      if (request.query.missing_links === "1") {
+        try { const rows = await missingLinks(riyadhToday(), 7); return response.status(200).json({ ok: true, count: rows.length, rows }); }
+        catch (error) { return response.status(200).json({ ok: false, error: error instanceof Error ? error.message : "تعذر قراءة الروابط الناقصة" }); }
+      }
+      if (request.query.brief === "1") {
+        try {
+          const raw = String(request.query.date || "").trim();
+          const date = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : riyadhToday();
+          return response.status(200).json({ ok: true, date, ...(await publishBrief({ from: date, to: date })) });
+        } catch (error) { return response.status(200).json({ ok: false, error: error instanceof Error ? error.message : "تعذر قراءة بيان النشر" }); }
       }
       if (request.query.stock === "1") {
         try { return response.status(200).json(await strategyRead("idea_stock", {})); }

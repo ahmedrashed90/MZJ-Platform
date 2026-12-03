@@ -3369,13 +3369,13 @@ export async function runDueWorkflowPublications(sql: Sql, services: WorkflowSer
       if (checked?.status === 'published') confirmed++;
     } catch { /* leave scheduled; a person can verify manually */ }
   }
-  // Some platforms (TikTok especially) confirm the post before the public link exists. Keep asking for a few hours until the link is stored.
+  // Some platforms (TikTok especially) confirm the post before the public link exists. Keep asking for up to 48 hours until the link is stored.
   const missingLink = await sql<any[]>`select s.id::text as schedule_id,s.publish_result->>'postId' as post_id,pl.code as platform_code
     from marketing.work_publish_targets target
     join marketing.publish_schedule s on s.id=target.schedule_id
     join marketing.platforms pl on pl.id=s.platform_id
     where s.status='published' and s.publish_result->>'provider'='bulkpublish' and pl.code in ${sql(WORK_BULKPUBLISH_PLATFORM_CODES)}
-      and coalesce(s.publish_result->>'url','')='' and s.published_at > now() - interval '6 hours'
+      and coalesce(s.publish_result->>'url','')='' and s.published_at > now() - interval '48 hours'
     order by s.updated_at limit 10`;
   let linked = 0;
   for (const row of missingLink) {
