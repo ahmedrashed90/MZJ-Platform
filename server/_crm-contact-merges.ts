@@ -80,7 +80,7 @@ export async function mergeCrmContacts(oldPhone:unknown,newPhone:unknown,primary
       where crm.contact_phone_aliases.contact_id in (${canonical.id}::uuid,${merged.id}::uuid)`;
     await tx`insert into crm.contact_merge_links(merged_contact_id,canonical_contact_id,actor_id,note)
       values(${merged.id}::uuid,${canonical.id}::uuid,${actorId}::uuid,${String(note||'').slice(0,1000)})`;
-    await tx`update crm.contacts set is_active=false,metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('mergedIntoContactId',${canonical.id},'mergeReason',${String(note||'').slice(0,1000)}),updated_at=now()
+    await tx`update crm.contacts set is_active=false,metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('mergedIntoContactId',${canonical.id}::text,'mergeReason',${String(note||'').slice(0,1000)}::text),updated_at=now()
       where id=${merged.id}::uuid`;
     await tx`update crm.contacts set updated_at=now(),metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('manuallyMergedPhones',${tx.json([preview.oldPhone,preview.newPhone])}::jsonb)
       where id=${canonical.id}::uuid`;

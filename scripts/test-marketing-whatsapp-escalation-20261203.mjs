@@ -51,3 +51,6 @@ assert.equal(r.marketingWhatsappValues({...inquiry,task_name:'ا'.repeat(300)})[
 const wf=fs.readFileSync('server/marketing/workflow.ts','utf8');
 assert.match(wf,/SINGLE_FILE_KEYS = new Set<string>\(\['snapchat', 'google_my_business'\]\)/);
 assert.ok((wf.match(/SINGLE_FILE_PUBLISH_PLATFORMS\.has/g)||[]).length===2,'both preparation and publish-time selection');
+// CRM merge: jsonb_build_object parameters need explicit types (Postgres "could not determine data type of parameter $1").
+const merge=fs.readFileSync('server/_crm-contact-merges.ts','utf8');
+assert.match(merge,/jsonb_build_object\('mergedIntoContactId',\$\{canonical\.id\}::text,'mergeReason',\$\{String\(note\|\|''\)\.slice\(0,1000\)\}::text\)/);
