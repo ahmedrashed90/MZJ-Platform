@@ -1,6 +1,6 @@
 import { getPlanExecutorDates, savePlanExecutorDates, planExecutorDatesSchemaReady } from './plan-executor-dates.js';
 import { applyApprovedPlanExecutorDates } from './approved-executor-dates.js';
-import { getBulkPublishSettings, bulkPublishSettingFor, bulkPublishAtTimeCodes, defaultPublishTimeFor, publishSettingFor } from '../_marketing-bulkpublish-settings.js';
+import { getBulkPublishSettings, bulkPublishSettingFor, bulkPublishAtTimeCodes, defaultPublishTimeFor, publishSettingFor, getAutoActivationSettings, directPublishKey } from '../_marketing-bulkpublish-settings.js';
 import { bulkPublishConfigured, riyadhPublishIso, bulkPublishStatus, rescheduleBulkPublish, bulkPublishLabel } from '../_marketing-bulkpublish.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { randomUUID } from 'node:crypto';
@@ -16,7 +16,7 @@ import { createGoogleDriveResumableUpload, verifyGoogleDriveUploadedFile } from 
 import { normalizeMarketingPublishFormat } from '../../shared/marketing-publishing.js';
 import { normalizeYouTubePublishOptions } from '../../shared/youtube-publishing.js';
 import { WORK_INQUIRY_RETURN_STATES } from '../../shared/marketing-workflow.js';
-import { workBulkPublishKey, finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workPlatformUsesBulkPublish, workPlatformPublishable, WORK_BULKPUBLISH_PLATFORM_CODES, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
+import { workBulkPublishKey, finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workPlatformUsesBulkPublish, workPlatformPublishable, workManualOnlyPublish, WORK_BULKPUBLISH_PLATFORM_CODES, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { assertFinalMediaDimensions, ENFORCE_FINAL_MEDIA_DIMENSIONS } from '../../shared/marketing-media-dimensions.js';
 import { mediaByteRange } from './media-range.js';
@@ -2921,7 +2921,9 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
         format: normalizeMarketingPublishFormat(format.name), youtube, publishTime, manualOnly: !autoPublishReady, sizeFallback,
         aspectRatio: workTargetAspectRatio(format, product.media_kind), platformCode: format.platform_code,
         // A per-line activation survives caption edits until the post is published.
-        ...(old?.publish_options?.autoPublish === true ? { autoPublish: true, activatedBy: old.publish_options.activatedBy, activatedAt: old.publish_options.activatedAt } : {}) };
+        ...(old?.publish_options?.autoPublish === true ? { autoPublish: true, activatedBy: old.publish_options.activatedBy, activatedAt: old.publish_options.activatedAt, ...(old.publish_options.autoActivated === true ? { autoActivated: true } : {}) } : {}),
+        // A post a person stopped stays out of the automatic activation after its copy is edited.
+        ...(old?.publish_options?.autoActivationOff === true ? { autoActivationOff: true } : {}) };
       let scheduleId: string;
       if (old) {
         scheduleId = old.schedule_id;
@@ -3235,7 +3237,8 @@ async function setLineAutoPublish(sql: Sql, user: SessionUser, body: Row, on: bo
     if (!row) throw new Error('احفظ تجهيز النشر أولًا');
     if (!on) {
       if (row.status !== 'waiting') throw new Error('لا يمكن إيقاف منشور بدأ نشره أو جُدول فعليًا');
-      await tx`update marketing.publish_schedule set publish_options=publish_options-'autoPublish'-'activatedBy'-'activatedAt'-'publishNow',updated_at=now() where id=${row.id}::uuid`;
+      // A person stopped this post: the automatic activation must not switch it back on.
+      await tx`update marketing.publish_schedule set publish_options=publish_options-'autoPublish'-'activatedBy'-'activatedAt'-'publishNow'-'autoActivated' || ${tx.json({ autoActivationOff: true })}::jsonb,updated_at=now() where id=${row.id}::uuid`;
       return { ok: true, message: 'تم إيقاف النشر التلقائي لهذا المنشور' };
     }
     if (!workPlatformPublishable(row.platform_code)) throw new Error('هذه المنصة تُنشر خارج المنصة (يدويًا)؛ احفظ رابط المنشور بعد نشره.');
@@ -3244,7 +3247,7 @@ async function setLineAutoPublish(sql: Sql, user: SessionUser, body: Row, on: bo
     if (coalesce(row.manual_post_url)) throw new Error('تم تسجيل رابط هذا المنشور بالفعل');
     if (row.publish_options?.manualOnly === true || !row.has_files) throw new Error('لا توجد ملفات معتمدة بمقاس متوافق مع هذه المنصة ونوع النشر؛ لا يمكن النشر التلقائي.');
     if (!text(row.caption) || !text(row.hashtags)) throw new Error('احفظ الكابشن والهاشتاج أولًا');
-    await tx`update marketing.publish_schedule set publish_options=publish_options || ${tx.json({ autoPublish: true, activatedBy: user.id, activatedAt: new Date().toISOString(), ...(publishNow ? { publishNow: true } : {}) })}::jsonb,
+    await tx`update marketing.publish_schedule set publish_options=(publish_options-'autoActivationOff') || ${tx.json({ autoPublish: true, activatedBy: user.id, activatedAt: new Date().toISOString(), ...(publishNow ? { publishNow: true } : {}), ...(body.automatic === true ? { autoActivated: true } : {}) })}::jsonb,
       updated_at=now() where id=${row.id}::uuid`;
     return { ok: true, scheduleId: String(row.id), message: `تم تفعيل النشر التلقائي: ${row.publish_date} الساعة ${text(row.publish_options?.publishTime) || '—'} بتوقيت السعودية` };
   });
@@ -3318,8 +3321,70 @@ async function activateWorkflowPlan(sql: Sql, user: SessionUser, body: Row, serv
 
 /** Invoked by protected cron only. A pending scheduled post is attempted once;
  * ambiguous provider responses must remain verification_required, not retried. */
+/** Posts a person publishes by hand (his rule): Google Business and Instagram Stories are never activated automatically. */
+function autoActivationExcluded(platformCode: string, formatName: string): boolean {
+  if (workBulkPublishKey(platformCode) === 'google_my_business') return true;
+  return directPublishKey(platformCode) === 'instagram' && normalizeMarketingPublishFormat(formatName) === 'story';
+}
+
+/** Prepares and activates every complete post of an approved agenda (approved final file + saved caption and hashtags) whose
+ *  publishing day is today or tomorrow (Asia/Riyadh), so nobody has to press «تفعيل النشر» post by post.
+ *  It reuses the interactive path (savePreparation + setLineAutoPublish) as the person who switched the feature on, so every
+ *  gate is the same: approved plan, compatible files, publish-button setting, permissions. Never touches past days, posts with a
+ *  recorded link, manual-only formats, posts a person stopped, or posts whose hour passed more than an hour ago. */
+export async function runAutoActivation(sql: Sql, services: WorkflowServices) {
+  const result = { enabled: false, activated: 0, skipped: 0, failed: 0, errors: [] as string[] };
+  const settings = await getAutoActivationSettings(sql);
+  if (!settings.enabled || !settings.enabledBy) return result;
+  result.enabled = true;
+  if (!(await publishControlSettings(sql)).enabled) return result;
+  const owner = await loadUserProfile(settings.enabledBy);
+  if (!owner) { result.failed = 1; result.errors.push('مستخدم التفعيل التلقائي غير نشط'); return result; }
+  const [clock] = await sql<{ today: string; minutes: number }[]>`select (now() at time zone 'Asia/Riyadh')::date::text as today,
+    (extract(hour from now() at time zone 'Asia/Riyadh')*60+extract(minute from now() at time zone 'Asia/Riyadh'))::int as minutes`;
+  const candidates = await sql<any[]>`select l.id::text as line_id,l.version,l.scheduled_on::text as scheduled_on,l.post_type_id::text as post_type_id,
+      l.caption,l.hashtags,pt.name as post_type_name,lower(pf.code) as platform_code,i.media_kind,target.schedule_id::text as schedule_id
+    from marketing.work_plan_items l
+    join marketing.work_plans pl on pl.id=l.plan_id
+    join marketing.work_items i on i.id=l.product_id
+    join marketing.work_tasks t on t.id=i.task_id
+    join marketing.platform_post_types pt on pt.id=l.post_type_id
+    join marketing.platforms pf on pf.id=pt.platform_id
+    left join lateral (select tg.schedule_id,s.status,s.publish_options from marketing.work_publish_targets tg
+      join marketing.publish_schedule s on s.id=tg.schedule_id where tg.line_id=l.id and s.status<>'cancelled'
+      order by s.created_at desc limit 1) target on true
+    where pl.kind='agenda' and pl.review_status='publishing' and pl.is_deleted=false and l.is_deleted=false and t.is_deleted=false
+      and i.status='approved' and l.post_type_id is not null
+      and l.scheduled_on between (now() at time zone 'Asia/Riyadh')::date and (now() at time zone 'Asia/Riyadh')::date + 1
+      and coalesce(l.manual_post_url,'')='' and btrim(coalesce(l.caption,''))<>'' and btrim(coalesce(l.hashtags,''))<>''
+      and exists(select 1 from marketing.work_item_files jf join marketing.files f on f.id=jf.file_id
+        where jf.item_id=i.id and jf.category='final' and f.status='ready')
+      and (target.schedule_id is null or (target.status='waiting' and target.publish_options->>'autoPublish' is distinct from 'true'
+        and target.publish_options->>'manualOnly' is distinct from 'true' and target.publish_options->>'autoActivationOff' is distinct from 'true'))
+    order by l.scheduled_on,l.id limit 20`;
+  if (!candidates.length) return result;
+  const hours = await getBulkPublishSettings(sql);
+  for (const row of candidates) {
+    const code = String(row.platform_code || ''), name = String(row.post_type_name || '');
+    if (!workPlatformPublishable(code) || workManualOnlyPublish(code, name, row.media_kind) || autoActivationExcluded(code, name)) { result.skipped++; continue; }
+    const [hour, minute] = defaultPublishTimeFor(hours, code, name).split(':').map(Number);
+    if (row.scheduled_on === clock.today && clock.minutes > hour * 60 + minute + 60) { result.skipped++; continue; }
+    try {
+      if (!row.schedule_id) await savePreparation(sql, owner, { lineId: row.line_id, version: row.version, formatIds: [row.post_type_id], caption: row.caption, hashtags: row.hashtags }, services);
+      await setLineAutoPublish(sql, owner, { lineId: row.line_id, automatic: true }, true);
+      result.activated++;
+    } catch (failure) {
+      result.failed++;
+      if (result.errors.length < 5) result.errors.push(`${row.line_id}: ${failure instanceof Error ? failure.message : W.failed}`);
+    }
+  }
+  return result;
+}
+
 export async function runDueWorkflowPublications(sql: Sql, services: WorkflowServices) {
   await assertMarketingWorkflowReady(sql);
+  // Complete posts are activated first, so the due-publication query below sees them in the same tick.
+  const autoActivation = await runAutoActivation(sql, services).catch(failure => ({ enabled: true, activated: 0, skipped: 0, failed: 1, errors: [failure instanceof Error ? failure.message : W.failed] }));
   const atTimeCodes = bulkPublishAtTimeCodes(await getBulkPublishSettings(sql));
   const heldCodes = atTimeCodes.length ? atTimeCodes : ['__none__'];
   const due = await sql<any[]>`select target.schedule_id::text,coalesce(nullif(s.publish_options->>'activatedBy','')::uuid,p.activated_by,p.created_by)::text as publisher_id
@@ -3387,7 +3452,7 @@ export async function runDueWorkflowPublications(sql: Sql, services: WorkflowSer
       linked++;
     } catch { /* try again on the next tick */ }
   }
-  return { ok: true, checked: due.length, published: results.filter(r => r.ok).length, errors: results.filter(r => !r.ok).length, bulkChecked: pending.length, bulkConfirmed: confirmed, bulkLinked: linked };
+  return { ok: true, checked: due.length, published: results.filter(r => r.ok).length, errors: results.filter(r => !r.ok).length, bulkChecked: pending.length, bulkConfirmed: confirmed, bulkLinked: linked, autoActivation };
 }
 
 /** Old native endpoints must not mutate records owned by the rebuilt workflow. */

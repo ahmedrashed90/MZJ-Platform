@@ -83,14 +83,18 @@ export async function getBulkPublishSettings(sql: Sql): Promise<BulkPublishSetti
   }
 }
 
-export async function saveBulkPublishSettings(sql: Sql, user: SessionUser, value: unknown) {
-  const settings = normalizeBulkPublishSettings(value, true);
+async function ensureSettingsTable(sql: Sql) {
   await sql`create table if not exists marketing.bulkpublish_settings (
     platform text primary key,
     settings jsonb not null default '{}'::jsonb,
     updated_by uuid references core.users(id) on delete set null,
     updated_at timestamptz not null default now()
   )`;
+}
+
+export async function saveBulkPublishSettings(sql: Sql, user: SessionUser, value: unknown) {
+  const settings = normalizeBulkPublishSettings(value, true);
+  await ensureSettingsTable(sql);
   for (const key of ALL_SETTING_KEYS) {
     await sql`insert into marketing.bulkpublish_settings(platform,settings,updated_by,updated_at)
       values(${key},${sql.json(JSON.parse(JSON.stringify(settings[key])))},${user.id}::uuid,now())
@@ -141,4 +145,30 @@ export async function syncWaitingPublishTimes(sql: Sql, settings: BulkPublishSet
     moved++;
   }
   return moved;
+}
+
+/** Automatic activation of complete posts (final file + caption + hashtags). One extra row of the same settings table:
+ *  it is never merged into the platform settings (those only read the known platform keys). Off until a person turns it on,
+ *  and the person who turned it on is the one the automation acts as (permissions are checked against that user). */
+const AUTO_ACTIVATION_KEY = "auto_activation";
+export type AutoActivationSettings = { enabled: boolean; enabledBy: string | null; enabledAt: string | null };
+
+export async function getAutoActivationSettings(sql: Sql): Promise<AutoActivationSettings> {
+  try {
+    const [row] = await sql<any[]>`select settings,updated_by::text as updated_by,updated_at from marketing.bulkpublish_settings where platform=${AUTO_ACTIVATION_KEY}`;
+    const enabled = row?.settings?.enabled === true && Boolean(row?.updated_by);
+    return { enabled, enabledBy: enabled ? String(row.updated_by) : null, enabledAt: enabled && row.updated_at ? new Date(row.updated_at).toISOString() : null };
+  } catch {
+    return { enabled: false, enabledBy: null, enabledAt: null };
+  }
+}
+
+export async function saveAutoActivationSettings(sql: Sql, user: SessionUser, enabled: unknown) {
+  if (typeof enabled !== "boolean") throw new Error("قيمة التفعيل غير صالحة");
+  await ensureSettingsTable(sql);
+  await sql`insert into marketing.bulkpublish_settings(platform,settings,updated_by,updated_at)
+    values(${AUTO_ACTIVATION_KEY},${sql.json({ enabled })},${user.id}::uuid,now())
+    on conflict(platform) do update set settings=excluded.settings,updated_by=excluded.updated_by,updated_at=now()`;
+  return { ok: true, autoActivation: await getAutoActivationSettings(sql),
+    message: enabled ? "تم تفعيل النشر التلقائي للبوستات المكتملة" : "تم إيقاف التفعيل التلقائي؛ التفعيل يدويًا من تجهيز النشر" };
 }

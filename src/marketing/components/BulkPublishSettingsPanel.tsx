@@ -6,6 +6,7 @@ type Mode = "queued" | "at_time";
 type Times = { video: string; image: string };
 type Entry = { mode: Mode; times: Times };
 type Settings = Record<string, Entry>;
+type AutoActivation = { enabled: boolean; enabledBy: string | null; enabledAt: string | null };
 
 const PLATFORMS: { key: string; label: string; direct?: boolean; videoOnly?: boolean }[] = [
   { key: "instagram", label: "إنستجرام", direct: true },
@@ -25,14 +26,15 @@ const SLOTS: { key: keyof Times; label: string }[] = [
 /** Per-platform control of how BulkPublish posts are scheduled, and the default hour for new posts. */
 export function BulkPublishSettingsPanel({ canManage }: { canManage: boolean }) {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [auto, setAuto] = useState<AutoActivation | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
     let alive = true;
-    marketingFetch<{ settings: Settings }>("/api/marketing/platform-connections", { method: "POST", body: JSON.stringify({ action: "bulkpublish_settings" }) })
-      .then(result => { if (alive) setSettings(result.settings); })
+    marketingFetch<{ settings: Settings; autoActivation?: AutoActivation }>("/api/marketing/platform-connections", { method: "POST", body: JSON.stringify({ action: "bulkpublish_settings" }) })
+      .then(result => { if (alive) { setSettings(result.settings); setAuto(result.autoActivation ?? { enabled: false, enabledBy: null, enabledAt: null }); } })
       .catch(failure => { if (alive) setError(failure instanceof Error ? failure.message : "تعذر تحميل إعدادات BulkPublish"); });
     return () => { alive = false; };
   }, []);
@@ -48,6 +50,16 @@ export function BulkPublishSettingsPanel({ canManage }: { canManage: boolean }) 
     } finally { setBusy(false); }
   }
 
+  async function toggleAuto(enabled: boolean) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const result = await marketingFetch<{ autoActivation: AutoActivation; message: string }>("/api/marketing/platform-connections", { method: "POST", body: JSON.stringify({ action: "save_auto_activation_settings", enabled }) });
+      setAuto(result.autoActivation); setMessage(result.message);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "تعذر حفظ إعداد التفعيل التلقائي");
+    } finally { setBusy(false); }
+  }
+
   function update(key: string, patch: Partial<Entry>) {
     setSettings(current => current ? { ...current, [key]: { ...current[key], ...patch } } : current);
   }
@@ -58,6 +70,14 @@ export function BulkPublishSettingsPanel({ canManage }: { canManage: boolean }) 
       {error && <p className="marketing-connection-error">{error}</p>}
       {message && <p className="mkbp-ok">{message}</p>}
       {!settings ? <p><SpinnerGap size={17} className="marketing-spin" /> جارٍ التحميل…</p> : <>
+        {auto && <article className="mkbp-card" data-testid="auto-activation">
+          <h3>التفعيل التلقائي للمنشورات المكتملة</h3>
+          <p className="mkbp-direct">{auto.enabled
+            ? "مفعّل: أي منشور في أجندة معتمدة له ملف نهائي جاهز وكابشن وهاشتاج، وتاريخ نشره اليوم أو غدًا، يُجهَّز ويُفعَّل تلقائيًا ويُنشر في ساعته."
+            : "متوقف: كل منشور يحتاج «حفظ» ثم «تفعيل النشر» يدويًا من تجهيز النشر."}</p>
+          <small>لا يشمل: ما تنشره يدويًا (Google Business وStory إنستجرام وStory تيك توك)، والأيام الماضية، والمنشور الذي فات موعده بأكثر من ساعة، وأي منشور أوقفت تفعيله بنفسك، ولا الحملات. يتطلب تشغيل زر النشر في الإعدادات.</small>
+          {canManage && <button type="button" className={auto.enabled ? "secondary" : "primary"} disabled={busy} onClick={() => void toggleAuto(!auto.enabled)}>{auto.enabled ? "إيقاف التفعيل التلقائي" : "تشغيل التفعيل التلقائي"}</button>}
+        </article>}
         <div className="mkbp-grid">
           {PLATFORMS.map(platform => {
             const entry = settings[platform.key];
