@@ -173,12 +173,18 @@ export async function saveMarketingSmsSettings(input: unknown, actorId: string) 
 
 type PendingRow = { item_id: string; cycle_key: string; item_status: MarketingSmsStatus; task_no: string; requirement_no: number; task_name: string; assignee_name: string; question: string; started_at: string; elapsed_minutes: number };
 
+/** Compact on purpose: long multi-line Arabic SMS is split into several parts and
+ * some carriers drop them. The requirement number finds the full task in the dashboard. */
 function smsBody(row: PendingRow) {
-  const prefix = row.item_status === 'inquiry' ? 'تنبيه استفسار من قسم التنفيذ' : 'تنبيه تأخر مطلوب قيد المراجعة';
-  const details = row.item_status === 'inquiry'
-    ? `الاستفسار: ${row.question || 'يرجى مراجعة الاستفسار'}`
-    : `قيد المراجعة منذ: ${Math.floor(row.elapsed_minutes)} دقيقة`;
-  return `${prefix}\n\nرقم المطلوب: ${row.task_no} / ${row.requirement_no}\nرقم التكليف: ${row.task_no}\nاسم التاسك: ${row.task_name}\nالمنفذ: ${row.assignee_name}\n${details}\n\nيرجى مراجعة ${row.item_status === 'inquiry' ? 'الاستفسار والرد عليه' : 'المطلوب'} من خلال النظام`;
+  const clip = (value: string, max: number) => {
+    const text = String(value || '').replace(/\s+/g, ' ').trim();
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  };
+  const head = row.item_status === 'inquiry' ? 'استفسار من التنفيذ' : 'مطلوب قيد المراجعة';
+  const tail = row.item_status === 'inquiry'
+    ? clip(row.question || 'يرجى مراجعة الاستفسار', 40)
+    : `منذ ${Math.floor(row.elapsed_minutes)} دقيقة`;
+  return `${head}\nرقم المطلوب: ${row.task_no} / ${row.requirement_no}\nالمنفذ: ${clip(row.assignee_name, 20)}\n${tail}`;
 }
 
 /** WhatsApp template parameters must be single-line and non-empty. */
@@ -191,7 +197,7 @@ function waValue(value: unknown, max = 200) {
 export function marketingWhatsappValues(row: PendingRow) {
   return [
     waValue(`${row.task_no} / ${row.requirement_no}`),
-    waValue(row.task_name),
+    waValue(row.task_name, 60),
     waValue(row.assignee_name),
     row.item_status === 'inquiry' ? waValue(row.question || 'يرجى مراجعة الاستفسار', 300) : waValue(`${Math.floor(row.elapsed_minutes)} دقيقة`),
   ];

@@ -45,3 +45,6 @@ assert.match(ui,/templateId/);
 const td=fs.readFileSync('src/marketing/workflow/TaskDetail.tsx','utf8');
 assert.match(td,/focusRequirementNumber/);
 console.log('marketing whatsapp escalation ok');
+// Compact SMS: one short message, requirement number preserved.
+assert.ok(/clip\(row.assignee_name, 20\)/.test(src) && /clip\(row.question \|\| 'يرجى مراجعة الاستفسار', 40\)/.test(src));
+assert.equal(r.marketingWhatsappValues({...inquiry,task_name:'ا'.repeat(300)})[1].length,60);
