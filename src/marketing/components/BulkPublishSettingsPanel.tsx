@@ -75,7 +75,7 @@ export function BulkPublishSettingsPanel({ canManage }: { canManage: boolean }) 
           <p className="mkbp-direct">{auto.enabled
             ? "مفعّل: أي منشور في أجندة معتمدة له ملف نهائي جاهز وكابشن وهاشتاج، وتاريخ نشره خلال الأيام السبعة القادمة، يُجهَّز ويُفعَّل تلقائيًا ويُنشر في ساعته."
             : "متوقف: كل منشور يحتاج «حفظ» ثم «تفعيل النشر» يدويًا من تجهيز النشر."}</p>
-          <small>لا يشمل: ما تنشره يدويًا (Google Business وStory إنستجرام وStory تيك توك)، والأيام الماضية، والمنشور الذي فات موعده بأكثر من ساعة، وأي منشور أوقفت تفعيله بنفسك، ولا الحملات. يتطلب تشغيل زر النشر في الإعدادات.</small>
+          <small>لا يشمل: ما يُنشر يدويًا فقط (Story تيك توك وفيديو Google Business)، والأيام الماضية، والمنشور الذي فات موعده بأكثر من ساعة، وأي منشور أوقفت تفعيله بنفسك، ولا الحملات. يتطلب تشغيل زر النشر في الإعدادات.</small>
           {canManage && <button type="button" className={auto.enabled ? "secondary" : "primary"} disabled={busy} onClick={() => void toggleAuto(!auto.enabled)}>{auto.enabled ? "إيقاف التفعيل التلقائي" : "تشغيل التفعيل التلقائي"}</button>}
         </article>}
         <div className="mkbp-grid">

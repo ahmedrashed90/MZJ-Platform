@@ -30,8 +30,8 @@ assert.match(runner, /target\.publish_options->>'manualOnly' is distinct from 't
 assert.match(runner, /limit 20/);
 
 // Manual formats and late posts are skipped, never published by surprise.
-assert.match(workflow, /function autoActivationExcluded[\s\S]*google_my_business[\s\S]*instagram[\s\S]*'story'/);
-assert.match(runner, /workManualOnlyPublish\(code, name, row\.media_kind\) \|\| autoActivationExcluded\(code, name\)/);
+assert.doesNotMatch(workflow, /autoActivationExcluded/, 'only the two truly manual kinds are skipped');
+assert.match(runner, /workManualOnlyPublish\(code, name, row\.media_kind\)\) \{ result\.skipped\+\+/);
 assert.match(runner, /clock\.minutes > hour \* 60 \+ minute \+ 60/, 'more than an hour late is skipped');
 
 // One code path: the interactive prepare + activate with the same gates.

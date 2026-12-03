@@ -1,6 +1,6 @@
 import { getPlanExecutorDates, savePlanExecutorDates, planExecutorDatesSchemaReady } from './plan-executor-dates.js';
 import { applyApprovedPlanExecutorDates } from './approved-executor-dates.js';
-import { getBulkPublishSettings, bulkPublishSettingFor, bulkPublishAtTimeCodes, defaultPublishTimeFor, publishSettingFor, getAutoActivationSettings, directPublishKey } from '../_marketing-bulkpublish-settings.js';
+import { getBulkPublishSettings, bulkPublishSettingFor, bulkPublishAtTimeCodes, defaultPublishTimeFor, publishSettingFor, getAutoActivationSettings } from '../_marketing-bulkpublish-settings.js';
 import { bulkPublishConfigured, riyadhPublishIso, bulkPublishStatus, rescheduleBulkPublish, bulkPublishLabel } from '../_marketing-bulkpublish.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { randomUUID } from 'node:crypto';
@@ -3321,17 +3321,11 @@ async function activateWorkflowPlan(sql: Sql, user: SessionUser, body: Row, serv
 
 /** Invoked by protected cron only. A pending scheduled post is attempted once;
  * ambiguous provider responses must remain verification_required, not retried. */
-/** Posts a person publishes by hand (his rule): Google Business and Instagram Stories are never activated automatically. */
-function autoActivationExcluded(platformCode: string, formatName: string): boolean {
-  if (workBulkPublishKey(platformCode) === 'google_my_business') return true;
-  return directPublishKey(platformCode) === 'instagram' && normalizeMarketingPublishFormat(formatName) === 'story';
-}
-
 /** Prepares and activates every complete post of an approved agenda (approved final file + saved caption and hashtags) whose
  *  publishing day is within the next 7 days (Asia/Riyadh), so nobody has to press «تفعيل النشر» post by post.
  *  It reuses the interactive path (savePreparation + setLineAutoPublish) as the person who switched the feature on, so every
  *  gate is the same: approved plan, compatible files, publish-button setting, permissions. Never touches past days, posts with a
- *  recorded link, manual-only formats, posts a person stopped, or posts whose hour passed more than an hour ago. */
+ *  recorded link, manual-only formats (TikTok Story, Google Business video), posts a person stopped, or posts whose hour passed more than an hour ago. */
 export async function runAutoActivation(sql: Sql, services: WorkflowServices) {
   const result = { enabled: false, activated: 0, skipped: 0, failed: 0, errors: [] as string[] };
   const settings = await getAutoActivationSettings(sql);
@@ -3366,7 +3360,8 @@ export async function runAutoActivation(sql: Sql, services: WorkflowServices) {
   const hours = await getBulkPublishSettings(sql);
   for (const row of candidates) {
     const code = String(row.platform_code || ''), name = String(row.post_type_name || '');
-    if (!workPlatformPublishable(code) || workManualOnlyPublish(code, name, row.media_kind) || autoActivationExcluded(code, name)) { result.skipped++; continue; }
+    // Only two kinds are published by hand (no scheduler can): TikTok Story and Google Business video.
+    if (!workPlatformPublishable(code) || workManualOnlyPublish(code, name, row.media_kind)) { result.skipped++; continue; }
     const [hour, minute] = defaultPublishTimeFor(hours, code, name).split(':').map(Number);
     if (row.scheduled_on === clock.today && clock.minutes > hour * 60 + minute + 60) { result.skipped++; continue; }
     try {
