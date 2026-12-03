@@ -191,6 +191,64 @@ export const AGENT_TOOLS: AgentTool[] = [
     },
   },
   {
+    name: "publish_readiness",
+    mode: "read",
+    description: "جاهزية النشر (قراءة فقط): لكل منشور في الأيام الجاية يفحص الكابشن والهاشتاج والملف النهائي والتجهيز والموعد وساعات النشر والفشل، ويرجع قائمة مشاكل لكل منشور. لا يغيّر شيئًا. الافتراضي من اليوم لـ3 أيام قدّام.",
+    input_schema: {
+      type: "object",
+      properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD" }, only_problems: { type: "boolean" }, limit: { type: "integer", minimum: 1, maximum: 200 } },
+      additionalProperties: false,
+    },
+    async run(input) {
+      const sql = getSql();
+      const from = dateOrNull(input.from), to = dateOrNull(input.to);
+      const rows = await sql<any[]>`
+        select p.plan_no, p.kind, p.review_status, l.scheduled_on::text as scheduled_on, pf.name as platform, pt.name as post_type, t.task_no, i.idea_name,
+          coalesce(l.caption,'') as caption, coalesce(l.hashtags,'') as hashtags, coalesce(l.manual_post_url,'') as manual_url,
+          exists(select 1 from marketing.work_item_files f join marketing.files m on m.id=f.file_id
+            where f.item_id=l.product_id and f.category='final' and m.status='ready') as final_file_ready,
+          s.status as schedule_status, s.publish_options->>'publishTime' as publish_time,
+          coalesce(s.publish_options->>'autoPublish','')='true' as auto_publish, coalesce(s.publish_options->>'manualOnly','')='true' as manual_only,
+          exists(select 1 from marketing.work_publish_files wf where wf.schedule_id=s.id) as has_files,
+          s.publish_result->>'url' as post_url
+        from marketing.work_plan_items l join marketing.work_plans p on p.id=l.plan_id
+        join marketing.work_items i on i.id=l.product_id join marketing.work_tasks t on t.id=i.task_id
+        left join marketing.platform_post_types pt on pt.id=l.post_type_id left join marketing.platforms pf on pf.id=pt.platform_id
+        left join lateral (select s2.* from marketing.work_publish_targets tg join marketing.publish_schedule s2 on s2.id=tg.schedule_id
+          where tg.line_id=l.id and s2.status<>'cancelled' order by s2.created_at limit 1) s on true
+        where p.is_deleted=false and l.is_deleted=false and t.is_deleted=false and p.kind='agenda'
+          and l.scheduled_on >= coalesce(${from}::date,(now() at time zone 'Asia/Riyadh')::date)
+          and l.scheduled_on <= coalesce(${to}::date,(now() at time zone 'Asia/Riyadh')::date + 3)
+        order by l.scheduled_on, pf.name, pt.name limit ${limitOf(input.limit, 120, 200)}`;
+      const inHours = (hhmm: string) => {
+        const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || ""); if (!m) return false;
+        const mins = Number(m[1]) * 60 + Number(m[2]);
+        return (mins >= 540 && mins <= 720) || (mins >= 900 && mins < 1200);
+      };
+      const out = rows.map((r) => {
+        const issues: string[] = [];
+        const published = r.schedule_status === "published" || Boolean(r.manual_url);
+        if (!published) {
+          if (!r.caption.trim()) issues.push("الكابشن فاضي");
+          if (!r.hashtags.trim()) issues.push("الهاشتاج فاضي");
+          if (!r.final_file_ready) issues.push("الملف النهائي لم يُسلَّم/لم يجهز");
+          if (!r.schedule_status) issues.push("لم يُجهَّز للنشر (لا جدول نشر)");
+          else {
+            if (["failed", "verification_required"].includes(r.schedule_status)) issues.push(`فشل النشر: ${r.schedule_status}`);
+            if (!r.has_files && !r.manual_only) issues.push("لا ملفات مربوطة بالنشر");
+            if (!r.publish_time) issues.push("لا موعد نشر محدد");
+            else if (!inHours(r.publish_time)) issues.push(`الموعد ${r.publish_time} خارج ساعات النشر (9ص–12ظ و3م–8م)`);
+            if (!r.auto_publish && !r.manual_only && r.schedule_status !== "published") issues.push("النشر الآلي غير مفعّل");
+          }
+        }
+        return { plan_no: r.plan_no, task_no: r.task_no, idea: r.idea_name, date: r.scheduled_on, platform: r.platform, post_type: r.post_type,
+          state: published ? "منشور" : r.schedule_status || "غير مجهز", time: r.publish_time || null, issues, ok: published || issues.length === 0 };
+      });
+      const filtered = input.only_problems ? out.filter((o) => !o.ok) : out;
+      return { checked: out.length, problems: out.filter((o) => !o.ok).length, rows: filtered };
+    },
+  },
+  {
     name: "strategy_overview",
     mode: "read",
     description: "قراءة من سيستم الاستراتيجية: ملخص الخطة والأجندات وحالة الجدولة (قراءة فقط).",

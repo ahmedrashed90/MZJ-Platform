@@ -1,0 +1,11 @@
+import fs from 'node:fs';
+const t=fs.readFileSync('server/agent/_agent-tools.ts','utf8');
+const c=fs.readFileSync('server/agent/_agent-claude.ts','utf8');
+const must=(x,m)=>{if(!x)throw new Error(m);};
+const i=t.indexOf('name: "publish_readiness"');must(i>0,'tool missing');
+const body=t.slice(i,t.indexOf('name: "strategy_overview"'));
+must(/mode: "read"/.test(body),'must be read-only');
+must(!/\b(insert into|update marketing|delete from|alter table)\b/i.test(body),'readiness tool must not write');
+must(/agenda/.test(body)&&/Asia\/Riyadh/.test(body),'agenda scope and Riyadh date');
+must(/publish_readiness/.test(c),'prompt must mention the tool');
+console.log('agent publish readiness ok');
