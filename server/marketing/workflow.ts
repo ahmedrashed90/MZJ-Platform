@@ -16,7 +16,7 @@ import { createGoogleDriveResumableUpload, verifyGoogleDriveUploadedFile } from 
 import { normalizeMarketingPublishFormat } from '../../shared/marketing-publishing.js';
 import { normalizeYouTubePublishOptions } from '../../shared/youtube-publishing.js';
 import { WORK_INQUIRY_RETURN_STATES } from '../../shared/marketing-workflow.js';
-import { finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workPlatformUsesBulkPublish, workPlatformPublishable, WORK_BULKPUBLISH_PLATFORM_CODES, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
+import { workBulkPublishKey, finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workPlatformUsesBulkPublish, workPlatformPublishable, WORK_BULKPUBLISH_PLATFORM_CODES, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { assertFinalMediaDimensions, ENFORCE_FINAL_MEDIA_DIMENSIONS } from '../../shared/marketing-media-dimensions.js';
 import { mediaByteRange } from './media-range.js';
@@ -2905,6 +2905,8 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
       // Approved files in other sizes are still accepted (closest ratio) for every platform the system publishes (Meta, YouTube, BulkPublish).
       const sizeFallback = !files.length && workPlatformPublishable(format.platform_code);
       if (sizeFallback) files = fallbackWorkPublishFiles(product.files, taskFormats, format, product.media_kind);
+      // Snapchat and Google Business accept ONE file per post; a multi-image requirement publishes its first image there.
+      if (SINGLE_FILE_PUBLISH_PLATFORMS.has(String(format.platform_code || '')) && files.length > 1) files = files.slice(0, 1);
       const autoPublishReady = files.length > 0 &&
         (product.media_kind !== 'video' || files.length === 1) &&
         (normalizeMarketingPublishFormat(format.name) !== 'carousel' || files.length >= 2);
@@ -2961,6 +2963,10 @@ async function withDimensionProfiles(db: any, formats: WorkFormat[]): Promise<Wo
 }
 
 /** Publication adapter: the existing provider engines consume approved files only. */
+/** Platforms whose BulkPublish post carries exactly one file (matched through the platform-code aliases). */
+const SINGLE_FILE_KEYS = new Set<string>(['snapchat', 'google_my_business']);
+const SINGLE_FILE_PUBLISH_PLATFORMS = { has: (code: string) => SINGLE_FILE_KEYS.has(String(workBulkPublishKey(code) || '')) };
+
 export async function workflowScheduleFiles(sql: Sql, schedule: Row): Promise<any[] | null> {
   if (!schedule.publish_options?.workflowProductId) return null;
   const sizeFallback = schedule.publish_options?.sizeFallback === true, aspect = String(schedule.publish_options?.aspectRatio || ''), platformCode = String(schedule.publish_options?.platformCode || '');
@@ -2987,7 +2993,8 @@ export async function workflowScheduleFiles(sql: Sql, schedule: Row): Promise<an
             and (profile.platform_codes='[]'::jsonb or profile.platform_codes @> to_jsonb(${platformCode}::text)))))
     order by link.sort_order,f.created_at,f.id`;
   if (!rows.length) throw new Error(W.productUnavailable);
-  return rows;
+  // Same rule for targets prepared before it existed: they may already link several files.
+  return SINGLE_FILE_PUBLISH_PLATFORMS.has(platformCode) && rows.length > 1 ? rows.slice(0, 1) : rows;
 }
 
 async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: WorkflowServices, immediate = false) {
