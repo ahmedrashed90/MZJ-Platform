@@ -61,6 +61,25 @@ export function publishTypeLabel(name: unknown, mediaKind?: string | null): stri
   return PUBLISH_KIND_LABEL[publishKindOfName(name)];
 }
 
+/** The specific publish type inside its kind (reel, story, photo post...), as one short word. */
+const FORMAT_WORD: Record<ReturnType<typeof normalizeMarketingPublishFormat>, string> = {
+  reel: "ريل", short: "Shorts", story: "ستوري", carousel: "كاروسيل", photo_post: "بوست صور", video: "فيديو", post: "بوست",
+};
+
+/** «فيديو · ريل» / «صورة · ستوري»: the kind AND the specific type, for every place a stored post is read (not chosen).
+ *  Two posts of the same platform and kind (an Instagram photo post and an Instagram Story) must never read the same. */
+export function publishTypeFullLabel(name: unknown, mediaKind?: string | null): string {
+  const kind = publishTypeLabel(name, mediaKind);
+  const text = String(name ?? "");
+  const word = SPOTLIGHT.test(text) ? "Spotlight" : FORMAT_WORD[normalizeMarketingPublishFormat(text)];
+  return !text.trim() || word === kind ? kind : `${kind} · ${word}`;
+}
+
+/** «منصة · فيديو · ريل» — platform with the full publish type. */
+export function publishTargetFullLabel(platformName: unknown, typeName: unknown, mediaKind?: string | null): string {
+  return [String(platformName ?? "").trim(), publishTypeFullLabel(typeName, mediaKind)].filter(Boolean).join(" · ");
+}
+
 /** «منصة · فيديو» — the one way a platform and publish type are written together. */
 export function publishTargetLabel(platformName: unknown, typeName: unknown, mediaKind?: string | null): string {
   return [String(platformName ?? "").trim(), publishTypeLabel(typeName, mediaKind)].filter(Boolean).join(" · ");

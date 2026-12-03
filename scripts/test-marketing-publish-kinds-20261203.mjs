@@ -57,9 +57,25 @@ const prep = fs.readFileSync('src/marketing/workflow/PublishPage.tsx', 'utf8');
 assert.doesNotMatch(prep, /window\.confirm\('(حفظ تجهيز النشر ثم )?نشر هذا المنشور الآن/);
 assert.match(prep, /data\.bulkSchedule/);
 assert.match(fs.readFileSync('server/marketing/workflow.ts', 'utf8'), /bulkSchedule:/);
-for (const f of ['PlanReport', 'PlanDetail', 'StrategyDrafts', 'publishingDaySummary']) assert.match(fs.readFileSync(`src/marketing/workflow/${f}.ts${f === 'publishingDaySummary' ? '' : 'x'}`, 'utf8'), /publishTypeLabel/, f);
+for (const f of ['PlanReport', 'PlanDetail', 'StrategyDrafts', 'publishingDaySummary']) assert.match(fs.readFileSync(`src/marketing/workflow/${f}.ts${f === 'publishingDaySummary' ? '' : 'x'}`, 'utf8'), /publishTypeFullLabel/, f);
 const st = fs.readFileSync('server/_marketing-bulkpublish-settings.ts', 'utf8');
 assert.match(st, /syncWaitingPublishTimes\(sql, settings\)/, 'saving settings moves waiting posts to the new hour');
 assert.match(fs.readFileSync('server/marketing/workflow.ts', 'utf8'), /const settingsNow = await getBulkPublishSettings\(sql\)/, 'the prep page re-reads the hour from settings');
 void wf;
 console.log('PASS: unified publish type names (فيديو / صورة), one type per kind per platform, no popup, settings-driven schedule');
+
+// Read-only places show the kind AND the specific type, so a photo post and a Story of the same platform never read alike.
+assert.equal(k.publishTypeFullLabel('ستوري', 'image'), 'صورة · ستوري');
+assert.equal(k.publishTypeFullLabel('بوست صور', 'image'), 'صورة · بوست صور');
+assert.equal(k.publishTypeFullLabel('ريل', 'video'), 'فيديو · ريل');
+assert.equal(k.publishTypeFullLabel('ريل / فيديو', 'video'), 'فيديو · ريل');
+assert.equal(k.publishTypeFullLabel('Spotlight', 'video'), 'فيديو · Spotlight');
+assert.equal(k.publishTypeFullLabel('Story', 'image'), 'صورة · ستوري');
+assert.equal(k.publishTypeFullLabel('Shorts', 'video'), 'فيديو · Shorts');
+assert.equal(k.publishTypeFullLabel('فيديو', 'video'), 'فيديو', 'no «فيديو · فيديو»');
+assert.equal(k.publishTargetFullLabel('انستجرام', 'ستوري', 'image'), 'انستجرام · صورة · ستوري');
+assert.notEqual(k.publishTypeFullLabel('ستوري', 'image'), k.publishTypeFullLabel('بوست صور', 'image'));
+const prepFull = fs.readFileSync('src/marketing/workflow/PublishPage.tsx', 'utf8');
+assert.match(prepFull, /const typeLabel = publishTypeFullLabel\(data\.line\.post_type_name, data\.product\.media_kind\)/, 'prep header shows kind and type');
+assert.doesNotMatch(prepFull, /publishTargetLabel\(|publishTypeLabel\(/, 'no kind-only label left in the prep page');
+console.log('publish type full label checks passed');

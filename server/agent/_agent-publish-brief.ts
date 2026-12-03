@@ -1,4 +1,6 @@
 import { getSql } from "../_db.js";
+import { getBulkPublishSettings, defaultPublishTimeFor } from "../_marketing-bulkpublish-settings.js";
+import { publishTypeFullLabel } from "../../shared/marketing-publish-kinds.js";
 
 /**
  * Daily publishing brief (read-only, no Claude call): every agenda post due on a Riyadh day with its state,
@@ -7,7 +9,7 @@ import { getSql } from "../_db.js";
  */
 export type BriefRow = {
   plan_no: string; task_no: string; idea: string; date: string; platform: string; post_type: string;
-  state: string; time: string | null; issues: string[]; ok: boolean; published: boolean; post_url: string | null;
+  state: string; time: string | null; time_source: "scheduled" | "expected" | null; issues: string[]; ok: boolean; published: boolean; post_url: string | null;
   link: "recorded" | "missing" | "pending"; link_source: "auto" | "manual" | null; timing: "on_time" | "late" | "upcoming";
 };
 export type Brief = { from: string; to: string; checked: number; published: number; waiting: number; problems: number; late: number; missingLinks: number; rows: BriefRow[] };
@@ -26,15 +28,14 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
   const from = dateOrNull(input.from), to = dateOrNull(input.to);
   const limit = Math.max(1, Math.min(300, Math.floor(Number(input.limit) || 150)));
   const rows = await sql<any[]>`
-    select p.plan_no, t.task_no, i.idea_name, l.scheduled_on::text as scheduled_on, pf.name as platform, pt.name as post_type,
+    select p.plan_no, t.task_no, i.idea_name, i.media_kind, l.scheduled_on::text as scheduled_on, pf.name as platform, pf.code as platform_code, pt.name as post_type,
       coalesce(l.caption,'') as caption, coalesce(l.hashtags,'') as hashtags, coalesce(l.manual_post_url,'') as manual_url,
       exists(select 1 from marketing.work_item_files f join marketing.files m on m.id=f.file_id
         where f.item_id=l.product_id and f.category='final' and m.status='ready') as final_file_ready,
       s.status as schedule_status, s.publish_options->>'publishTime' as publish_time,
       coalesce(s.publish_options->>'autoPublish','')='true' as auto_publish, coalesce(s.publish_options->>'manualOnly','')='true' as manual_only,
       exists(select 1 from marketing.work_publish_files wf where wf.schedule_id=s.id) as has_files,
-      s.publish_result->>'url' as post_url, l.manual_published_on::text as manual_published_on,
-      ((l.scheduled_on::text||' '||case when coalesce(s.publish_options->>'publishTime','') ~ '^[0-9]{1,2}:[0-9]{2}' then substring(s.publish_options->>'publishTime' from '^[0-9]{1,2}:[0-9]{2}') else '20:00' end)::timestamp at time zone 'Asia/Riyadh') + interval '30 minutes' < now() as overdue
+      s.publish_result->>'url' as post_url, l.manual_published_on::text as manual_published_on
     from marketing.work_plan_items l join marketing.work_plans p on p.id=l.plan_id
     join marketing.work_items i on i.id=l.product_id join marketing.work_tasks t on t.id=i.task_id
     left join marketing.platform_post_types pt on pt.id=l.post_type_id left join marketing.platforms pf on pf.id=pt.platform_id
@@ -44,7 +45,17 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
       and l.scheduled_on >= coalesce(${from}::date,(now() at time zone 'Asia/Riyadh')::date)
       and l.scheduled_on <= coalesce(${to}::date,${from}::date,(now() at time zone 'Asia/Riyadh')::date + 3)
     order by l.scheduled_on, s.publish_options->>'publishTime' nulls last, pf.name, pt.name limit ${limit}`;
+  // Riyadh "now" and the hours from «جدولة النشر»: a post that is not prepared yet still shows the hour it will get.
+  const [clock] = await sql<any[]>`select to_char(now() at time zone 'Asia/Riyadh','YYYY-MM-DD') as day, to_char(now() at time zone 'Asia/Riyadh','HH24:MI') as hhmm`;
+  const hours = await getBulkPublishSettings(sql);
+  const minutesOf = (day: string, hhmm: string) => { const [y, m, d] = day.split("-").map(Number); const [h, mi] = hhmm.split(":").map(Number); return Date.UTC(y, m - 1, d, h, mi) / 60000; };
+  const nowMinutes = minutesOf(clock.day, clock.hhmm);
   const out: BriefRow[] = rows.map((r) => {
+    const scheduledTime = /^\d{1,2}:\d{2}/.test(String(r.publish_time || "")) ? String(r.publish_time).slice(0, 5).padStart(5, "0") : null;
+    const expectedTime = scheduledTime ? null : r.platform_code && r.post_type ? defaultPublishTimeFor(hours, r.platform_code, r.post_type) : null;
+    const effectiveTime = scheduledTime || expectedTime;
+    // Late = 30 minutes past its hour; without any hour the end of the publishing day (20:00) is used.
+    r.overdue = minutesOf(r.scheduled_on, effectiveTime || "20:00") + 30 < nowMinutes;
     const issues: string[] = [];
     const autoUrl = String(r.post_url || "").trim(), manualUrl = String(r.manual_url || "").trim();
     const hasLink = Boolean(autoUrl || manualUrl);
@@ -67,11 +78,12 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
       if (r.overdue) issues.unshift("تأخر في النشر عن موعده");
     } else if (!hasLink) issues.push("منشور لكن رابطه غير مسجّل");
     return {
-      plan_no: r.plan_no, task_no: r.task_no, idea: r.idea_name, date: r.scheduled_on, platform: r.platform || "—", post_type: r.post_type || "—",
-      state: published ? "منشور" : r.schedule_status || "غير مجهز", time: r.publish_time || null, issues,
+      plan_no: r.plan_no, task_no: r.task_no, idea: r.idea_name, date: r.scheduled_on, platform: r.platform || "—", post_type: r.post_type ? publishTypeFullLabel(r.post_type, r.media_kind) : "—",
+      state: published ? "منشور" : r.schedule_status || "غير مجهز", time: effectiveTime, time_source: scheduledTime ? "scheduled" : expectedTime ? "expected" : null, issues,
       ok: issues.length === 0, published, post_url: autoUrl || manualUrl || null, link, link_source: autoUrl ? "auto" : manualUrl ? "manual" : null, timing,
     };
   });
+  out.sort((a, b) => a.date.localeCompare(b.date) || String(a.time || "99:99").localeCompare(String(b.time || "99:99")) || a.platform.localeCompare(b.platform, "ar"));
   const published = out.filter((o) => o.published).length;
   const problems = out.filter((o) => !o.ok).length;
   const late = out.filter((o) => o.timing === "late").length;

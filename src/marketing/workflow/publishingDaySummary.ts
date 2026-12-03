@@ -1,5 +1,5 @@
 import type { WorkPlanLine } from '../../../shared/marketing-workflow';
-import { publishTypeLabel } from '../../../shared/marketing-publish-kinds';
+import { publishTypeFullLabel } from '../../../shared/marketing-publish-kinds';
 
 
 export type PublishingDaySummary = {
@@ -40,7 +40,7 @@ export function summarizePublishingDays(lines: WorkPlanLine[]): PublishingDaySum
       publicationCount: dayLines.length,
       productNames: distinct(dayLines.map(line => line.idea_name)),
       platformNames: distinct(dayLines.map(line => line.platform_name)),
-      postTypeNames: distinct(dayLines.map(line => line.post_type_name ? publishTypeLabel(line.post_type_name, line.media_kind) : line.post_type_name)),
+      postTypeNames: distinct(dayLines.map(line => line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : line.post_type_name)),
       publishedCount,
       onTimeCount,
       lateCount,

@@ -23,7 +23,7 @@ import { StrategyCampaignLinkModal, StrategyLineCopyModal, StrategyDraftCard, St
 import { planProductReadiness, type PlanProductsData } from '../workflow/StrategyProductsTable';
 import { isPublishContentPrepared, publishContentMissingLabel } from '../../../shared/marketing-publish-preparation';
 import type { WorkCapabilities, WorkPlanLine, WorkTask } from '../../../shared/marketing-workflow';
-import { publishTypeLabel } from '../../../shared/marketing-publish-kinds';
+import { publishTypeFullLabel } from '../../../shared/marketing-publish-kinds';
 
 
 type ReviewState = 'in_progress' | 'revision' | 'submitted' | 'publishing' | 'published';
@@ -249,7 +249,7 @@ export function MarketingDashboardPage() {
             const readiness = Math.round(readyLines * 100 / group.length);
             const preparedLines = group.filter(isPublishContentPrepared).length;
             const platforms = uniqueValues(group.map(line => line.platform_name));
-            const kinds = uniqueValues(group.map(line => line.post_type_name ? publishTypeLabel(line.post_type_name, line.media_kind) : line.post_type_name));
+            const kinds = uniqueValues(group.map(line => line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : line.post_type_name));
             const distinctProducts = new Set(group.map(line => line.product_id)).size;
             const days = summarizePublishingDays(group);
             const onTimePosts = days.reduce((total, day) => total + day.onTimeCount, 0);
@@ -387,7 +387,7 @@ export function MarketingDashboardPage() {
           title={approved ? 'اختر الحملة الإعلانية من تقارير الحملات لهذه المنصة' : 'متاح بعد اعتماد الحملة'}
           onClick={() => setLinkPlatformLines(platformLines)}><LinkSimple size={15}/>{linkedCount === platformLines.length && platformLines.length ? 'تغيير الحملة المرتبطة' : linkedCount ? `اختيار الحملة (${linkedCount}/${platformLines.length} مرتبط)` : 'اختيار الحملة'}</button>;
       })()}</div></th></tr>}
-      <tr key={line.id} data-preparation-line={line.id}><td><strong>{line.idea_name}</strong><small className="mkw-muted" style={{ display: 'block' }}>{line.task_no} · {line.task_name}</small></td><td className="mkw-plan-idea-cell">{line.product_idea || '—'}</td><td>{showDate(line.scheduled_on)}{line.strategy_funding_on && <small className="mkw-muted" style={{ display: 'block' }}>تاريخ التمويل: {showDate(line.strategy_funding_on)}{line.strategy_campaign_link ? ` · مرتبطة بـ ${line.strategy_campaign_link.campaignName}` : ''}</small>}</td><td>{line.platform_name || '—'}</td><td>{(line.post_type_name ? publishTypeLabel(line.post_type_name, line.media_kind) : '—')}</td>{chooserIsCampaign && <td className="mkw-budget-value">{Number(line.budget_amount || 0).toLocaleString('ar-SA-u-nu-latn', { minimumFractionDigits: 2 })}</td>}<td>{line.strategy_draft_id
+      <tr key={line.id} data-preparation-line={line.id}><td><strong>{line.idea_name}</strong><small className="mkw-muted" style={{ display: 'block' }}>{line.task_no} · {line.task_name}</small></td><td className="mkw-plan-idea-cell">{line.product_idea || '—'}</td><td>{showDate(line.scheduled_on)}{line.strategy_funding_on && <small className="mkw-muted" style={{ display: 'block' }}>تاريخ التمويل: {showDate(line.strategy_funding_on)}{line.strategy_campaign_link ? ` · مرتبطة بـ ${line.strategy_campaign_link.campaignName}` : ''}</small>}</td><td>{line.platform_name || '—'}</td><td>{(line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : '—')}</td>{chooserIsCampaign && <td className="mkw-budget-value">{Number(line.budget_amount || 0).toLocaleString('ar-SA-u-nu-latn', { minimumFractionDigits: 2 })}</td>}<td>{line.strategy_draft_id
         ? <button type="button" className={`mkw-publish-draft-state mkw-copy-state-button ${isPublishContentPrepared(line) ? 'is-ready' : ''}`}
             title="كتابة الكابشن والهاشتاج ورابط المنشور"
             onClick={event => openChooserLine(line, event)}>

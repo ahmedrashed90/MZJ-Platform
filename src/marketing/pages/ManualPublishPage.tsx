@@ -17,7 +17,7 @@ import {
   type YouTubePublishOptions,
   type YouTubePublishSettings,
 } from "../../../shared/youtube-publishing";
-import { publishTypeLabel } from '../../../shared/marketing-publish-kinds';
+import { publishTypeFullLabel } from '../../../shared/marketing-publish-kinds';
 
 
 type PublishPrepView = "tasks" | "manual";
@@ -562,7 +562,7 @@ export function ManualPublishPage() {
       <header><div><h3>نتيجة تنفيذ النشر</h3><p>كل منصة ونوع نشر لهما نتيجة مستقلة.</p></div><button type="button" className="icon-button" onClick={() => setPublishResults([])} aria-label="إغلاق النتائج"><X size={18} /></button></header>
       <div>{publishResults.map((item: any, index: number) => <article key={`${item.id || index}-${index}`} className={item.ok ? "success" : "failed"}>
         <span>{item.ok ? <CheckCircle size={21} weight="fill" /> : <XCircle size={21} weight="fill" />}</span>
-        <div><strong>{item.platformName || item.platform || "منصة"}{item.postTypeName ? ` — ${publishTypeLabel(item.postTypeName)}` : ""}</strong><p>{item.ok ? "تم النشر بنجاح" : item.error || "تعذر النشر بدون تفاصيل إضافية"}</p></div>
+        <div><strong>{item.platformName || item.platform || "منصة"}{item.postTypeName ? ` — ${publishTypeFullLabel(item.postTypeName)}` : ""}</strong><p>{item.ok ? "تم النشر بنجاح" : item.error || "تعذر النشر بدون تفاصيل إضافية"}</p></div>
       </article>)}</div>
     </section> : null}
 
@@ -622,7 +622,7 @@ export function ManualPublishPage() {
             <div className="marketing-publish-list-readiness">
               <ProgressBar value={Number(row.progress || 0)} />
               {absent.length ? <div className="marketing-publish-missing-list"><WarningCircle size={18} /><div>{absent.map((item) => <span key={item}>{item}</span>)}</div></div> : <div className="marketing-publish-complete"><CheckCircle size={18} />بيانات تجهيز النشر مكتملة</div>}
-              {publishErrors.length ? <div className="marketing-publish-row-errors">{publishErrors.map((item: any, index: number) => <p key={`${item.scheduleId || index}-${index}`}><strong>{item.platformName || "منصة"}{item.postTypeName ? ` — ${publishTypeLabel(item.postTypeName)}` : ""}:</strong> {item.error}</p>)}</div> : null}
+              {publishErrors.length ? <div className="marketing-publish-row-errors">{publishErrors.map((item: any, index: number) => <p key={`${item.scheduleId || index}-${index}`}><strong>{item.platformName || "منصة"}{item.postTypeName ? ` — ${publishTypeFullLabel(item.postTypeName)}` : ""}:</strong> {item.error}</p>)}</div> : null}
             </div>
 
             <div className="marketing-publish-list-actions">

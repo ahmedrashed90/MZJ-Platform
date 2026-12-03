@@ -3328,7 +3328,7 @@ function autoActivationExcluded(platformCode: string, formatName: string): boole
 }
 
 /** Prepares and activates every complete post of an approved agenda (approved final file + saved caption and hashtags) whose
- *  publishing day is today or tomorrow (Asia/Riyadh), so nobody has to press «تفعيل النشر» post by post.
+ *  publishing day is within the next 7 days (Asia/Riyadh), so nobody has to press «تفعيل النشر» post by post.
  *  It reuses the interactive path (savePreparation + setLineAutoPublish) as the person who switched the feature on, so every
  *  gate is the same: approved plan, compatible files, publish-button setting, permissions. Never touches past days, posts with a
  *  recorded link, manual-only formats, posts a person stopped, or posts whose hour passed more than an hour ago. */
@@ -3355,7 +3355,7 @@ export async function runAutoActivation(sql: Sql, services: WorkflowServices) {
       order by s.created_at desc limit 1) target on true
     where pl.kind='agenda' and pl.review_status='publishing' and pl.is_deleted=false and l.is_deleted=false and t.is_deleted=false
       and i.status='approved' and l.post_type_id is not null
-      and l.scheduled_on between (now() at time zone 'Asia/Riyadh')::date and (now() at time zone 'Asia/Riyadh')::date + 1
+      and l.scheduled_on between (now() at time zone 'Asia/Riyadh')::date and (now() at time zone 'Asia/Riyadh')::date + 7
       and coalesce(l.manual_post_url,'')='' and btrim(coalesce(l.caption,''))<>'' and btrim(coalesce(l.hashtags,''))<>''
       and exists(select 1 from marketing.work_item_files jf join marketing.files f on f.id=jf.file_id
         where jf.item_id=i.id and jf.category='final' and f.status='ready')

@@ -18,9 +18,9 @@ assert.match(runner, /if \(!settings\.enabled \|\| !settings\.enabledBy\) return
 assert.match(runner, /publishControlSettings\(sql\)\)\.enabled\) return result;/, 'the publish-button kill switch still applies');
 assert.match(runner, /loadUserProfile\(settings\.enabledBy\)/);
 
-// Scope: approved agendas only, today and tomorrow only, never past days.
+// Scope: approved agendas only, the next 7 days only, never past days.
 assert.match(runner, /pl\.kind='agenda' and pl\.review_status='publishing'/);
-assert.match(runner, /l\.scheduled_on between \(now\(\) at time zone 'Asia\/Riyadh'\)::date and \(now\(\) at time zone 'Asia\/Riyadh'\)::date \+ 1/);
+assert.match(runner, /l\.scheduled_on between \(now\(\) at time zone 'Asia\/Riyadh'\)::date and \(now\(\) at time zone 'Asia\/Riyadh'\)::date \+ 7/);
 assert.match(runner, /i\.status='approved'/);
 assert.match(runner, /coalesce\(l\.manual_post_url,''\)=''/, 'a recorded link means it was published by hand');
 assert.match(runner, /btrim\(coalesce\(l\.caption,''\)\)<>''.*btrim\(coalesce\(l\.hashtags,''\)\)<>''/s);

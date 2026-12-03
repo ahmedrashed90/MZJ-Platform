@@ -5,7 +5,7 @@ import { matchingTaskExecutors, parseRequirementQuery, type DashboardSearchPlan,
 import { showDate, showRange } from '../workflow/api';
 import { Status } from '../workflow/components';
 import '../workflow/dashboardSearch.css';
-import { publishTypeLabel } from '../../../shared/marketing-publish-kinds';
+import { publishTypeFullLabel } from '../../../shared/marketing-publish-kinds';
 
 
 const PAGE_SIZE = 12;
@@ -79,7 +79,7 @@ export function DashboardSearchResults({ query, results, loading, onOpenTask, on
         <div className="mkw-dashboard-result-primary"><span className="mkw-code">{line.plan_no}</span><strong>{line.idea_name || line.task_name || line.name}</strong><small>{line.kind === 'agenda' ? 'أجندة' : 'حملة'}: {line.name}</small></div>
         <div className="mkw-dashboard-result-details">
           <span>المنصة: <b>{line.platform_name || '—'}</b></span>
-          <span>نوع النشر: <b>{(line.post_type_name ? publishTypeLabel(line.post_type_name, line.media_kind) : '—')}</b></span>
+          <span>نوع النشر: <b>{(line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : '—')}</b></span>
           <span><CalendarBlank size={15}/> تاريخ النشر المخطط: <b>{showDate(line.scheduled_on)}</b></span>
           <span className={`mkw-dashboard-publication-status ${line.published_ready ? line.publication_timing === 'late' ? 'is-late' : 'is-published' : line.publication_timing === 'overdue' ? 'is-overdue' : 'is-pending'}`}>{publicationStatus(line)}</span>
           {line.published_ready && <span>تاريخ النشر الفعلي: <b>{line.published_on ? showDate(line.published_on) : 'غير مسجل'}</b></span>}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowClockwise, PaperPlaneRight } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
 
-type Row = { plan_no: string; task_no: string; idea: string; date: string; platform: string; post_type: string; state: string; time: string | null; issues: string[]; ok: boolean; published: boolean; post_url: string | null; link: "recorded" | "missing" | "pending"; link_source: "auto" | "manual" | null; timing: "on_time" | "late" | "upcoming" };
+type Row = { plan_no: string; task_no: string; idea: string; date: string; platform: string; post_type: string; state: string; time: string | null; time_source: "scheduled" | "expected" | null; issues: string[]; ok: boolean; published: boolean; post_url: string | null; link: "recorded" | "missing" | "pending"; link_source: "auto" | "manual" | null; timing: "on_time" | "late" | "upcoming" };
 type Brief = { ok: boolean; error?: string; date: string; checked: number; published: number; waiting: number; problems: number; late: number; missingLinks: number; rows: Row[] };
 
 type Missing = { ok: boolean; error?: string; count: number; rows: Row[] };
@@ -60,7 +60,7 @@ export function PublishBrief() {
               <thead><tr><th>الموعد</th><th>المنصة والنوع</th><th>الفكرة</th><th>الحالة</th><th>الرابط</th><th>ملاحظات</th></tr></thead>
               <tbody>{data.rows.map((r, i) => (
                 <tr key={`${r.plan_no}${r.task_no}${r.platform}${r.post_type}${i}`}>
-                  <td>{r.time || "—"}</td>
+                  <td>{r.time || "—"}{r.time_source === "expected" && <small style={{ display: "block" }}>متوقع</small>}</td>
                   <td>{r.platform} · {r.post_type}</td>
                   <td>{r.idea}<br /><small>{r.plan_no} · {r.task_no}</small></td>
                   <td className={r.ok ? "ok" : "bad"}>{STATE[r.state] || r.state}</td>

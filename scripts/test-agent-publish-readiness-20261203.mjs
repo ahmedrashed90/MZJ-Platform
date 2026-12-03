@@ -22,3 +22,10 @@ const wf=fs.readFileSync('server/marketing/workflow.ts','utf8');
 must(/published_at > now\(\) - interval '48 hours'/.test(wf),'link retry window');
 must(/missingLinks/.test(al)&&/agent_missing_links/.test(al)&&/missing_links === "1"/.test(ix)&&/روابط ناقصة/.test(ui),'missing-link alerts wired');
 console.log('agent publish readiness ok');
+
+// An unprepared post still shows the hour it will get from «جدولة النشر», and its lateness is judged from that hour.
+must(/defaultPublishTimeFor\(hours, r\.platform_code, r\.post_type\)/.test(b),'expected hour from settings');
+must(/time_source: scheduledTime \? "scheduled" : expectedTime \? "expected" : null/.test(b),'time source');
+must(/minutesOf\(r\.scheduled_on, effectiveTime \|\| "20:00"\) \+ 30 < nowMinutes/.test(b),'lateness from the effective hour');
+must(/post_type: r\.post_type \? publishTypeFullLabel\(r\.post_type, r\.media_kind\)/.test(b),'kind and type in the brief');
+must(/time_source === "expected"/.test(ui),'expected hour shown in the panel');
