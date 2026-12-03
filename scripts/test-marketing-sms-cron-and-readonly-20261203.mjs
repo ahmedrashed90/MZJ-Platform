@@ -39,6 +39,7 @@ let pending = {
   item_status:'inquiry',task_no:'TSK-000025',requirement_no:2,task_name:'فيديو اختبار',
   assignee_name:'منفذ تجريبي',question:'استفسار تجريبي',elapsed_minutes:30,
 };
+let leaseHeld=false;
 const queued=[];
 const waSent=[];
 const reserved=new Set();
@@ -62,6 +63,8 @@ function sql(strings,...values) {
     reserved.add(key);
     return Promise.resolve([{id:'00000000-0000-0000-0000-000000000008'}]);
   }
+  if (q.includes('set lease_expires_at=now()')) { if (leaseHeld) return Promise.resolve([]); leaseHeld=true; return Promise.resolve([{id:1}]); }
+  if (q.includes('set lease_expires_at=null')) { leaseHeld=false; return Promise.resolve([]); }
   if (q.includes('update marketing.sms_reminder_runner_status')) {
     if (q.includes("last_state='running'")) health={...health,last_state:'running',last_started_at:new Date().toISOString()};
     if (q.includes("last_state='ok'")) health={...health,last_state:'ok',last_finished_at:new Date().toISOString(),evaluated:values[0],queued:values[1],failed:values[2],active_rules:values[3]};
@@ -112,6 +115,10 @@ open=false;
 pending={...pending,cycle_key:'review-2'};
 result=await exports.runMarketingSmsReminders();
 assert.equal(result.queued,0,'completed reviews may not send reminders');
+// A stuck lease (killed invocation) only blocks until it expires; a live one reports busy.
+leaseHeld=true;
+assert.equal((await exports.runMarketingSmsReminders()).busy,true,'held lease reports busy without sending');
+leaseHeld=false;
 // WhatsApp (Mersal template) channel: same cycle/dedup rules, requirement number in {{1}}.
 const TPL='11111111-1111-1111-1111-111111111111';
 settings=[{status:'inquiry',stage:1,enabled:true,minutes:10,phones:['966501111111'],channel:'whatsapp',templateId:TPL},

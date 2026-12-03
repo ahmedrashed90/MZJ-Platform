@@ -1,5 +1,5 @@
 /** Independent Marketing SMS+ escalation queue. Never modifies Tracking SMS+ configuration. */
-import { getSql, tryWithDatabaseAdvisoryLock } from './_db.js';
+import { getSql } from './_db.js';
 import { queueFirebaseSms } from './_firebase-sms.js';
 import { normalizePhone } from './_phone-utils.js';
 
@@ -48,6 +48,7 @@ export async function ensureMarketingSmsSchema() {
     failed integer not null default 0,
     active_rules integer not null default 0
   )`;
+  await sql`alter table marketing.sms_reminder_runner_status add column if not exists lease_expires_at timestamptz`;
   await sql`insert into marketing.sms_reminder_runner_status(id) values(1) on conflict do nothing`;
   return sql;
 }
@@ -246,9 +247,25 @@ async function loadTemplate(sql: ReturnType<typeof getSql>, id: string) {
   return template || null;
 }
 
+/** Database-time lease instead of a session advisory lock: a function killed by a
+ * Vercel timeout can leave a session lock held on a pooled connection, which made
+ * every later tick return busy:true and send nothing. A lease simply expires. */
+async function withReminderLease<T>(work: () => Promise<T>): Promise<{ acquired: boolean; result?: T }> {
+  const sql = await ensureMarketingSmsSchema();
+  const [lease] = await sql<any[]>`update marketing.sms_reminder_runner_status
+    set lease_expires_at=now()+interval '110 seconds'
+    where id=1 and (lease_expires_at is null or lease_expires_at<=now()) returning id`;
+  if (!lease) return { acquired: false };
+  try {
+    return { acquired: true, result: await work() };
+  } finally {
+    await sql`update marketing.sms_reminder_runner_status set lease_expires_at=null where id=1`.catch(() => undefined);
+  }
+}
+
 /** Once a delivery is reserved, do not resend blindly after an ambiguous network outcome. */
 export async function runMarketingSmsReminders(trigger: 'scheduled' | 'manual' = 'scheduled') {
-  const lock = await tryWithDatabaseAdvisoryLock('marketing-sms-reminders',async () => {
+  const lock = await withReminderLease(async () => {
     const sql = await ensureMarketingSmsSchema();
     await sql`update marketing.sms_reminder_runner_status set last_started_at=now(),
       last_scheduled_at=case when ${trigger}='scheduled' then now() else last_scheduled_at end,
