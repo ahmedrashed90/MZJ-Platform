@@ -1,0 +1,11 @@
+import fs from 'node:fs';
+const s=fs.readFileSync('server/_crm-contact-merges.ts','utf8');
+const d=fs.readFileSync('src/crm/components/CrmContactMergeDialog.tsx','utf8');
+const must=(c,m)=>{if(!c)throw new Error(m);};
+must(/status_label=\$\{to\}/.test(s),'status migration update missing');
+must(/canonical\.id!==preview\.oldContact\.id/.test(s),'migration must only run when old record is not canonical');
+must(/label:'الحالة'/.test(s)&&/label:'رقم الجوال'/.test(s),'movement log changes missing');
+must(/'field_change'/.test(s),'field_change event missing');
+must(/closeCurrentServiceRequest/.test(s)&&!/^import .*_crm-lifecycle/m.test(s),'final-status close must be lazy import');
+must(/statusMigrated/.test(d),'dialog must show migrated status');
+console.log('crm merge status migration ok');

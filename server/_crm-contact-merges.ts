@@ -84,6 +84,38 @@ export async function mergeCrmContacts(oldPhone:unknown,newPhone:unknown,primary
       where id=${merged.id}::uuid`;
     await tx`update crm.contacts set updated_at=now(),metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('manuallyMergedPhones',${tx.json([preview.oldPhone,preview.newPhone])}::jsonb)
       where id=${canonical.id}::uuid`;
-    return {ok:true,contactId:canonical.id,primaryPhone:primary,phones:[preview.oldPhone,preview.newPhone]};
+    // The old number's customer status travels to the surviving record, and the
+    // phone/status change is written to the contact movement log (from ← to).
+    const latestLead=(contactId:string)=>tx<any[]>`select id::text,status_label,status_code,follow_up_at,current_request_id::text
+      from crm.leads where contact_id=${contactId}::uuid and is_deleted=false order by coalesce(updated_at,created_at) desc limit 1`;
+    const [oldLead]=await latestLead(preview.oldContact.id);
+    const [canonLead]=await latestLead(canonical.id);
+    const targetLead=canonLead||oldLead;
+    let statusFrom='',statusTo='',finalLeadId='';
+    if(canonLead&&oldLead&&canonical.id!==preview.oldContact.id){
+      const from=String(canonLead.status_label||'').trim(),to=String(oldLead.status_label||'').trim();
+      if(to&&from!==to){
+        await tx`update crm.leads set status_label=${to},status_code=${oldLead.status_code||null},follow_up_at=${oldLead.follow_up_at||null}::timestamptz,updated_at=now()
+          where id=${canonLead.id}::uuid`;
+        if(canonLead.current_request_id)await tx`update crm.service_requests set status_label=${to},updated_at=now()
+          where id=${canonLead.current_request_id}::uuid and request_state='open'`;
+        statusFrom=from;statusTo=to;finalLeadId=canonLead.id;
+      }
+    }
+    if(targetLead){
+      const [actor]=await tx<any[]>`select full_name from core.users where id=${actorId}::uuid`;
+      const changes=[{label:'رقم الجوال',oldValue:merged.primary_phone_normalized||preview.oldPhone,newValue:primary}];
+      if(statusTo)changes.push({label:'الحالة',oldValue:statusFrom,newValue:statusTo});
+      await tx`insert into crm.lead_events(lead_id,event_type,old_status,new_status,actor_id,actor_name,note,details)
+        values(${targetLead.id}::uuid,'field_change',${statusTo?statusFrom:null},${statusTo||null},${actorId}::uuid,${actor?.full_name||null},
+          ${'دمج السجلات: تغيّر رقم الجوال'+(statusTo?' والحالة':'')},
+          ${tx.json({changes,mergeOldPhone:preview.oldPhone,mergeNewPhone:preview.newPhone,primaryPhone:primary} as any)})`;
+    }
+    return {ok:true,contactId:canonical.id,primaryPhone:primary,phones:[preview.oldPhone,preview.newPhone],statusMigrated:statusTo?{from:statusFrom,to:statusTo}:null,_finalLeadId:finalLeadId,_finalStatus:statusTo};
+  }).then(async (result:any)=>{
+    const {_finalLeadId,_finalStatus,...out}=result;
+    // If the migrated status is a final one, close the open request through the normal rules.
+    if(_finalLeadId&&_finalStatus){try{const {closeCurrentServiceRequest}=await import('./_crm-lifecycle.js');await closeCurrentServiceRequest({leadId:_finalLeadId,statusLabel:_finalStatus,reason:'دمج السجلات'});}catch{/* status not final or already closed */}}
+    return out;
   });
 }
