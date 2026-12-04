@@ -21,12 +21,19 @@ export function resolveSheetImportCampaign(payload: Record<string, unknown>, sou
   const isMetaSheet = isSheetImport && (sourceCode === "meta_lead"
     || (["facebook_lead", "instagram_lead"].includes(sourceCode) && ["fb", "ig"].includes(marker)));
   if (isMetaSheet) {
-    // For Meta, CRM campaign_name intentionally stores the platform label,
-    // while the original advertising campaign name stays in extra_data.
+    // For NEW customers with a verified provider campaign ID, persist the
+    // advertising campaign's real name instead of the FB/IG platform label.
+    // Existing customers are NEVER overwritten by import updates.
+    const raw = (payload.raw && typeof payload.raw === 'object') ? payload.raw as Record<string, unknown> : {};
+    const providerCampaignId = first(payload.campaignId,payload.campaign_id,raw.campaignId,raw.campaign_id);
+    const originalName = first(payload.originalCampaignName,payload.original_campaign_name,sheetCampaignName);
+    // With no ID, preserve legacy behavior instead of assuming a customer answer
+    // or form label is the advertising campaign name.
     const metaPlatform = marker === "fb" || marker === "ig" ? marker
       : sourceCode === "facebook_lead" ? "fb" : sourceCode === "instagram_lead" ? "ig" : "";
     return {
-      campaignName: metaPlatform === "fb" ? "فيسبوك" : metaPlatform === "ig" ? "انستجرام" : "",
+      campaignName: providerCampaignId && originalName ? originalName :
+        metaPlatform === "fb" ? "فيسبوك" : metaPlatform === "ig" ? "انستجرام" : "",
       sheetCampaignName,
       metaPlatform,
     };

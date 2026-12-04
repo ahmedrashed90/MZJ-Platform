@@ -2,40 +2,69 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-const original=fs.readFileSync('server/campaign-insights.ts','utf8');
-const code=ts.transpileModule(original,{fileName:'server/campaign-insights.ts',compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
-assert.equal((code.diagnostics||[]).filter(x=>x.category===ts.DiagnosticCategory.Error).length,0);
-const module={exports:{}};
-vm.runInNewContext(code.outputText,{module,exports:module.exports,require:()=>({}),console,Date,Set,Map,Number,String,Boolean,Math,JSON,Array,Intl});
-const {campaignAfterCutoff,sourceProvider,resolveLeadCampaign,rollup}=module.exports.campaignInsightTestHelpers;
+
+function transpile(file){
+ const source=fs.readFileSync(file,'utf8');
+ const result=ts.transpileModule(source,{fileName:file,reportDiagnostics:true,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
+ assert.equal(result.diagnostics?.filter(d=>d.category===ts.DiagnosticCategory.Error).length||0,0,file);
+ return result.outputText;
+}
+const c={console,Date,Set,Map,Number,String,Boolean,Math,JSON,Array,Intl};
+const helperMod={exports:{}};
+vm.runInNewContext(transpile('server/_campaign-attribution-evidence.ts'),{...c,module:helperMod,exports:helperMod.exports,require(){return {}}});
+const {extractCampaignEvidence,resolveEvidenceCampaign,uniqueCustomerRows,uniqueCampaignCustomerRows,campaignIdKey,campaignSourceProvider}=helperMod.exports;
 const campaigns=[
- {key:'meta:act_1:111',platform:'meta',accountId:'act_1',campaignId:'111',campaignName:'MZJ | Riyadh | Hyundai Cash | Leads',createdAt:'2026-11-05'},
- {key:'meta:act_1:old',platform:'meta',accountId:'act_1',campaignId:'old',campaignName:'Legacy',createdAt:'2026-10-18'},
- {key:'meta:act_2:222',platform:'meta',accountId:'act_2',campaignId:'222',campaignName:'Other',createdAt:'2026-11-10'},
- {key:'tiktok:acc_1:tt1',platform:'tiktok',accountId:'acc_1',campaignId:'tt1',campaignName:'TikTok Test',createdAt:'2026-11-11'},
- {key:'snapchat:acc_1:s1',platform:'snapchat',accountId:'acc_1',campaignId:'s1',campaignName:'Snap Test'},
+ {key:'snapchat:acc-1:snap-123',platform:'snapchat',accountId:'acc-1',campaignId:'snap-123',campaignName:'Leads - sales novemeber 2026'},
+ {key:'meta:act_1:123',platform:'meta',accountId:'act_1',campaignId:'123',campaignName:'MZJ | MG 5 + MG GT | Cash | Nov 2026'},
+ {key:'meta:act_2:456',platform:'meta',accountId:'act_2',campaignId:'456',campaignName:'Other'},
+ {key:'tiktok:TT1:789',platform:'tiktok',accountId:'TT1',campaignId:'789',campaignName:'TikTok leads'},
 ];
-const recent=campaigns.filter(campaignAfterCutoff);
-assert.equal(recent.length,4);
-assert.equal(sourceProvider('meta_lead'),'meta');
-assert.equal(sourceProvider('facebook_lead'),'meta');
-assert.equal(sourceProvider('instagram_lead'),'meta');
-assert.equal(sourceProvider('tiktok_lead'),'tiktok');
-assert.equal(sourceProvider('snapchat_lead'),'snapchat');
-assert.equal(sourceProvider('facebook'),''); // organic traffic cannot masquerade as paid leads
-const eleven=Array.from({length:11},(_,i)=>({id:`l${i}`,agent:'rep1',source:'meta_lead',carName:'MZJ | Riyadh | Hyundai Cash | Leads',storedCampaignName:'فيسبوك',status:'غير مؤهل',sold:false}));
-for(const lead of eleven) assert.equal(resolveLeadCampaign(lead,recent)?.key,'meta:act_1:111');
-assert.equal(rollup(eleven,'rep1').leads,11);
-assert.equal(resolveLeadCampaign({source:'meta_lead',carName:'Generic car name'},recent),null);
-assert.equal(resolveLeadCampaign({source:'tiktok_lead',externalCampaignId:'tt1'},recent)?.key,'tiktok:acc_1:tt1');
-assert.equal(resolveLeadCampaign({source:'snapchat_lead',externalCampaignId:'s1'},recent)?.key,'snapchat:acc_1:s1');
-assert.equal(resolveLeadCampaign({source:'tiktok_lead',externalCampaignId:'111'},recent),null);
-const dup=[...recent,{...campaigns[0],key:'meta:act_999:333',campaignId:'333'}];
-assert.equal(resolveLeadCampaign(eleven[0],dup),null,'Duplicate names across accounts must remain unlinked');
-assert.equal(resolveLeadCampaign({source:'meta_lead',externalCampaignId:'111'},dup)?.key,'meta:act_1:111','Explicit campaign ID outranks ambiguous names');
-assert.equal(resolveLeadCampaign({source:'meta_lead',carName:'Toyota Corolla'},recent),null,'Car names may not be fuzzy matched');
-assert.equal(resolveLeadCampaign({source:'meta_lead',externalCampaignId:'not-the-provider-id',carName:'MZJ Riyadh Hyundai Cash Leads'},recent)?.method,'name','Unique original name can recover an unrecognized imported ID');
-assert.match(original,/coalesce\(l\.registered_at,l\.created_at\)/,'Period filter applies to CRM lead registration date');
-assert.match(original,/crmLeadScopeSql\(sql, userScope\(user\)\)/,'Do not bypass CRM permissions');
-assert.match(original,/sourceOnlyByPlatform/,'Platform-only leads must remain separate from campaign metrics');
-console.log('PASS November campaign cutoff, source aliases, exact campaign attribution, 11 imported Meta leads, permissions, ambiguity');
+assert.equal(campaignIdKey('c:120248650331900384'),'120248650331900384');
+assert.equal(campaignSourceProvider('meta_lead'),'meta');
+assert.equal(campaignSourceProvider('snapchat_lead'),'snapchat');
+assert.equal(campaignSourceProvider('tiktok_lead'),'tiktok');
+assert.equal(campaignSourceProvider('manual'),'');
+const snap=extractCampaignEvidence({sourceCode:'snapchat_lead',raw:{campaignId:'snap-123',campaignName:'Leads - sales novemeber 2026',adAccountId:'acc-1',formName:'LEADS FORM 11/2026'},campaignName:'سوناتا',carName:'LEADS FORM 11/2026'},'lead-1','evt1');
+assert.equal(snap.campaignName,'Leads - sales novemeber 2026');
+assert.equal(snap.formName,'LEADS FORM 11/2026');
+assert.equal(resolveEvidenceCampaign(snap,campaigns)?.key,'snapchat:acc-1:snap-123');
+const fakeSnap=extractCampaignEvidence({sourceCode:'snapchat_lead',campaignName:'Leads - sales novemeber 2026',carName:'LEADS FORM 11/2026'},'lead-2');
+assert.equal(resolveEvidenceCampaign(fakeSnap,campaigns),null,'A Snapchat customer response cannot be a campaign-name identity');
+const meta=extractCampaignEvidence({sourceCode:'meta_lead',raw:{campaign_id:'c:123',campaign_name:'MZJ | MG 5 + MG GT | Cash | Nov 2026'}},'lead-3');
+assert.equal(meta.campaignId,'123');
+assert.equal(resolveEvidenceCampaign(meta,campaigns)?.key,'meta:act_1:123');
+const metaNameOnly=extractCampaignEvidence({sourceCode:'meta_lead',sheetCampaignName:'MZJ | MG 5 + MG GT | Cash | Nov 2026'},'lead-4');
+assert.equal(resolveEvidenceCampaign(metaNameOnly,campaigns)?.method,'name');
+const collision=[...campaigns,{...campaigns[1],key:'meta:act_4:123',accountId:'act_4'}];
+assert.equal(resolveEvidenceCampaign(meta,collision),null,'Duplicate IDs across accounts require account ID evidence');
+assert.equal(resolveEvidenceCampaign(extractCampaignEvidence({sourceCode:'meta_lead',adAccountId:'act_1',raw:{campaign_id:'c:123'}},'x'),collision)?.key,'meta:act_1:123');
+const wrongAccount=extractCampaignEvidence({sourceCode:'meta_lead',adAccountId:'act_WRONG',raw:{campaignId:'c:123',campaignName:'MZJ | MG 5 + MG GT | Cash | Nov 2026'}},'x');
+assert.equal(resolveEvidenceCampaign(wrongAccount,campaigns),null,'Conflicting account ID cannot fall back to matching name');
+const tiktok=extractCampaignEvidence({sourceCode:'tiktok_lead',raw:{'TikTok Lead ID':'tt-lead-2'},carName:'نيسان'},'lead-5');
+assert.equal(resolveEvidenceCampaign(tiktok,campaigns),null,'TikTok lead ID is not an ad campaign ID');
+const snapshots=[];
+for(let i=0;i<68;i++) snapshots.push({id:`snap-${i}`,status:i<43?'غير مؤهل':i<62?'مؤجل':'عميل جديد',linkedCampaignKey:'snapchat:acc-1:snap-123'});
+for(let i=0;i<19;i++) snapshots.push({...snapshots[i]}); // duplicate imports/Google Sheets
+const once=uniqueCampaignCustomerRows(snapshots);
+assert.equal(once.length,68);
+assert.equal(uniqueCustomerRows(snapshots).length,68);
+assert.equal(once.filter(x=>x.status==='غير مؤهل').length,43);
+assert.equal(once.filter(x=>x.status==='مؤجل').length,19);
+assert.equal(once.filter(x=>x.status==='عميل جديد').length,6);
+assert.equal(uniqueCustomerRows([...once,{id:'snap-1',linkedCampaignKey:'snapchat:acc-2:other'}]).length,68,'Across campaigns a customer remains unique in grand total');
+assert.equal(uniqueCampaignCustomerRows([...once,{id:'snap-1',linkedCampaignKey:'snapchat:acc-2:other'}]).length,69,'But a true response to another campaign remains recorded');
+const source=fs.readFileSync('server/campaign-insights.ts','utf8');
+assert.match(source,/crm\.lead_events e/);
+assert.match(source,/integrations\.inbound_events i/);
+assert.doesNotMatch(source,/l\.car_name as "carName"/);
+assert.doesNotMatch(source,/coalesce\(l\.registered_at,l\.created_at\)/);
+assert.match(source,/crmLeadScopeSql\(sql,userScope\(user\)\)/);
+assert.match(source,/to_regclass\('marketing\.campaign_lead_evidence'\)/);
+const uiMarketing=fs.readFileSync('src/marketing/pages/MarketingCampaignReportsPage.tsx','utf8');
+const uiCrm=fs.readFileSync('src/crm/components/CrmCampaignPerformance.tsx','utf8');
+for(const ui of [uiMarketing,uiCrm]){assert.doesNotMatch(ui,/type="date"/);assert.match(ui,/تصدير PDF/);}
+const worker=fs.readFileSync('workers/MZJ-Three-Platform-CRM-Sheets-Worker-V15.1-Campaign-Evidence-FULL.js','utf8');
+assert.match(worker,/identityScheme === "external-lead-id-v2"/);
+assert.match(worker,/identityScheme:"external-lead-id-v2"/);
+assert.match(worker,/lastSheetCampaignName|sheetCampaignName/);
+console.log('PASS campaign evidence: 68 customers, duplicate rows, Meta c: ID, account isolation, TikTok unmapped, no car/date dependence, optional manual links');

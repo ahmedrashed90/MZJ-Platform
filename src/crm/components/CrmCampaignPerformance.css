@@ -1,0 +1,37 @@
+/* Scoped to CRM reports. Keep the existing CRM panels/tables/buttons and palette. */
+.crm-campaign-report{margin-top:0;min-width:0}
+.crm-campaign-report .crm-campaign-title{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.crm-campaign-report .crm-campaign-title h2{display:flex;align-items:center;gap:8px}
+.crm-campaign-report .crm-campaign-subtitle{background:#f3e8dc;border-radius:100px;padding:7px 12px;color:#4a211c;font-size:12px;font-weight:700}
+.crm-campaign-report .crm-campaign-toolbar{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:19px 0 16px;padding:16px;background:#faf7f3;border:1px solid #e6d8cb;border-radius:12px}
+.crm-campaign-report .crm-campaign-field{display:grid;gap:7px;min-width:210px;font-size:13px;font-weight:700;color:#4a211c}
+.crm-campaign-report .crm-campaign-field select{min-height:42px;min-width:225px;border:1px solid #e0cfc1;border-radius:9px;background:white;padding:9px;color:#4a211c}
+.crm-campaign-report .crm-campaign-select{flex:1;min-width:250px;max-width:530px;position:relative}
+.crm-campaign-report .crm-campaign-select details{position:relative}
+.crm-campaign-report .crm-campaign-select summary{cursor:pointer;list-style:none;background:white;padding:11px 14px;border:1px solid #e0cfc1;border-radius:9px;min-height:42px}
+.crm-campaign-report .crm-campaign-select summary::-webkit-details-marker{display:none}
+.crm-campaign-report .crm-campaign-options{position:absolute;z-index:80;top:100%;right:0;left:0;max-height:300px;overflow:auto;background:#fff;border:1px solid #dcc9ba;border-radius:10px;box-shadow:0 14px 32px #4a211c1e;padding:9px}
+.crm-campaign-report .crm-campaign-search{display:flex;align-items:center;gap:7px;background:#faf7f3;border-radius:8px;padding:5px 9px;border:1px solid #ebdfd5;margin-bottom:9px}
+.crm-campaign-report .crm-campaign-search input{border:0;outline:0;background:transparent;padding:8px;min-width:0;width:100%;font:inherit}
+.crm-campaign-report .crm-campaign-option{display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px 7px;border-bottom:1px solid #eee4db;font-weight:500}
+.crm-campaign-report .crm-campaign-option input{accent-color:#4a211c;flex-shrink:0;margin-top:4px}
+.crm-campaign-report .crm-campaign-option span{display:grid;gap:4px;min-width:0}
+.crm-campaign-report .crm-campaign-option strong{font-size:13px;line-height:1.4;color:#4a211c;font-weight:700}
+.crm-campaign-report .crm-campaign-option small{color:#876b5c;font-size:11px;line-height:1.4}
+.crm-campaign-report .crm-campaign-empty{padding:16px;color:#80665a;text-align:center}
+.crm-campaign-report .crm-campaign-toolbar button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px}
+.crm-campaign-report .crm-campaign-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:10px 0 20px}
+.crm-campaign-report .crm-campaign-kpis article{border:1px solid #e4d5c8;background:#f3e8dc;border-radius:12px;padding:15px;min-width:0}
+.crm-campaign-report .crm-campaign-kpis article span{display:block;color:#78584b;font-size:12px;font-weight:650}
+.crm-campaign-report .crm-campaign-kpis article strong{display:block;margin-top:7px;color:#4a211c;font-size:27px;font-weight:800;font-variant-numeric:tabular-nums}
+.crm-campaign-report .crm-campaign-kpis article small{display:block;margin-top:5px;color:#765e50}
+.crm-campaign-report .crm-campaign-group{padding-top:16px;border-top:1px solid #e8dcd0;margin-top:15px}
+.crm-campaign-report .crm-campaign-group-head{margin-bottom:12px}
+.crm-campaign-report .crm-campaign-group-head h3{font-size:16px;color:#4a211c;margin:0 0 4px}
+.crm-campaign-report .crm-campaign-group-head p{margin:0;font-size:12px;color:#78695f}
+.crm-campaign-report .crm-campaign-group .crm-table-shell{overflow-x:auto}
+.crm-campaign-report .crm-campaign-group .crm-table td:first-child{white-space:normal;min-width:155px;max-width:340px}
+.crm-campaign-report .crm-campaign-notice{font-size:12px;color:#6c5448;border-right:3px solid #ae8b73;padding:7px 11px;background:#fbf5ee;margin:9px 0;border-radius:5px}
+.crm-campaign-report .crm-campaign-error{margin:9px 0}
+@media(max-width:1100px){.crm-campaign-report .crm-campaign-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){.crm-campaign-report .crm-campaign-toolbar{padding:11px}.crm-campaign-report .crm-campaign-field,.crm-campaign-report .crm-campaign-select{width:100%;max-width:none}.crm-campaign-report .crm-campaign-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
