@@ -1,10 +1,15 @@
-export type CampaignOption = {id:string; planNo:string; name:string; from:string|null; to:string|null; plannedBudget:number; productCount:number};
+export type CampaignOption = {id:string; planNo:string; name:string; from:string|null; to:string|null; plannedBudget:number; productCount:number;
+  platform?:string;accountId?:string;accountName?:string;campaignId?:string};
 export type CampaignInsightProduct = {planId:string;productId:string;name:string;fundingOn:string|null;plannedBudget:number;
   spend:number|null;interactions:number|null;leads:number|null;qualified:number|null;unqualified:number|null;sold:number|null;
-  costPerLead:number|null;attribution:'unlinked'};
+  costPerLead:number|null;postInteractions?:number|null;attribution:'unlinked'};
 export type CampaignMetrics = {leads:number;qualified:number;unqualified:number;sold:number;quality:number|null};
+export type CampaignInsightCreative = {adId:string;name:string;platform:string;campaignKey:string;campaignName:string;
+  spend:number|null;leads:number|null;interactions:number|null;postInteractions?:number|null;
+  linkedProduct?:string|null;};
 export type CampaignInsightReport = {ok:true;view:string;from:string;to:string;generatedAt:string;plans:CampaignOption[];
-  plannedBudget:number;products:CampaignInsightProduct[];spend?:number|null;interactions?:number|null;leadsFromAds?:number|null;
+  plannedBudget:number|null;products:CampaignInsightProduct[];campaigns?:CampaignOption[];
+  creatives?:CampaignInsightCreative[];postCreatives?:Array<{postId:string;lineId:string;planId:string;productId:string;platform:string;creativeName:string;publishedAt:string|null;interactions:number|null;likes:number|null;comments:number|null;shares:number|null}>;spend?:number|null;interactions?:number|null;leadsFromAds?:number|null;
   crm?:CampaignMetrics|null;quality?:number|null;costPerLead?:number|null;hasConfirmedLeadAttribution?:boolean;
   byPlatform?:Array<{platform:string;leads:number|null;qualified:number|null;unqualified:number|null;sold:number|null;quality:number|null}>;
   linkedCampaigns?:Array<{key:string;campaignName:string;platform:string;spend:number|null;interactions:number|null;leadsFromAds:number|null}>;

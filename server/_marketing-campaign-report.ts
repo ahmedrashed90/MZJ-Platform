@@ -69,6 +69,28 @@ export async function consolidatedCampaignReport(sql: Sql, fromInput: unknown, t
           metrics: campaign.metrics || {}, interactionField: adapter.interactionField,
           interactionsDefinition: adapter.interactionDefinition,
         });
+        // Keep the ad/creative detail alongside its parent campaign instead of
+        // re-reading another datasource or guessing product matches by name.
+        // Meta has verified ad-level insight; Google currently returns ad labels
+        // but not ad-level spend/engagement, which must remain null.
+        const ads: Json[] = Array.isArray(campaign.ads) ? campaign.ads : [];
+        reportRow.creatives = ads.map(ad => {
+          const metrics = ad.metrics && typeof ad.metrics === 'object' ? ad.metrics : null;
+          const adMetric = metrics ? normalizeCampaignReportRow({
+            platform: adapter.code, platformName: adapter.name,
+            accountId: account.id, accountName: account.name, currency: account.currency,
+            campaignId: campaign.id, campaignName: campaign.name,
+            status: ad.status, metrics, interactionField: adapter.interactionField,
+            interactionsDefinition: adapter.interactionDefinition,
+          }) : null;
+          return {
+            adId: String(ad.id || ''), name: String(ad.name || ad.id || 'إعلان غير مسمى'),
+            platform: adapter.code, campaignKey: reportRow.key,
+            spend: adMetric?.spend ?? null, leads: adMetric?.leads ?? null,
+            interactions: adMetric?.interactions ?? null,
+            storyId: String(ad.storyId || ''), thumbnailUrl: String(ad.thumbnailUrl || ''),
+          };
+        }).filter(ad => Boolean(ad.adId));
         if (reportRow.exchangeRate === null && reportRow.spend === null) {
           const source = reportRow.sourceCurrency || 'غير محددة';
           const message = `عملة ${source} غير مدعومة للتحويل إلى الريال السعودي في حساب ${reportRow.accountName}؛ لم يُحتسب الصرف أو تكلفة الليد حتى لا يظهر رقم مضلل.`;

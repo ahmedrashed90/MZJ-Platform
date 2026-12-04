@@ -380,8 +380,6 @@ export function CrmReportsPage() {
         <button className="crm-primary-button" onClick={() => void load()}><ArrowClockwise size={18} />تحديث</button>
       </div>
 
-      <CrmCampaignPerformance />
-
       <section className="crm-reports-filters-pro">
         <header>
           <div className="crm-report-filter-title">
@@ -460,6 +458,8 @@ export function CrmReportsPage() {
           </section>
         ))}
       </div>
+
+      <CrmCampaignPerformance />
 
       {popup ? (
         <div className="crm-modal-backdrop" onMouseDown={() => setPopup(null)}>

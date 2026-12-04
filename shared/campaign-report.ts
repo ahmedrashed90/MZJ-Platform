@@ -4,13 +4,20 @@
  * never contribute an invented conversion to paid spend or CPL.
  */
 export type CampaignReportMetric = number | null;
+/** Ad-level detail from the SAME paid advertising adapter as CampaignReportPage.
+ * Published-post metrics are independently verified; never add them to paid-ad engagement. */
+export type CampaignReportCreative = {
+  adId: string; name: string; platform: string; campaignKey: string;
+  spend: CampaignReportMetric; leads: CampaignReportMetric; interactions: CampaignReportMetric;
+  storyId: string; thumbnailUrl: string;
+};
 export type CampaignReportRow = {
   key: string; platform: string; platformName: string; accountId: string;
   accountName: string; currency: string; sourceCurrency: string; exchangeRate: number | null; campaignId: string; campaignName: string;
   status: string; spend: CampaignReportMetric; clicks: CampaignReportMetric; leads: CampaignReportMetric;
   costPerLead: CampaignReportMetric; interactions: CampaignReportMetric;
   impressions: CampaignReportMetric; videoViews: CampaignReportMetric;
-  interactionsDefinition: string; managerName: string;
+  interactionsDefinition: string; managerName: string; creatives?: CampaignReportCreative[];
 };
 export type CampaignReportProvider = {
   platform: string; name: string; status: 'ready' | 'unavailable' | 'failed';
