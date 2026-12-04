@@ -37,6 +37,7 @@ const links = [
   { to: "/marketing/packages", label: "الباقات", icon: CreditCard, permission: "marketing.packages.view" },
   { to: "/marketing/receipt-calendar", label: W.calendar, icon: CalendarCheck, permission: "marketing.receipt_calendar.view" },
   { to: "/marketing/publish-prep", label: W.publishing, icon: PaperPlaneTilt, permission: "marketing.publish_prep.view" },
+  { to: "/marketing/campaign-reports", label: "تقارير الحملات", icon: ChartLineUp, permission: "marketing.dashboard.view" },
   { to: "/marketing/engagement", label: "\u062a\u0641\u0627\u0639\u0644 \u0627\u0644\u0646\u0634\u0631", icon: ChatCircleDots, permission: "marketing.engagement.view" },
   { to: "/marketing/ratings", label: "تقييمات المنفذين", icon: Star, permission: "marketing.dashboard.view" },
   { to: "/marketing/stock", label: "\u0627\u0644\u0627\u0633\u062a\u0648\u0643", icon: Car, permission: "marketing.stock.view" },

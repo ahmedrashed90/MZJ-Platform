@@ -1,3 +1,4 @@
+import { CrmCampaignPerformance } from "../components/CrmCampaignPerformance";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowClockwise, Buildings, CalendarBlank, FilePdf, FileXls, FunnelSimple, MagnifyingGlass, UserFocus, Users, X } from "@phosphor-icons/react";
 import { useEscapeToClose } from "../../components/useEscapeToClose";
@@ -378,6 +379,8 @@ export function CrmReportsPage() {
         <button className="crm-secondary-button" onClick={printAll}><FilePdf size={18} />تصدير PDF</button>
         <button className="crm-primary-button" onClick={() => void load()}><ArrowClockwise size={18} />تحديث</button>
       </div>
+
+      <CrmCampaignPerformance />
 
       <section className="crm-reports-filters-pro">
         <header>

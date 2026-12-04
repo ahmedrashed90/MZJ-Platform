@@ -39,6 +39,7 @@ const MarketingLeadFormsPage = lazy(() => import("./marketing/lead-forms/LeadFor
 const PublicLeadFormPage = lazy(() => import("./marketing/lead-forms/PublicLeadFormPage").then(m => ({default:m.PublicLeadFormPage})));
 const MarketingLayout = lazy(() => import("./marketing/MarketingLayout").then((module) => ({ default: module.MarketingLayout })));
 const MarketingDashboardPage = lazy(() => import("./marketing/pages/MarketingDashboardPage").then((module) => ({ default: module.MarketingDashboardPage })));
+const MarketingCampaignReportsPage = lazy(() => import("./marketing/pages/MarketingCampaignReportsPage").then((module) => ({ default: module.MarketingCampaignReportsPage })));
 const AssignmentsPage = lazy(() => import("./marketing/assignments/AssignmentsPage"));
 const IdeasPage = lazy(() => import("./marketing/ideas/IdeasPage").then(module => ({ default: module.IdeasPage })));
 const AgentPage = lazy(() => import("./marketing/agent/AgentPage").then(module => ({ default: module.AgentPage })));
@@ -136,6 +137,7 @@ function PlatformRoutes() {
             <Route path="platforms" element={<PermissionGuard permission="marketing.platforms.view"><Navigate to="/settings?section=marketing&tab=platforms" replace /></PermissionGuard>} />
             <Route path="publish-prep" element={<PermissionGuard permission="marketing.publish_prep.view"><PublishPrepPage /></PermissionGuard>} />
             <Route path="engagement" element={<PermissionGuard permission="marketing.engagement.view"><EngagementPage /></PermissionGuard>} />
+            <Route path="campaign-reports" element={<PermissionGuard permission="marketing.dashboard.view"><MarketingCampaignReportsPage /></PermissionGuard>} />
             <Route path="assignments" element={<PermissionGuard permission="platform.superadmin"><AssignmentsPage /></PermissionGuard>} />
             <Route path="ideas" element={<PermissionGuard permission="platform.superadmin"><IdeasPage /></PermissionGuard>} />
             <Route path="agent" element={<PermissionGuard permission="platform.superadmin"><AgentPage /></PermissionGuard>} />

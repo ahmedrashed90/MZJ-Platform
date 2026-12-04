@@ -174,6 +174,9 @@ function trackingRequirement(route: string, request: VercelRequest): ApiPermissi
 }
 
 export function resolveApiPermission(route: string, request: VercelRequest): ApiPermissionRequirement | null {
+  if (route === "campaign-insights") return clean(request.query.view) === "crm"
+    ? req("crm.reports.view", "crm", "reports", "campaign_insights")
+    : req("marketing.dashboard.view", "marketing", "campaign_reports", "campaign_insights");
   if (route === "data-management") return req("platform.superadmin", "core", "settings", "data_management");
   if (["auth/login", "auth/logout", "auth/me", "setup/status", "setup/initialize", "tracking/public", "owners/public", "crm/cash-qr"].includes(route)) return null;
   if (route === "owners") {

@@ -350,12 +350,23 @@ async function processLeadImportEventForPhone(
     `;
   }
 
+  // Capture the original ad campaign on first arrival. Later source events
+  // must not replace the campaign/rep attributed to the acquired customer.
+  const rawCampaign = payload?.raw && typeof payload.raw === 'object' ? payload.raw : {};
+  const campaignIdentity = first(payload?.campaignId, payload?.campaign_id, payload?.utm_campaign_id,
+    rawCampaign?.campaignId, rawCampaign?.campaign_id, rawCampaign?.utm_campaign_id);
+  const originalAdIdentity = first(payload?.adId,payload?.ad_id,rawCampaign?.adId,rawCampaign?.ad_id);
   const existingExtraData = objectValue(lead.extra_data);
   const nextExtraData: JsonObject = {
     ...existingExtraData,
     // Provenance is recorded separately; repeat imports never reset customer
     // preferences, the original source or any operational CRM field.
-    ...(!existedBefore ? { importOnly: true, preferredContactChannel, outboundChannel: preferredContactChannel } : {}),
+    ...(!existedBefore ? {
+      importOnly: true, preferredContactChannel, outboundChannel: preferredContactChannel,
+      ...(campaignIdentity ? { originalCampaignId: campaignIdentity } : {}),
+      ...(originalAdIdentity ? { originalAdId: originalAdIdentity } : {}),
+      ...(lead.assigned_to ? { originalCampaignAgentId: String(lead.assigned_to) } : {}),
+    } : {}),
     latestSource: sourceName,
     latestSourceCode: sourceCode,
     latestSourceAt: occurredAt,
