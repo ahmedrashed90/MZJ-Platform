@@ -7,10 +7,33 @@ import { userScope, crmLeadScopeSql } from './_crm-utils.js';
 import { hasPermission } from '../shared/system-access.js';
 import { campaignReportPlatformCode, validateCampaignReportRange, type CampaignReportRow } from '../shared/campaign-report.js';
 import { consolidatedCampaignReport } from './_marketing-campaign-report.js';
-import { campaignIdKey, campaignSourceProvider, extractCampaignEvidence, resolveEvidenceCampaign, uniqueCustomerRows, uniqueCampaignCustomerRows } from './_campaign-attribution-evidence.js';
+import { campaignIdKey, campaignSourceProvider, extractCampaignEvidence, resolveEvidenceCampaign, uniqueCustomerRows, uniqueCampaignCustomerRows, type CampaignEvidence, type Attribution } from './_campaign-attribution-evidence.js';
 
 type Sql = ReturnType<typeof getSql>;
 type Row = Record<string, any>;
+
+/** Read-only CRM evidence query contract. SQL aliases match these fields exactly.
+ * Campaign identity is separate from mutable CRM customer fields.
+ * Make the customer and campaign keys mandatory so deduplication cannot erase
+ * them through an overly broad Record<> type. */
+type CampaignLeadDatabaseRow = {
+  id: string;
+  agent: string | null;
+  status: string | null;
+  eventPayload: Record<string, unknown> | null;
+  eventKey: string;
+  source: string | null;
+  sold: boolean;
+  soldAgent: string | null;
+};
+type CampaignLeadRow = CampaignLeadDatabaseRow & {
+  evidence: CampaignEvidence;
+  metaPlatform: string;
+};
+type LinkedCampaignLeadRow = CampaignLeadRow & {
+  linkedCampaignKey: string;
+  attributionMethod: Attribution['method'];
+};
 
 // Campaign plan, funding and ad-link queries have separate, explicit contracts.
 // Keeping these contracts typed prevents Map() from silently inferring unknown
@@ -131,13 +154,13 @@ function mergeCampaignCatalog(providerRows: CampaignReportRow[], imported: Await
  * Unlike the previous implementation, there is NO filter on crm.leads.registered_at,
  * and NEVER a campaign-name lookup from crm.leads.car_name/campaign_name.
  */
-async function attributedCrmLeads(sql: Sql, providers: string[], user: SessionUser, view: string) {
+async function attributedCrmLeads(sql: Sql, providers: string[], user: SessionUser, view: string): Promise<CampaignLeadRow[]> {
   if (!providers.length) return [];
   const scopeFilter = view==='crm' ? crmLeadScopeSql(sql,userScope(user)) : sql`true`;
   const codes=providers.flatMap(provider=>provider==='meta' ? ['meta_lead','facebook_lead','instagram_lead']
     : provider==='snapchat' ? ['snapchat_lead'] : provider==='tiktok' ? ['tiktok_lead'] : []);
   if (!codes.length) return [];
-  const rows=await sql<Row[]>`
+  const rows=await sql<CampaignLeadDatabaseRow[]>`
     select l.id::text as id,l.assigned_to::text as agent,
       coalesce(sr.status_label,l.status_label) as status,
       i.payload as "eventPayload", i.event_key as "eventKey",
@@ -160,7 +183,7 @@ async function attributedCrmLeads(sql: Sql, providers: string[], user: SessionUs
     select to_regclass('marketing.campaign_lead_evidence') is not null as available`;
   if (manualTable?.available) {
     // Only explicitly reviewed links, never a guessed phone/date/car association.
-    const checked=await sql<Row[]>`
+    const checked=await sql<CampaignLeadDatabaseRow[]>`
       select l.id::text as id,l.assigned_to::text as agent,
         coalesce(sr.status_label,l.status_label) as status,
         jsonb_build_object(
@@ -193,7 +216,7 @@ async function attributedCrmLeads(sql: Sql, providers: string[], user: SessionUs
   }));
 }
 
-const rollup = (rows: Row[], agentId = '') => {
+const rollup = (rows: CampaignLeadRow[], agentId = '') => {
   const list = uniqueCustomerRows(rows.filter(row=>!agentId || row.agent===agentId));
   const sold=list.filter(row=>row.sold && (!agentId || row.soldAgent===agentId)).length;
   const qualified=list.filter(row=>!row.sold && norm(row.status)===norm('مؤهل')).length;
@@ -431,8 +454,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const reportProviders=[...new Set(chosenRows.map(row=>row.platform))];
     const evidenceRows=await attributedCrmLeads(sql,reportProviders,user,view);
-    const selectedMatches: Row[]=[];
-    const unassignedBySource: Row[]=[];
+    const selectedMatches: LinkedCampaignLeadRow[]=[];
+    const unassignedBySource: CampaignLeadRow[]=[];
     for (const lead of evidenceRows) {
       const identified=resolveEvidenceCampaign(lead.evidence,catalogRows);
       if (identified && selectedKeys.has(identified.key))
@@ -481,7 +504,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return {key:row.key,name:row.campaignName,platform:row.platform,
         ...(members.length?rollup(members,agentId):{leads:0,qualified:0,unqualified:0,newCustomers:0,postponed:0,sold:0,quality:null})};
     });
-    const platformRows = new Map<string,Row[]>();
+    const platformRows = new Map<string,LinkedCampaignLeadRow[]>();
     for (const lead of matched) {
       const provider = [...linked.values()].find(entry=>entry.key===lead.linkedCampaignKey)?.platform || sourceProvider(lead.source);
       const platform = provider === 'meta' && lead.metaPlatform === 'fb' ? 'facebook'
