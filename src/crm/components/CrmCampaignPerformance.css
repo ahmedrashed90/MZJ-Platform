@@ -6,20 +6,37 @@
 .crm-campaign-report .crm-campaign-toolbar{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:19px 0 16px;padding:16px;background:#faf7f3;border:1px solid #e6d8cb;border-radius:12px}
 .crm-campaign-report .crm-campaign-field{display:grid;gap:7px;min-width:210px;font-size:13px;font-weight:700;color:#4a211c}
 .crm-campaign-report .crm-campaign-field select{min-height:42px;min-width:225px;border:1px solid #e0cfc1;border-radius:9px;background:white;padding:9px;color:#4a211c}
-.crm-campaign-report .crm-campaign-select{flex:1;min-width:250px;max-width:530px;position:relative}
-.crm-campaign-report .crm-campaign-select details{position:relative}
-.crm-campaign-report .crm-campaign-select summary{cursor:pointer;list-style:none;background:white;padding:11px 14px;border:1px solid #e0cfc1;border-radius:9px;min-height:42px}
-.crm-campaign-report .crm-campaign-select summary::-webkit-details-marker{display:none}
-.crm-campaign-report .crm-campaign-options{position:absolute;z-index:80;top:100%;right:0;left:0;max-height:300px;overflow:auto;background:#fff;border:1px solid #dcc9ba;border-radius:10px;box-shadow:0 14px 32px #4a211c1e;padding:9px}
-.crm-campaign-report .crm-campaign-search{display:flex;align-items:center;gap:7px;background:#faf7f3;border-radius:8px;padding:5px 9px;border:1px solid #ebdfd5;margin-bottom:9px}
-.crm-campaign-report .crm-campaign-search input{border:0;outline:0;background:transparent;padding:8px;min-width:0;width:100%;font:inherit}
-.crm-campaign-report .crm-campaign-option{display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px 7px;border-bottom:1px solid #eee4db;font-weight:500}
-.crm-campaign-report .crm-campaign-option input{accent-color:#4a211c;flex-shrink:0;margin-top:4px}
-.crm-campaign-report .crm-campaign-option span{display:grid;gap:4px;min-width:0}
-.crm-campaign-report .crm-campaign-option strong{font-size:13px;line-height:1.4;color:#4a211c;font-weight:700}
-.crm-campaign-report .crm-campaign-option small{color:#876b5c;font-size:11px;line-height:1.4}
-.crm-campaign-report .crm-campaign-empty{padding:16px;color:#80665a;text-align:center}
-.crm-campaign-report .crm-campaign-toolbar button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px}
+/* Inline picker: campaigns stay inside the report flow, never in a clipped overlay. */
+.crm-campaign-report .crm-campaign-select{margin:0 0 20px;min-width:0;max-width:100%;}
+.crm-campaign-report .crm-campaign-picker-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding:0 1px 11px;}
+.crm-campaign-report .crm-campaign-picker-heading h3{margin:0;font-size:16px;font-weight:800;color:#4a211c;}
+.crm-campaign-report .crm-campaign-picker-heading p{margin:5px 0 0;font-size:12px;color:#7b6255;}
+.crm-campaign-report .crm-campaign-selection-summary{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:#4a211c;}
+.crm-campaign-report .crm-campaign-selection-summary strong{font-size:17px;}
+.crm-campaign-report .crm-campaign-selection-summary span{margin-inline-start:9px;color:#82685d;font-weight:600;}
+.crm-campaign-report .crm-campaign-picker{border:1px solid #e0cfc1;border-radius:12px;background:#fff;overflow:hidden;}
+.crm-campaign-report .crm-campaign-picker-controls{display:flex;align-items:center;gap:13px;flex-wrap:wrap;padding:10px 12px;background:#faf7f3;border-bottom:1px solid #eaded4;}
+.crm-campaign-report .crm-campaign-search{flex:1 1 250px;display:flex;align-items:center;gap:8px;background:#fff;border-radius:8px;padding:4px 11px;border:1px solid #e5d5c8;}
+.crm-campaign-report .crm-campaign-search input{border:0;outline:0;background:transparent;padding:8px 0;min-width:0;width:100%;font:inherit;}
+.crm-campaign-report .crm-campaign-search:focus-within{border-color:#8b6555;box-shadow:0 0 0 2px #4a211c12;}
+.crm-campaign-report .crm-campaign-picker-actions{display:flex;align-items:center;justify-content:flex-end;gap:13px;flex-wrap:wrap;}
+.crm-campaign-report .crm-campaign-pick-all{display:flex;align-items:center;gap:7px;cursor:pointer;color:#4a211c;font-weight:650;font-size:12px;}
+.crm-campaign-report .crm-campaign-pick-all input{accent-color:#4a211c;}
+.crm-campaign-report .crm-campaign-clear{background:transparent;border:0;padding:7px 3px;text-decoration:underline;color:#6c4637;cursor:pointer;font:inherit;font-weight:700;font-size:12px;min-height:auto;}
+.crm-campaign-report .crm-campaign-clear:disabled{opacity:.45;cursor:default;}
+.crm-campaign-report .crm-campaign-options{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:0 12px;max-height:340px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:8px 12px;scrollbar-color:#b29685 #f7f0e9;}
+.crm-campaign-report .crm-campaign-option{display:flex;align-items:flex-start;gap:10px;min-width:0;cursor:pointer;padding:11px 10px;border-bottom:1px solid #f0e7df;font-weight:500;border-radius:8px;transition:background .15s ease;}
+.crm-campaign-report .crm-campaign-option:hover{background:#faf5f0;}
+.crm-campaign-report .crm-campaign-option.is-selected{background:#f3e8dc;}
+.crm-campaign-report .crm-campaign-option:has(input:disabled){opacity:.6;cursor:default;}
+.crm-campaign-report .crm-campaign-option input{accent-color:#4a211c;flex-shrink:0;margin-top:3px;width:16px;height:16px;}
+.crm-campaign-report .crm-campaign-option-detail{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere;}
+.crm-campaign-report .crm-campaign-option strong{font-size:13px;line-height:1.5;color:#4a211c;font-weight:750;}
+.crm-campaign-report .crm-campaign-option small{color:#876b5c;font-size:11px;line-height:1.5;}
+.crm-campaign-report .crm-campaign-empty{grid-column:1/-1;padding:18px;color:#80665a;text-align:center;}
+.crm-campaign-report .crm-campaign-picker-footnote{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;margin-top:8px;font-size:11px;color:#80685b;}
+.crm-campaign-report .crm-campaign-picker-footnote strong{color:#7c2c24;}
+.crm-campaign-report .crm-campaign-toolbar button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;}
 .crm-campaign-report .crm-campaign-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:10px 0 20px}
 .crm-campaign-report .crm-campaign-kpis article{border:1px solid #e4d5c8;background:#f3e8dc;border-radius:12px;padding:15px;min-width:0}
 .crm-campaign-report .crm-campaign-kpis article span{display:block;color:#78584b;font-size:12px;font-weight:650}
@@ -34,4 +51,5 @@
 .crm-campaign-report .crm-campaign-notice{font-size:12px;color:#6c5448;border-right:3px solid #ae8b73;padding:7px 11px;background:#fbf5ee;margin:9px 0;border-radius:5px}
 .crm-campaign-report .crm-campaign-error{margin:9px 0}
 @media(max-width:1100px){.crm-campaign-report .crm-campaign-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:650px){.crm-campaign-report .crm-campaign-toolbar{padding:11px}.crm-campaign-report .crm-campaign-field,.crm-campaign-report .crm-campaign-select{width:100%;max-width:none}.crm-campaign-report .crm-campaign-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:800px){.crm-campaign-report .crm-campaign-options{grid-template-columns:1fr;max-height:320px}}
+@media(max-width:650px){.crm-campaign-report .crm-campaign-toolbar{padding:11px}.crm-campaign-report .crm-campaign-field,.crm-campaign-report .crm-campaign-select{width:100%;max-width:none}.crm-campaign-report .crm-campaign-picker-controls{align-items:stretch}.crm-campaign-report .crm-campaign-picker-actions{justify-content:space-between;width:100%}.crm-campaign-report .crm-campaign-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
