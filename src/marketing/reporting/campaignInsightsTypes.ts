@@ -10,7 +10,10 @@ export type CampaignInsightCreative = {adId:string;name:string;platform:string;c
 export type CampaignInsightReport = {ok:true;view:string;from:string;to:string;generatedAt:string;plans:CampaignOption[];
   plannedBudget:number|null;products:CampaignInsightProduct[];campaigns?:CampaignOption[];
   creatives?:CampaignInsightCreative[];postCreatives?:Array<{postId:string;lineId:string;planId:string;productId:string;platform:string;creativeName:string;publishedAt:string|null;interactions:number|null;likes:number|null;comments:number|null;shares:number|null}>;spend?:number|null;interactions?:number|null;leadsFromAds?:number|null;
-  crm?:CampaignMetrics|null;quality?:number|null;costPerLead?:number|null;hasConfirmedLeadAttribution?:boolean;
+  crm?:CampaignMetrics|null;quality?:number|null;costPerLead?:number|null;hasConfirmedLeadAttribution?:boolean;hasNamedLeadAttribution?:boolean;
+  sourceOnly?:CampaignMetrics|null;sourceOnlyByPlatform?:Array<{platform:string;leads:number;qualified:number;unqualified:number;sold:number;quality:number|null}>;
+  crmByCampaign?:Array<{key:string;name:string;platform:string;leads:number|null;qualified:number|null;unqualified:number|null;sold:number|null;quality:number|null}>;
+  attribution?:{matchedById:number;matchedByName:number;sourceOnly:number};
   byPlatform?:Array<{platform:string;leads:number|null;qualified:number|null;unqualified:number|null;sold:number|null;quality:number|null}>;
   linkedCampaigns?:Array<{key:string;campaignName:string;platform:string;spend:number|null;interactions:number|null;leadsFromAds:number|null}>;
   warnings:string[];agentId?:string;};

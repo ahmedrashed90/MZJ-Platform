@@ -32,7 +32,7 @@ const sql=(strings,...params)=>{
   if(query.includes('from core.users'))return Promise.resolve([{id:'a',name:'مندوب'}]);
   if(query.includes('from crm.leads'))return Promise.resolve([
     {id:'lead1',agent:'rep1',source:'facebook_lead',externalCampaignId:'987',sold:true,soldAgent:'rep1',status:'تم البيع'},
-    {id:'lead2',agent:'rep1',source:'instagram',externalCampaignId:'987',sold:false,status:'مؤهل'},
+    {id:'lead2',agent:'rep1',source:'instagram_lead',externalCampaignId:'987',sold:false,status:'مؤهل'},
   ]);
   throw Error('Unexpected SQL: '+query.slice(0,140));
 };

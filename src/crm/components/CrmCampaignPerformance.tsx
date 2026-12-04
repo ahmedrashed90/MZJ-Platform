@@ -11,7 +11,7 @@ export function CrmCampaignPerformance(){
   const [agents,setAgents]=useState<Array<{id:string;name:string}>>([]);
   const [selected,setSelected]=useState<string[]>([]);
   const [agent,setAgent]=useState('');
-  const [from,setFrom]=useState(()=>`${day().slice(0,7)}-01`);
+  const [from,setFrom]=useState('2026-11-01');
   const [to,setTo]=useState(day);
   const [report,setReport]=useState<CampaignInsightReport|null>(null);
   const [loading,setLoading]=useState(false);
@@ -30,7 +30,7 @@ export function CrmCampaignPerformance(){
     <div className="ci-filters">
       <label>المندوب<select value={agent} onChange={e=>setAgent(e.target.value)}><option value="">اختر المندوب</option>{agents.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
       <div className="ci-picker"><label>الحملات (اختيار متعدد)</label><details><summary>{selected.length?`${selected.length} حملة محددة`:'اختر الحملات'}</summary><div className="options"><input type="search" value={campaignSearch} onChange={e=>setCampaignSearch(e.target.value)} placeholder="بحث بالحملة أو المنصة أو الحساب" aria-label="بحث الحملات الإعلانية"/>{campaigns.filter(c=>`${c.name} ${c.planNo} ${c.accountName||''}`.toLowerCase().includes(campaignSearch.trim().toLowerCase())).map(c=><label key={c.id}><input type="checkbox" checked={selected.includes(c.id)} onChange={e=>setSelected(old=>e.target.checked?[...old.filter(id=>id!==c.id),c.id].slice(0,30):old.filter(id=>id!==c.id))}/>{c.planNo} — {c.name} ({c.accountName||c.accountId||'الحساب غير محدد'})</label>)}</div></details></div>
-      <label>من<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
+      <label>من<input type="date" min="2026-11-01" value={from} onChange={e=>setFrom(e.target.value)}/></label>
       <label>إلى<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label>
       <button className="primary" disabled={loading} onClick={()=>void load()}>{loading?'جارٍ التحميل...':'عرض التقرير'}</button>
       <button disabled={!report||loading} onClick={()=>{if(report)try{printCampaignInsightsPdf(report,'final',agentName)}catch(e){setError(e instanceof Error?e.message:'تعذر تصدير PDF')}}}><FilePdf size={17}/> تصدير PDF</button>
@@ -43,6 +43,8 @@ export function CrmCampaignPerformance(){
         ['نسبة جودة المندوب',percentText(report.quality)],
       ].map(([label,value])=><div key={label} className="ci-kpi"><span>{label}</span><strong>{value}</strong>{label==='نسبة جودة المندوب'?<small>{qualityLabel(report.quality)}</small>:null}</div>)}</div>
       <div className="ci-table-wrap"><table><thead><tr><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤهل</th><th>تم البيع</th><th>نسبة الجودة</th></tr></thead><tbody>{(report.byPlatform||[]).map(r=><tr key={r.platform}><td>{platformText(r.platform)}</td><td>{countText(r.leads)}</td><td>{countText(r.unqualified)}</td><td>{countText(r.qualified)}</td><td>{countText(r.sold)}</td><td>{percentText(r.quality)}</td></tr>)}</tbody></table></div>
+      {(report.crmByCampaign||[]).length>0?<div className="ci-panel"><h3>نتائج المندوب لكل حملة</h3><div className="ci-table-wrap"><table><thead><tr><th>الحملة</th><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤهل</th><th>تم البيع</th><th>الجودة</th></tr></thead><tbody>{(report.crmByCampaign||[]).map(row=><tr key={row.key}><td>{row.name}</td><td>{platformText(row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.qualified)}</td><td>{countText(row.sold)}</td><td>{percentText(row.quality)}</td></tr>)}</tbody></table></div></div>:null}
+      {(report.sourceOnlyByPlatform||[]).length>0?<div className="ci-panel"><h3>عملاء المنصات بدون حملة محددة</h3><p className="ci-muted">الأرقام مأخوذة من مصدر العميل في CRM، ومتعلقة بالمندوب المختار. لم تُضف إلى مؤشرات الحملات حتى لا تُنسب لغير حملتها.</p><div className="ci-table-wrap"><table><thead><tr><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤهل</th><th>تم البيع</th><th>جودة المصدر</th></tr></thead><tbody>{(report.sourceOnlyByPlatform||[]).map(row=><tr key={row.platform}><td>{platformText(row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.qualified)}</td><td>{countText(row.sold)}</td><td>{percentText(row.quality)}</td></tr>)}</tbody></table></div></div>:null}
       {report.warnings.map((warning,i)=><div className="ci-alert" key={i}>{warning}</div>)}
     </>:null}
   </section>;

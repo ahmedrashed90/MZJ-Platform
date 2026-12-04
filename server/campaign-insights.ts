@@ -44,17 +44,60 @@ type LinkedCampaign = {
   accountId: string;
   planIds: Set<string>;
 };
+const PILOT_START = '2026-11-01';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const finite = (x: unknown) => Number.isFinite(Number(x)) ? Number(x) : 0;
 const norm = (x: unknown) => String(x ?? '').trim().toLocaleLowerCase('ar').replace(/\s+/g, ' ');
+const normCampaign = (x: unknown) => norm(x).replace(/[|\/\-_–—]+/g, ' ').replace(/\s+/g, ' ').trim();
 const quality = (sold: number, leads: number) => leads > 0 ? Math.round(sold * 10000 / leads) / 100 : null;
+/** A lead source identifies the ADS PROVIDER, never its specific campaign. */
+function sourceProvider(source: unknown): string {
+  const value = norm(source).replace(/[-\s]+/g, '_');
+  if (['meta_lead','facebook_lead','instagram_lead','ميتا_ليد','فيسبوك_ليد','انستجرام_ليد','إنستجرام_ليد'].includes(value)) return 'meta';
+  if (['tiktok_lead','تيك_توك_ليد'].includes(value)) return 'tiktok';
+  if (['snapchat_lead','سناب_شات_ليد'].includes(value)) return 'snapchat';
+  return '';
+}
 function leadPlatform(source: unknown, provider: string) {
   const value = norm(source);
-  if (value.includes('facebook') || value === 'fb' || value === 'فيسبوك') return 'facebook';
-  if (value.includes('instagram') || value === 'ig' || value === 'انستجرام') return 'instagram';
-  if (value.includes('tiktok') || value === 'تيك توك') return 'tiktok';
-  if (value.includes('snap')) return 'snapchat';
+  if (value.includes('facebook') || value === 'fb' || value.includes('فيسبوك')) return 'facebook';
+  if (value.includes('instagram') || value === 'ig' || value.includes('انستجرام') || value.includes('إنستجرام')) return 'instagram';
+  if (value.includes('tiktok') || value.includes('تيك توك')) return 'tiktok';
+  if (value.includes('snap') || value.includes('سناب شات')) return 'snapchat';
   return provider;
+}
+/** Campaign creation is provider metadata (not the period the user selected). */
+function campaignAfterCutoff(row: CampaignReportRow): boolean {
+  const stamp = String(row.createdAt || '').trim();
+  if (!stamp) return true; // Some providers do not return campaign creation dates.
+  const date = stamp.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date >= PILOT_START : true;
+}
+/** Match by a verified external ID, or an EXACT campaign name from the imported
+ * CRM row and a matching source provider. No fuzzy names, car model guesses,
+ * cross-provider attribution, or selected-campaign-only uniqueness shortcuts. */
+function resolveLeadCampaign(lead: Row, catalog: CampaignReportRow[]): {key:string;method:'id'|'name'}|null {
+  const provider = sourceProvider(lead.source);
+  if (!provider) return null;
+  const pool = catalog.filter(row => row.platform === provider);
+  const externalId = String(lead.externalCampaignId || '').trim();
+  if (externalId) {
+    const matching = pool.filter(row => row.campaignId === externalId);
+    if (matching.length === 1) return {key:matching[0].key,method:'id'};
+    if (matching.length > 1) return null; // Ambiguous account identity.
+    // The imported ID is absent from the connected provider catalog. A unique
+    // original campaign name may still identify the campaign reliably.
+  }
+  const names = [lead.sheetCampaignName,lead.carName,lead.storedCampaignName]
+    .map(normCampaign).filter(Boolean);
+  for (const name of names) {
+    // The Meta import deliberately uses 'Facebook' as CRM campaign_name.
+    // Exact equality avoids misidentifying vehicle names or generic source labels.
+    if (['فيسبوك','انستجرام','إنستجرام','ميتا','تيك توك','سناب شات'].includes(name)) continue;
+    const matching = pool.filter(row=>normCampaign(row.campaignName)===name);
+    if (matching.length===1) return {key:matching[0].key,method:'name'};
+  }
+  return null;
 }
 
 export type CampaignInsightProduct = {
@@ -108,13 +151,20 @@ async function campaignLines(sql: Sql, ids: string[]): Promise<CampaignLine[]> {
   }));
 }
 
-/** The selected ad-campaign IDs are evidence; names alone are not. Matching a
- * generic campaign_name (e.g. 'Facebook') would overstate lead attribution. */
-async function attributedCrmLeads(sql: Sql, externalIds: string[], from: string, to: string, user: SessionUser, view: string) {
-  if (!externalIds.length) return [];
+/** Query CRM leads by ad-provider sources, not an assumed campaign ID. Campaign
+ * attribution itself is evaluated separately against the provider catalog. */
+async function attributedCrmLeads(sql: Sql, externalIds: string[], providers: string[], from: string, to: string, user: SessionUser, view: string) {
+  if (!providers.length) return [];
   const scopeFilter = view === 'crm' ? crmLeadScopeSql(sql, userScope(user)) : sql`true`;
+  const sources = providers.flatMap(provider => provider === 'meta'
+    ? ['meta_lead','facebook_lead','instagram_lead'] : provider === 'tiktok'
+      ? ['tiktok_lead'] : provider === 'snapchat' ? ['snapchat_lead'] : []);
+  if (!sources.length) return [];
   return sql<Row[]>`
     select l.id::text as id,coalesce(l.extra_data->>'originalCampaignAgentId',l.assigned_to::text) as agent,l.source_code as source,
+      l.campaign_name as "storedCampaignName",l.car_name as "carName",
+      coalesce(l.extra_data->>'lastMetaPlatform','') as "metaPlatform",
+      coalesce(nullif(l.extra_data->>'lastSheetCampaignName',''),nullif(l.extra_data->>'sheetCampaignName','')) as "sheetCampaignName",
       coalesce(sr.status_label,l.status_label) as status,
       coalesce(nullif(l.extra_data->>'originalCampaignId',''),nullif(l.extra_data->>'campaign_id',''),nullif(l.extra_data->>'campaignId',''),
         nullif(l.extra_data->>'adCampaignId','')) as "externalCampaignId",
@@ -129,8 +179,9 @@ async function attributedCrmLeads(sql: Sql, externalIds: string[], from: string,
     ) sr on true
     where l.is_deleted=false and ${scopeFilter} and (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date
       between ${from}::date and ${to}::date
-      and coalesce(nullif(l.extra_data->>'originalCampaignId',''),nullif(l.extra_data->>'campaign_id',''),nullif(l.extra_data->>'campaignId',''),
-        nullif(l.extra_data->>'adCampaignId',''))=any(${externalIds}::text[])
+      and (lower(coalesce(l.source_code,''))=any(${sources}::text[])
+        or coalesce(nullif(l.extra_data->>'originalCampaignId',''),nullif(l.extra_data->>'campaign_id',''),nullif(l.extra_data->>'campaignId',''),
+          nullif(l.extra_data->>'adCampaignId',''))=any(${externalIds}::text[]))
   `;
 }
 
@@ -157,18 +208,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // Both lists are sourced from تفاعل النشر > تقرير الحملات,
     // not from marketing.work_plans (which contains only internally planned campaigns).
     const today = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-    const defaultFrom = `${today.slice(0,7)}-01`;
+    const defaultFrom = PILOT_START;
     const {from,to} = validateCampaignReportRange(req.query.from || defaultFrom,req.query.to || today);
-    // Catalog uses the same one-year window as the publishing campaign linker,
-    // so choosing a short reporting period does not hide historical campaigns.
-    const firstCatalogDay = new Date(`${to}T12:00:00Z`);
-    firstCatalogDay.setUTCDate(firstCatalogDay.getUTCDate()-365);
-    const catalogFrom = firstCatalogDay.toISOString().slice(0,10);
-    const paid = await consolidatedCampaignReport(sql,mode==='options'?catalogFrom:from,to,false);
-    const adCampaigns = paid.rows.map(row => ({
+    if (from < PILOT_START || to < PILOT_START) return res.status(400).json({ok:false,error:'التقارير التجريبية تبدأ من 1 نوفمبر 2026'});
+    // One consistent pilot catalog for CRM and Marketing. Provider creation
+    // dates take precedence where available; date-less providers are limited
+    // to campaigns returned by the provider within this post-November period.
+    const catalogFrom = PILOT_START;
+    const catalogTo = today > to ? today : to;
+    const paid = await consolidatedCampaignReport(sql,mode==='options'?catalogFrom:from,mode==='options'?catalogTo:to,false);
+    const catalog = mode==='options' || (from===catalogFrom && to===catalogTo)
+      ? paid : await consolidatedCampaignReport(sql,catalogFrom,catalogTo,false);
+    const catalogRows = catalog.rows.filter(campaignAfterCutoff);
+    const adCampaigns = catalogRows.map(row => ({
       id:row.key,planNo:row.platformName,name:row.campaignName,
       accountId:row.accountId,accountName:row.accountName,platform:row.platform,campaignId:row.campaignId,
-      plannedBudget:0,productCount:0,from:null,to:null,
+      plannedBudget:0,productCount:0,from:row.createdAt||null,to:null,
     }));
     if (mode === 'options') {
       const scope = view === 'crm' ? userScope(user) : null;
@@ -188,20 +243,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const requestedKeys = [...new Set(String(req.query.keys || '').split(',').map(v=>v.trim()).filter(Boolean))];
     if (!requestedKeys.length || requestedKeys.length > 30 || requestedKeys.some(key => key.length>350))
       return res.status(400).json({ok:false,error:'اختر من حملة إعلانية واحدة إلى 30 حملة'});
-    const index = new Map(paid.rows.map(row => [row.key,row]));
-    // Snapchat's Windsor source can omit old campaigns when they have no events
-    // in the requested period, even though the campaign remains in the 365-day
-    // selector. Recover its identity from the SAME provider catalog, but never
-    // copy historical spend/leads/interactions into the selected period.
-    let historyRows: CampaignReportRow[] = [];
-    if (requestedKeys.some(key=>!index.has(key))) {
-      const history = await consolidatedCampaignReport(sql,catalogFrom,to,false);
-      historyRows = history.rows;
-      for (const row of history.rows) if (!index.has(row.key)) index.set(row.key,{
-        ...row,spend:null,leads:null,interactions:null,costPerLead:null,
-        creatives:(row.creatives||[]).map(ad=>({...ad,spend:null,leads:null,interactions:null})),
-      });
-    }
+    const catalogByKey = new Map(catalogRows.map(row=>[row.key,row]));
+    // If a provider has no metrics in the selected period, retain only its
+    // identity; never copy historical spend/leads/engagement into the period.
+    const index = new Map(paid.rows.filter(campaignAfterCutoff).map(row => [row.key,row]));
+    for (const [key,row] of catalogByKey) if (!index.has(key)) index.set(key,{
+      ...row,spend:null,leads:null,interactions:null,costPerLead:null,
+      creatives:(row.creatives||[]).map(ad=>({...ad,spend:null,leads:null,interactions:null})),
+    });
     const selectedRows = requestedKeys.map(key=>index.get(key));
     if (selectedRows.some(row=>!row)) return res.status(422).json({ok:false,error:'بعض الحملات المختارة لم تعد متاحة في مصدر تقرير تفاعل النشر. حدّث القائمة.'});
     const chosenRows = selectedRows.filter((row):row is CampaignReportRow=>Boolean(row));
@@ -315,12 +364,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json(result);
     }
     const allCampaignIds = new Map<string,number>();
-    for (const row of [...new Map([...historyRows,...paid.rows].map(row=>[row.key,row])).values()])
+    for (const row of catalogRows)
       allCampaignIds.set(row.campaignId,(allCampaignIds.get(row.campaignId)||0)+1);
-    // CRM identifiers do not always carry platform/account: only unique provider
-    // campaign IDs can be safely matched to imported leads.
-    const externalIds = [...new Set(chosenRows.filter(row=>allCampaignIds.get(row.campaignId)===1).map(row=>row.campaignId))];
-    const leads = await attributedCrmLeads(sql,externalIds,from,to,user,view);
+    const externalIds = [...new Set(chosenRows.map(row=>row.campaignId))];
+    const reportProviders = [...new Set(chosenRows.map(row=>row.platform))];
+    const allLeads = await attributedCrmLeads(sql,externalIds,reportProviders,from,to,user,view);
+    const selectedMatches: Row[] = [];
+    const unassignedBySource: Row[] = [];
+    for (const lead of allLeads) {
+      const identified = resolveLeadCampaign(lead,catalogRows);
+      if (identified && selectedKeys.has(identified.key)) {
+        selectedMatches.push({...lead,linkedCampaignKey:identified.key,attributionMethod:identified.method});
+      } else if (!identified && reportProviders.includes(sourceProvider(lead.source))) {
+        // A source identifies the provider, NOT a selected campaign. Keep
+        // this subtotal visible and separate from verified campaign totals.
+        unassignedBySource.push(lead);
+      }
+    }
+    const requestedAgent = view==='crm' && uuid.test(String(req.query.agent||'')) ? String(req.query.agent) : '';
+    const visibleMatched = selectedMatches.filter(row=>!requestedAgent || row.agent===requestedAgent);
+    const matchedById = visibleMatched.filter(row=>row.attributionMethod==='id').length;
+    const matchedByName = visibleMatched.filter(row=>row.attributionMethod==='name').length;
+    result.attribution = {matchedById,matchedByName,sourceOnly:unassignedBySource.filter(row=>!requestedAgent||row.agent===requestedAgent).length};
+    result.sourceOnly = unassignedBySource.length ? rollup(unassignedBySource,requestedAgent) : null;
+    result.sourceOnlyByPlatform = reportProviders.map(platform=>{
+      const rows=unassignedBySource.filter(lead=>sourceProvider(lead.source)===platform);
+      return {platform,...(rows.length?rollup(rows,requestedAgent):{leads:0,qualified:0,unqualified:0,sold:0,quality:null})};
+    }).filter(x=>x.leads>0);
     result.linkedCampaigns = view==='marketing' ? chosenRows.map(row=>({
       key:row.key,campaignId:row.campaignId,campaignName:row.campaignName,platform:row.platform,
       accountId:row.accountId,spend:row.spend,interactions:row.interactions,leadsFromAds:row.leads,
@@ -336,13 +406,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       spend:ad.spend,leads:ad.leads,interactions:ad.interactions,
       postInteractions:null,linkedProduct:null,
     })));
-    const matched = leads.filter(lead=>externalIds.includes(lead.externalCampaignId));
-    result.hasConfirmedLeadAttribution = leads.length > 0;
+    const matched = selectedMatches;
+    result.hasConfirmedLeadAttribution = matchedById > 0;
+    result.hasNamedLeadAttribution = matchedByName > 0;
     // An external campaign can be shared across selected plans. A lead remains unique
     // across the report; do not assign it to one internal plan without evidence.
     const agentId = view === 'crm' && uuid.test(String(req.query.agent || '')) ? String(req.query.agent) : '';
     result.agentId = agentId;
     result.crm = matched.length ? rollup(matched, agentId) : null;
+    result.crmByCampaign = chosenRows.map(row => {
+      const members=matched.filter(lead=>lead.linkedCampaignKey===row.key);
+      return {key:row.key,name:row.campaignName,platform:row.platform,
+        ...(members.length?rollup(members,agentId):{leads:null,qualified:null,unqualified:null,sold:null,quality:null})};
+    });
     const verifiedCampaign = new Map<string, LinkedCampaign>();
     for (const id of externalIds) {
       const match = [...linked.values()].find(entry => entry.campaignId === id);
@@ -350,8 +426,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const platformRows = new Map<string,Row[]>();
     for (const lead of matched) {
-      const provider = verifiedCampaign.get(lead.externalCampaignId)?.platform || '';
-      const platform = leadPlatform(lead.source,provider);
+      const provider = [...linked.values()].find(entry=>entry.key===lead.linkedCampaignKey)?.platform || sourceProvider(lead.source);
+      const platform = provider === 'meta' && lead.metaPlatform === 'fb' ? 'facebook'
+        : provider === 'meta' && lead.metaPlatform === 'ig' ? 'instagram' : leadPlatform(lead.source,provider);
       if (!platformRows.has(platform)) platformRows.set(platform,[]);
       platformRows.get(platform)!.push(lead);
     }
@@ -363,10 +440,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     result.quality = result.crm?.quality ?? null;
     result.costPerLead = result.spend !== null && result.crm?.leads ? result.spend / result.crm.leads : null;
 
+    if (catalogRows.some(row=>!row.createdAt)) result.warnings.push('بعض المنصات لا تعيد تاريخ إنشاء الحملة؛ القائمة مقتصرة على الحملات التي أعادتها المنصة منذ نوفمبر 2026، وقد تتضمن حملة بدأت قبل ذلك.');
     if (partial) result.warnings.push('بعض الحملات المختارة قديمة أو لم تُرجع المنصات نتائج كاملة في الفترة المحددة؛ لم تُنقل أرقام فترات سابقة إلى الفترة الحالية ولم تُحسب القيم المجهولة صفرًا.');
     if (!plans.length) result.warnings.push('تم اختيار حملات إعلانية حقيقية من تفاعل النشر، لكن لا توجد خطة نشر داخلية مرتبطة بها؛ تفاصيل منتجات التسويق غير متاحة دون معرّف ربط موثّق.');
-    if (!matched.length) result.warnings.push('لا يوجد ربط مؤكد برقم الحملة بين عملاء CRM والحملات المختارة؛ أرقام العملاء ونسبة الجودة غير متاحة بدلًا من عرض صفر مضلل.');
-    else result.warnings.push('أعداد CRM تشمل فقط الليدات ذات رقم حملة موثّق، وقد لا تشمل كل العملاء التاريخيين. حالات العملاء هي الحالة الحالية، والبيع من السجلات غير الملغاة حتى نهاية الفترة. قد تتغير نسب المندوب في البيانات التاريخية إذا تغيّر المسؤول بعد الاستقبال.');
+    if (!matched.length) result.warnings.push('لم نجد ليدات مرتبطة بدقة بالحملات المحددة. راجع جدول «عملاء المنصات غير المنسوبين» لمعرفة العملاء التاريخيين المسجلين بالمصدر فقط.');
+    else result.warnings.push(`ربط العملاء: ${matchedById} برقم الحملة، و${matchedByName} بمطابقة اسم الحملة بدقة مع مصدر المنصة. حالات العملاء الحالية والمبيعات المعتمدة حتى نهاية الفترة.`);
+    if ((result.sourceOnly?.leads||0)>0) result.warnings.push(`يوجد ${result.sourceOnly.leads} عميلًا من مصادر المنصات المختارة بدون هوية حملة يمكن التحقق منها؛ يظهرون بشكل منفصل ولا يُضافون إلى نسبة جودة حملة بعينها.`);
     if (view === 'marketing' && products.size) result.warnings.push('تفاصيل المنتجات تعرض الميزانية وتاريخ التمويل المعروفين. المصروف والتفاعل والعملاء على مستوى المنتج غير منسوبين حتى يتوفر ربط إعلان/منتج موثوق؛ لا يتم توزيع أرقام الحملة تقديريًا.');
     if (chosenRows.some(row=>(allCampaignIds.get(row.campaignId)||0)>1)) result.warnings.push('يوجد رقم حملة مكرر بين حسابات أو منصات؛ لا تُنسب له ليدات CRM دون هوية حساب موثقة.');
     if ([...linked.values()].some(v=>v.planIds.size>1)) result.warnings.push('حملة إعلانية مشتركة بين أكثر من حملة تسويق؛ تُحسب مرة واحدة في الإجمالي، ولا يُفترض تقسيمها بين الخطط.');
@@ -379,4 +458,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 }
 
 /** Pure, dependency-free contract helpers for offline reporting regression tests. */
-export const campaignInsightTestHelpers = { quality, rollup, leadPlatform };
+export const campaignInsightTestHelpers = { quality, rollup, leadPlatform, sourceProvider, campaignAfterCutoff, resolveLeadCampaign };

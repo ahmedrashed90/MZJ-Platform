@@ -187,7 +187,7 @@ async function accountReport(account: MetaAdAccount, token: string, preset: Meta
   const campaigns = campaignList.data.map(campaign => ({
     id: clean(campaign.id), accountId: account.id, name: clean(campaign.name) || 'حملة بدون اسم', managerName: '',
     status: clean(campaign.effective_status || campaign.status), objective: clean(campaign.objective),
-    startTime: clean(campaign.start_time || campaign.created_time), stopTime: clean(campaign.stop_time),
+    createdAt: clean(campaign.created_time), startTime: clean(campaign.start_time || campaign.created_time), stopTime: clean(campaign.stop_time),
     dailyBudget: budgetAmount(campaign.daily_budget, account.currency), lifetimeBudget: budgetAmount(campaign.lifetime_budget, account.currency),
     metrics: insightView(campaignById.get(clean(campaign.id))),
     ads: ads.filter(ad => ad.campaignId === clean(campaign.id)),

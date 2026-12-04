@@ -69,6 +69,9 @@ export async function consolidatedCampaignReport(sql: Sql, fromInput: unknown, t
           metrics: campaign.metrics || {}, interactionField: adapter.interactionField,
           interactionsDefinition: adapter.interactionDefinition,
         });
+        // Creation/start metadata is retained only when supplied by the actual provider.
+        // Never fabricate a creation date from the reporting period.
+        reportRow.createdAt = String(campaign.createdAt || campaign.startTime || '').trim();
         // Keep the ad/creative detail alongside its parent campaign instead of
         // re-reading another datasource or guessing product matches by name.
         // Meta has verified ad-level insight; Google currently returns ad labels

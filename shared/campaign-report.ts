@@ -14,7 +14,7 @@ export type CampaignReportCreative = {
 export type CampaignReportRow = {
   key: string; platform: string; platformName: string; accountId: string;
   accountName: string; currency: string; sourceCurrency: string; exchangeRate: number | null; campaignId: string; campaignName: string;
-  status: string; spend: CampaignReportMetric; clicks: CampaignReportMetric; leads: CampaignReportMetric;
+  status: string; createdAt?: string; spend: CampaignReportMetric; clicks: CampaignReportMetric; leads: CampaignReportMetric;
   costPerLead: CampaignReportMetric; interactions: CampaignReportMetric;
   impressions: CampaignReportMetric; videoViews: CampaignReportMetric;
   interactionsDefinition: string; managerName: string; creatives?: CampaignReportCreative[];
