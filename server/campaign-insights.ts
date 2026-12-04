@@ -10,6 +10,40 @@ import { consolidatedCampaignReport } from './_marketing-campaign-report.js';
 
 type Sql = ReturnType<typeof getSql>;
 type Row = Record<string, any>;
+
+// Campaign plan, funding and ad-link queries have separate, explicit contracts.
+// Keeping these contracts typed prevents Map() from silently inferring unknown
+// keys/values and preserves product/plan identifiers through the report.
+type CampaignPlanLineRow = {
+  lineId: string;
+  planId: string;
+  productId: string;
+  budget: number | string | null;
+  scheduled: string | null;
+  productName: string | null;
+  platformCode: string | null;
+};
+type CampaignFundingRow = { id: string; fundingOn: string | null };
+type CampaignAdLinkRow = {
+  lineId: string;
+  platform: string | null;
+  accountId: string | null;
+  campaignId: string | null;
+  campaignName: string | null;
+  linkedOn: string | null;
+};
+type CampaignLine = Omit<CampaignPlanLineRow, 'budget'> & {
+  budget: number;
+  fundingOn: string | null;
+  link: CampaignAdLinkRow | null;
+};
+type LinkedCampaign = {
+  key: string;
+  campaignId: string;
+  platform: string;
+  accountId: string;
+  planIds: Set<string>;
+};
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const finite = (x: unknown) => Number.isFinite(Number(x)) ? Number(x) : 0;
 const norm = (x: unknown) => String(x ?? '').trim().toLocaleLowerCase('ar').replace(/\s+/g, ' ');
@@ -44,11 +78,11 @@ async function campaignPlans(sql: Sql, ids: string[] | null) {
   return rows.map(row => ({ ...row, plannedBudget: finite(row.plannedBudget), productCount: finite(row.productCount) }));
 }
 
-async function campaignLines(sql: Sql, ids: string[]) {
+async function campaignLines(sql: Sql, ids: string[]): Promise<CampaignLine[]> {
   const [flags] = await sql<{ meta: boolean; links: boolean }[]>`
     select to_regclass('marketing.strategy_plan_line_meta') is not null as meta,
       to_regclass('marketing.strategy_campaign_links') is not null as links`;
-  const rows = await sql<Row[]>`
+  const rows = await sql<CampaignPlanLineRow[]>`
     select l.id::text as "lineId",l.plan_id::text as "planId",l.product_id::text as "productId",
       l.budget_amount::numeric as budget,l.scheduled_on::text as scheduled,
       wi.idea_name as "productName",pf.code as "platformCode"
@@ -57,17 +91,21 @@ async function campaignLines(sql: Sql, ids: string[]) {
     left join marketing.platforms pf on pf.id=pt.platform_id
     where l.plan_id=any(${ids}::uuid[]) and l.is_deleted=false`;
   const lineIds = rows.map(row => row.lineId);
-  const dates = flags?.meta && lineIds.length ? await sql<Row[]>`
+  const dates: CampaignFundingRow[] = flags?.meta && lineIds.length ? await sql<CampaignFundingRow[]>`
     select line_id::text as id,funding_on::text as "fundingOn"
     from marketing.strategy_plan_line_meta where line_id=any(${lineIds}::uuid[])` : [];
-  const links = flags?.links && lineIds.length ? await sql<Row[]>`
+  const links: CampaignAdLinkRow[] = flags?.links && lineIds.length ? await sql<CampaignAdLinkRow[]>`
     select line_id::text as "lineId",platform,account_id as "accountId",
       campaign_id as "campaignId",campaign_name as "campaignName",linked_on::text as "linkedOn"
     from marketing.strategy_campaign_links where line_id=any(${lineIds}::uuid[])` : [];
-  const datesMap = new Map(dates.map(row => [row.id, row.fundingOn]));
-  const linksMap = new Map(links.map(row => [row.lineId, row]));
-  return rows.map(row => ({...row, budget: finite(row.budget), fundingOn: datesMap.get(row.lineId) || null,
-    link: linksMap.get(row.lineId) || null }));
+  const datesByLine = new Map<string, string | null>(dates.map(date => [date.id, date.fundingOn]));
+  const linksByLine = new Map<string, CampaignAdLinkRow>(links.map(link => [link.lineId, link]));
+  return rows.map(row => ({
+    ...row,
+    budget: finite(row.budget),
+    fundingOn: datesByLine.get(row.lineId) ?? null,
+    link: linksByLine.get(row.lineId) ?? null,
+  }));
 }
 
 /** The selected ad-campaign IDs are evidence; names alone are not. Matching a
@@ -148,7 +186,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         fundingOn:line.fundingOn || null,plannedBudget:line.budget,spend:null,interactions:null,leads:null,
         qualified:null,unqualified:null,sold:null,costPerLead:null,attribution:'unlinked'});
     }
-    const linked = new Map<string,{key:string;campaignId:string;platform:string;accountId:string;planIds:Set<string>}>();
+    const linked = new Map<string, LinkedCampaign>();
     for (const line of lines) if (line.link) {
       const platform = campaignReportPlatformCode(line.link.platform || line.platformCode);
       const key = `${platform}:${String(line.link.accountId)}:${String(line.link.campaignId)}`;
@@ -187,7 +225,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const agentId = view === 'crm' && uuid.test(String(req.query.agent || '')) ? String(req.query.agent) : '';
     result.agentId = agentId;
     result.crm = matched.length ? rollup(matched, agentId) : null;
-    const verifiedCampaign = new Map(externalIds.map(id=>[id,[...linked.values()].find(v=>v.campaignId===id)!]));
+    const verifiedCampaign = new Map<string, LinkedCampaign>();
+    for (const id of externalIds) {
+      const match = [...linked.values()].find(entry => entry.campaignId === id);
+      if (match) verifiedCampaign.set(id, match);
+    }
     const platformRows = new Map<string,Row[]>();
     for (const lead of matched) {
       const provider = verifiedCampaign.get(lead.externalCampaignId)?.platform || '';
