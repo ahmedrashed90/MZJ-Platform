@@ -8,6 +8,7 @@ import { hasPermission } from '../shared/system-access.js';
 import { campaignReportPlatformCode, validateCampaignReportRange, type CampaignReportRow } from '../shared/campaign-report.js';
 import { consolidatedCampaignReport } from './_marketing-campaign-report.js';
 import { campaignIdKey, campaignSourceProvider, extractCampaignEvidence, resolveEvidenceCampaign, uniqueCustomerRows, uniqueCampaignCustomerRows, partitionCampaignEvidenceForReport, type CampaignEvidence, type Attribution } from './_campaign-attribution-evidence.js';
+import type { CampaignAdDetailsPayload } from '../shared/campaign-ad-details.js';
 
 type Sql = ReturnType<typeof getSql>;
 type Row = Record<string, any>;
@@ -319,6 +320,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // campaign selectable without pretending a rolling ads window is lifetime spend.
     const providerFrom=periodStart > '2026-10-01' ? periodStart : '2026-10-01';
     const {from,to} = validateCampaignReportRange(providerFrom,today);
+    // On-demand drill-down ONLY in the standalone Marketing Campaign Reports page.
+    // Return BEFORE consolidated report/CRM/planning reads. Other views are unchanged.
+    if (mode === 'ad_details') {
+      if (view !== 'marketing') return res.status(403).json({ok:false,error:'هذه التفاصيل متاحة لتقارير التسويق فقط'});
+      const platform=String(req.query.platform||'').trim().toLowerCase();
+      const accountId=String(req.query.accountId||'').trim();
+      const campaignId=String(req.query.campaignId||'').trim();
+      if (!['tiktok','meta','snapchat'].includes(platform) || !accountId || !campaignId ||
+        accountId.length>180 || campaignId.length>180 || /[\u0000-\u001f]/.test(accountId+campaignId))
+        return res.status(400).json({ok:false,error:'معرّف الحملة أو المنصة غير صالح'});
+      const period=validateCampaignReportRange(req.query.from||from,req.query.to||to);
+      const details=platform==='meta' ? await (await import('./_marketing-meta-ads.js')).metaStandaloneCampaignAds(sql,accountId,campaignId,period.from,period.to)
+        : platform==='tiktok' ? await (await import('./_marketing-tiktok-ads.js')).tiktokStandaloneCampaignAds(sql,accountId,campaignId,period.from,period.to)
+        : await (await import('./_marketing-windsor-snapchat.js')).snapchatStandaloneCampaignAds(accountId,campaignId,period.from,period.to);
+      const payload:CampaignAdDetailsPayload={ok:true,platform:platform as CampaignAdDetailsPayload['platform'],
+        accountId,campaignId,from:period.from,to:period.to,currency:'SAR',
+        sourceCurrency:details.sourceCurrency,ads:details.ads,incomplete:details.incomplete,warnings:details.warnings};
+      res.setHeader('Cache-Control','private, no-store');
+      return res.status(200).json(payload);
+    }
     const paid = await consolidatedCampaignReport(sql,from,to,false);
     const imported = await importedCampaignCatalog(sql);
     const catalogRows = mergeCampaignCatalog(paid.rows,imported);

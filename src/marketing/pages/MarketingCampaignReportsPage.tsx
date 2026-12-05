@@ -3,6 +3,7 @@ import { ChartBar, FilePdf, ArrowClockwise } from '@phosphor-icons/react';
 import { marketingFetch } from '../api';
 import { PlanReport } from '../workflow/PlanReport';
 import { printCampaignInsightsPdf } from '../reporting/campaignInsightsPdf';
+import { CampaignAdsDetailsPanel } from '../reporting/CampaignAdsDetailsPanel';
 import { countText, moneyText, percentText, qualityLabel, platformText, type CampaignOption, type CampaignInsightReport } from '../reporting/campaignInsightsTypes';
 import '../reporting/campaignInsights.css';
 
@@ -13,6 +14,7 @@ export function MarketingCampaignReportsPage() {
   const [kind,setKind] = useState<'initial'|'final'>('final');
   const [report,setReport] = useState<CampaignInsightReport|null>(null);
   const [planModal,setPlanModal] = useState('');
+  const [detailCampaignId,setDetailCampaignId] = useState('');
   const [loading,setLoading] = useState(false);
   const [error,setError] = useState('');
   const [optionsError,setOptionsError] = useState('');
@@ -28,13 +30,16 @@ export function MarketingCampaignReportsPage() {
   const visibleCampaigns=useMemo(()=>options.filter(c=>`${c.name} ${c.planNo} ${c.accountName||''}`.toLowerCase().includes(campaignSearch.trim().toLowerCase())),[options,campaignSearch]);
   const selectedNames=useMemo(()=>options.filter(x=>selected.includes(x.id)).map(x=>x.name),[options,selected]);
   async function load(which: 'initial'|'final'=kind) {
-    setKind(which);setError('');setReport(null);
+    setKind(which);setError('');setReport(null);setDetailCampaignId('');
     if(!selected.length){setError('اختر حملة واحدة على الأقل');return}
     setLoading(true);
     try {
       const query=new URLSearchParams({view:'marketing',mode:which,keys:selected.join(',')});
       const data=await marketingFetch<CampaignInsightReport>(`/api/campaign-insights?${query}`);
       setReport(data);
+      // Single-campaign selection opens its real ads immediately; multiple
+      // campaigns remain individually expandable without duplicate requests.
+      if((data.campaigns||[]).length===1)setDetailCampaignId(data.campaigns![0].id);
     } catch(err){setError(err instanceof Error?err.message:'تعذر تحميل التقرير')}
     finally{setLoading(false)}
   }
@@ -61,7 +66,9 @@ export function MarketingCampaignReportsPage() {
           ['تم الانتهاء',countText(report.crm?.completed)],['تم البيع',countText(report.crm?.sold)],['نسبة جودة الحملة',percentText(report.quality)],
         ]).map(([title,value])=><article className="ci-kpi" key={title}><span>{title}</span><strong>{value}</strong>{title==='نسبة جودة الحملة'?<small>{qualityLabel(report.quality)}</small>:null}</article>)}
       </section>
-      <section className="ci-panel"><h2>الحملات الإعلانية من تفاعل النشر</h2><div className="ci-table-wrap"><table><thead><tr><th>المنصة</th><th>الحساب</th><th>الحملة</th></tr></thead><tbody>{(report.campaigns||[]).map(c=><tr key={c.id}><td>{c.planNo}</td><td>{c.accountName||c.accountId||'—'}</td><td>{c.name}</td></tr>)}</tbody></table></div></section>
+      <section className="ci-panel"><h2>الحملات الإعلانية من تفاعل النشر</h2><div className="ci-table-wrap"><table><thead><tr><th>المنصة</th><th>الحساب</th><th>الحملة</th><th>الإعلانات والمنتجات</th></tr></thead><tbody>{(report.campaigns||[]).map(c=><tr key={c.id}><td>{c.planNo}</td><td>{c.accountName||c.accountId||'—'}</td><td>{c.name}</td><td><button type="button" aria-expanded={detailCampaignId===c.id} onClick={()=>setDetailCampaignId(current=>current===c.id?'':c.id)}>{detailCampaignId===c.id?'إخفاء منتجات الحملة':'عرض منتجات الحملة'}</button></td></tr>)}</tbody></table></div>
+        {detailCampaignId?(report.campaigns||[]).filter(c=>c.id===detailCampaignId).map(c=><CampaignAdsDetailsPanel key={`${c.id}-${kind}`} campaign={c} from={report.from} to={report.to}/>):null}
+      </section>
       {report.plans.length>0?<section className="ci-panel"><h2>خطط التسويق المرتبطة بالحملات المختارة</h2><div className="ci-table-wrap"><table><thead><tr><th>رقم الحملة</th><th>الاسم</th><th>عدد المنتجات</th><th>الميزانية المخططة</th><th>من</th><th>إلى</th><th>التقرير الأساسي</th></tr></thead><tbody>{report.plans.map(p=><tr key={p.id}><td>{p.planNo}</td><td>{p.name}</td><td>{countText(p.productCount)}</td><td>{moneyText(p.plannedBudget)}</td><td>{p.from||'—'}</td><td>{p.to||'—'}</td><td><button onClick={()=>setPlanModal(p.id)}>فتح التقرير الأولي</button></td></tr>)}</tbody></table></div></section>:null}
       {kind==='final' && (report.crmByCampaign||[]).length>0 ? <section className="ci-panel"><h2>نتائج عملاء CRM لكل حملة مختارة</h2><div className="ci-table-wrap"><table><thead><tr><th>الحملة</th><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم الانتهاء</th><th>تم البيع</th><th>الجودة</th></tr></thead><tbody>{(report.crmByCampaign||[]).map(row=><tr key={row.key}><td>{row.name}</td><td>{platformText(row.displayPlatform||row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.completed)}</td><td>{countText(row.sold)}</td><td>{percentText(row.quality)}</td></tr>)}</tbody></table></div></section>:null}
       {kind==='final'?<section className="ci-panel"><h2>نتائج العملاء حسب المنصة</h2><div className="ci-table-wrap"><table><thead><tr><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم الانتهاء</th><th>تم البيع</th><th>الجودة</th></tr></thead><tbody>{(report.byPlatform||[]).map(r=><tr key={r.platform}><td>{platformText(r.platform)}</td><td>{countText(r.leads)}</td><td>{countText(r.unqualified)}</td><td>{countText(r.postponed)}</td><td>{countText(r.newCustomers)}</td><td>{countText(r.qualified)}</td><td>{countText(r.completed)}</td><td>{countText(r.sold)}</td><td>{percentText(r.quality)}</td></tr>)}</tbody></table></div></section>:null}

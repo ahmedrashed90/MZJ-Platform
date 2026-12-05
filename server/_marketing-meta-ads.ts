@@ -268,3 +268,87 @@ export async function saveMetaAdsCampaignManager(sql: Sql, input: {
 
 export const metaAdsTestHelpers = { metaAdsPreset, metaAdsTimeRange, metaLeadCount, budgetAmount, insightView, safeAccountId };
 
+
+/** On-demand, read-only ad media for Marketing's STANDALONE Campaign Reports.
+ * Does not change the existing paid-ads screens or consolidated report. */
+export async function metaStandaloneCampaignAds(sql: Sql, accountIdInput: string, campaignIdInput: string, from: string, to: string) {
+  const { adMediaUrl, adMetric, adMoneySar } = await import('../shared/campaign-ad-details.js');
+  const accountId = safeAccountId(accountIdInput);
+  const campaignId = clean(campaignIdInput);
+  if (!accountId || !CAMPAIGN_ID_RE.test(campaignId)) throw new Error('معرف حساب Meta أو الحملة غير صالح');
+  const credential = await adsCredential(sql);
+  if (!credential.token) throw new Error('Meta Ads غير متصل بصلاحية ads_read');
+  const accounts = await availableAccounts(credential.token);
+  const account = accounts.accounts.find(entry => entry.id === accountId);
+  if (!account) throw new Error('حساب Meta الإعلاني غير مصرح به للتوكن الحالي');
+  const parent = await graphGet(campaignId, credential.token, { fields: 'id,account_id' });
+  if (clean(parent.id) !== campaignId || safeAccountId(parent.account_id) !== accountId)
+    throw new Error('الحملة لا تتبع حساب Meta المحدد');
+  const warnings: string[] = [];
+  let adsList: {data:GraphRow[];more:boolean};
+  try {
+    adsList = await graphCollection(`${campaignId}/ads`, credential.token, {
+      fields: 'id,name,status,effective_status,adset{id,name},creative{id,thumbnail_url,object_type,object_story_spec,asset_feed_spec}', limit: '100',
+    }, 8);
+  } catch {
+    // Restricted asset fields must not hide an otherwise readable campaign.
+    adsList = await graphCollection(`${campaignId}/ads`, credential.token, {
+      fields: 'id,name,status,effective_status,adset{id,name},creative{id,thumbnail_url}', limit: '100',
+    }, 8);
+    warnings.push('بعض بيانات الصور والفيديوهات غير متاحة بصلاحية Meta الحالية؛ عرضنا المعاينات التي أعادتها المنصة.');
+  }
+  let insightList: {data:GraphRow[];more:boolean} = {data:[],more:false};
+  try {
+    insightList = await graphCollection(`${campaignId}/insights`, credential.token, {
+      level:'ad', fields:'ad_id,ad_name,impressions,clicks,spend,actions,video_play_actions',
+      time_range:JSON.stringify({since:from,until:to}),limit:'100',
+    }, 8);
+  } catch {
+    // Some ad accounts reject video_play_actions. Keep basic ad metrics.
+    try {
+      insightList = await graphCollection(`${campaignId}/insights`, credential.token, {
+        level:'ad', fields:'ad_id,ad_name,impressions,clicks,spend,actions',
+        time_range:JSON.stringify({since:from,until:to}),limit:'100',
+      }, 8);
+    } catch { warnings.push('تعذر جلب إحصائيات الإعلانات الفردية من Meta لهذه الفترة.'); }
+  }
+  const byId = new Map(insightList.data.map(row => [clean(row.ad_id),row]));
+  const seen = new Set<string>();
+  const ads = adsList.data.filter(ad => {
+    const id=clean(ad.id);
+    if (!id || seen.has(id)) return false;
+    seen.add(id); return true;
+  }).map(ad => {
+    const creative = ad.creative || {};
+    const spec = creative.object_story_spec || {};
+    const link = spec.link_data || {};
+    const video = spec.video_data || {};
+    const feed = creative.asset_feed_spec || {};
+    const children = rows(link.child_attachments);
+    const feedImages = rows(feed.images);
+    const feedVideos = rows(feed.videos);
+    const urls = [...children.map(item=>adMediaUrl(item.picture||item.image_url)),
+      adMediaUrl(link.picture),adMediaUrl(spec.photo_data?.url),
+      adMediaUrl(video.image_url),adMediaUrl(creative.thumbnail_url)].filter(Boolean);
+    const mediaUrls = [...new Set(urls)].slice(0,15);
+    const carousel = children.length>1 || feedImages.length>1 || feedVideos.length>1;
+    const videoType = Boolean(video.video_id || creative.video_id || feedVideos.length || clean(creative.object_type).toUpperCase()==='VIDEO');
+    const kind = carousel ? 'carousel' as const : videoType ? 'video' as const : mediaUrls.length ? 'image' as const : 'unknown' as const;
+    const insight = byId.get(clean(ad.id));
+    const data = insight ? insightView(insight) : null;
+    const views = insight ? rows(insight.video_play_actions).map(r=>adMetric(r.value)).find(x=>x!==null) ?? null : null;
+    return {
+      adId:clean(ad.id),name:clean(ad.name)||'إعلان بدون اسم',groupId:clean(ad.adset?.id),
+      groupName:clean(ad.adset?.name), status:clean(ad.effective_status||ad.status),
+      creativeId:clean(creative.id),kind,thumbnailUrl:adMediaUrl(creative.thumbnail_url),mediaUrls,
+      videoUrl:'',spend:adMoneySar(insight?.spend,account.currency),
+      impressions:insight?adMetric(data?.impressions):null,clicks:insight?adMetric(data?.clicks):null,
+      leads:insight?adMetric(data?.leads):null,interactions:insight?adMetric(data?.interactions):null,
+      videoViews:views,
+    };
+  });
+  if (adsList.more || insightList.more) warnings.push('المنصة لديها صفحات إضافية من الإعلانات أو النتائج؛ الأرقام الجزئية ليست إجمالي الحملة.');
+  if (!ads.length) warnings.push('الحملة لا تحتوي إعلانات متاحة لقراءة هذا الحساب.');
+  if (ads.some(ad=>ad.kind==='carousel' && ad.mediaUrls.length<2)) warnings.push('بعض الكاروسيل يعرض صورة معاينة فقط؛ Meta لم يرجع روابط جميع الأصول.');
+  return {ads,sourceCurrency:account.currency,warnings,incomplete:adsList.more||insightList.more};
+}

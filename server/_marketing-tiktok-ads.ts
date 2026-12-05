@@ -757,3 +757,148 @@ export async function createPausedTikTokAdsAd(sql: Sql, input: Json) {
 
 /** Testable pure pieces; never includes tokens. */
 export const tiktokAdsTestHelpers = { period, parseSse, unpackMcpResult, getAuthorizedAccountsResponse, reportValuesFromRow, advertiserId, campaignId };
+
+/** Media-library lookups are read-only; MCP tools can vary by account/app.
+ * Fall back to TikTok's documented GET endpoints without changing the OAuth
+ * token or the existing reporting/creation logic. Credentials stay in headers. */
+async function readStandaloneTikTokMedia(token: string, accountId: string,
+  tool: 'file_video_ad_info'|'file_image_ad_info', ids: string[]) {
+  const field=tool==='file_video_ad_info'?'video_ids':'image_ids';
+  try {return await execute(token,tool,{advertiser_id:accountId,[field]:ids},10_000);}
+  catch {
+    const path=tool==='file_video_ad_info'?'file/video/ad/info/':'file/image/ad/info/';
+    const url=new URL(`https://business-api.tiktok.com/open_api/v1.3/${path}`);
+    url.searchParams.set('advertiser_id',accountId);
+    url.searchParams.set(field,JSON.stringify(ids));
+    const response=await fetch(url,{headers:{'Access-Token':token,Accept:'application/json'},
+      signal:AbortSignal.timeout(9_000)});
+    if(!response.ok)throw new Error('TikTok asset library is unavailable');
+    const payload=object(await response.json().catch(()=>({})));
+    if(Number(payload.code)!==0)throw new Error('TikTok media metadata unavailable');
+    return payload;
+  }
+}
+
+/** Read-only on-demand ads inside ONE advertiser/campaign for the independent
+ * Marketing > Campaign Reports page. Uses the saved MCP OAuth and never writes. */
+export async function tiktokStandaloneCampaignAds(sql: Sql, accountIdInput: string, campaignIdInput: string, from: string, to: string) {
+  const {adMetric,adMediaUrl,adMoneySar} = await import('../shared/campaign-ad-details.js');
+  const accountId=advertiserId(accountIdInput), selectedCampaign=campaignId(campaignIdInput);
+  if (!accountId || !selectedCampaign) throw new Error('معرف حساب TikTok أو الحملة غير صالح');
+  return withTikTokAuth(sql, async token => {
+    const account = (await discoverAccounts(token)).find(item=>item.id===accountId);
+    if (!account) throw new Error('حساب TikTok الإعلاني غير مصرح به للتوكن الحالي');
+    const parent = await execute(token,'campaign_get',{
+      advertiser_id:accountId,filtering:{campaign_ids:[selectedCampaign]},page:1,page_size:20,
+    },17_000);
+    if (!list(object(parent.data).list).some(row=>clean(row.campaign_id)===selectedCampaign))
+      throw new Error('حملة TikTok غير موجودة ضمن الحساب المصرح به');
+    const warnings:string[]=[];
+    const rawAds:Json[]=[];
+    let incomplete=false;
+    for(let page=1;page<=10;page++) {
+      const result=await execute(token,'ad_get',{
+        advertiser_id:accountId,filtering:{campaign_ids:[selectedCampaign]},page,page_size:100,
+      },19_000);
+      const data=object(result.data),chunk=list(data.list);
+      rawAds.push(...chunk.filter(row=>clean(row.campaign_id)===selectedCampaign));
+      const totalPages=Number(object(data.page_info).total_page)||0;
+      if(!chunk.length || totalPages<=page) break;
+      if(page===10){incomplete=true;break;}
+    }
+    // Ad-group labels are optional: never hide individual ads on group API failures.
+    const groups=new Map<string,string>();
+    try {
+      for(let page=1;page<=5;page++) {
+        const result=await execute(token,'adgroup_get',{
+          advertiser_id:accountId,filtering:{campaign_ids:[selectedCampaign]},page,page_size:100,
+        },16_000);
+        const data=object(result.data),chunk=list(data.list);
+        for(const row of chunk) if(clean(row.campaign_id)===selectedCampaign)
+          groups.set(clean(row.adgroup_id),clean(row.adgroup_name));
+        if(!chunk.length || (Number(object(data.page_info).total_page)||0)<=page)break;
+        if(page===5){warnings.push('بعض أسماء المجموعات الإعلانية قد لا تظهر بسبب حد الصفحات.');break;}
+      }
+    } catch {warnings.push('تعذر قراءة أسماء بعض المجموعات؛ الإعلانات نفسها معروضة.');}
+    // Reporting BASIC / AUCTION_AD uses ad_id, never campaign_id totals.
+    const metricRows=new Map<string,Json>();
+    try {
+      const allowed=await getReportMetricOptions(token);
+      const base=['spend','impressions','clicks'].filter(field=>!allowed||allowed.has(field));
+      const extras=['onsite_form','likes','comments','shares','engagements','engagement','video_play_actions'].filter(field=>allowed?.has(field));
+      const leadFields=allowed && !allowed.has('onsite_form')?[]:['onsite_form'];
+      // Keep the lead metric if an account rejects optional engagement/video fields.
+      const tries=[ [...base,...(allowed ? extras : ['onsite_form'])], [...base,...leadFields], base]
+        .filter(fields=>fields.length);
+      let completed=false;
+      for(const metrics of tries) {
+        try {
+          metricRows.clear();
+          for(let page=1;page<=10;page++) {
+            const result=await execute(token,'report_integrated_get',{
+              advertiser_id:accountId,report_type:'BASIC',data_level:'AUCTION_AD',
+              dimensions:['ad_id'],metrics,start_date:from,end_date:to,page,page_size:1000,
+            },21_000);
+            const data=object(result.data),chunk=list(data.list);
+            for(const row of chunk) {
+              const id=clean(object(row.dimensions).ad_id||row.ad_id);
+              if(id)metricRows.set(id,object(row.metrics));
+            }
+            if(!chunk.length || (Number(object(data.page_info).total_page)||0)<=page)break;
+            if(page===10){incomplete=true;break;}
+          }
+          completed=true;break;
+        }catch { metricRows.clear(); }
+      }
+      if(!completed)warnings.push('إحصائيات الإعلان الفردي غير متاحة من TikTok MCP لهذه الفترة؛ عرضنا بيانات الإعلانات المتاحة.');
+    } catch {warnings.push('تعذر قراءة أداء الإعلانات الفردية من TikTok MCP.');}
+    const videoIds=[...new Set(rawAds.map(ad=>clean(ad.video_id)).filter(Boolean))].slice(0,60);
+    const imageIds=[...new Set(rawAds.flatMap(ad=>Array.isArray(ad.image_ids)?ad.image_ids.map(clean):[]).filter(Boolean))].slice(0,100);
+    if(rawAds.some(ad=>clean(ad.video_id)) && videoIds.length===60)warnings.push('تم الاكتفاء بالدفعة الأولى من معاينات الفيديوهات (60 أصلًا) عند تجاوز الحد.');
+    if(rawAds.some(ad=>Array.isArray(ad.image_ids)&&ad.image_ids.length) && imageIds.length===100)warnings.push('تم الاكتفاء بالدفعة الأولى من معاينات الصور (100 أصل) عند تجاوز الحد.');
+    const videos=new Map<string,Json>(),images=new Map<string,Json>();
+    if(videoIds.length) {
+      try {
+        const result=await readStandaloneTikTokMedia(token,accountId,'file_video_ad_info',videoIds);
+        for(const item of list(object(result.data).list))videos.set(clean(item.video_id),item);
+      } catch {warnings.push('TikTok MCP لم يتيح روابط معاينة بعض الفيديوهات؛ أسماء الإعلانات والإحصائيات ما زالت متاحة.');}
+    }
+    if(imageIds.length) {
+      try {
+        const result=await readStandaloneTikTokMedia(token,accountId,'file_image_ad_info',imageIds);
+        for(const item of list(object(result.data).list))images.set(clean(item.image_id),item);
+      } catch {warnings.push('TikTok MCP لم يتيح روابط بعض الصور؛ لن نفترض وجود معاينة غير مؤكدة.');}
+    }
+    const seen=new Set<string>();
+    const ads=rawAds.filter(ad=>{
+      const id=clean(ad.ad_id);
+      if(!id || seen.has(id))return false;
+      seen.add(id);return true;
+    }).map(ad=>{
+      const id=clean(ad.ad_id),videoId=clean(ad.video_id),video=videos.get(videoId)||{};
+      const ids=Array.isArray(ad.image_ids)?ad.image_ids.map(clean).filter(Boolean):[];
+      const photoUrls=ids.map(imageId=>{
+        const image=images.get(imageId)||{};
+        return adMediaUrl(image.image_url||image.url||image.preview_url);
+      }).filter(Boolean);
+      const preview=adMediaUrl(video.video_cover_url||ad.video_cover_url||ad.thumbnail_url||ad.preview_image_url);
+      const videoUrl=adMediaUrl(video.preview_url||ad.preview_url);
+      const mediaUrls=[...new Set([...photoUrls,...(preview?[preview]:[])])];
+      const kind=ids.length>1 ? 'carousel' as const : videoId||clean(ad.tiktok_item_id) ? 'video' as const : ids.length===1 ? 'image' as const : 'unknown' as const;
+      const metrics=metricRows.get(id);
+      const likes=adMetric(metrics?.likes),comments=adMetric(metrics?.comments),shares=adMetric(metrics?.shares);
+      const interactions=likes!==null&&comments!==null&&shares!==null?likes+comments+shares
+        :adMetric(metrics?.engagements??metrics?.engagement);
+      return {adId:id,name:clean(ad.ad_name)||'إعلان بدون اسم',groupId:clean(ad.adgroup_id),
+        groupName:groups.get(clean(ad.adgroup_id))||'',status:clean(ad.operation_status||ad.secondary_status),
+        creativeId:videoId||ids[0]||clean(ad.tiktok_item_id),kind,thumbnailUrl:preview||mediaUrls[0]||'',
+        mediaUrls,videoUrl,spend:adMoneySar(metrics?.spend,account.currency),
+        impressions:adMetric(metrics?.impressions),clicks:adMetric(metrics?.clicks),
+        leads:adMetric(metrics?.onsite_form),interactions,videoViews:adMetric(metrics?.video_play_actions)};
+    });
+    if(!account.currency) warnings.push('عملة حساب TikTok غير متاحة؛ عرض المصروف بالريال يتطلب تحديد العملة من الحساب.');
+    if(incomplete)warnings.push('تجاوزت الإعلانات أو الإحصائيات حد الصفحات؛ النتائج المعروضة جزئية.');
+    if(!ads.length)warnings.push('لا توجد إعلانات راجعة من TikTok لهذه الحملة.');
+    return {ads,sourceCurrency:account.currency,warnings,incomplete};
+  });
+}

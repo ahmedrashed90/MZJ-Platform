@@ -178,3 +178,112 @@ export async function windsorSnapchatAdsData(from: string, to: string, fresh = f
   if (!fresh || fallbackNotice) return payload;
   return { ...payload, note: 'تم طلب قراءة جديدة من Windsor.ai؛ لكن البيانات الحديثة قد تظل مخزنة لدى Windsor حسب فترة التحديث واشتراك الحساب. وقت التقرير لا يثبت وقت تحديث Snapchat الفعلي.' };
 }
+
+/** Selected Snapchat campaign's ACTUAL ads, fetched only on expanding a campaign
+ * in standalone Marketing Campaign Reports. Metrics and creative URL queries are
+ * separate because Windsor creative_media_url disables aggregation. */
+export async function snapchatStandaloneCampaignAds(accountId: string, campaignId: string, from: string, to: string) {
+  const {adMetric,adMediaUrl,adMoneySar}=await import('../shared/campaign-ad-details.js');
+  validateCampaignReportRange(from,to);
+  const key=text(process.env.WINDSOR_SNAPCHAT_API_KEY);
+  if(!key)throw new Error('Windsor.ai غير مرتبط: مفتاح Snapchat غير متاح');
+  const warnings:string[]=[];
+  const base=['date','source','campaign','campaign_id','account_id','account_name',
+    'ad_id','ad_name','ad_squad_id','ad_squad_name','currency','spend','native_leads','clicks'];
+  let records:Json[]=[];
+  let usedFields:string[]=[];
+  const fieldSets=[ [...base,'engagements','impressions','video_views'],[...base,'impressions'],base ];
+  let error:unknown;
+  for(const fields of fieldSets){
+    try{
+      records=(await windsorRows(key,from,to,fields,'snapchat')) as Json[];
+      usedFields=fields;break;
+    }catch(e){error=e;}
+  }
+  if(!usedFields.length)throw error||new Error('تعذر قراءة إعلانات Snapchat من Windsor.ai');
+  if(usedFields.length!==fieldSets[0].length)warnings.push('بعض مؤشرات إعلانات Snapchat غير متاحة في اتصال Windsor الحالي.');
+  type Acc={id:string;name:string;groupId:string;groupName:string;spend:number;clicks:number;leads:number;interactions:number;
+    impressions:number;videoViews:number;currency:string;missing:Set<string>;dates:Set<string>};
+  const adsById=new Map<string,Acc>();
+  const duplicates=new Set<string>();
+  let skipped=0;
+  for(const raw of records){
+    const r=rowObject(raw),source=text(r.source||r.datasource).toLowerCase();
+    if(source && !source.includes('snap'))continue;
+    const rowAccount=text(r.account_id)||text(r.account_name);
+    const rowCampaign=text(r.campaign_id)||text(r.campaign);
+    if(rowAccount!==accountId || rowCampaign!==campaignId)continue;
+    const id=text(r.ad_id);
+    if(!id){skipped++;continue;}
+    const day=text(r.date).slice(0,10);
+    if(day<from||day>to)continue;
+    const vals=['spend','clicks','native_leads','engagements','impressions','video_views'] as const;
+    const finger=JSON.stringify([id,day,...vals.map(field=>adMetric(r[field]))]);
+    if(duplicates.has(finger))continue;
+    duplicates.add(finger);
+    let ad=adsById.get(id);
+    if(!ad){
+      ad={id,name:text(r.ad_name)||'إعلان بدون اسم',groupId:text(r.ad_squad_id),groupName:text(r.ad_squad_name),
+        spend:0,clicks:0,leads:0,interactions:0,impressions:0,videoViews:0,
+        currency:text(r.currency||process.env.WINDSOR_SNAPCHAT_CURRENCY).toUpperCase(),
+        missing:new Set(),dates:new Set()};
+      adsById.set(id,ad);
+    }
+    if(ad.dates.has(day)){
+      // Multiple different metric rows for one ad/day are ambiguous. Never
+      // inflate daily totals by summing them as though they were unique days.
+      ad.missing.add('spend');ad.missing.add('clicks');ad.missing.add('native_leads');
+      ad.missing.add('engagements');ad.missing.add('impressions');ad.missing.add('video_views');
+      continue;
+    }
+    ad.dates.add(day);
+    for(const field of vals){
+      const value=adMetric(r[field]);
+      if(value===null){ad.missing.add(field);continue;}
+      if(field==='native_leads')ad.leads+=value;
+      else if(field==='spend')ad.spend+=value;
+      else if(field==='clicks')ad.clicks+=value;
+      else if(field==='engagements')ad.interactions+=value;
+      else if(field==='impressions')ad.impressions+=value;
+      else ad.videoViews+=value;
+    }
+  }
+  if(skipped)warnings.push(`لم تُعرض ${skipped} سجلات لا تحتوي معرّف إعلان؛ لن ننسبها إلى منتج غير موثق.`);
+  if(adsById.size===0)warnings.push('Windsor لم يرجع إعلانات ذات معرّفات مؤكدة لهذه الحملة.');
+  const media=new Map<string,{id:string;url:string;thumbnail:string}>();
+  if(adsById.size){
+    try{
+      // This query deliberately has no spend/lead fields: adding media URLs
+      // makes Windsor return individual records and would double-count costs.
+      const urls=(await windsorRows(key,from,to,['date','source','campaign','campaign_id','account_id','account_name',
+        'ad_id','creative_id','creative_media_url','thumbnail_url'],'snapchat')) as Json[];
+      for(const raw of urls){
+        const r=rowObject(raw);
+        if((text(r.account_id)||text(r.account_name))!==accountId ||
+          (text(r.campaign_id)||text(r.campaign))!==campaignId || !adsById.has(text(r.ad_id)))continue;
+        if(!media.has(text(r.ad_id)))media.set(text(r.ad_id),{
+          id:text(r.creative_id),url:adMediaUrl(r.creative_media_url),thumbnail:adMediaUrl(r.thumbnail_url),
+        });
+      }
+    }catch{warnings.push('روابط معاينة Snapchat غير متاحة من Windsor حاليًا؛ بيانات الأداء محفوظة.');}
+  }
+  const ads=[...adsById.values()].map(ad=>{
+    const asset=media.get(ad.id),url=asset?.url||'',thumbnail=asset?.thumbnail||'';
+    const video=/\.(?:mp4|mov|m3u8)(?:\?|$)/i.test(url);
+    const image=/\.(?:jpe?g|png|webp|gif)(?:\?|$)/i.test(url);
+    const mediaUrls=[...new Set([url,thumbnail].filter(Boolean))];
+    return {adId:ad.id,name:ad.name,groupId:ad.groupId,groupName:ad.groupName,status:'',
+      creativeId:asset?.id||'',kind:video?'video' as const:image?'image' as const:'unknown' as const,
+      thumbnailUrl:thumbnail||(image?url:''),mediaUrls:video?thumbnail?[thumbnail]:[]:image?mediaUrls:thumbnail?[thumbnail]:[],
+      videoUrl:video?url:'',spend:ad.missing.has('spend')?null:adMoneySar(ad.spend,ad.currency),
+      clicks:ad.missing.has('clicks')?null:ad.clicks,
+      leads:ad.missing.has('native_leads')?null:ad.leads,
+      interactions:ad.missing.has('engagements')?null:ad.interactions,
+      impressions:ad.missing.has('impressions')?null:ad.impressions,
+      videoViews:ad.missing.has('video_views')?null:ad.videoViews};
+  });
+  if(ads.some(ad=>ad.spend===null))warnings.push('بعض بيانات الصرف غير مكتملة أو عملة الحساب غير مدعومة؛ لم تُعرض أرقام تقديرية.');
+  if(records.length>=35000)warnings.push('وصلت نتيجة Windsor إلى حد الصفوف؛ قد تكون أرقام الإعلانات جزئية.');
+  return {ads,sourceCurrency:adsById.values().next().value?.currency||'',warnings,
+    incomplete:records.length>=35000};
+}
