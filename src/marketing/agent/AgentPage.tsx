@@ -3,6 +3,7 @@ import { Robot, PaperPlaneRight, CheckCircle, XCircle, ArrowClockwise, Tray, Boo
 import { marketingFetch } from "../api";
 import { LiveDashboard } from "./LiveDashboard";
 import { PublishBrief } from "./PublishBrief";
+import { TaskPlanPreview } from "./TaskPlanPreview";
 import "./agent.css";
 
 type Msg = { role: "user" | "assistant"; content: string };
@@ -17,7 +18,7 @@ const IDEA_TYPES: [string, string][] = [["image", "صور"], ["video", "فيدي
 const SUGGESTIONS = ["إيه وضع التسويق النهارده؟", "إيه التاسكات المتأخرة؟ ولو فيه تأخير ضيفه للصندوق", "اعرض جدول النشر الأسبوع الجاي", "لخّص الأجندات الحالية"];
 
 export function AgentPage() {
-  const [tab, setTab] = useState<"inbox" | "chat" | "knowledge" | "log">("inbox");
+  const [tab, setTab] = useState<"inbox" | "chat" | "plan" | "knowledge" | "log">("inbox");
   const [sections, setSections] = useState<{ key: string; title: string; chars: number }[]>([]);
   const [kKey, setKKey] = useState("");
   const [kBody, setKBody] = useState("");
@@ -161,6 +162,7 @@ export function AgentPage() {
       <div className="agent-tabs" role="tablist" aria-label="أقسام مدير التسويق الذكي">
         <button type="button" role="tab" aria-selected={tab === "inbox"} className={tab === "inbox" ? "on" : ""} onClick={() => setTab("inbox")}><Tray size={16} /> صندوق الموافقات{status?.pending ? <b>{status.pending}</b> : null}</button>
         <button type="button" role="tab" aria-selected={tab === "chat"} className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}><Robot size={16} /> المحادثة</button>
+        <button type="button" role="tab" aria-selected={tab === "plan"} className={tab === "plan" ? "on" : ""} onClick={() => setTab("plan")}><ChartBar size={18} /> تجهيز التكليفات</button>
         <button type="button" role="tab" aria-selected={tab === "knowledge"} className={tab === "knowledge" ? "on" : ""} onClick={() => setTab("knowledge")}><BookOpen size={18} /> مكتبة المعرفة</button>
         <button type="button" role="tab" aria-selected={tab === "log"} className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}><ClockCounterClockwise size={18} /> سجل النشاط</button>
         <button type="button" className="agent-refresh" onClick={() => { void loadStatus(tab === "log"); if (tab === "inbox") void loadInbox(); }} aria-label="تحديث"><ArrowClockwise size={16} /></button>
@@ -261,6 +263,8 @@ export function AgentPage() {
           </form>
         </section>
       ) : null}
+
+      {tab === "plan" ? <TaskPlanPreview /> : null}
 
       {tab === "knowledge" ? (
         <section className="agent-card agent-knowledge">

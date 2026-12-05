@@ -10,6 +10,7 @@ import { attentionLines, liveSnapshot } from "./_agent-live.js";
 import { missingLinks, publishBrief } from "./_agent-publish-brief.js";
 import { riyadhToday } from "./_agent-live.js";
 import { approveProposal, decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
+import { taskPlanPreview } from "./_agent-taskplan-preview.js";
 
 /** /api/agent — owner (platform.superadmin) only. Phase 1: read-only chat + status + audit view. */
 export default async function handler(request: VercelRequest, response: VercelResponse) {
@@ -44,6 +45,13 @@ export default async function handler(request: VercelRequest, response: VercelRe
           const date = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : riyadhToday();
           return response.status(200).json({ ok: true, date, ...(await publishBrief({ from: date, to: date })) });
         } catch (error) { return response.status(200).json({ ok: false, error: error instanceof Error ? error.message : "تعذر قراءة بيان النشر" }); }
+      }
+      if (request.query.task_plan === "1") {
+        try {
+          return response.status(200).json(await taskPlanPreview({
+            year: Number(request.query.year), month: Number(request.query.month), najiStart: String(request.query.naji || "").trim() || undefined,
+          }));
+        } catch (error) { return response.status(200).json({ ok: false, error: error instanceof Error ? error.message : "تعذر بناء جدول التكليفات" }); }
       }
       if (request.query.stock === "1") {
         try { return response.status(200).json(await strategyRead("idea_stock", {})); }

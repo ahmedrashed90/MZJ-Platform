@@ -1,0 +1,27 @@
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+const preview = read("server/agent/_agent-taskplan-preview.ts");
+const index = read("server/agent/index.ts");
+const page = read("src/marketing/agent/AgentPage.tsx");
+const comp = read("src/marketing/agent/TaskPlanPreview.tsx");
+const tools = read("server/agent/_agent-tools.ts");
+
+// read-only: only the ideas_list read, no database or strategy write
+assert.match(preview, /strategyRead\("ideas_list"/);
+assert.doesNotMatch(preview, /getSql|insert\s+into|update\s+marketing|push_idea|confirm_cars|mark_assignment_pending|link_idea_usage|fetch\(/i);
+// no Claude call
+assert.doesNotMatch(preview, /_agent-claude|anthropic/i);
+// route is GET-only (inside the GET branch, before the POST handling)
+const getBranch = index.slice(0, index.indexOf('if (request.method !== "POST")'));
+assert.match(getBranch, /request\.query\.task_plan === "1"/);
+// tab + component
+assert.match(page, /TaskPlanPreview/);
+assert.match(page, /aria-selected=\{tab === "plan"\}/);
+assert.match(comp, /data-testid="task-plan"/);
+assert.match(comp, /لا ينشئ تاسكًا/);
+// nothing is created from the component: it only reads
+assert.doesNotMatch(comp, /method:\s*"POST"/);
+// agent write tools still never accept dates (date lock untouched)
+assert.match(tools, /propose_task_plan[\s\S]{0,400}mode: "read"/);
+console.log("agent task plan preview OK");

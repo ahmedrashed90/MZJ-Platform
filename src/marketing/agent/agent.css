@@ -136,3 +136,8 @@
   .agent-page .agent-ideas-row, .agent-page .agent-log { grid-template-columns: minmax(0,1fr); }
 }
 @media (prefers-reduced-motion: reduce) { .agent-page button { transition: none; } }
+
+.agent-taskplan label { display: inline-flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.agent-taskplan-block { margin-top: 14px; }
+.agent-taskplan-block tr.missing td { color: #b42318; background: #fef3f2; }
+.agent-note.bad { color: #b42318; }
