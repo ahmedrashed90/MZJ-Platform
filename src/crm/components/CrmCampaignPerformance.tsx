@@ -77,7 +77,7 @@ export function CrmCampaignPerformance(){
   return <section className="crm-panel crm-report-section crm-campaign-report" aria-label="تقرير المندوب في الحملات" dir="rtl">
     <header className="crm-campaign-title">
       <div><h2><ChartBar size={22} weight="duotone"/> تقرير المندوب في الحملات</h2>
-        <p>عملاء الحملات الإعلانية، الحالات الحالية وجودة المندوب — دون تغيير بيانات المبيعات أو فلاتر التاريخ</p>
+
       </div><span className="crm-campaign-subtitle">نتائج موثقة من CRM</span>
     </header>
     <div className="crm-campaign-toolbar">
@@ -93,7 +93,7 @@ export function CrmCampaignPerformance(){
       <div className="crm-campaign-picker-heading">
         <div className="crm-campaign-picker-heading-copy">
           <h3>الحملات الإعلانية</h3>
-          <p>اختر الحملات التي تريد قياس أداء المندوب فيها. القائمة قابلة للبحث والتصفية بدون تمرير طويل.</p>
+
         </div>
         <div className="crm-campaign-picker-header-actions">
           <div className="crm-campaign-selection-summary" aria-live="polite">
@@ -159,7 +159,7 @@ export function CrmCampaignPerformance(){
                 onChange={e=>changeCampaign(c.id,e.target.checked)}/>
               <span className="crm-campaign-option-detail">
                 <strong dir="auto" title={c.name}>{c.name}</strong>
-                <small dir="auto">{c.accountName||c.accountId||'حساب غير محدد'}</small>
+                <small dir="auto">{c.accountName||c.accountId||'—'}</small>
               </span>
               <span className="crm-campaign-provider-tag">{platformText(c.platform||'')}</span>
             </label>)}
@@ -175,7 +175,6 @@ export function CrmCampaignPerformance(){
               onClick={()=>setCampaignPage(page=>Math.min(maxPage,page+1))}>التالي <CaretLeft size={17} aria-hidden="true"/></button>
           </div>
         </div>
-        <p className="crm-campaign-picker-footnote">التحديد من نتائج البحث الحالية حتى {selectionLimit} حملة. اختيار المندوب أو الحملة لا يغيّر بيانات العملاء الأصلية.</p>
         {selected.length>=selectionLimit?<p className="crm-campaign-picker-limit">وصلت للحد الأقصى ({selectionLimit} حملة). احذف حملة من المحددة لإضافة غيرها.</p>:null}
       </div>:null}
     </section>
@@ -185,25 +184,25 @@ export function CrmCampaignPerformance(){
       <div className="crm-campaign-kpis">{[
         ['إجمالي العملاء',countText(report.crm?.leads)],['غير مؤهل',countText(report.crm?.unqualified)],
         ['مؤجل',countText(report.crm?.postponed)],['عميل جديد',countText(report.crm?.newCustomers)],
-        ['مؤهل',countText(report.crm?.qualified)],['تم البيع',countText(report.crm?.sold)],
+        ['مؤهل',countText(report.crm?.qualified)],['تم الانتهاء',countText(report.crm?.completed)],['تم البيع',countText(report.crm?.sold)],
         ['نسبة جودة المندوب',percentText(report.quality)],
       ].map(([name,value])=><article key={name}><span>{name}</span><strong>{value}</strong>
         {name==='نسبة جودة المندوب'?<small>{qualityLabel(report.quality)}</small>:null}</article>)}
       </div>
-      <section className="crm-campaign-group"><div className="crm-campaign-group-head"><h3>نتائج كل حملة</h3><p>نفس العميل يُحسب مرة واحدة لكل حملة، وبدون تغيير حالة العميل أو طلباته.</p></div>
-        <div className="crm-table-shell"><table className="crm-table reports"><thead><tr><th>الحملة</th><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم البيع</th><th>الجودة</th></tr></thead>
-          <tbody>{(report.crmByCampaign||[]).map(row=><tr key={row.key}><td><strong>{row.name}</strong></td><td>{platformText(row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.sold)}</td><td><span className="crm-quality-pill sales">{percentText(row.quality)}</span></td></tr>)}</tbody>
+      <section className="crm-campaign-group"><div className="crm-campaign-group-head"><h3>نتائج كل حملة</h3></div>
+        <div className="crm-table-shell"><table className="crm-table reports"><thead><tr><th>الحملة</th><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم الانتهاء</th><th>تم البيع</th><th>الجودة</th></tr></thead>
+          <tbody>{(report.crmByCampaign||[]).map(row=><tr key={row.key}><td><strong>{row.name}</strong></td><td>{platformText(row.displayPlatform||row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.completed)}</td><td>{countText(row.sold)}</td><td><span className="crm-quality-pill sales">{percentText(row.quality)}</span></td></tr>)}</tbody>
         </table></div>
       </section>
-      <section className="crm-campaign-group"><div className="crm-campaign-group-head"><h3>الأداء حسب المنصة</h3><p>العملاء الموثقون فقط؛ لا يُفترض ارتباط الليد بحملة من مجرد مصدره.</p></div>
-        <div className="crm-table-shell"><table className="crm-table reports"><thead><tr><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم البيع</th><th>الجودة</th></tr></thead>
-        <tbody>{(report.byPlatform||[]).map(row=><tr key={row.platform}><td>{platformText(row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.sold)}</td><td>{percentText(row.quality)}</td></tr>)}</tbody></table></div>
+      <section className="crm-campaign-group"><div className="crm-campaign-group-head"><h3>الأداء حسب المنصة</h3></div>
+        <div className="crm-table-shell"><table className="crm-table reports"><thead><tr><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم الانتهاء</th><th>تم البيع</th><th>الجودة</th></tr></thead>
+        <tbody>{(report.byPlatform||[]).map(row=><tr key={row.platform}><td>{platformText(row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.completed)}</td><td>{countText(row.sold)}</td><td>{percentText(row.quality)}</td></tr>)}</tbody></table></div>
       </section>
-      {(report.sourceOnlyByPlatform||[]).length>0?<section className="crm-campaign-group"><div className="crm-campaign-group-head"><h3>عملاء المنصة بلا حملة موثقة</h3><p>العدد يخص المنصة والمندوب المحددين، ولا يتغير بتبديل الحملات داخل نفس المنصة؛ هؤلاء فقط لم تثبت لهم أي حملة على المنصة.</p></div>
-        <div className="crm-table-shell"><table className="crm-table reports"><thead><tr><th>المنصة</th><th>عملاء دون حملة موثقة</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم البيع</th></tr></thead>
-          <tbody>{(report.sourceOnlyByPlatform||[]).map(row=><tr key={row.platform}><td>{platformText(row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.sold)}</td></tr>)}</tbody></table></div>
+      {(report.sourceOnlyByPlatform||[]).length>0?<section className="crm-campaign-group"><div className="crm-campaign-group-head"><h3>عملاء المنصة بلا حملة موثقة</h3></div>
+        <div className="crm-table-shell"><table className="crm-table reports"><thead><tr><th>المنصة</th><th>عملاء دون حملة موثقة</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم الانتهاء</th><th>تم البيع</th></tr></thead>
+          <tbody>{(report.sourceOnlyByPlatform||[]).map(row=><tr key={row.platform}><td>{platformText(row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.completed)}</td><td>{countText(row.sold)}</td></tr>)}</tbody></table></div>
       </section>:null}
-      {(report.warnings||[]).map((warning,i)=><p className="crm-campaign-notice" key={i}>{warning}</p>)}
+
     </>:null}
   </section>;
 }

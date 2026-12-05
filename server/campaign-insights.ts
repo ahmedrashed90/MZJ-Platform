@@ -84,6 +84,23 @@ function leadPlatform(source: unknown, provider: string) {
   if (value.includes('snap') || value.includes('سناب شات')) return 'snapchat';
   return provider;
 }
+/** The platform subtype is a display-only label: never use it for campaign
+ * matching or mutate the original provider evidence. Unknown Meta subtype
+ * remains Meta; it is never guessed as Facebook or Instagram. */
+function verifiedDisplayPlatform(row: CampaignLeadRow, provider: string): string {
+  if (provider !== 'meta') return provider;
+  const subtype = norm(row.evidence.metaPlatform || row.metaPlatform);
+  if (subtype === 'fb' || subtype === 'facebook' || subtype === 'فيسبوك') return 'facebook';
+  if (subtype === 'ig' || subtype === 'instagram' || subtype === 'إنستجرام' || subtype === 'انستجرام') return 'instagram';
+  const fromImport = leadPlatform(row.source, 'meta');
+  return fromImport === 'facebook' || fromImport === 'instagram' ? fromImport : 'meta';
+}
+function campaignDisplayPlatform(provider: string, rows: CampaignLeadRow[]): string {
+  if (provider !== 'meta' || !rows.length) return provider;
+  const labels = new Set(rows.map(row => verifiedDisplayPlatform(row, provider)));
+  if (labels.size === 1) return [...labels][0];
+  return labels.size === 2 && labels.has('facebook') && labels.has('instagram') ? 'meta_mixed' : 'meta';
+}
 function campaignAfterCutoff(row: CampaignReportRow): boolean {
   const stamp=String(row.createdAt || '').trim();
   if (!stamp) return true; // Creation timestamp missing from certain providers.
@@ -142,7 +159,7 @@ function mergeCampaignCatalog(providerRows: CampaignReportRow[], imported: Await
     const key=`${item.provider}:${accountId}:${item.campaignId}`;
     if (rows.some(row=>row.key===key)) continue;
     rows.push({key,platform:item.provider,platformName:item.provider==='meta'?'Meta':item.provider==='snapchat'?'Snapchat':'TikTok',
-      accountId,accountName:item.accountId || 'حملة موثقة من استيراد CRM (الحساب غير محدد)',
+      accountId,accountName:item.accountId || '—',
       currency:'SAR',sourceCurrency:'SAR',exchangeRate:1,campaignId:item.campaignId,campaignName:item.campaignName,
       status:'crm_import_only',createdAt:'',spend:null,clicks:null,leads:null,costPerLead:null,
       interactions:null,impressions:null,videoViews:null,interactionsDefinition:'بيانات CRM فقط',managerName:'',creatives:[]});
@@ -223,7 +240,8 @@ const rollup = (rows: CampaignLeadRow[], agentId = '') => {
   const unqualified=list.filter(row=>!row.sold && norm(row.status)===norm('غير مؤهل')).length;
   const newCustomers=list.filter(row=>!row.sold && norm(row.status)===norm('عميل جديد')).length;
   const postponed=list.filter(row=>!row.sold && norm(row.status)===norm('مؤجل')).length;
-  return {leads:list.length,qualified,unqualified,newCustomers,postponed,sold,quality:quality(sold,list.length)};
+  const completed=list.filter(row=>!row.sold && norm(row.status)===norm('تم الانتهاء')).length;
+  return {leads:list.length,qualified,unqualified,newCustomers,postponed,completed,sold,quality:quality(sold,list.length)};
 };
 
 export type CampaignInsightProduct = {
@@ -468,7 +486,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     result.sourceOnly = sourceOnlyMetrics;
     result.sourceOnlyByPlatform = reportProviders.map(platform=>{
       const rows=sourceOnlyByProvider.filter(lead=>lead.evidence.provider===platform);
-      return {platform,...(rows.length?rollup(rows,requestedAgent):{leads:0,qualified:0,unqualified:0,newCustomers:0,postponed:0,sold:0,quality:null})};
+      return {platform,...(rows.length?rollup(rows,requestedAgent):{leads:0,qualified:0,unqualified:0,newCustomers:0,postponed:0,completed:0,sold:0,quality:null})};
     }).filter(x=>x.leads>0);
     result.linkedCampaigns = view==='marketing' ? chosenRows.map(row=>({
       key:row.key,campaignId:row.campaignId,campaignName:row.campaignName,platform:row.platform,
@@ -491,24 +509,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // across the report; do not assign it to one internal plan without evidence.
     const agentId = view === 'crm' && uuid.test(String(req.query.agent || '')) ? String(req.query.agent) : '';
     result.agentId = agentId;
-    result.crm = matched.length ? rollup(matched, agentId) : {leads:0,qualified:0,unqualified:0,newCustomers:0,postponed:0,sold:0,quality:null};
+    result.crm = matched.length ? rollup(matched, agentId) : {leads:0,qualified:0,unqualified:0,newCustomers:0,postponed:0,completed:0,sold:0,quality:null};
     result.crmByCampaign = chosenRows.map(row => {
       const members=matched.filter(lead=>lead.linkedCampaignKey===row.key);
       return {key:row.key,name:row.campaignName,platform:row.platform,
-        ...(members.length?rollup(members,agentId):{leads:0,qualified:0,unqualified:0,newCustomers:0,postponed:0,sold:0,quality:null})};
+        displayPlatform:campaignDisplayPlatform(row.platform,members),
+        ...(members.length?rollup(members,agentId):{leads:0,qualified:0,unqualified:0,newCustomers:0,postponed:0,completed:0,sold:0,quality:null})};
     });
     const platformRows = new Map<string,LinkedCampaignLeadRow[]>();
     for (const lead of matched) {
       const provider = [...linked.values()].find(entry=>entry.key===lead.linkedCampaignKey)?.platform || sourceProvider(lead.source);
-      const platform = provider === 'meta' && lead.metaPlatform === 'fb' ? 'facebook'
-        : provider === 'meta' && lead.metaPlatform === 'ig' ? 'instagram' : leadPlatform(lead.source,provider);
+      const platform = verifiedDisplayPlatform(lead,provider);
       if (!platformRows.has(platform)) platformRows.set(platform,[]);
       platformRows.get(platform)!.push(lead);
     }
-    const platforms = new Set([...linked.values()].flatMap(v=>v.platform==='meta'?['facebook','instagram']:[v.platform]).concat([...platformRows.keys()]));
+    // Display only platforms with attributed customers, not empty Facebook/Instagram placeholders.
+    const platforms = new Set(platformRows.keys());
     result.byPlatform = [...platforms].map(platform=>{
       const covered = platformRows.get(platform) || [];
-      return {platform,...(covered.length ? rollup(covered, agentId) : {leads:null,qualified:null,unqualified:null,newCustomers:null,postponed:null,sold:null,quality:null})};
+      return {platform,...(covered.length ? rollup(covered, agentId) : {leads:null,qualified:null,unqualified:null,newCustomers:null,postponed:null,completed:null,sold:null,quality:null})};
     });
     result.quality = result.crm?.quality ?? null;
     result.costPerLead = result.spend !== null && result.crm?.leads ? result.spend / result.crm.leads : null;
@@ -532,4 +551,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 }
 
 /** Pure, dependency-free contract helpers for offline reporting regression tests. */
-export const campaignInsightTestHelpers = { quality, rollup, leadPlatform, sourceProvider, campaignAfterCutoff, mergeCampaignCatalog, resolveEvidenceCampaign, uniqueCustomerRows, uniqueCampaignCustomerRows, partitionCampaignEvidenceForReport };
+export const campaignInsightTestHelpers = { quality, rollup, leadPlatform, verifiedDisplayPlatform, campaignDisplayPlatform, sourceProvider, campaignAfterCutoff, mergeCampaignCatalog, resolveEvidenceCampaign, uniqueCustomerRows, uniqueCampaignCustomerRows, partitionCampaignEvidenceForReport };

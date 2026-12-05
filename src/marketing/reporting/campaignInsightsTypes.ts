@@ -3,7 +3,7 @@ export type CampaignOption = {id:string; planNo:string; name:string; from:string
 export type CampaignInsightProduct = {planId:string;productId:string;name:string;fundingOn:string|null;plannedBudget:number;
   spend:number|null;interactions:number|null;leads:number|null;qualified:number|null;unqualified:number|null;sold:number|null;
   costPerLead:number|null;postInteractions?:number|null;attribution:'unlinked'};
-export type CampaignMetrics = {leads:number;qualified:number;unqualified:number;newCustomers?:number;postponed?:number;sold:number;quality:number|null};
+export type CampaignMetrics = {leads:number;qualified:number;unqualified:number;newCustomers?:number;postponed?:number;completed?:number;sold:number;quality:number|null};
 export type CampaignInsightCreative = {adId:string;name:string;platform:string;campaignKey:string;campaignName:string;
   spend:number|null;leads:number|null;interactions:number|null;postInteractions?:number|null;
   linkedProduct?:string|null;};
@@ -11,10 +11,10 @@ export type CampaignInsightReport = {ok:true;view:string;from:string;to:string;g
   plannedBudget:number|null;products:CampaignInsightProduct[];campaigns?:CampaignOption[];
   creatives?:CampaignInsightCreative[];postCreatives?:Array<{postId:string;lineId:string;planId:string;productId:string;platform:string;creativeName:string;publishedAt:string|null;interactions:number|null;likes:number|null;comments:number|null;shares:number|null}>;spend?:number|null;interactions?:number|null;leadsFromAds?:number|null;
   crm?:CampaignMetrics|null;quality?:number|null;costPerLead?:number|null;hasConfirmedLeadAttribution?:boolean;hasNamedLeadAttribution?:boolean;
-  sourceOnly?:CampaignMetrics|null;sourceOnlyByPlatform?:Array<{platform:string;leads:number;qualified:number;unqualified:number;newCustomers?:number;postponed?:number;sold:number;quality:number|null}>;
-  crmByCampaign?:Array<{key:string;name:string;platform:string;leads:number|null;qualified:number|null;unqualified:number|null;newCustomers?:number|null;postponed?:number|null;sold:number|null;quality:number|null}>;
+  sourceOnly?:CampaignMetrics|null;sourceOnlyByPlatform?:Array<{platform:string;leads:number;qualified:number;unqualified:number;newCustomers?:number;postponed?:number;completed?:number;sold:number;quality:number|null}>;
+  crmByCampaign?:Array<{key:string;name:string;platform:string;displayPlatform?:string;leads:number|null;qualified:number|null;unqualified:number|null;newCustomers?:number|null;postponed?:number|null;completed?:number|null;sold:number|null;quality:number|null}>;
   attribution?:{matchedById:number;matchedByName:number;sourceOnly:number};
-  byPlatform?:Array<{platform:string;leads:number|null;qualified:number|null;unqualified:number|null;newCustomers?:number|null;postponed?:number|null;sold:number|null;quality:number|null}>;
+  byPlatform?:Array<{platform:string;leads:number|null;qualified:number|null;unqualified:number|null;newCustomers?:number|null;postponed?:number|null;completed?:number|null;sold:number|null;quality:number|null}>;
   linkedCampaigns?:Array<{key:string;campaignName:string;platform:string;spend:number|null;interactions:number|null;leadsFromAds:number|null}>;
   warnings:string[];agentId?:string;};
 export const countText = (value:number|null|undefined,decimals=0) => value == null || !Number.isFinite(value)
@@ -22,4 +22,4 @@ export const countText = (value:number|null|undefined,decimals=0) => value == nu
 export const moneyText = (value:number|null|undefined) => value == null ? '—' : `${countText(value,2)} ر.س`;
 export const percentText = (value:number|null|undefined) => value == null ? '—' : `${countText(value,1)}%`;
 export const qualityLabel = (value:number|null|undefined) => value == null ? 'غير متاحة' : value >= 30 ? 'جيد' : value >= 20 ? 'متوسط' : 'ضعيف';
-export const platformText = (value:string) => ({facebook:'فيسبوك',instagram:'إنستجرام',meta:'ميتا (غير محدد)',google:'جوجل / يوتيوب',tiktok:'تيك توك',snapchat:'سناب شات'}[value] || value);
+export const platformText = (value:string) => ({facebook:'فيسبوك',instagram:'إنستجرام',meta:'إعلانات ميتا',meta_mixed:'فيسبوك وإنستجرام',google:'جوجل / يوتيوب',tiktok:'تيك توك',snapchat:'سناب شات'}[value] || value);
