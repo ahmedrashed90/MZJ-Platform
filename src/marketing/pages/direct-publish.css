@@ -101,3 +101,11 @@
 .dp-meta-archived { background: #eee; color: #666; }
 .dp-meta-other { background: #fff4dc; color: #7a5200; }
 .dp-table td b { color: #3b2721; }
+
+/* TikTok for Business (ads) connection inside the campaigns section */
+.dp-ads-connect { display: grid; gap: 10px; justify-items: start; padding: 14px; border-radius: 12px; background: #faf5f2; border: 1px dashed #eadbd4; }
+.dp-ads-connect p { margin: 0; color: #4a2b22; line-height: 1.8; }
+.dp-ads-connect code { direction: ltr; unicode-bidi: embed; font-size: 12px; background: #fff; padding: 2px 6px; border-radius: 6px; }
+.dp-ads-connection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: #4a2b22; }
+.dp-ads-connection > span { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: auto; }
+.dp-config-warning small { display: block; margin-top: 4px; }

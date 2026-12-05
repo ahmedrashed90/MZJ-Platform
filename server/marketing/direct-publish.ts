@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsOverview } from "../_direct-tiktok-ads.js";
 import { getSql } from "../_db.js";
 import { getSessionUser, requireUser, type SessionUser } from "../_auth.js";
 import { hasPermission } from "../../shared/system-access.js";
@@ -7,7 +8,7 @@ import { ensureAccessControlSchema } from "../_access-control-schema.js";
 import { createDeleteUrl, createDownloadUrl, createUploadUrl, mediaStorageConfigured } from "../_media-storage.js";
 import {
   clean, directProviderConfig, ensureDirectSocialSchema, listPosts, loadConnection, loadPost, popupHtml, providerFrom,
-  publicConnection, publicPost, requestOrigin, type DirectProvider, type Sql,
+  publicConnection, publicPost, requestOrigin, type DirectProvider, type DirectStoreKey, type Sql,
 } from "../_direct-social.js";
 import {
   completeTikTokCallback, continueTikTokUpload, disconnectTikTok, normalizeTikTokPublishInput, refreshTikTokPostStatus,
@@ -22,7 +23,7 @@ import {
   metaPublicProfile, normalizeMetaPublishInput, refreshMetaPostStatus, selectMetaPage, startMetaOAuth, startMetaPublish,
 } from "../_direct-meta.js";
 
-export const DIRECT_PUBLISH_CONNECT_ACTIONS = new Set(["start_oauth", "disconnect", "meta_select_page"]);
+export const DIRECT_PUBLISH_CONNECT_ACTIONS = new Set(["start_oauth", "disconnect", "meta_select_page", "tiktok_ads_connect", "tiktok_ads_disconnect"]);
 export const DIRECT_PUBLISH_POST_ACTIONS = new Set(["prepare_media", "cancel_draft", "tiktok_creator_info", "publish", "continue_upload"]);
 
 const PROVIDERS: DirectProvider[] = ["tiktok", "snapchat", "meta"];
@@ -128,10 +129,10 @@ async function overview(sql: Sql, provider: DirectProvider) {
   return metaOverview(sql);
 }
 
-async function ads(sql: Sql, provider: DirectProvider, body: Record<string, any>) {
+async function ads(sql: Sql, request: VercelRequest, provider: DirectProvider, body: Record<string, any>) {
   if (provider === "snapchat") return snapchatAdsOverview(sql, clean(body.adAccountId));
   if (provider === "meta") return metaAdsOverview(sql, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
-  throw new Error("حملات TikTok متاحة من صفحة «تقارير الحملات» الحالية");
+  return tiktokAdsOverview(sql, request, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
 }
 
 async function disconnect(sql: Sql, user: SessionUser, provider: DirectProvider) {
@@ -184,7 +185,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
       case "refresh_status": return response.status(200).json(await refreshStatus(sql, provider, postId));
       case "refresh_pending": return response.status(200).json(await refreshPending(sql, provider));
       case "overview": return response.status(200).json(await overview(sql, provider));
-      case "ads": return response.status(200).json(await ads(sql, provider, body));
+      case "ads": return response.status(200).json(await ads(sql, request, provider, body));
+      case "tiktok_ads_connect": return response.status(200).json(await startTikTokAdsOAuth(sql, user, request));
+      case "tiktok_ads_disconnect": return response.status(200).json(await disconnectTikTokAds(sql, user));
       case "preview_url": {
         const post = await loadPost(sql, provider, postId);
         return response.status(200).json({ ok: true, url: createDownloadUrl(post.media_key, 900) });
@@ -199,7 +202,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
 }
 
 // OAuth return URLs: /api/tiktok/callback, /api/snapchat/callback, /api/meta/callback
-export function directSocialCallback(provider: DirectProvider) {
+export function directSocialCallback(provider: DirectStoreKey) {
   return async (request: VercelRequest, response: VercelResponse) => {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -214,6 +217,7 @@ export function directSocialCallback(provider: DirectProvider) {
       if (!hasPermission(user, "marketing.connections.manage")) throw new Error("لا توجد صلاحية لإدارة ربط المنصات");
       const sql = getSql();
       const result = provider === "tiktok" ? await completeTikTokCallback(sql, user, request)
+        : provider === "tiktok_ads" ? await completeTikTokAdsCallback(sql, user, request)
         : provider === "snapchat" ? await completeSnapchatCallback(sql, user, request)
           : await completeMetaCallback(sql, user, request);
       return response.status(result.status === "error" ? 400 : 200).send(popupHtml({ provider, ...result }));

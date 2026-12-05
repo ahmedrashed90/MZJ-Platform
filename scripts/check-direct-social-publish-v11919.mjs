@@ -16,6 +16,8 @@ const files = {
   layout: await read("src/marketing/MarketingLayout.tsx"),
   sidebar: await read("src/components/Sidebar.tsx"),
   legacy: await read("server/_platform-connections.ts"),
+  tiktokAds: await read("server/_direct-tiktok-ads.ts"),
+  legacyTikTokAds: await read("server/_marketing-tiktok-ads.ts"),
 };
 const failures = [];
 const expect = (label, condition) => { if (!condition) failures.push(label); };
@@ -79,6 +81,16 @@ expect("Meta story format accepted", files.meta.includes('clean(body.format) ===
 expect("Instagram story container", files.meta.includes('media_type: "STORIES"'));
 expect("Facebook photo + video stories", files.meta.includes("/photo_stories") && files.meta.includes("/video_stories") && files.meta.includes('upload_phase: "finish"'));
 expect("Story composer switch", files.page.includes('setFormat("story")'));
+
+// TikTok campaigns through a separate TikTok for Business app (read-only).
+expect("TikTok ads uses its own env", files.tiktokAds.includes("TIKTOK_ADS_DIRECT_APP_ID") && files.tiktokAds.includes("TIKTOK_ADS_DIRECT_SECRET"));
+expect("TikTok ads is read-only", !/method:\s*"POST"/.test(files.tiktokAds.replace(/oauth2\/access_token[\s\S]*?timeoutMs: 25000,\s*\}\);/, "")));
+expect("TikTok ads follows paging", files.tiktokAds.includes("page_info") && files.tiktokAds.includes("total_page"));
+expect("TikTok ads lifetime + ranges", files.tiktokAds.includes("query_lifetime") && files.tiktokAds.includes("MAX_RANGE_DAYS"));
+expect("TikTok ads callback route", files.api.includes('["tiktok-ads/callback", directSocialCallback("tiktok_ads")]') && files.permissions.includes('route === "tiktok-ads/callback"'));
+expect("TikTok ads schema v2", files.social.includes("DIRECT_SOCIAL_SCHEMA_VERSION = 2") && files.social.includes("'tiktok_ads'"));
+expect("Legacy TikTok Ads MCP untouched", !files.legacyTikTokAds.includes("direct_social") && !files.tiktokAds.includes("tiktok_ads_mcp_credentials"));
+expect("Campaigns tab on TikTok", files.page.includes('<CampaignsPanel key={tab} provider={tab} />') && files.page.includes("TikTokAdsConnection"));
 
 if (failures.length) {
   console.error("Direct social publish check failed:");

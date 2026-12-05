@@ -10,10 +10,13 @@ import { decryptPlatformToken, encryptPlatformToken } from "./_platform-connecti
 // TikTok and Meta connections, BulkPublish, Zernio, Storrito and Windsor flows stay untouched.
 
 export type DirectProvider = "tiktok" | "snapchat" | "meta";
+// Storage key for connections/OAuth/events. "tiktok_ads" is the separate TikTok for Business
+// (Marketing API) connection used only for read-only campaigns under the TikTok tab.
+export type DirectStoreKey = DirectProvider | "tiktok_ads";
 export type Sql = ReturnType<typeof getSql>;
 
 export type DirectConnectionRow = {
-  provider: DirectProvider;
+  provider: DirectStoreKey;
   connected: boolean;
   account_id: string | null;
   account_name: string | null;
@@ -55,7 +58,7 @@ export type DirectPostRow = {
   published_at: string | Date | null;
 };
 
-const DIRECT_SOCIAL_SCHEMA_VERSION = 1;
+const DIRECT_SOCIAL_SCHEMA_VERSION = 2;
 
 const DIRECT_SOCIAL_SCHEMA_SQL = String.raw`begin;
 set local lock_timeout = '5s';
@@ -69,7 +72,7 @@ create table if not exists marketing.direct_social_schema_state (
 );
 
 create table if not exists marketing.direct_social_connections (
-  provider text primary key check(provider in ('tiktok','snapchat','meta')),
+  provider text primary key check(provider in ('tiktok','snapchat','meta','tiktok_ads')),
   connected boolean not null default false,
   account_id text,
   account_name text,
@@ -89,7 +92,7 @@ create table if not exists marketing.direct_social_connections (
 
 create table if not exists marketing.direct_social_oauth_states (
   state_hash text primary key,
-  provider text not null check(provider in ('tiktok','snapchat','meta')),
+  provider text not null check(provider in ('tiktok','snapchat','meta','tiktok_ads')),
   user_id uuid not null references core.users(id) on delete cascade,
   return_origin text not null,
   code_verifier_encrypted text,
@@ -126,7 +129,7 @@ create index if not exists direct_social_posts_provider_created_idx on marketing
 
 create table if not exists marketing.direct_social_events (
   id uuid primary key default gen_random_uuid(),
-  provider text not null check(provider in ('tiktok','snapchat','meta')),
+  provider text not null check(provider in ('tiktok','snapchat','meta','tiktok_ads')),
   action text not null,
   status text not null,
   details jsonb not null default '{}'::jsonb,
@@ -135,8 +138,16 @@ create table if not exists marketing.direct_social_events (
 );
 create index if not exists direct_social_events_created_idx on marketing.direct_social_events(created_at desc);
 
-insert into marketing.direct_social_schema_state(id,version) values(1,1)
-on conflict(id) do update set version=greatest(marketing.direct_social_schema_state.version,1),updated_at=now();
+-- v2: allow the separate TikTok for Business (ads) connection on databases created at v1.
+alter table marketing.direct_social_connections drop constraint if exists direct_social_connections_provider_check;
+alter table marketing.direct_social_connections add constraint direct_social_connections_provider_check check(provider in ('tiktok','snapchat','meta','tiktok_ads'));
+alter table marketing.direct_social_oauth_states drop constraint if exists direct_social_oauth_states_provider_check;
+alter table marketing.direct_social_oauth_states add constraint direct_social_oauth_states_provider_check check(provider in ('tiktok','snapchat','meta','tiktok_ads'));
+alter table marketing.direct_social_events drop constraint if exists direct_social_events_provider_check;
+alter table marketing.direct_social_events add constraint direct_social_events_provider_check check(provider in ('tiktok','snapchat','meta','tiktok_ads'));
+
+insert into marketing.direct_social_schema_state(id,version) values(1,2)
+on conflict(id) do update set version=greatest(marketing.direct_social_schema_state.version,2),updated_at=now();
 commit;`;
 
 let schemaReady: Promise<void> | null = null;
@@ -196,7 +207,7 @@ export function providerFrom(value: unknown): DirectProvider {
   if (provider === "tiktok" || provider === "snapchat" || provider === "meta") return provider;
   throw new Error("المنصة المطلوبة غير مدعومة في النشر المباشر");
 }
-export function providerLabel(provider: DirectProvider) { return provider === "tiktok" ? "TikTok" : provider === "snapchat" ? "Snapchat" : "Meta"; }
+export function providerLabel(provider: DirectStoreKey) { return provider === "tiktok" ? "TikTok" : provider === "tiktok_ads" ? "TikTok for Business" : provider === "snapchat" ? "Snapchat" : "Meta"; }
 
 function safePublicUrl(value: string, label: string) {
   try {
@@ -219,29 +230,34 @@ export function requestOrigin(request: VercelRequest) {
   return safePublicUrl(`${protocol}://${host}`, "رابط المنصة العام").origin;
 }
 
-export function directCallbackUrl(provider: DirectProvider, request: VercelRequest) {
-  const explicit = provider === "tiktok" ? clean(process.env.TIKTOK_DIRECT_REDIRECT_URI)
-    : provider === "snapchat" ? clean(process.env.SNAPCHAT_REDIRECT_URI)
-      : clean(process.env.META_DIRECT_REDIRECT_URI);
-  return explicit ? safePublicUrl(explicit, "Redirect URI").toString() : `${requestOrigin(request)}/api/${provider}/callback`;
+function redirectEnvName(provider: DirectStoreKey) {
+  return provider === "tiktok" ? "TIKTOK_DIRECT_REDIRECT_URI" : provider === "tiktok_ads" ? "TIKTOK_ADS_DIRECT_REDIRECT_URI" : provider === "snapchat" ? "SNAPCHAT_REDIRECT_URI" : "META_DIRECT_REDIRECT_URI";
 }
 
-export function directProviderConfig(provider: DirectProvider, request: VercelRequest) {
+export function directCallbackUrl(provider: DirectStoreKey, request: VercelRequest) {
+  const explicit = clean(process.env[redirectEnvName(provider)]);
+  const path = provider === "tiktok_ads" ? "tiktok-ads" : provider;
+  return explicit ? safePublicUrl(explicit, "Redirect URI").toString() : `${requestOrigin(request)}/api/${path}/callback`;
+}
+
+export function directProviderConfig(provider: DirectStoreKey, request: VercelRequest) {
   const required = provider === "tiktok"
     ? [["TIKTOK_DIRECT_CLIENT_KEY", process.env.TIKTOK_DIRECT_CLIENT_KEY], ["TIKTOK_DIRECT_CLIENT_SECRET", process.env.TIKTOK_DIRECT_CLIENT_SECRET]]
-    : provider === "snapchat"
-      ? [["SNAPCHAT_CLIENT_ID", process.env.SNAPCHAT_CLIENT_ID], ["SNAPCHAT_CLIENT_SECRET", process.env.SNAPCHAT_CLIENT_SECRET]]
-      : [["META_DIRECT_APP_ID", process.env.META_DIRECT_APP_ID], ["META_DIRECT_APP_SECRET", process.env.META_DIRECT_APP_SECRET]];
+    : provider === "tiktok_ads"
+      ? [["TIKTOK_ADS_DIRECT_APP_ID", process.env.TIKTOK_ADS_DIRECT_APP_ID], ["TIKTOK_ADS_DIRECT_SECRET", process.env.TIKTOK_ADS_DIRECT_SECRET]]
+      : provider === "snapchat"
+        ? [["SNAPCHAT_CLIENT_ID", process.env.SNAPCHAT_CLIENT_ID], ["SNAPCHAT_CLIENT_SECRET", process.env.SNAPCHAT_CLIENT_SECRET]]
+        : [["META_DIRECT_APP_ID", process.env.META_DIRECT_APP_ID], ["META_DIRECT_APP_SECRET", process.env.META_DIRECT_APP_SECRET]];
   const missing = required.filter(([, value]) => !clean(value)).map(([name]) => String(name));
   const encryption = clean(process.env.MZJ_PLATFORM_TOKEN_ENCRYPTION_KEY || process.env.MZJ_TOKEN_ENCRYPTION_KEY);
   if (encryption.length < 32) missing.push("MZJ_PLATFORM_TOKEN_ENCRYPTION_KEY (32+ chars)");
   let redirectUri = "";
   try { redirectUri = directCallbackUrl(provider, request); }
-  catch { missing.push(`${provider === "tiktok" ? "TIKTOK_DIRECT_REDIRECT_URI" : provider === "snapchat" ? "SNAPCHAT_REDIRECT_URI" : "META_DIRECT_REDIRECT_URI"} / MZJ_PUBLIC_BASE_URL`); }
+  catch { missing.push(`${redirectEnvName(provider)} / MZJ_PUBLIC_BASE_URL`); }
   return { configured: missing.length === 0, missing, redirectUri };
 }
 
-export function ensureDirectProviderConfigured(provider: DirectProvider, request: VercelRequest) {
+export function ensureDirectProviderConfigured(provider: DirectStoreKey, request: VercelRequest) {
   const config = directProviderConfig(provider, request);
   if (!config.configured) throw new Error(`إعداد ${providerLabel(provider)} للنشر المباشر غير مكتمل: ${config.missing.join("، ")}`);
   return config;
@@ -249,7 +265,7 @@ export function ensureDirectProviderConfigured(provider: DirectProvider, request
 
 function stateHash(value: string) { return crypto.createHash("sha256").update(value).digest("hex"); }
 
-export async function createOAuthState(sql: Sql, user: SessionUser, provider: DirectProvider, request: VercelRequest, codeVerifier = "") {
+export async function createOAuthState(sql: Sql, user: SessionUser, provider: DirectStoreKey, request: VercelRequest, codeVerifier = "") {
   const state = crypto.randomBytes(32).toString("base64url");
   await sql`delete from marketing.direct_social_oauth_states where expires_at<now() or consumed_at is not null`;
   await sql`
@@ -259,7 +275,7 @@ export async function createOAuthState(sql: Sql, user: SessionUser, provider: Di
   return state;
 }
 
-export async function consumeOAuthState(sql: Sql, user: SessionUser, provider: DirectProvider, state: string) {
+export async function consumeOAuthState(sql: Sql, user: SessionUser, provider: DirectStoreKey, state: string) {
   if (!state) throw new Error("حالة OAuth غير موجودة");
   const [row] = await sql<{ return_origin: string; code_verifier_encrypted: string | null }[]>`
     update marketing.direct_social_oauth_states set consumed_at=now()
@@ -270,19 +286,19 @@ export async function consumeOAuthState(sql: Sql, user: SessionUser, provider: D
   return { returnOrigin: row.return_origin, codeVerifier: row.code_verifier_encrypted ? decryptSecret(row.code_verifier_encrypted) : "" };
 }
 
-export async function recordDirectEvent(sql: Sql, user: SessionUser | null, provider: DirectProvider, action: string, status: string, details?: unknown) {
+export async function recordDirectEvent(sql: Sql, user: SessionUser | null, provider: DirectStoreKey, action: string, status: string, details?: unknown) {
   await sql`
     insert into marketing.direct_social_events(provider,action,status,details,user_id)
     values(${provider},${action},${status},${sql.json(dbJson(details || {}))},${user?.id || null})
   `.catch(() => undefined);
 }
 
-export async function loadConnection(sql: Sql, provider: DirectProvider) {
+export async function loadConnection(sql: Sql, provider: DirectStoreKey) {
   const [row] = await sql<DirectConnectionRow[]>`select * from marketing.direct_social_connections where provider=${provider} limit 1`;
   return row;
 }
 
-export async function saveConnection(sql: Sql, user: SessionUser | null, provider: DirectProvider, input: {
+export async function saveConnection(sql: Sql, user: SessionUser | null, provider: DirectStoreKey, input: {
   accountId: string; accountName: string; username?: string; avatarUrl?: string; profile?: unknown; scopes: string[];
   accessToken: string; refreshToken: string; tokenExpiresAt: string | null; refreshTokenExpiresAt: string | null;
 }) {
@@ -293,7 +309,7 @@ export async function saveConnection(sql: Sql, user: SessionUser | null, provide
   `;
 }
 
-export async function updateConnectionTokens(sql: Sql, provider: DirectProvider, previousAccessEncrypted: string | null, input: {
+export async function updateConnectionTokens(sql: Sql, provider: DirectStoreKey, previousAccessEncrypted: string | null, input: {
   accessToken: string; refreshToken: string; scopes?: string[]; tokenExpiresAt: string | null; refreshTokenExpiresAt?: string | null;
 }) {
   await sql`
@@ -308,11 +324,11 @@ export async function updateConnectionTokens(sql: Sql, provider: DirectProvider,
   `;
 }
 
-export async function markConnectionError(sql: Sql, provider: DirectProvider, message: string, disconnect = false) {
+export async function markConnectionError(sql: Sql, provider: DirectStoreKey, message: string, disconnect = false) {
   await sql`update marketing.direct_social_connections set last_error=${message.slice(0, 500)},connected=case when ${disconnect} then false else connected end,updated_at=now() where provider=${provider}`.catch(() => undefined);
 }
 
-export async function clearConnection(sql: Sql, provider: DirectProvider) {
+export async function clearConnection(sql: Sql, provider: DirectStoreKey) {
   await sql`
     update marketing.direct_social_connections set connected=false,access_token_encrypted=null,refresh_token_encrypted=null,token_expires_at=null,refresh_token_expires_at=null,last_error=null,updated_at=now()
     where provider=${provider}
@@ -403,7 +419,7 @@ export async function fetchJson(url: string, init?: RequestInit & { timeoutMs?: 
   return { ok: response.ok, status: response.status, payload };
 }
 
-export function popupHtml(result: { provider: DirectProvider; returnOrigin: string; status: "connected" | "error"; message: string; accountName?: string }) {
+export function popupHtml(result: { provider: DirectStoreKey; returnOrigin: string; status: "connected" | "error"; message: string; accountName?: string }) {
   const payload = JSON.stringify({ type: "mzj-direct-social-connection", provider: result.provider, status: result.status, message: result.message, accountName: result.accountName || "" }).replaceAll("<", "\\u003c");
   const targetOrigin = JSON.stringify(result.returnOrigin).replaceAll("<", "\\u003c");
   const escape = (value: string) => value.replace(/[<>&"]/g, (character) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "\"": "&quot;" }[character] || character));

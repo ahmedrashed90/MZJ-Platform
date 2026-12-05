@@ -857,13 +857,13 @@ function SnapchatAdsPanel() {
   );
 }
 
-/* ---------------------------------------------------------------- Ads: Meta (all accounts + filters) */
+/* ---------------------------------------------------------------- Ads: Meta + TikTok (all accounts + filters) */
 
-type MetaCampaign = {
+type AdCampaign = {
   id: string; name: string; status: string; objective: string; accountId: string; accountName: string; currency: string;
   dailyBudget: number | null; lifetimeBudget: number | null; startTime: string; stopTime: string; updatedTime: string;
   impressions: number; reach: number; frequency: number; clicks: number; linkClicks: number; spend: number; ctr: number; cpm: number; cpc: number;
-  leads: number; messages: number; videoViews: number; engagement: number; purchases: number;
+  leads: number; messages: number; videoViews: number; engagement: number; purchases: number; conversions?: number;
   resultLabel: string; results: number; costPerResult: number | null; hasDelivery: boolean;
 };
 
@@ -874,6 +874,7 @@ const META_PERIODS: Array<{ value: string; label: string }> = [
   { value: "maximum", label: "كل المدة" }, { value: "custom", label: "فترة مخصصة…" },
 ];
 const META_STATUS_LABELS: Record<string, string> = {
+  BUDGET_EXCEEDED: "تجاوزت الميزانية", NOT_STARTED: "لم تبدأ", COMPLETED: "انتهت", UNKNOWN: "غير معروفة",
   ACTIVE: "نشطة", PAUSED: "متوقفة", CAMPAIGN_PAUSED: "متوقفة", ADSET_PAUSED: "مجموعة متوقفة", ARCHIVED: "مؤرشفة", DELETED: "محذوفة",
   IN_PROCESS: "قيد المعالجة", WITH_ISSUES: "بها مشاكل", PENDING_REVIEW: "قيد المراجعة", DISAPPROVED: "مرفوضة", PREAPPROVED: "معتمدة مسبقًا",
   PENDING_BILLING_INFO: "بانتظار الدفع",
@@ -881,17 +882,19 @@ const META_STATUS_LABELS: Record<string, string> = {
 const META_OBJECTIVE_LABELS: Record<string, string> = {
   OUTCOME_LEADS: "عملاء محتملون", LEAD_GENERATION: "عملاء محتملون", MESSAGES: "رسائل", OUTCOME_ENGAGEMENT: "تفاعل", POST_ENGAGEMENT: "تفاعل مع المنشور",
   OUTCOME_TRAFFIC: "زيارات", LINK_CLICKS: "نقرات الرابط", OUTCOME_AWARENESS: "الوعي", REACH: "الوصول", BRAND_AWARENESS: "الوعي بالعلامة",
-  VIDEO_VIEWS: "مشاهدات الفيديو", OUTCOME_SALES: "مبيعات", CONVERSIONS: "تحويلات", OUTCOME_APP_PROMOTION: "ترويج تطبيق", PAGE_LIKES: "إعجابات الصفحة",
+  VIDEO_VIEWS: "مشاهدات الفيديو", OUTCOME_SALES: "مبيعات", TRAFFIC: "زيارات", ENGAGEMENT: "تفاعل", APP_PROMOTION: "ترويج تطبيق",
+  WEB_CONVERSIONS: "تحويلات الموقع", PRODUCT_SALES: "مبيعات المنتجات", RF_REACH: "الوصول والتكرار", APP_INSTALL: "تثبيت تطبيق", CONVERSIONS: "تحويلات", OUTCOME_APP_PROMOTION: "ترويج تطبيق", PAGE_LIKES: "إعجابات الصفحة",
 };
 type MetaSort = "spend" | "results" | "impressions" | "reach" | "ctr" | "costPerResult" | "updated" | "name";
 
 function metaStatusGroup(status: string) {
   if (status === "ACTIVE") return "active";
   if (status.includes("PAUSED")) return "paused";
+  if (status === "COMPLETED") return "archived";
   if (status === "ARCHIVED" || status === "DELETED") return "archived";
   return "other";
 }
-function metaBudget(campaign: MetaCampaign) {
+function metaBudget(campaign: AdCampaign) {
   if (campaign.dailyBudget != null) return `${money(campaign.dailyBudget, campaign.currency)} / يوم`;
   if (campaign.lifetimeBudget != null) return `${money(campaign.lifetimeBudget, campaign.currency)} إجمالي`;
   return "على مستوى المجموعات";
@@ -901,7 +904,62 @@ function csvCell(value: unknown) {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function MetaAdsPanel() {
+function TikTokAdsConnection({ connection, onChanged }: { connection: any; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      if (event.origin === window.location.origin && event.data?.type === "mzj-direct-social-connection" && event.data?.provider === "tiktok_ads") onChanged();
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [onChanged]);
+  async function connect() {
+    setBusy(true); setError("");
+    const popup = window.open("about:blank", "mzj-direct-tiktok-ads", "width=760,height=820");
+    try {
+      const result = await api<{ authorizationUrl: string }>({ action: "tiktok_ads_connect", provider: "tiktok" });
+      if (popup) popup.location.href = result.authorizationUrl; else window.location.href = result.authorizationUrl;
+    } catch (failure: any) { popup?.close(); setError(failure?.message || "تعذر بدء الربط"); } finally { setBusy(false); }
+  }
+  async function disconnect() {
+    if (!window.confirm("فصل TikTok for Business عن حملات النشر المباشر؟ لن يؤثر على «تقارير الحملات».")) return;
+    setBusy(true); setError("");
+    try { await api({ action: "tiktok_ads_disconnect", provider: "tiktok" }); onChanged(); }
+    catch (failure: any) { setError(failure?.message || "تعذر الفصل"); } finally { setBusy(false); }
+  }
+  if (connection.connected) {
+    return (
+      <div className="dp-ads-connection">
+        <span><CheckCircle size={16} weight="fill" className="dp-ok" /> TikTok for Business مربوط: <b>{connection.accountName}</b> (قراءة فقط)</span>
+        <button type="button" className="secondary compact-button" disabled={busy} onClick={() => void connect()}><LinkSimple size={15} /> إعادة الربط</button>
+        <button type="button" className="secondary compact-button" disabled={busy} onClick={() => void disconnect()}><LinkBreak size={15} /> فصل</button>
+        {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+      </div>
+    );
+  }
+  return (
+    <div className="dp-ads-connect">
+      <p>حملات تيك توك تُقرأ من تطبيق <b>TikTok for Business</b> مستقل عن تطبيق النشر، وبصلاحية قراءة فقط.</p>
+      {!connection.configured ? (
+        <div className="dp-config-warning">
+          <WarningCircle size={18} />
+          <div>
+            <b>متغيرات ناقصة في Vercel:</b> {(connection.missing || []).join("، ")}
+            {connection.redirectUri ? <small>Redirect URI للتطبيق: <code>{connection.redirectUri}</code></small> : null}
+          </div>
+        </div>
+      ) : null}
+      {connection.lastError ? <p className="dp-error-text">{connection.lastError}</p> : null}
+      <button type="button" className="primary compact-button" disabled={busy || !connection.configured} onClick={() => void connect()}>
+        {busy ? <SpinnerGap className="marketing-spin" size={16} /> : <LinkSimple size={16} />} ربط TikTok for Business
+      </button>
+      {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+    </div>
+  );
+}
+
+function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
   const [data, setData] = useState<any>(null);
   const [account, setAccount] = useState("all");
   const [period, setPeriod] = useState("last_30d");
@@ -919,14 +977,14 @@ function MetaAdsPanel() {
     if (next.period === "custom" && (!next.since || !next.until)) { setError("اختر تاريخ البداية والنهاية ثم اضغط تطبيق"); return; }
     setLoading(true); setError("");
     try {
-      const body: Record<string, unknown> = { action: "ads", provider: "meta", adAccountId: next.account };
+      const body: Record<string, unknown> = { action: "ads", provider, adAccountId: next.account };
       if (next.period === "custom") { body.since = next.since; body.until = next.until; } else body.datePreset = next.period;
       setData(await api<any>(body));
     } catch (failure: any) { setError(failure?.message || "تعذر تحميل الحملات"); } finally { setLoading(false); }
-  }, []);
+  }, [provider]);
   useEffect(() => { void load({ account: "all", period: "last_30d", since: "", until: "" }); }, [load]);
 
-  const campaigns: MetaCampaign[] = data?.campaigns || [];
+  const campaigns: AdCampaign[] = data?.campaigns || [];
   const objectives = useMemo(() => [...new Set(campaigns.map((campaign) => campaign.objective).filter(Boolean))].sort(), [campaigns]);
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -934,7 +992,7 @@ function MetaAdsPanel() {
       && (objectiveFilter === "all" || campaign.objective === objectiveFilter)
       && (!deliveryOnly || campaign.hasDelivery)
       && (!query || campaign.name.toLowerCase().includes(query) || campaign.accountName.toLowerCase().includes(query)));
-    const value = (campaign: MetaCampaign): number | string => {
+    const value = (campaign: AdCampaign): number | string => {
       if (sort === "name") return campaign.name;
       if (sort === "updated") return campaign.updatedTime;
       if (sort === "costPerResult") return campaign.costPerResult ?? Number.POSITIVE_INFINITY;
@@ -951,9 +1009,9 @@ function MetaAdsPanel() {
   const summary = useMemo(() => {
     const map = new Map<string, any>();
     for (const campaign of filtered) {
-      const row = map.get(campaign.currency) || { currency: campaign.currency, campaigns: 0, active: 0, spend: 0, impressions: 0, reach: 0, clicks: 0, linkClicks: 0, leads: 0, messages: 0 };
+      const row = map.get(campaign.currency) || { currency: campaign.currency, campaigns: 0, active: 0, spend: 0, impressions: 0, reach: 0, clicks: 0, linkClicks: 0, leads: 0, messages: 0, conversions: 0, videoViews: 0, results: 0 };
       row.campaigns += 1; if (campaign.status === "ACTIVE") row.active += 1;
-      for (const key of ["spend", "impressions", "reach", "clicks", "linkClicks", "leads", "messages"]) row[key] += Number((campaign as any)[key] || 0);
+      for (const key of ["spend", "impressions", "reach", "clicks", "linkClicks", "leads", "messages", "conversions", "videoViews", "results"]) row[key] += Number((campaign as any)[key] || 0);
       map.set(campaign.currency, row);
     }
     return [...map.values()].sort((a, b) => b.spend - a.spend);
@@ -970,7 +1028,7 @@ function MetaAdsPanel() {
     const csv = "﻿" + [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    link.download = `meta-campaigns-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `${provider}-campaigns-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 2000);
   };
@@ -991,6 +1049,8 @@ function MetaAdsPanel() {
     </option>
   );
   const current = { account, period, since, until };
+  const tiktokConnection = provider === "tiktok" ? data?.connection : null;
+  const reloadAll = () => void load({ account: "all", period, since, until });
   const resetFilters = () => { setStatusFilter("all"); setObjectiveFilter("all"); setDeliveryOnly(false); setSearch(""); setSort("spend"); };
   return (
     <section className="dp-card">
@@ -1002,6 +1062,8 @@ function MetaAdsPanel() {
         </div>
       </div>
 
+      {tiktokConnection ? <TikTokAdsConnection connection={tiktokConnection} onChanged={reloadAll} /> : null}
+      {tiktokConnection && !tiktokConnection.connected ? null : (
       <div className="dp-filters">
         <label className="dp-filter dp-filter-wide"><span>الحساب الإعلاني</span>
           <select value={account} disabled={loading} onChange={(event) => { setAccount(event.target.value); void load({ ...current, account: event.target.value }); }}>
@@ -1044,6 +1106,7 @@ function MetaAdsPanel() {
         <label className="dp-filter-check"><input type="checkbox" checked={deliveryOnly} onChange={(event) => setDeliveryOnly(event.target.checked)} /> عليها ظهور أو صرف في الفترة فقط</label>
         <button type="button" className="secondary compact-button" onClick={resetFilters}>مسح الفلاتر</button>
       </div>
+      )}
 
       {error ? <MarketingAlert>{error}</MarketingAlert> : null}
       {data?.accountErrors?.length ? <p className="dp-muted">تعذر قراءة: {data.accountErrors.map((item: any) => `${item.accountName} (${item.error})`).join("، ")}</p> : null}
@@ -1056,13 +1119,23 @@ function MetaAdsPanel() {
           <div><small>الصرف</small><b>{money(row.spend, row.currency)}</b></div>
           <div><small>الظهور</small><b>{number(row.impressions)}</b></div>
           <div><small>الوصول (مجموع الحملات)</small><b>{number(row.reach)}</b></div>
-          <div><small>نقرات الرابط</small><b>{number(row.linkClicks)}</b></div>
-          <div><small>عملاء محتملون</small><b>{number(row.leads)}</b></div>
-          <div><small>محادثات</small><b>{number(row.messages)}</b></div>
+          {provider === "meta" ? (
+            <>
+              <div><small>نقرات الرابط</small><b>{number(row.linkClicks)}</b></div>
+              <div><small>عملاء محتملون</small><b>{number(row.leads)}</b></div>
+              <div><small>محادثات</small><b>{number(row.messages)}</b></div>
+            </>
+          ) : (
+            <>
+              <div><small>النقرات</small><b>{number(row.clicks)}</b></div>
+              <div><small>النتائج</small><b>{number(row.results)}</b></div>
+              <div><small>مشاهدات الفيديو</small><b>{number(row.videoViews)}</b></div>
+            </>
+          )}
         </div>
       ))}
 
-      {data && !filtered.length ? <p className="dp-muted">{campaigns.length ? "لا توجد حملات تطابق الفلاتر." : "لا توجد حملات في الحسابات المختارة."}</p> : null}
+      {data && !filtered.length && !(tiktokConnection && !tiktokConnection.connected) ? <p className="dp-muted">{campaigns.length ? "لا توجد حملات تطابق الفلاتر." : "لا توجد حملات في الحسابات المختارة."}</p> : null}
       {filtered.length ? (
         <>
           <p className="dp-muted">يعرض {number(filtered.length)} من {number(campaigns.length)} حملة</p>
@@ -1079,7 +1152,7 @@ function MetaAdsPanel() {
                 <td>{metaBudget(campaign)}</td>
                 <td>{campaign.startTime ? marketingDate(campaign.startTime) : "—"}<small>{campaign.stopTime ? `حتى ${marketingDate(campaign.stopTime)}` : "مستمرة"}</small></td>
                 <td>{number(campaign.impressions)}</td><td>{number(campaign.reach)}</td><td>{campaign.frequency ? campaign.frequency.toFixed(2) : "—"}</td>
-                <td>{number(campaign.clicks)}<small>رابط: {number(campaign.linkClicks)}</small></td>
+                <td>{number(campaign.clicks)}{provider === "meta" ? <small>رابط: {number(campaign.linkClicks)}</small> : null}</td>
                 <td>{campaign.ctr.toFixed(2)}%</td><td>{money(campaign.cpm, campaign.currency)}</td>
                 <td>{number(campaign.results)}<small>{campaign.resultLabel}</small></td>
                 <td>{campaign.costPerResult == null ? "—" : money(campaign.costPerResult, campaign.currency)}</td>
@@ -1157,10 +1230,9 @@ export function DirectPublishPage() {
   }
 
   const sections = useMemo(() => {
-    const list: Array<{ key: "publish" | "results" | "ads"; label: string }> = [{ key: "publish", label: "النشر" }, { key: "results", label: "النتائج" }];
-    if (tab !== "tiktok") list.push({ key: "ads", label: "الحملات" });
+    const list: Array<{ key: "publish" | "results" | "ads"; label: string }> = [{ key: "publish", label: "النشر" }, { key: "results", label: "النتائج" }, { key: "ads", label: "الحملات" }];
     return list;
-  }, [tab]);
+  }, []);
 
   return (
     <MarketingPage title="النشر المباشر" description="ربط ونشر ونتائج تيك توك وسناب شات وفيسبوك/إنستجرام مباشرة">
@@ -1205,7 +1277,7 @@ export function DirectPublishPage() {
                 {section === "results" ? (
                   tab === "tiktok" ? <TikTokInsights /> : tab === "snapchat" ? <SnapchatInsights posts={state.posts} /> : <MetaInsights />
                 ) : null}
-                {section === "ads" && tab !== "tiktok" ? tab === "meta" ? <MetaAdsPanel /> : <SnapchatAdsPanel /> : null}
+                {section === "ads" ? (tab === "snapchat" ? <SnapchatAdsPanel /> : <CampaignsPanel key={tab} provider={tab} />) : null}
               </>
             ) : null}
           </>

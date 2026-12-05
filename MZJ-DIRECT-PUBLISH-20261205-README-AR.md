@@ -89,3 +89,15 @@
 - ستوري فيسبوك (صفحة) وإنستجرام من النشر المباشر: صورة أو فيديو من 3 إلى 60 ثانية، بدون كابشن.
 - توسيط وتنسيق تبويبات النشر / النتائج / الحملات.
 - ستوري TikTok غير متاح في TikTok Content Posting API الرسمي.
+
+## حملات TikTok (TikTok for Business — قراءة فقط)
+تطبيق جديد ومستقل على https://business-api.tiktok.com/portal (Developer → My Apps → Create App).
+- Advertiser redirect URL: `https://mzj-platform.vercel.app/api/tiktok-ads/callback`
+- الصلاحيات المطلوبة (قراءة بس): Ad Account Management، Ads Management (Read)، Reporting.
+- متغيرات Vercel:
+  - `TIKTOK_ADS_DIRECT_APP_ID`
+  - `TIKTOK_ADS_DIRECT_SECRET`
+  - `TIKTOK_ADS_DIRECT_REDIRECT_URI` (اختياري)
+- الربط من: النشر المباشر ← TikTok ← الحملات ← «ربط TikTok for Business».
+- قاعدة البيانات: المخطط v2 بيضيف `tiktok_ads` لقيود الجداول تلقائياً.
+- مستقل عن «تقارير الحملات» (TikTok Ads MCP)، واللي محصلش فيه أي تغيير.
