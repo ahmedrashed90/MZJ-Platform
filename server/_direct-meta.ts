@@ -198,16 +198,19 @@ export function metaPublicProfile(row: any) {
   };
 }
 
-export type MetaPublishInput = { targets: Array<"facebook" | "instagram">; caption: string; title: string };
+export type MetaPublishFormat = "post" | "story";
+export type MetaPublishInput = { targets: Array<"facebook" | "instagram">; format: MetaPublishFormat; caption: string; title: string };
 
 export function normalizeMetaPublishInput(body: Record<string, any>, mediaType: string): MetaPublishInput {
   const targets = [...new Set(array(body.targets).map(clean))].filter((target) => META_TARGETS.has(target)) as MetaPublishInput["targets"];
   if (!targets.length) throw new Error("اختر فيسبوك أو إنستجرام أو الاثنين");
+  const format: MetaPublishFormat = clean(body.format) === "story" ? "story" : "post";
   const isVideo = META_VIDEO_TYPES.has(mediaType);
   if (!isVideo && !META_IMAGE_TYPES.has(mediaType)) throw new Error("صيغة الملف غير مدعومة (MP4/MOV أو JPG/PNG)");
   if (targets.includes("instagram") && !isVideo && mediaType !== "image/jpeg") throw new Error("إنستجرام يقبل الصور بصيغة JPG فقط");
   if (body.consent !== true) throw new Error("أكد مراجعة المحتوى قبل النشر");
-  return { targets, caption: clean(body.caption).slice(0, 2200), title: clean(body.title).slice(0, 255) };
+  // Stories carry no caption on either platform.
+  return { targets, format, caption: format === "story" ? "" : clean(body.caption).slice(0, 2200), title: format === "story" ? "" : clean(body.title).slice(0, 255) };
 }
 
 async function cloneDraftForTarget(sql: Sql, post: DirectPostRow, kind: string) {
@@ -217,6 +220,29 @@ async function cloneDraftForTarget(sql: Sql, post: DirectPostRow, kind: string) 
     returning *
   `;
   return row;
+}
+
+// Facebook Page stories: photos go through an unpublished photo + /photo_stories;
+// videos use the three-phase /video_stories flow with Meta pulling the file by URL.
+async function publishFacebookStory(sql: Sql, postId: string, access: { pageId: string; pageToken: string }, mediaUrl: string, isVideo: boolean) {
+  if (!isVideo) {
+    const photo = await graph("POST", `/${access.pageId}/photos`, access.pageToken, { url: mediaUrl, published: "false" });
+    const photoId = clean(photo.id);
+    if (!photoId) throw new Error("لم يرجع فيسبوك معرف الصورة");
+    const storyPayload = await graph("POST", `/${access.pageId}/photo_stories`, access.pageToken, { photo_id: photoId });
+    const storyId = clean(storyPayload.post_id || storyPayload.id);
+    await updatePost(sql, postId, { status: "published", providerStatus: "PUBLISHED", externalId: photoId, externalPostId: storyId || null, externalUrl: `https://www.facebook.com/stories/${access.pageId}`, published: true, error: null, progressPercent: 100 });
+    return;
+  }
+  const start = await graph("POST", `/${access.pageId}/video_stories`, access.pageToken, { upload_phase: "start" });
+  const videoId = clean(start.video_id);
+  const uploadUrl = clean(start.upload_url);
+  if (!videoId || !uploadUrl) throw new Error("لم يبدأ فيسبوك رفع فيديو الستوري");
+  const upload = await fetchJson(uploadUrl, { method: "POST", headers: { Authorization: `OAuth ${access.pageToken}`, file_url: mediaUrl }, timeoutMs: 60000 });
+  if (!upload.ok || upload.payload?.success === false || upload.payload?.error) throw new Error(metaErrorMessage(upload.payload, upload.status));
+  const finish = await graph("POST", `/${access.pageId}/video_stories`, access.pageToken, { upload_phase: "finish", video_id: videoId });
+  const storyId = clean(finish.post_id);
+  await updatePost(sql, postId, { status: "processing", providerStatus: "UPLOADED", externalId: videoId, externalPostId: storyId || null, externalUrl: `https://www.facebook.com/stories/${access.pageId}`, error: null, progressPercent: 100 });
 }
 
 export async function startMetaPublish(sql: Sql, user: SessionUser, post: DirectPostRow, input: MetaPublishInput) {
@@ -229,20 +255,27 @@ export async function startMetaPublish(sql: Sql, user: SessionUser, post: Direct
   const mediaType = clean(post.media_type).toLowerCase();
   const isVideo = META_VIDEO_TYPES.has(mediaType);
   const duration = Number(post.duration_sec || 0);
-  if (isVideo && input.targets.includes("instagram") && duration && (duration < 3 || duration > 900)) throw new Error("مدة فيديو إنستجرام (Reels) يجب أن تكون بين 3 ثوانٍ و15 دقيقة");
+  const story = input.format === "story";
+  if (isVideo && duration) {
+    if (story && (duration < 3 || duration > 60)) throw new Error("مدة فيديو الستوري يجب أن تكون بين 3 و60 ثانية");
+    if (!story && input.targets.includes("instagram") && (duration < 3 || duration > 900)) throw new Error("مدة فيديو إنستجرام (Reels) يجب أن تكون بين 3 ثوانٍ و15 دقيقة");
+  }
   // Meta servers fetch the file directly from a time-limited private R2 link.
   const mediaUrl = createDownloadUrl(post.media_key, 24 * 60 * 60);
   const results: any[] = [];
   for (const [index, target] of input.targets.entries()) {
-    const kind = `${target}_${isVideo ? (target === "instagram" ? "reel" : "video") : "photo"}`;
+    const kind = story
+      ? `${target}_story_${isVideo ? "video" : "photo"}`
+      : `${target}_${isVideo ? (target === "instagram" ? "reel" : "video") : "photo"}`;
     const row = index === 0 ? post : await cloneDraftForTarget(sql, post, kind);
     await sql`
-      update marketing.direct_social_posts set kind=${kind},title=${input.caption || input.title || null},media_size=${head.size},
-        settings=${sql.json({ ...object(post.settings), target, caption: input.caption, title: input.title, pageId: access.pageId, igId: access.igId })},updated_at=now()
+      update marketing.direct_social_posts set kind=${kind},title=${input.caption || input.title || (story ? "ستوري" : null)},media_size=${head.size},
+        settings=${sql.json({ ...object(post.settings), target, format: input.format, caption: input.caption, title: input.title, pageId: access.pageId, igId: access.igId })},updated_at=now()
       where id=${row.id}::uuid
     `;
     try {
-      if (target === "facebook") {
+      if (target === "facebook" && story) await publishFacebookStory(sql, row.id, access, mediaUrl, isVideo);
+      else if (target === "facebook") {
         if (isVideo) {
           const payload = await graph("POST", `/${access.pageId}/videos`, access.pageToken, { file_url: mediaUrl, description: input.caption, title: input.title || undefined, published: "true" }, "graph-video.facebook.com");
           await updatePost(sql, row.id, { status: "processing", providerStatus: "UPLOADED", externalId: clean(payload.id), error: null, progressPercent: 100 });
@@ -252,9 +285,10 @@ export async function startMetaPublish(sql: Sql, user: SessionUser, post: Direct
           await updatePost(sql, row.id, { status: "published", providerStatus: "PUBLISHED", externalId: clean(payload.id), externalPostId: postId, externalUrl: postId ? `https://www.facebook.com/${postId}` : null, published: true, error: null, progressPercent: 100 });
         }
       } else {
-        const payload = await graph("POST", `/${access.igId}/media`, access.pageToken, isVideo
-          ? { media_type: "REELS", video_url: mediaUrl, caption: input.caption, share_to_feed: "true" }
-          : { image_url: mediaUrl, caption: input.caption });
+        const params = story
+          ? (isVideo ? { media_type: "STORIES", video_url: mediaUrl } : { media_type: "STORIES", image_url: mediaUrl })
+          : (isVideo ? { media_type: "REELS", video_url: mediaUrl, caption: input.caption, share_to_feed: "true" } : { image_url: mediaUrl, caption: input.caption });
+        const payload = await graph("POST", `/${access.igId}/media`, access.pageToken, params);
         await updatePost(sql, row.id, { status: "processing", providerStatus: "IN_PROGRESS", externalId: clean(payload.id), error: null, progressPercent: 100 });
       }
       await recordDirectEvent(sql, user, "meta", "publish_started", "success", { postId: row.id, target, kind });
@@ -278,7 +312,12 @@ export async function refreshMetaPostStatus(sql: Sql, postId: string) {
     const videoStatus = clean(status.video_status).toLowerCase();
     if (videoStatus === "ready") {
       const permalink = clean(video.permalink_url);
-      await updatePost(sql, postId, { status: "published", providerStatus: "READY", published: true, externalPostId: clean(video.post_id) || null, externalUrl: permalink ? (permalink.startsWith("http") ? permalink : `https://www.facebook.com${permalink}`) : null });
+      const isStory = clean(settings.format) === "story";
+      await updatePost(sql, postId, {
+        status: "published", providerStatus: "READY", published: true,
+        externalPostId: (isStory ? clean(post.external_post_id) : clean(video.post_id)) || null,
+        externalUrl: isStory ? clean(post.external_url) || null : permalink ? (permalink.startsWith("http") ? permalink : `https://www.facebook.com${permalink}`) : null,
+      });
     } else if (videoStatus === "error") {
       await updatePost(sql, postId, { status: "failed", providerStatus: "ERROR", error: clean(object(array(object(status.processing_phase).errors)[0]).message) || "فشلت معالجة الفيديو على فيسبوك" });
     } else if (videoStatus) {
@@ -350,34 +389,178 @@ export async function metaOverview(sql: Sql) {
   };
 }
 
-export async function metaAdsOverview(sql: Sql, adAccountId?: string, datePreset = "last_30d") {
-  const access = await metaAccess(sql);
-  if (!access.userToken) throw new Error("أعد ربط Meta لقراءة الحسابات الإعلانية");
-  const preset = ["today", "yesterday", "last_7d", "last_14d", "last_30d", "last_90d", "this_month", "last_month", "maximum"].includes(datePreset) ? datePreset : "last_30d";
-  const accountsPayload = await graph("GET", "/me/adaccounts", access.userToken, { fields: "id,account_id,name,currency,account_status,timezone_name", limit: "50" });
-  const accounts = array(accountsPayload?.data).map((item) => ({ id: clean(item.id), name: clean(item.name), currency: clean(item.currency), status: Number(item.account_status || 0), timezone: clean(item.timezone_name) }));
-  const selected = accounts.find((account) => account.id === clean(adAccountId)) || accounts[0];
-  if (!selected) return { ok: true, accounts, campaigns: [] as any[], datePreset: preset };
-  const campaignsPayload = await graph("GET", `/${selected.id}/campaigns`, access.userToken, {
-    fields: `id,name,status,effective_status,objective,daily_budget,lifetime_budget,start_time,stop_time,insights.date_preset(${preset}){impressions,reach,clicks,spend,ctr,cpm,actions}`,
-    limit: "25",
-  });
-  const campaigns = array(campaignsPayload?.data).map((item) => {
-    const insight = object(array(object(item.insights).data)[0]);
-    const actions = array(insight.actions);
-    const action = (type: string) => Number(object(actions.find((entry) => clean(entry.action_type) === type)).value || 0);
+const META_AD_PRESETS = ["today", "yesterday", "last_7d", "last_14d", "last_30d", "last_90d", "this_month", "last_month", "this_year", "maximum"];
+const META_ACCOUNT_STATUS: Record<number, string> = {
+  1: "نشط", 2: "معطّل", 3: "غير مسدد", 7: "قيد المراجعة", 8: "قيد التسوية", 9: "فترة سماح", 100: "قيد الإغلاق", 101: "مغلق", 201: "نشط", 202: "مغلق",
+};
+const META_PAGE_LIMIT = 30; // safety cap on followed pages per list (30 x 100 rows)
+
+// Follows Graph cursor paging so lists are never cut at the first page.
+async function graphAll(path: string, token: string, params: Record<string, unknown>) {
+  const rows: any[] = [];
+  let after = "";
+  for (let page = 0; page < META_PAGE_LIMIT; page += 1) {
+    const payload = await graph("GET", path, token, { ...params, limit: "100", ...(after ? { after } : {}) });
+    rows.push(...array(payload?.data));
+    const next = clean(object(object(payload?.paging).cursors).after);
+    if (!payload?.paging?.next || !next || next === after) break;
+    after = next;
+  }
+  return rows;
+}
+
+function actionValue(list: unknown, ...types: string[]) {
+  const entries = array(list);
+  for (const type of types) {
+    const found = entries.find((entry) => clean(object(entry).action_type) === type);
+    if (found) return Number(object(found).value || 0);
+  }
+  return 0;
+}
+
+// The "result" Meta Ads Manager shows depends on the campaign objective.
+function campaignResult(objective: string, metrics: { leads: number; messages: number; linkClicks: number; reach: number; videoViews: number; engagement: number; purchases: number }) {
+  const goal = objective.toUpperCase();
+  if (["OUTCOME_LEADS", "LEAD_GENERATION"].includes(goal)) return { label: "عملاء محتملون", value: metrics.leads || metrics.messages };
+  if (goal === "MESSAGES") return { label: "محادثات", value: metrics.messages };
+  if (["OUTCOME_SALES", "CONVERSIONS", "PRODUCT_CATALOG_SALES"].includes(goal)) return metrics.purchases ? { label: "مشتريات", value: metrics.purchases } : metrics.leads ? { label: "عملاء محتملون", value: metrics.leads } : { label: "محادثات", value: metrics.messages };
+  if (["OUTCOME_TRAFFIC", "LINK_CLICKS"].includes(goal)) return { label: "نقرات الرابط", value: metrics.linkClicks };
+  if (["OUTCOME_AWARENESS", "REACH", "BRAND_AWARENESS"].includes(goal)) return { label: "الوصول", value: metrics.reach };
+  if (goal === "VIDEO_VIEWS") return { label: "مشاهدات الفيديو", value: metrics.videoViews };
+  if (["OUTCOME_ENGAGEMENT", "POST_ENGAGEMENT", "PAGE_LIKES", "EVENT_RESPONSES"].includes(goal)) return metrics.messages ? { label: "محادثات", value: metrics.messages } : { label: "تفاعلات", value: metrics.engagement };
+  if (metrics.leads) return { label: "عملاء محتملون", value: metrics.leads };
+  if (metrics.messages) return { label: "محادثات", value: metrics.messages };
+  return { label: "نقرات الرابط", value: metrics.linkClicks };
+}
+
+function insightMetrics(insight: Record<string, any>) {
+  const actions = insight.actions;
+  const metrics = {
+    impressions: Number(insight.impressions || 0), reach: Number(insight.reach || 0), frequency: Number(insight.frequency || 0),
+    clicks: Number(insight.clicks || 0), linkClicks: Number(insight.inline_link_clicks || 0), spend: Number(insight.spend || 0),
+    ctr: Number(insight.ctr || 0), cpm: Number(insight.cpm || 0), cpc: Number(insight.cpc || 0),
+    leads: actionValue(actions, "lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead"),
+    messages: actionValue(actions, "onsite_conversion.messaging_conversation_started_7d"),
+    videoViews: actionValue(actions, "video_view"),
+    engagement: actionValue(actions, "post_engagement", "page_engagement"),
+    purchases: actionValue(actions, "purchase", "offsite_conversion.fb_pixel_purchase", "omni_purchase"),
+  };
+  return metrics;
+}
+
+const INSIGHT_FIELDS = "impressions,reach,frequency,clicks,inline_link_clicks,spend,ctr,cpm,cpc,actions";
+
+export type MetaAdsQuery = { adAccountId?: string; datePreset?: string; since?: string; until?: string };
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function metaTimeParams(query: MetaAdsQuery) {
+  const since = clean(query.since);
+  const until = clean(query.until);
+  if (since || until) {
+    if (!ISO_DAY.test(since) || !ISO_DAY.test(until)) throw new Error("حدد تاريخ البداية والنهاية بصيغة صحيحة");
+    if (since > until) throw new Error("تاريخ البداية بعد تاريخ النهاية");
+    return { params: { time_range: { since, until } }, period: { kind: "range", since, until } };
+  }
+  const preset = META_AD_PRESETS.includes(clean(query.datePreset)) ? clean(query.datePreset) : "last_30d";
+  return { params: { date_preset: preset }, period: { kind: "preset", preset } };
+}
+
+type MetaAdAccount = { id: string; accountId: string; name: string; currency: string; status: number; statusLabel: string; active: boolean; business: string; timezone: string; lifetimeSpend: number };
+
+async function loadAccountCampaigns(token: string, account: MetaAdAccount, timeParams: Record<string, unknown>) {
+  const [campaignRows, insightRows, accountInsight] = await Promise.all([
+    graphAll(`/${account.id}/campaigns`, token, { fields: "id,name,status,effective_status,objective,daily_budget,lifetime_budget,budget_remaining,start_time,stop_time,created_time,updated_time" }),
+    graphAll(`/${account.id}/insights`, token, { level: "campaign", ...timeParams, fields: `campaign_id,${INSIGHT_FIELDS}` }),
+    graph("GET", `/${account.id}/insights`, token, { level: "account", ...timeParams, fields: INSIGHT_FIELDS }),
+  ]);
+  const insightsByCampaign = new Map(insightRows.map((row) => [clean(row.campaign_id), object(row)]));
+  const campaigns = campaignRows.map((item) => {
+    const objective = clean(item.objective);
+    const metrics = insightMetrics(object(insightsByCampaign.get(clean(item.id))));
+    const result = campaignResult(objective, metrics);
     return {
-      id: clean(item.id), name: clean(item.name), status: clean(item.effective_status || item.status), objective: clean(item.objective),
+      id: clean(item.id), name: clean(item.name), status: clean(item.effective_status || item.status), objective,
+      accountId: account.id, accountName: account.name, currency: account.currency,
       dailyBudget: item.daily_budget == null ? null : Number(item.daily_budget) / 100,
       lifetimeBudget: item.lifetime_budget == null ? null : Number(item.lifetime_budget) / 100,
-      startTime: clean(item.start_time), stopTime: clean(item.stop_time),
-      impressions: Number(insight.impressions || 0), reach: Number(insight.reach || 0), clicks: Number(insight.clicks || 0),
-      spend: Number(insight.spend || 0), ctr: Number(insight.ctr || 0), cpm: Number(insight.cpm || 0),
-      leads: action("lead") || action("onsite_conversion.lead_grouped"),
-      messages: action("onsite_conversion.messaging_conversation_started_7d"),
+      startTime: clean(item.start_time), stopTime: clean(item.stop_time), updatedTime: clean(item.updated_time),
+      ...metrics,
+      resultLabel: result.label, results: result.value,
+      costPerResult: result.value > 0 ? metrics.spend / result.value : null,
+      hasDelivery: insightsByCampaign.has(clean(item.id)),
     };
   });
-  return { ok: true, accounts, selectedAccountId: selected.id, currency: selected.currency, campaigns, datePreset: preset };
+  return { campaigns, totals: insightMetrics(object(array(object(accountInsight).data)[0])) };
+}
+
+// Runs per-account loads a few at a time so many ad accounts stay inside the Graph rate limits.
+async function mapLimited<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>) {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await worker(items[index]);
+    }
+  }));
+  return results;
+}
+
+export async function metaAdsOverview(sql: Sql, query: MetaAdsQuery = {}) {
+  const access = await metaAccess(sql);
+  if (!access.userToken) throw new Error("أعد ربط Meta لقراءة الحسابات الإعلانية");
+  const time = metaTimeParams(query);
+  const accountRows = await graphAll("/me/adaccounts", access.userToken, { fields: "id,account_id,name,currency,account_status,timezone_name,amount_spent,business{name}" });
+  const accounts: MetaAdAccount[] = accountRows.map((item) => {
+    const status = Number(item.account_status || 0);
+    return {
+      id: clean(item.id), accountId: clean(item.account_id), name: clean(item.name) || clean(item.account_id), currency: clean(item.currency),
+      status, statusLabel: META_ACCOUNT_STATUS[status] || String(status || "—"), active: status === 1 || status === 201,
+      business: clean(object(item.business).name), timezone: clean(item.timezone_name),
+      lifetimeSpend: Number(item.amount_spent || 0) / 100,
+    };
+  });
+  accounts.sort((a, b) => Number(b.active) - Number(a.active) || b.lifetimeSpend - a.lifetimeSpend || a.name.localeCompare(b.name));
+  const requested = clean(query.adAccountId) || "all";
+  const scope = requested === "all" ? accounts : accounts.filter((account) => account.id === requested);
+  if (!scope.length) return { ok: true, accounts, selectedAccountId: requested, campaigns: [] as any[], totals: [] as any[], accountErrors: [] as any[], period: time.period };
+
+  const accountErrors: Array<{ accountId: string; accountName: string; error: string }> = [];
+  const loaded = await mapLimited(scope, 4, async (account) => {
+    try { return { account, ...(await loadAccountCampaigns(access.userToken, account, time.params)) }; } catch (failure: any) {
+      accountErrors.push({ accountId: account.id, accountName: account.name, error: clean(failure?.message) || "تعذر القراءة" });
+      return null;
+    }
+  });
+  const campaigns = loaded.flatMap((entry) => entry?.campaigns || []);
+  const statusRank = (status: string) => (status === "ACTIVE" ? 0 : status.includes("PAUSED") ? 2 : 1);
+  campaigns.sort((a, b) => statusRank(a.status) - statusRank(b.status) || b.spend - a.spend || b.updatedTime.localeCompare(a.updatedTime));
+
+  // Money cannot be added across currencies, so totals are grouped by account currency.
+  const byCurrency = new Map<string, any>();
+  for (const entry of loaded) {
+    if (!entry) continue;
+    const key = entry.account.currency || "—";
+    const bucket = byCurrency.get(key) || { currency: key, accounts: 0, impressions: 0, reach: 0, clicks: 0, linkClicks: 0, spend: 0, leads: 0, messages: 0, videoViews: 0, engagement: 0, purchases: 0, campaigns: 0, activeCampaigns: 0, deliveredCampaigns: 0 };
+    bucket.accounts += 1;
+    for (const field of ["impressions", "reach", "clicks", "linkClicks", "spend", "leads", "messages", "videoViews", "engagement", "purchases"]) bucket[field] += Number((entry.totals as any)[field] || 0);
+    bucket.campaigns += entry.campaigns.length;
+    bucket.activeCampaigns += entry.campaigns.filter((campaign) => campaign.status === "ACTIVE").length;
+    bucket.deliveredCampaigns += entry.campaigns.filter((campaign) => campaign.hasDelivery).length;
+    byCurrency.set(key, bucket);
+  }
+  const totals = [...byCurrency.values()].map((bucket) => ({
+    ...bucket,
+    ctr: bucket.impressions ? (bucket.clicks / bucket.impressions) * 100 : 0,
+    cpm: bucket.impressions ? (bucket.spend / bucket.impressions) * 1000 : 0,
+    reachIsSummed: scope.length > 1,
+  })).sort((a, b) => b.spend - a.spend);
+  // Campaign counts let the UI separate accounts that actually run ads from empty/shared ones.
+  const counts = new Map<string, number>();
+  for (const entry of loaded) if (entry) counts.set(entry.account.id, entry.campaigns.length);
+  const accountsWithCounts = accounts.map((account) => ({ ...account, campaignCount: counts.has(account.id) ? counts.get(account.id) : null }));
+  return { ok: true, accounts: accountsWithCounts, selectedAccountId: requested === "all" ? "all" : scope[0].id, campaigns, totals, accountErrors, period: time.period };
 }
 
 export async function disconnectMeta(sql: Sql, user: SessionUser) {

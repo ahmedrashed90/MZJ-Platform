@@ -68,6 +68,18 @@ for (const size of [1, 15, 16, partSize, partSize + 1, partSize * 3, partSize * 
 }
 expect("Snapchat part size is AES aligned", (31 * 1024 * 1024) % 16 === 0 && 31 * 1024 * 1024 + 16 <= 32 * 1024 * 1024);
 
+// Meta campaigns: every ad account, full paging, custom ranges, filters in the UI.
+expect("Meta ads follow Graph paging", files.meta.includes("async function graphAll(") && files.meta.includes("paging") && files.meta.includes("cursors"));
+expect("Meta ads support all accounts", files.meta.includes('requested === "all"') && files.page.includes('<option value="all">كل الحسابات'));
+expect("Meta ads support custom date range", files.meta.includes("time_range") && files.handler.includes("since: clean(body.since)"));
+expect("Meta ads totals are per currency", files.meta.includes("byCurrency"));
+expect("Meta ads UI filters", ["statusFilter", "objectiveFilter", "deliveryOnly", "exportCsv"].every((token) => files.page.includes(token)));
+// Meta stories for Facebook Page + Instagram.
+expect("Meta story format accepted", files.meta.includes('clean(body.format) === "story"'));
+expect("Instagram story container", files.meta.includes('media_type: "STORIES"'));
+expect("Facebook photo + video stories", files.meta.includes("/photo_stories") && files.meta.includes("/video_stories") && files.meta.includes('upload_phase: "finish"'));
+expect("Story composer switch", files.page.includes('setFormat("story")'));
+
 if (failures.length) {
   console.error("Direct social publish check failed:");
   for (const failure of failures) console.error(`- ${failure}`);

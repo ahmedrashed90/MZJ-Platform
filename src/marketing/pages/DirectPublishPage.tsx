@@ -112,6 +112,10 @@ const KIND_LABELS: Record<string, string> = {
   facebook_photo: "فيسبوك · صورة",
   instagram_reel: "إنستجرام · ريلز",
   instagram_photo: "إنستجرام · صورة",
+  facebook_story_video: "فيسبوك · ستوري فيديو",
+  facebook_story_photo: "فيسبوك · ستوري صورة",
+  instagram_story_video: "إنستجرام · ستوري فيديو",
+  instagram_story_photo: "إنستجرام · ستوري صورة",
 };
 const ACCEPT: Record<Provider, string> = {
   tiktok: "video/mp4,video/quicktime,video/webm",
@@ -648,6 +652,7 @@ function MetaComposer({ state, onPublished, canPublish }: { state: ProviderState
   const hasInstagram = Boolean(state.meta?.igId);
   const [facebook, setFacebook] = useState(true);
   const [instagram, setInstagram] = useState(hasInstagram);
+  const [format, setFormat] = useState<"post" | "story">("post");
   const [caption, setCaption] = useState("");
   const [title, setTitle] = useState("");
   const [consent, setConsent] = useState(false);
@@ -656,20 +661,23 @@ function MetaComposer({ state, onPublished, canPublish }: { state: ProviderState
   const [message, setMessage] = useState<{ type: "error" | "success" | "info"; text: string } | null>(null);
   useEffect(() => { if (!hasInstagram) setInstagram(false); }, [hasInstagram]);
   const media = picker.media;
+  const story = format === "story";
   const targets = [facebook ? "facebook" : "", instagram ? "instagram" : ""].filter(Boolean);
+  const storyTooLong = Boolean(story && media?.isVideo && media.durationSec && (media.durationSec < 3 || media.durationSec > 60));
   const blockedReason = !media ? "اختر الملف"
     : !targets.length ? "اختر فيسبوك أو إنستجرام"
       : instagram && !media.isVideo && media.file.type !== "image/jpeg" ? "إنستجرام يقبل الصور JPG فقط"
-        : !consent ? "أكد مراجعة المحتوى" : "";
+        : storyTooLong ? "فيديو الستوري يجب أن يكون بين 3 و60 ثانية"
+          : !consent ? "أكد مراجعة المحتوى" : "";
 
   async function submit() {
     if (!media || blockedReason) return;
     setBusy(true); setMessage(null);
     try {
-      const posts = await runPublish("meta", media, { targets, caption, title, consent }, (text, percent) => setStage({ text, percent }));
+      const posts = await runPublish("meta", media, { targets, format, caption: story ? "" : caption, title: story ? "" : title, consent }, (text, percent) => setStage({ text, percent }));
       const failed = posts.filter((post) => post.status === "failed");
       if (failed.length === posts.length) throw new Error(failed.map((post) => post.error).filter(Boolean).join(" · ") || "فشل النشر");
-      setMessage({ type: failed.length ? "info" : "success", text: failed.length ? `تم الإرسال جزئيًا: ${failed.map((post) => `${KIND_LABELS[post.kind] || post.kind}: ${post.error}`).join(" · ")}` : "تم الإرسال. الفيديو قد يحتاج دقائق للمعالجة قبل الظهور." });
+      setMessage({ type: failed.length ? "info" : "success", text: failed.length ? `تم الإرسال جزئيًا: ${failed.map((post) => `${KIND_LABELS[post.kind] || post.kind}: ${post.error}`).join(" · ")}` : story ? "تم إرسال الستوري. الفيديو قد يحتاج دقيقة للمعالجة قبل الظهور." : "تم الإرسال. الفيديو قد يحتاج دقائق للمعالجة قبل الظهور." });
       picker.clear(); setCaption(""); setTitle(""); setConsent(false);
       onPublished();
       for (let attempt = 0; attempt < 30; attempt += 1) {
@@ -689,7 +697,7 @@ function MetaComposer({ state, onPublished, canPublish }: { state: ProviderState
   if (!canPublish) return <section className="dp-card"><p className="dp-muted">لا توجد صلاحية «النشر الآن» لهذا المستخدم.</p></section>;
   return (
     <section className="dp-card dp-composer">
-      <div className="dp-card-head"><h3><PaperPlaneTilt size={18} /> نشر على فيسبوك وإنستجرام</h3></div>
+      <div className="dp-card-head"><h3><PaperPlaneTilt size={18} /> {story ? "ستوري على فيسبوك وإنستجرام" : "نشر على فيسبوك وإنستجرام"}</h3></div>
       <div className="dp-grid">
         <MediaField provider="meta" picker={picker} disabled={busy} />
         <div className="dp-fields">
@@ -698,9 +706,21 @@ function MetaComposer({ state, onPublished, canPublish }: { state: ProviderState
             <label><input type="checkbox" checked={facebook} disabled={busy} onChange={(event) => setFacebook(event.target.checked)} /> <FacebookLogo size={16} /> صفحة {state.meta?.pageName || "فيسبوك"}</label>
             <label className={!hasInstagram ? "dp-disabled" : ""}><input type="checkbox" checked={instagram} disabled={busy || !hasInstagram} onChange={(event) => setInstagram(event.target.checked)} /> <InstagramLogo size={16} /> {hasInstagram ? `@${state.meta?.igUsername}` : "لا يوجد حساب إنستجرام مرتبط بالصفحة"}</label>
           </fieldset>
-          <label className="dp-field"><span>الكابشن</span><textarea value={caption} maxLength={2200} rows={5} onChange={(event) => setCaption(event.target.value)} disabled={busy} /><small>{caption.length}/2200</small></label>
-          {facebook && media?.isVideo ? <label className="dp-field"><span>عنوان فيديو فيسبوك (اختياري)</span><input value={title} maxLength={255} onChange={(event) => setTitle(event.target.value)} disabled={busy} /></label> : null}
-          <p className="dp-muted">فيديو إنستجرام يُنشر كـ Reels (MP4/MOV حتى 15 دقيقة)، والصور JPG.</p>
+          <div className="dp-field"><span>نوع النشر</span>
+            <div className="dp-segment" role="radiogroup" aria-label="نوع النشر">
+              <button type="button" role="radio" aria-checked={!story} className={!story ? "active" : ""} disabled={busy} onClick={() => setFormat("post")}>منشور / ريلز</button>
+              <button type="button" role="radio" aria-checked={story} className={story ? "active" : ""} disabled={busy} onClick={() => setFormat("story")}>ستوري</button>
+            </div>
+          </div>
+          {!story ? (
+            <>
+              <label className="dp-field"><span>الكابشن</span><textarea value={caption} maxLength={2200} rows={5} onChange={(event) => setCaption(event.target.value)} disabled={busy} /><small>{caption.length}/2200</small></label>
+              {facebook && media?.isVideo ? <label className="dp-field"><span>عنوان فيديو فيسبوك (اختياري)</span><input value={title} maxLength={255} onChange={(event) => setTitle(event.target.value)} disabled={busy} /></label> : null}
+              <p className="dp-muted">فيديو إنستجرام يُنشر كـ Reels (MP4/MOV حتى 15 دقيقة)، والصور JPG.</p>
+            </>
+          ) : (
+            <p className="dp-muted">الستوري بدون كابشن، ويختفي بعد 24 ساعة. الفيديو من 3 إلى 60 ثانية (MP4/MOV)، والصور JPG لإنستجرام وJPG/PNG لفيسبوك. المقاس المناسب عمودي 9:16 (1080×1920).</p>
+          )}
           <label className="dp-check-inline"><input type="checkbox" checked={consent} disabled={busy} onChange={(event) => setConsent(event.target.checked)} /> راجعت المحتوى والكابشن وجاهز للنشر</label>
           <ProgressLine stage={stage} />
           {message ? <MarketingAlert type={message.type}>{message.text}</MarketingAlert> : null}
@@ -786,9 +806,10 @@ function MetaInsights() {
   );
 }
 
-/* ---------------------------------------------------------------- Ads (Snapchat + Meta) */
+/* ---------------------------------------------------------------- Ads: Snapchat */
 
-function AdsPanel({ provider }: { provider: "snapchat" | "meta" }) {
+function SnapchatAdsPanel() {
+  const provider = "snapchat" as const;
   const [data, setData] = useState<any>(null);
   const [account, setAccount] = useState("");
   const [preset, setPreset] = useState("last_30d");
@@ -814,11 +835,7 @@ function AdsPanel({ provider }: { provider: "snapchat" | "meta" }) {
               {data.accounts.map((item: any) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
             </select>
           ) : null}
-          {provider === "meta" ? (
-            <select value={preset} onChange={(event) => { setPreset(event.target.value); void load(account, event.target.value); }} disabled={loading}>
-              <option value="last_7d">آخر 7 أيام</option><option value="last_30d">آخر 30 يوم</option><option value="this_month">هذا الشهر</option><option value="last_month">الشهر الماضي</option><option value="maximum">كل المدة</option>
-            </select>
-          ) : <span className="dp-muted">إجمالي مدة الحملة</span>}
+          <span className="dp-muted">إجمالي مدة الحملة</span>
           <button type="button" className="secondary compact-button" onClick={() => void load(account, preset)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />}</button>
         </div>
       </div>
@@ -826,15 +843,251 @@ function AdsPanel({ provider }: { provider: "snapchat" | "meta" }) {
       {data && !data.campaigns?.length ? <p className="dp-muted">لا توجد حملات في هذا الحساب الإعلاني.</p> : null}
       {data?.campaigns?.length ? (
         <div className="dp-table-wrap"><table className="dp-table">
-          <thead><tr><th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الظهور</th>{provider === "meta" ? <><th>الوصول</th><th>النقرات</th><th>CTR</th><th>العملاء</th></> : <><th>السوايب</th><th>مشاهدات الفيديو</th></>}<th>الصرف</th></tr></thead>
+          <thead><tr><th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الظهور</th><th>السوايب</th><th>مشاهدات الفيديو</th><th>الصرف</th></tr></thead>
           <tbody>{data.campaigns.map((campaign: any) => (
             <tr key={campaign.id}>
               <td>{campaign.name}</td><td>{campaign.status}</td><td>{campaign.objective || "—"}</td><td>{number(campaign.impressions)}</td>
-              {provider === "meta" ? <><td>{number(campaign.reach)}</td><td>{number(campaign.clicks)}</td><td>{Number(campaign.ctr || 0).toFixed(2)}%</td><td>{number(campaign.leads)}</td></> : <><td>{number(campaign.swipes)}</td><td>{number(campaign.videoViews)}</td></>}
+              <td>{number(campaign.swipes)}</td><td>{number(campaign.videoViews)}</td>
               <td>{money(campaign.spend, currency)}{campaign.statsError ? <small className="dp-error-text">{campaign.statsError}</small> : null}</td>
             </tr>
           ))}</tbody>
         </table></div>
+      ) : null}
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- Ads: Meta (all accounts + filters) */
+
+type MetaCampaign = {
+  id: string; name: string; status: string; objective: string; accountId: string; accountName: string; currency: string;
+  dailyBudget: number | null; lifetimeBudget: number | null; startTime: string; stopTime: string; updatedTime: string;
+  impressions: number; reach: number; frequency: number; clicks: number; linkClicks: number; spend: number; ctr: number; cpm: number; cpc: number;
+  leads: number; messages: number; videoViews: number; engagement: number; purchases: number;
+  resultLabel: string; results: number; costPerResult: number | null; hasDelivery: boolean;
+};
+
+const META_PERIODS: Array<{ value: string; label: string }> = [
+  { value: "today", label: "اليوم" }, { value: "yesterday", label: "أمس" }, { value: "last_7d", label: "آخر 7 أيام" },
+  { value: "last_14d", label: "آخر 14 يوم" }, { value: "last_30d", label: "آخر 30 يوم" }, { value: "last_90d", label: "آخر 90 يوم" },
+  { value: "this_month", label: "هذا الشهر" }, { value: "last_month", label: "الشهر الماضي" }, { value: "this_year", label: "هذه السنة" },
+  { value: "maximum", label: "كل المدة" }, { value: "custom", label: "فترة مخصصة…" },
+];
+const META_STATUS_LABELS: Record<string, string> = {
+  ACTIVE: "نشطة", PAUSED: "متوقفة", CAMPAIGN_PAUSED: "متوقفة", ADSET_PAUSED: "مجموعة متوقفة", ARCHIVED: "مؤرشفة", DELETED: "محذوفة",
+  IN_PROCESS: "قيد المعالجة", WITH_ISSUES: "بها مشاكل", PENDING_REVIEW: "قيد المراجعة", DISAPPROVED: "مرفوضة", PREAPPROVED: "معتمدة مسبقًا",
+  PENDING_BILLING_INFO: "بانتظار الدفع",
+};
+const META_OBJECTIVE_LABELS: Record<string, string> = {
+  OUTCOME_LEADS: "عملاء محتملون", LEAD_GENERATION: "عملاء محتملون", MESSAGES: "رسائل", OUTCOME_ENGAGEMENT: "تفاعل", POST_ENGAGEMENT: "تفاعل مع المنشور",
+  OUTCOME_TRAFFIC: "زيارات", LINK_CLICKS: "نقرات الرابط", OUTCOME_AWARENESS: "الوعي", REACH: "الوصول", BRAND_AWARENESS: "الوعي بالعلامة",
+  VIDEO_VIEWS: "مشاهدات الفيديو", OUTCOME_SALES: "مبيعات", CONVERSIONS: "تحويلات", OUTCOME_APP_PROMOTION: "ترويج تطبيق", PAGE_LIKES: "إعجابات الصفحة",
+};
+type MetaSort = "spend" | "results" | "impressions" | "reach" | "ctr" | "costPerResult" | "updated" | "name";
+
+function metaStatusGroup(status: string) {
+  if (status === "ACTIVE") return "active";
+  if (status.includes("PAUSED")) return "paused";
+  if (status === "ARCHIVED" || status === "DELETED") return "archived";
+  return "other";
+}
+function metaBudget(campaign: MetaCampaign) {
+  if (campaign.dailyBudget != null) return `${money(campaign.dailyBudget, campaign.currency)} / يوم`;
+  if (campaign.lifetimeBudget != null) return `${money(campaign.lifetimeBudget, campaign.currency)} إجمالي`;
+  return "على مستوى المجموعات";
+}
+function csvCell(value: unknown) {
+  const text = String(value ?? "");
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function MetaAdsPanel() {
+  const [data, setData] = useState<any>(null);
+  const [account, setAccount] = useState("all");
+  const [period, setPeriod] = useState("last_30d");
+  const [since, setSince] = useState("");
+  const [until, setUntil] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [objectiveFilter, setObjectiveFilter] = useState("all");
+  const [deliveryOnly, setDeliveryOnly] = useState(false);
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<MetaSort>("spend");
+
+  const load = useCallback(async (next: { account: string; period: string; since: string; until: string }) => {
+    if (next.period === "custom" && (!next.since || !next.until)) { setError("اختر تاريخ البداية والنهاية ثم اضغط تطبيق"); return; }
+    setLoading(true); setError("");
+    try {
+      const body: Record<string, unknown> = { action: "ads", provider: "meta", adAccountId: next.account };
+      if (next.period === "custom") { body.since = next.since; body.until = next.until; } else body.datePreset = next.period;
+      setData(await api<any>(body));
+    } catch (failure: any) { setError(failure?.message || "تعذر تحميل الحملات"); } finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load({ account: "all", period: "last_30d", since: "", until: "" }); }, [load]);
+
+  const campaigns: MetaCampaign[] = data?.campaigns || [];
+  const objectives = useMemo(() => [...new Set(campaigns.map((campaign) => campaign.objective).filter(Boolean))].sort(), [campaigns]);
+  const filtered = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const list = campaigns.filter((campaign) => (statusFilter === "all" || metaStatusGroup(campaign.status) === statusFilter)
+      && (objectiveFilter === "all" || campaign.objective === objectiveFilter)
+      && (!deliveryOnly || campaign.hasDelivery)
+      && (!query || campaign.name.toLowerCase().includes(query) || campaign.accountName.toLowerCase().includes(query)));
+    const value = (campaign: MetaCampaign): number | string => {
+      if (sort === "name") return campaign.name;
+      if (sort === "updated") return campaign.updatedTime;
+      if (sort === "costPerResult") return campaign.costPerResult ?? Number.POSITIVE_INFINITY;
+      return Number(campaign[sort] || 0);
+    };
+    return [...list].sort((a, b) => {
+      const left = value(a); const right = value(b);
+      if (typeof left === "string" || typeof right === "string") return sort === "name" ? String(left).localeCompare(String(right)) : String(right).localeCompare(String(left));
+      return sort === "costPerResult" ? left - right : right - left;
+    });
+  }, [campaigns, statusFilter, objectiveFilter, deliveryOnly, search, sort]);
+
+  // Summary of what is on screen, grouped by currency because SAR and USD cannot be added.
+  const summary = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const campaign of filtered) {
+      const row = map.get(campaign.currency) || { currency: campaign.currency, campaigns: 0, active: 0, spend: 0, impressions: 0, reach: 0, clicks: 0, linkClicks: 0, leads: 0, messages: 0 };
+      row.campaigns += 1; if (campaign.status === "ACTIVE") row.active += 1;
+      for (const key of ["spend", "impressions", "reach", "clicks", "linkClicks", "leads", "messages"]) row[key] += Number((campaign as any)[key] || 0);
+      map.set(campaign.currency, row);
+    }
+    return [...map.values()].sort((a, b) => b.spend - a.spend);
+  }, [filtered]);
+
+  const exportCsv = () => {
+    const header = ["الحملة", "الحساب", "الحالة", "الهدف", "الميزانية", "البداية", "النهاية", "الظهور", "الوصول", "التكرار", "النقرات", "نقرات الرابط", "CTR %", "CPM", "النتيجة", "عدد النتائج", "تكلفة النتيجة", "عملاء محتملون", "محادثات", "الصرف", "العملة"];
+    const rows = filtered.map((campaign) => [
+      campaign.name, campaign.accountName, META_STATUS_LABELS[campaign.status] || campaign.status, META_OBJECTIVE_LABELS[campaign.objective] || campaign.objective,
+      metaBudget(campaign), campaign.startTime.slice(0, 10), campaign.stopTime.slice(0, 10), campaign.impressions, campaign.reach, campaign.frequency.toFixed(2),
+      campaign.clicks, campaign.linkClicks, campaign.ctr.toFixed(2), campaign.cpm.toFixed(2), campaign.resultLabel, campaign.results,
+      campaign.costPerResult == null ? "" : campaign.costPerResult.toFixed(2), campaign.leads, campaign.messages, campaign.spend.toFixed(2), campaign.currency,
+    ]);
+    const csv = "﻿" + [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\n");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    link.download = `meta-campaigns-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+  };
+
+  // Remember counts from the "all accounts" load so the account list stays split after switching.
+  const [knownCounts, setKnownCounts] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const next: Record<string, number> = {};
+    for (const item of data?.accounts || []) if (typeof item.campaignCount === "number") next[item.id] = item.campaignCount;
+    if (Object.keys(next).length) setKnownCounts((previous) => ({ ...previous, ...next }));
+  }, [data]);
+  const allAccounts: any[] = data?.accounts || [];
+  const usedAccounts = allAccounts.filter((item) => (knownCounts[item.id] || 0) > 0);
+  const otherAccounts = allAccounts.filter((item) => !((knownCounts[item.id] || 0) > 0));
+  const accountOption = (item: any) => (
+    <option key={item.id} value={item.id}>
+      {item.name} · {item.accountId} · {item.currency}{typeof knownCounts[item.id] === "number" ? ` · ${knownCounts[item.id]} حملة` : ""}{item.active ? "" : ` · ${item.statusLabel}`}
+    </option>
+  );
+  const current = { account, period, since, until };
+  const resetFilters = () => { setStatusFilter("all"); setObjectiveFilter("all"); setDeliveryOnly(false); setSearch(""); setSort("spend"); };
+  return (
+    <section className="dp-card">
+      <div className="dp-card-head">
+        <h3><Megaphone size={18} /> الحملات الإعلانية (قراءة فقط)</h3>
+        <div className="dp-inline-controls">
+          <button type="button" className="secondary compact-button" onClick={exportCsv} disabled={!filtered.length}>تصدير CSV</button>
+          <button type="button" className="secondary compact-button" onClick={() => void load(current)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />}</button>
+        </div>
+      </div>
+
+      <div className="dp-filters">
+        <label className="dp-filter dp-filter-wide"><span>الحساب الإعلاني</span>
+          <select value={account} disabled={loading} onChange={(event) => { setAccount(event.target.value); void load({ ...current, account: event.target.value }); }}>
+            <option value="all">كل الحسابات ({usedAccounts.length ? `${usedAccounts.length} فيها حملات` : data?.accounts?.length || 0})</option>
+            {usedAccounts.length ? <optgroup label="حسابات فيها حملات">{usedAccounts.map(accountOption)}</optgroup> : null}
+            {otherAccounts.length ? <optgroup label={usedAccounts.length ? "حسابات بدون حملات / مشتركة" : "الحسابات"}>{otherAccounts.map(accountOption)}</optgroup> : null}
+          </select>
+        </label>
+        <label className="dp-filter"><span>الفترة</span>
+          <select value={period} disabled={loading} onChange={(event) => { setPeriod(event.target.value); if (event.target.value !== "custom") void load({ ...current, period: event.target.value }); }}>
+            {META_PERIODS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+        </label>
+        {period === "custom" ? (
+          <>
+            <label className="dp-filter"><span>من</span><input type="date" value={since} max={until || undefined} onChange={(event) => setSince(event.target.value)} /></label>
+            <label className="dp-filter"><span>إلى</span><input type="date" value={until} min={since || undefined} onChange={(event) => setUntil(event.target.value)} /></label>
+            <button type="button" className="compact-button dp-filter-apply" disabled={loading || !since || !until} onClick={() => void load(current)}>تطبيق</button>
+          </>
+        ) : null}
+        <label className="dp-filter"><span>الحالة</span>
+          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+            <option value="all">الكل</option><option value="active">نشطة</option><option value="paused">متوقفة</option><option value="archived">مؤرشفة</option><option value="other">أخرى (مراجعة/مشاكل)</option>
+          </select>
+        </label>
+        <label className="dp-filter"><span>الهدف</span>
+          <select value={objectiveFilter} onChange={(event) => setObjectiveFilter(event.target.value)}>
+            <option value="all">كل الأهداف</option>
+            {objectives.map((objective) => <option key={objective} value={objective}>{META_OBJECTIVE_LABELS[objective] || objective}</option>)}
+          </select>
+        </label>
+        <label className="dp-filter"><span>الترتيب</span>
+          <select value={sort} onChange={(event) => setSort(event.target.value as MetaSort)}>
+            <option value="spend">الأعلى صرفًا</option><option value="results">الأكثر نتائج</option><option value="costPerResult">الأقل تكلفة للنتيجة</option>
+            <option value="impressions">الأكثر ظهورًا</option><option value="reach">الأكثر وصولًا</option><option value="ctr">أعلى CTR</option>
+            <option value="updated">آخر تعديل</option><option value="name">الاسم</option>
+          </select>
+        </label>
+        <label className="dp-filter dp-filter-wide"><span>بحث</span><input type="search" value={search} placeholder="اسم الحملة أو الحساب" onChange={(event) => setSearch(event.target.value)} /></label>
+        <label className="dp-filter-check"><input type="checkbox" checked={deliveryOnly} onChange={(event) => setDeliveryOnly(event.target.checked)} /> عليها ظهور أو صرف في الفترة فقط</label>
+        <button type="button" className="secondary compact-button" onClick={resetFilters}>مسح الفلاتر</button>
+      </div>
+
+      {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+      {data?.accountErrors?.length ? <p className="dp-muted">تعذر قراءة: {data.accountErrors.map((item: any) => `${item.accountName} (${item.error})`).join("، ")}</p> : null}
+      {loading && !data ? <p className="dp-muted">جاري تحميل الحملات من كل الحسابات…</p> : null}
+
+      {summary.map((row) => (
+        <div key={row.currency} className="dp-kpis">
+          <div><small>الحملات المعروضة{summary.length > 1 ? ` (${row.currency})` : ""}</small><b>{number(row.campaigns)}</b></div>
+          <div><small>النشطة</small><b>{number(row.active)}</b></div>
+          <div><small>الصرف</small><b>{money(row.spend, row.currency)}</b></div>
+          <div><small>الظهور</small><b>{number(row.impressions)}</b></div>
+          <div><small>الوصول (مجموع الحملات)</small><b>{number(row.reach)}</b></div>
+          <div><small>نقرات الرابط</small><b>{number(row.linkClicks)}</b></div>
+          <div><small>عملاء محتملون</small><b>{number(row.leads)}</b></div>
+          <div><small>محادثات</small><b>{number(row.messages)}</b></div>
+        </div>
+      ))}
+
+      {data && !filtered.length ? <p className="dp-muted">{campaigns.length ? "لا توجد حملات تطابق الفلاتر." : "لا توجد حملات في الحسابات المختارة."}</p> : null}
+      {filtered.length ? (
+        <>
+          <p className="dp-muted">يعرض {number(filtered.length)} من {number(campaigns.length)} حملة</p>
+          <div className="dp-table-wrap"><table className="dp-table">
+            <thead><tr>
+              <th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الميزانية</th><th>المدة</th><th>الظهور</th><th>الوصول</th><th>التكرار</th>
+              <th>النقرات</th><th>CTR</th><th>CPM</th><th>النتائج</th><th>تكلفة النتيجة</th><th>الصرف</th>
+            </tr></thead>
+            <tbody>{filtered.map((campaign) => (
+              <tr key={campaign.id}>
+                <td className="dp-text-cell"><b>{campaign.name}</b><small>{campaign.accountName}</small></td>
+                <td><span className={`dp-status dp-meta-${metaStatusGroup(campaign.status)}`}>{META_STATUS_LABELS[campaign.status] || campaign.status}</span></td>
+                <td>{META_OBJECTIVE_LABELS[campaign.objective] || campaign.objective || "—"}</td>
+                <td>{metaBudget(campaign)}</td>
+                <td>{campaign.startTime ? marketingDate(campaign.startTime) : "—"}<small>{campaign.stopTime ? `حتى ${marketingDate(campaign.stopTime)}` : "مستمرة"}</small></td>
+                <td>{number(campaign.impressions)}</td><td>{number(campaign.reach)}</td><td>{campaign.frequency ? campaign.frequency.toFixed(2) : "—"}</td>
+                <td>{number(campaign.clicks)}<small>رابط: {number(campaign.linkClicks)}</small></td>
+                <td>{campaign.ctr.toFixed(2)}%</td><td>{money(campaign.cpm, campaign.currency)}</td>
+                <td>{number(campaign.results)}<small>{campaign.resultLabel}</small></td>
+                <td>{campaign.costPerResult == null ? "—" : money(campaign.costPerResult, campaign.currency)}</td>
+                <td><b>{money(campaign.spend, campaign.currency)}</b></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </>
       ) : null}
     </section>
   );
@@ -952,7 +1205,7 @@ export function DirectPublishPage() {
                 {section === "results" ? (
                   tab === "tiktok" ? <TikTokInsights /> : tab === "snapchat" ? <SnapchatInsights posts={state.posts} /> : <MetaInsights />
                 ) : null}
-                {section === "ads" && tab !== "tiktok" ? <AdsPanel provider={tab} /> : null}
+                {section === "ads" && tab !== "tiktok" ? tab === "meta" ? <MetaAdsPanel /> : <SnapchatAdsPanel /> : null}
               </>
             ) : null}
           </>

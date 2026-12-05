@@ -130,7 +130,7 @@ async function overview(sql: Sql, provider: DirectProvider) {
 
 async function ads(sql: Sql, provider: DirectProvider, body: Record<string, any>) {
   if (provider === "snapchat") return snapchatAdsOverview(sql, clean(body.adAccountId));
-  if (provider === "meta") return metaAdsOverview(sql, clean(body.adAccountId), clean(body.datePreset));
+  if (provider === "meta") return metaAdsOverview(sql, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
   throw new Error("حملات TikTok متاحة من صفحة «تقارير الحملات» الحالية");
 }
 

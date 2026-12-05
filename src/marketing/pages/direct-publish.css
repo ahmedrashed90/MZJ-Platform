@@ -81,3 +81,23 @@
 .dp-kpis b { font-size: 20px; color: #3b2721; }
 .dp-subtitle { margin: 6px 0 0; display: flex; align-items: center; gap: 6px; font-size: 14px; color: #4a2b22; }
 
+
+/* Section switcher (النشر / النتائج / الحملات): centered segmented control */
+.dp-sections { justify-content: center; align-self: center; justify-self: center; width: fit-content; max-width: 100%; margin: 0 auto; padding: 5px; gap: 4px; border-radius: 14px; background: #faf5f2; border: 1px solid #eadbd4; }
+.dp-sections button { min-width: 112px; justify-content: center; padding: 9px 18px; border-color: transparent; background: transparent; }
+.dp-sections button:hover:not(.active) { background: #fff; }
+.dp-sections button.active { box-shadow: 0 4px 12px rgba(108, 51, 41, .18); }
+
+/* Meta campaigns filters */
+.dp-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 12px; border-radius: 12px; background: #faf5f2; border: 1px solid #f1e6e1; }
+.dp-filter { display: grid; gap: 4px; min-width: 140px; flex: 1 1 140px; }
+.dp-filter-wide { flex: 2 1 240px; }
+.dp-filter span { font-size: 12px; font-weight: 700; color: #70564e; }
+.dp-filter select, .dp-filter input { width: 100%; min-height: 38px; padding: 7px 10px; border-radius: 10px; border: 1px solid #eadbd4; background: #fff; color: #3b2721; font: inherit; }
+.dp-filter-check { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; font-size: 13px; color: #4a2b22; cursor: pointer; }
+.dp-filter-apply { min-height: 38px; }
+.dp-meta-active { background: #e6f5ec; color: #1f6b3d; }
+.dp-meta-paused { background: #f1e6e1; color: #4a2b22; }
+.dp-meta-archived { background: #eee; color: #666; }
+.dp-meta-other { background: #fff4dc; color: #7a5200; }
+.dp-table td b { color: #3b2721; }
