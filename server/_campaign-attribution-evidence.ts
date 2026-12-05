@@ -82,6 +82,47 @@ export function resolveEvidenceCampaign(evidence: CampaignEvidence, catalog: Cam
   return matches.length===1 ? {key:matches[0].key,method:'name'} : null;
 }
 
+/** Customers without a verified campaign must be evaluated across ALL campaigns
+ * available for their provider, not against the user's selected campaigns.
+ * A customer may have an unresolved import event as well as a separate, verified
+ * campaign link. In that case they are NOT source-only on that same provider.
+ * Keep provider identity in the deduplication key so evidence for another
+ * advertising platform cannot hide a genuinely unresolved source. */
+export function uniqueUnlinkedProviderCustomers<T extends { id: string; evidence: { provider: string } }>(
+  unresolved: T[], globallyLinkedProviderCustomers: ReadonlySet<string>,
+): T[] {
+  const seen = new Set<string>();
+  return unresolved.filter(row => {
+    const provider = row.evidence?.provider;
+    if (!provider || !row.id) return false;
+    const key = `${provider}:${row.id}`;
+    if (globallyLinkedProviderCustomers.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Resolve every known provider campaign first, then apply the report's
+ * campaign selection ONLY to the attributed portion. Source-only is therefore
+ * independent of switching between campaigns within the same provider. */
+export function partitionCampaignEvidenceForReport<T extends { id: string; evidence: CampaignEvidence }>(
+  rows: T[], catalog: CampaignReportRow[], selectedKeys: ReadonlySet<string>,
+): { selectedMatches: Array<T & { linkedCampaignKey: string; attributionMethod: Attribution['method'] }>;
+     sourceOnlyByProvider: T[] } {
+  const selectedMatches: Array<T & { linkedCampaignKey: string; attributionMethod: Attribution['method'] }> = [];
+  const unresolved: T[] = [];
+  const linkedProviderCustomers = new Set<string>();
+  for (const row of rows) {
+    const identity = resolveEvidenceCampaign(row.evidence, catalog);
+    if (identity) {
+      linkedProviderCustomers.add(`${row.evidence.provider}:${row.id}`);
+      if (selectedKeys.has(identity.key))
+        selectedMatches.push({ ...row, linkedCampaignKey: identity.key, attributionMethod: identity.method });
+    } else unresolved.push(row);
+  }
+  return { selectedMatches, sourceOnlyByProvider: uniqueUnlinkedProviderCustomers(unresolved, linkedProviderCustomers) };
+}
+
 /** Per campaign we count one CRM customer, even if two imported sheets or retries
  * have different event IDs. Across multiple campaigns the overall total also
  * counts each CRM customer only once. */

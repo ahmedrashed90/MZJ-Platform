@@ -7,7 +7,7 @@ import { userScope, crmLeadScopeSql } from './_crm-utils.js';
 import { hasPermission } from '../shared/system-access.js';
 import { campaignReportPlatformCode, validateCampaignReportRange, type CampaignReportRow } from '../shared/campaign-report.js';
 import { consolidatedCampaignReport } from './_marketing-campaign-report.js';
-import { campaignIdKey, campaignSourceProvider, extractCampaignEvidence, resolveEvidenceCampaign, uniqueCustomerRows, uniqueCampaignCustomerRows, type CampaignEvidence, type Attribution } from './_campaign-attribution-evidence.js';
+import { campaignIdKey, campaignSourceProvider, extractCampaignEvidence, resolveEvidenceCampaign, uniqueCustomerRows, uniqueCampaignCustomerRows, partitionCampaignEvidenceForReport, type CampaignEvidence, type Attribution } from './_campaign-attribution-evidence.js';
 
 type Sql = ReturnType<typeof getSql>;
 type Row = Record<string, any>;
@@ -454,27 +454,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const reportProviders=[...new Set(chosenRows.map(row=>row.platform))];
     const evidenceRows=await attributedCrmLeads(sql,reportProviders,user,view);
-    const selectedMatches: LinkedCampaignLeadRow[]=[];
-    const unassignedBySource: CampaignLeadRow[]=[];
-    for (const lead of evidenceRows) {
-      const identified=resolveEvidenceCampaign(lead.evidence,catalogRows);
-      if (identified && selectedKeys.has(identified.key))
-        selectedMatches.push({...lead,linkedCampaignKey:identified.key,attributionMethod:identified.method});
-      else if (!identified) unassignedBySource.push(lead);
-    }
+    const {selectedMatches,sourceOnlyByProvider}=partitionCampaignEvidenceForReport(evidenceRows,catalogRows,selectedKeys);
+    const sourceOnlyCustomers=uniqueCustomerRows(sourceOnlyByProvider);
     // Different sheets/retries may record the same real lead; no new CRM lead is
     // created and a campaign's customers are counted once by crm.leads.id.
     const matched=uniqueCampaignCustomerRows(selectedMatches);
-    const selectedCustomerIds=new Set(matched.map(row=>row.id));
-    const sourceOnlyCustomers=uniqueCustomerRows(unassignedBySource.filter(row=>!selectedCustomerIds.has(row.id)));
     const requestedAgent = view==='crm' && uuid.test(String(req.query.agent||'')) ? String(req.query.agent) : '';
     const visibleMatched = matched.filter(row=>!requestedAgent || row.agent===requestedAgent);
     const matchedById = visibleMatched.filter(row=>row.attributionMethod==='id').length;
     const matchedByName = visibleMatched.filter(row=>row.attributionMethod==='name').length;
-    result.attribution = {matchedById,matchedByName,sourceOnly:sourceOnlyCustomers.filter(row=>!requestedAgent||row.agent===requestedAgent).length};
-    result.sourceOnly = sourceOnlyCustomers.length ? rollup(sourceOnlyCustomers,requestedAgent) : null;
+    const sourceOnlyMetrics=sourceOnlyCustomers.length ? rollup(sourceOnlyCustomers,requestedAgent) : null;
+    result.attribution = {matchedById,matchedByName,sourceOnly:sourceOnlyMetrics?.leads||0};
+    result.sourceOnly = sourceOnlyMetrics;
     result.sourceOnlyByPlatform = reportProviders.map(platform=>{
-      const rows=sourceOnlyCustomers.filter(lead=>lead.evidence.provider===platform);
+      const rows=sourceOnlyByProvider.filter(lead=>lead.evidence.provider===platform);
       return {platform,...(rows.length?rollup(rows,requestedAgent):{leads:0,qualified:0,unqualified:0,newCustomers:0,postponed:0,sold:0,quality:null})};
     }).filter(x=>x.leads>0);
     result.linkedCampaigns = view==='marketing' ? chosenRows.map(row=>({
@@ -539,4 +532,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 }
 
 /** Pure, dependency-free contract helpers for offline reporting regression tests. */
-export const campaignInsightTestHelpers = { quality, rollup, leadPlatform, sourceProvider, campaignAfterCutoff, mergeCampaignCatalog, resolveEvidenceCampaign, uniqueCustomerRows, uniqueCampaignCustomerRows };
+export const campaignInsightTestHelpers = { quality, rollup, leadPlatform, sourceProvider, campaignAfterCutoff, mergeCampaignCatalog, resolveEvidenceCampaign, uniqueCustomerRows, uniqueCampaignCustomerRows, partitionCampaignEvidenceForReport };

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChartBar, FilePdf, MagnifyingGlass, ArrowClockwise } from '@phosphor-icons/react';
+import { ChartBar, FilePdf, MagnifyingGlass, ArrowClockwise, CaretDown, CaretLeft, CaretRight, X, FunnelSimple } from '@phosphor-icons/react';
 import { crmFetch } from '../api';
 import { printCampaignInsightsPdf } from '../../marketing/reporting/campaignInsightsPdf';
 import { countText, percentText, qualityLabel, platformText, type CampaignOption, type CampaignInsightReport } from '../../marketing/reporting/campaignInsightsTypes';
@@ -8,6 +8,11 @@ import './CrmCampaignPerformance.css';
 export function CrmCampaignPerformance(){
   const [campaigns,setCampaigns]=useState<CampaignOption[]>([]);
   const [campaignSearch,setCampaignSearch]=useState('');
+  const [campaignPlatform,setCampaignPlatform]=useState('all');
+  const [showSelectedOnly,setShowSelectedOnly]=useState(false);
+  const [pickerOpen,setPickerOpen]=useState(false);
+  const [expandedSelected,setExpandedSelected]=useState(false);
+  const [campaignPage,setCampaignPage]=useState(0);
   const [agents,setAgents]=useState<Array<{id:string;name:string}>>([]);
   const [selected,setSelected]=useState<string[]>([]);
   const [agent,setAgent]=useState('');
@@ -24,10 +29,20 @@ export function CrmCampaignPerformance(){
       .finally(()=>{if(active)setOptionsLoading(false)});
     return()=>{active=false};
   },[]);
-  const visibleCampaigns=useMemo(()=>campaigns.filter(c=>
-    `${c.name} ${c.planNo} ${c.accountName||''} ${c.accountId||''} ${c.campaignId||''} ${platformText(c.platform||'')}`.toLowerCase().includes(campaignSearch.toLowerCase().trim())
-  ),[campaigns,campaignSearch]);
   const selectionLimit=30;
+  const pageSize=8;
+  const availablePlatforms=useMemo(()=>[...new Set(campaigns.map(c=>c.platform||'').filter(Boolean))]
+    .sort((a,b)=>platformText(a).localeCompare(platformText(b),'ar')),[campaigns]);
+  const campaignsById=useMemo(()=>new Map<string,CampaignOption>(campaigns.map(c=>[c.id,c])),[campaigns]);
+  const selectedCampaigns=selected.map(id=>campaignsById.get(id)).filter((c):c is CampaignOption=>Boolean(c));
+  const visibleCampaigns=useMemo(()=>campaigns.filter(c=>
+    (campaignPlatform==='all'||(c.platform||'')===campaignPlatform) &&
+    (!showSelectedOnly||selected.includes(c.id)) &&
+    `${c.name} ${c.planNo} ${c.accountName||''} ${c.accountId||''} ${c.campaignId||''} ${platformText(c.platform||'')}`.toLowerCase().includes(campaignSearch.toLowerCase().trim())
+  ),[campaigns,campaignSearch,campaignPlatform,showSelectedOnly,selected]);
+  const maxPage=Math.max(0,Math.ceil(visibleCampaigns.length/pageSize)-1);
+  const activePage=Math.min(campaignPage,maxPage);
+  const pageCampaigns=visibleCampaigns.slice(activePage*pageSize,(activePage+1)*pageSize);
   const allVisibleSelected=visibleCampaigns.length>0&&visibleCampaigns.every(c=>selected.includes(c.id));
   function changeCampaign(id:string,checked:boolean){
     setSelected(previous=>{
@@ -74,46 +89,95 @@ export function CrmCampaignPerformance(){
         <FilePdf size={17}/> تصدير PDF
       </button>
     </div>
-    <section className="crm-campaign-select" aria-label="الحملات الإعلانية">
+    <section className="crm-campaign-select" aria-label="اختيار الحملات الإعلانية">
       <div className="crm-campaign-picker-heading">
-        <div><h3>الحملات الإعلانية</h3><p>اختر حملة أو أكثر من القائمة الظاهرة، ويمكنك البحث للتصفية</p></div>
-        <div className="crm-campaign-selection-summary" aria-live="polite">
-          <strong>{selected.length}</strong> / {selectionLimit} محددة
-          <span>{campaigns.length} حملة متاحة</span>
+        <div className="crm-campaign-picker-heading-copy">
+          <h3>الحملات الإعلانية</h3>
+          <p>اختر الحملات التي تريد قياس أداء المندوب فيها. القائمة قابلة للبحث والتصفية بدون تمرير طويل.</p>
+        </div>
+        <div className="crm-campaign-picker-header-actions">
+          <div className="crm-campaign-selection-summary" aria-live="polite">
+            <strong>{selected.length}</strong><span>من {selectionLimit} حملة محددة</span>
+          </div>
+          <button type="button" className={`crm-campaign-toggle${pickerOpen?' is-open':''}`}
+            aria-expanded={pickerOpen} aria-controls="crm-campaign-picker-panel"
+            onClick={()=>setPickerOpen(open=>!open)}>
+            <FunnelSimple size={17} aria-hidden="true"/>
+            {pickerOpen?'إغلاق قائمة الحملات':'اختيار الحملات'}
+            <CaretDown size={15} aria-hidden="true"/>
+          </button>
         </div>
       </div>
-      <div className="crm-campaign-picker">
+      <div className="crm-campaign-selected" aria-label="الحملات المحددة" aria-live="polite">
+        {selectedCampaigns.length ? selectedCampaigns.slice(0,expandedSelected?undefined:4).map(c=><button type="button" key={c.id}
+          className="crm-campaign-selected-item" title={`إزالة ${c.name}`} aria-label={`إزالة الحملة ${c.name}`}
+          onClick={()=>changeCampaign(c.id,false)}>
+          <span className="crm-campaign-selected-platform">{platformText(c.platform||'')}</span>
+          <span className="crm-campaign-selected-name" dir="auto">{c.name}</span>
+          <X size={14} aria-hidden="true"/>
+        </button>) : <p className="crm-campaign-selection-placeholder">لم تحدد أي حملة بعد. افتح «اختيار الحملات» للبحث وإضافة الحملات المطلوبة.</p>}
+        {selectedCampaigns.length>4?<button type="button" className="crm-campaign-show-selected"
+          onClick={()=>setExpandedSelected(open=>!open)}>
+          {expandedSelected?'عرض أقل':`+${selectedCampaigns.length-4} حملات أخرى`}
+        </button>:null}
+      </div>
+      {pickerOpen?<div className="crm-campaign-picker" id="crm-campaign-picker-panel">
         <div className="crm-campaign-picker-controls">
-          <label className="crm-campaign-search"><MagnifyingGlass size={17} aria-hidden="true"/>
-            <input type="search" value={campaignSearch} onChange={e=>setCampaignSearch(e.target.value)}
-              placeholder="ابحث باسم الحملة أو المنصة أو الحساب" aria-label="ابحث باسم الحملة أو المنصة أو الحساب"/>
+          <label className="crm-campaign-search"><MagnifyingGlass size={18} aria-hidden="true"/>
+            <input type="search" value={campaignSearch} onChange={e=>{setCampaignSearch(e.target.value);setCampaignPage(0)}}
+              placeholder="ابحث باسم الحملة أو رقمها أو الحساب..." aria-label="البحث عن حملة"/>
           </label>
-          <div className="crm-campaign-picker-actions">
+          <label className="crm-campaign-platform-filter"><span>المنصة</span>
+            <select value={campaignPlatform} aria-label="تصفية الحملات حسب المنصة"
+              onChange={e=>{setCampaignPlatform(e.target.value);setCampaignPage(0)}}>
+              <option value="all">كل المنصات</option>
+              {availablePlatforms.map(platform=><option key={platform} value={platform}>{platformText(platform)}</option>)}
+            </select>
+          </label>
+          <label className="crm-campaign-only-selected">
+            <input type="checkbox" checked={showSelectedOnly} onChange={e=>{setShowSelectedOnly(e.target.checked);setCampaignPage(0)}}/>
+            المحددة فقط
+          </label>
+        </div>
+        <div className="crm-campaign-picker-actions">
+          <span className="crm-campaign-search-count" aria-live="polite">
+            {optionsLoading?'جاري تحميل الحملات...':`${visibleCampaigns.length} نتيجة من ${campaigns.length} حملة`}
+          </span>
+          <div className="crm-campaign-picker-bulk">
             <label className="crm-campaign-pick-all"><input type="checkbox" checked={allVisibleSelected}
-              disabled={optionsLoading||!visibleCampaigns.length}
-              onChange={e=>changeVisibleSelection(e.target.checked)}/>تحديد النتائج المعروضة</label>
+              disabled={optionsLoading||!visibleCampaigns.length||(!allVisibleSelected&&selected.length>=selectionLimit)}
+              onChange={e=>changeVisibleSelection(e.target.checked)}/>تحديد نتائج البحث</label>
             <button type="button" className="crm-campaign-clear" disabled={!selected.length}
               onClick={()=>{setSelected([]);setReport(null)}}>مسح التحديد</button>
           </div>
         </div>
         <div className="crm-campaign-options" role="group" aria-label="قائمة الحملات الإعلانية">
           {optionsLoading?<div className="crm-campaign-empty">جاري تحميل الحملات...</div>:
-            visibleCampaigns.map(c=><label className={`crm-campaign-option${selected.includes(c.id)?' is-selected':''}`} key={c.id}>
+            pageCampaigns.map(c=><label className={`crm-campaign-option${selected.includes(c.id)?' is-selected':''}`} key={c.id}>
               <input type="checkbox" checked={selected.includes(c.id)}
                 disabled={!selected.includes(c.id)&&selected.length>=selectionLimit}
                 onChange={e=>changeCampaign(c.id,e.target.checked)}/>
               <span className="crm-campaign-option-detail">
-                <strong dir="auto">{c.name}</strong>
-                <small>{platformText(c.platform||'')} {c.accountName||c.accountId?` - ${c.accountName||c.accountId}`:''}</small>
+                <strong dir="auto" title={c.name}>{c.name}</strong>
+                <small dir="auto">{c.accountName||c.accountId||'حساب غير محدد'}</small>
               </span>
+              <span className="crm-campaign-provider-tag">{platformText(c.platform||'')}</span>
             </label>)}
-          {!optionsLoading&&!visibleCampaigns.length?<div className="crm-campaign-empty">لا توجد حملات مطابقة للبحث</div>:null}
+          {!optionsLoading&&!visibleCampaigns.length?<div className="crm-campaign-empty">لا توجد حملات مطابقة. جرّب تغيير البحث أو فلتر المنصة.</div>:null}
         </div>
-      </div>
-      <div className="crm-campaign-picker-footnote">
-        <span>الحملات تظهر تلقائيًا، وممكن تصفحها بالتمرير داخل القائمة</span>
-        {selected.length>=selectionLimit?<strong>تم بلوغ الحد الأقصى: 30 حملة</strong>:null}
-      </div>
+        <div className="crm-campaign-picker-pagination">
+          <span>{visibleCampaigns.length?`عرض ${activePage*pageSize+1}–${Math.min((activePage+1)*pageSize,visibleCampaigns.length)} من ${visibleCampaigns.length}`:'لا توجد نتائج'}</span>
+          <div className="crm-campaign-page-buttons">
+            <button type="button" aria-label="الصفحة السابقة" disabled={activePage===0}
+              onClick={()=>setCampaignPage(page=>Math.max(0,page-1))}><CaretRight size={17} aria-hidden="true"/> السابق</button>
+            <span aria-live="polite">{activePage+1} / {maxPage+1}</span>
+            <button type="button" aria-label="الصفحة التالية" disabled={activePage>=maxPage}
+              onClick={()=>setCampaignPage(page=>Math.min(maxPage,page+1))}>التالي <CaretLeft size={17} aria-hidden="true"/></button>
+          </div>
+        </div>
+        <p className="crm-campaign-picker-footnote">التحديد من نتائج البحث الحالية حتى {selectionLimit} حملة. اختيار المندوب أو الحملة لا يغيّر بيانات العملاء الأصلية.</p>
+        {selected.length>=selectionLimit?<p className="crm-campaign-picker-limit">وصلت للحد الأقصى ({selectionLimit} حملة). احذف حملة من المحددة لإضافة غيرها.</p>:null}
+      </div>:null}
     </section>
     {error?<div className="crm-inline-notice crm-campaign-error">{error}</div>:null}
     {loading?<div className="crm-loading-panel">جاري تحميل بيانات الحملات الموثقة...</div>:null}
@@ -135,8 +199,8 @@ export function CrmCampaignPerformance(){
         <div className="crm-table-shell"><table className="crm-table reports"><thead><tr><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم البيع</th><th>الجودة</th></tr></thead>
         <tbody>{(report.byPlatform||[]).map(row=><tr key={row.platform}><td>{platformText(row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.sold)}</td><td>{percentText(row.quality)}</td></tr>)}</tbody></table></div>
       </section>
-      {(report.sourceOnlyByPlatform||[]).length>0?<section className="crm-campaign-group"><div className="crm-campaign-group-head"><h3>مصادر غير مرتبطة بحملة محددة</h3><p>للمراجعة فقط؛ لا تدخل في عدد العملاء أو جودة أي حملة مختارة.</p></div>
-        <div className="crm-table-shell"><table className="crm-table reports"><thead><tr><th>المنصة</th><th>عملاء بحاجة لربط</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم البيع</th></tr></thead>
+      {(report.sourceOnlyByPlatform||[]).length>0?<section className="crm-campaign-group"><div className="crm-campaign-group-head"><h3>عملاء المنصة بلا حملة موثقة</h3><p>العدد يخص المنصة والمندوب المحددين، ولا يتغير بتبديل الحملات داخل نفس المنصة؛ هؤلاء فقط لم تثبت لهم أي حملة على المنصة.</p></div>
+        <div className="crm-table-shell"><table className="crm-table reports"><thead><tr><th>المنصة</th><th>عملاء دون حملة موثقة</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم البيع</th></tr></thead>
           <tbody>{(report.sourceOnlyByPlatform||[]).map(row=><tr key={row.platform}><td>{platformText(row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.sold)}</td></tr>)}</tbody></table></div>
       </section>:null}
       {(report.warnings||[]).map((warning,i)=><p className="crm-campaign-notice" key={i}>{warning}</p>)}
