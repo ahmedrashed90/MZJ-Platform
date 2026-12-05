@@ -51,6 +51,8 @@ const MarketingDatabasePage = lazy(() => import("./marketing/pages/MarketingData
 const PackagesPage = lazy(() => import("./marketing/pages/PackagesPage").then((module) => ({ default: module.PackagesPage })));
 const PublishPrepPage = lazy(() => import("./marketing/pages/PublishPrepPage").then((module) => ({ default: module.PublishPrepPage })));
 const EngagementPage = lazy(() => import("./marketing/pages/EngagementPage").then((module) => ({ default: module.EngagementPage })));
+const DirectPublishPage = lazy(() => import("./marketing/pages/DirectPublishPage").then((module) => ({ default: module.DirectPublishPage })));
+const DataDeletionPage = lazy(() => import("./pages/DataDeletionPage").then((module) => ({ default: module.DataDeletionPage })));
 const ReceiptCalendarPage = lazy(() => import("./marketing/pages/ReceiptCalendarPage").then((module) => ({ default: module.ReceiptCalendarPage })));
 const StockPage = lazy(() => import("./marketing/pages/StockPage").then((module) => ({ default: module.StockPage })));
 const SubscriptionsPage = lazy(() => import("./marketing/pages/SubscriptionsPage").then((module) => ({ default: module.SubscriptionsPage })));
@@ -137,6 +139,7 @@ function PlatformRoutes() {
             <Route path="platforms" element={<PermissionGuard permission="marketing.platforms.view"><Navigate to="/settings?section=marketing&tab=platforms" replace /></PermissionGuard>} />
             <Route path="publish-prep" element={<PermissionGuard permission="marketing.publish_prep.view"><PublishPrepPage /></PermissionGuard>} />
             <Route path="engagement" element={<PermissionGuard permission="marketing.engagement.view"><EngagementPage /></PermissionGuard>} />
+            <Route path="direct-publish" element={<PermissionGuard permission="marketing.platforms.view"><DirectPublishPage /></PermissionGuard>} />
             <Route path="campaign-reports" element={<PermissionGuard permission="marketing.dashboard.view"><MarketingCampaignReportsPage /></PermissionGuard>} />
             <Route path="assignments" element={<PermissionGuard permission="platform.superadmin"><AssignmentsPage /></PermissionGuard>} />
             <Route path="ideas" element={<PermissionGuard permission="platform.superadmin"><IdeasPage /></PermissionGuard>} />
@@ -196,7 +199,7 @@ export default function App() {
   const isPublicTracking = ["/track", "/track.html", "/Test-Track.html"].includes(location.pathname);
   const isPublicOwners = ["/club", "/club/", "/owners", "/owners/"].includes(location.pathname) || location.pathname.startsWith("/club/invite/") || location.pathname.startsWith("/owners/invite/");
   const isPublicCashQr = location.pathname === "/cash-register" || location.pathname === "/cash-register/";
-  const isPublicLegal = ["/privacy", "/privacy/", "/terms", "/terms/"].includes(location.pathname);
+  const isPublicLegal = ["/privacy", "/privacy/", "/terms", "/terms/", "/data-deletion", "/data-deletion/"].includes(location.pathname);
   const isPublicLeadForm = /^\/forms\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/.test(location.pathname);
 
   if (isPublicLegal) {
@@ -204,6 +207,7 @@ export default function App() {
       <Routes>
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/terms" element={<TermsOfServicePage />} />
+        <Route path="/data-deletion" element={<Suspense fallback={null}><DataDeletionPage /></Suspense>} />
       </Routes>
     );
   }

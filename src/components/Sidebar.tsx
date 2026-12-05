@@ -85,6 +85,7 @@ const mobileSystems = [
       ["/marketing/receipt-calendar", "تقويم الاستلام", "marketing.receipt_calendar.view"],
       ["/marketing/publish-prep", "تجهيز النشر", "marketing.publish_prep.view"],
       ["/marketing/engagement", "تفاعل النشر", "marketing.engagement.view"],
+      ["/marketing/direct-publish", "النشر المباشر", "marketing.platforms.view"],
       ["/marketing/ratings", "تقييمات المنفذين", "marketing.dashboard.view"],
       ["/marketing/stock", "الاستوك", "marketing.stock.view"],
       ["/marketing/subscriptions", "الاشتراكات", "marketing.subscriptions.view"],

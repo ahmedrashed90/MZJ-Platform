@@ -1,0 +1,963 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowClockwise,
+  ChartBar,
+  CheckCircle,
+  FacebookLogo,
+  InstagramLogo,
+  LinkBreak,
+  LinkSimple,
+  Megaphone,
+  PaperPlaneTilt,
+  SnapchatLogo,
+  SpinnerGap,
+  TiktokLogo,
+  UploadSimple,
+  WarningCircle,
+  XCircle,
+} from "@phosphor-icons/react";
+import { useAuth } from "../../auth/AuthContext";
+import { hasPermission } from "../../systemAccess";
+import { marketingDate, marketingFetch } from "../api";
+import { MarketingAlert, MarketingPage } from "../components/MarketingPage";
+import "./direct-publish.css";
+
+type Provider = "tiktok" | "snapchat" | "meta";
+
+type Connection = {
+  connected: boolean;
+  accountId: string;
+  accountName: string;
+  username: string;
+  avatarUrl: string;
+  scopes: string[];
+  connectedAtIso: string;
+  tokenExpiresAtIso: string;
+  lastError: string;
+};
+
+type DirectPost = {
+  id: string;
+  provider: Provider;
+  kind: string;
+  status: "draft" | "uploading" | "processing" | "published" | "submitted" | "failed" | "cancelled";
+  title: string;
+  settings: Record<string, any>;
+  mediaName: string;
+  mediaType: string;
+  mediaSize: number;
+  durationSec: number | null;
+  externalId: string;
+  externalPostId: string;
+  externalUrl: string;
+  providerStatus: string;
+  error: string;
+  progress: number;
+  createdAtIso: string;
+  publishedAtIso: string;
+};
+
+type ProviderState = {
+  configured: boolean;
+  missing: string[];
+  redirectUri: string;
+  connection: Connection;
+  meta?: { pageId: string; pageName: string; igId: string; igUsername: string; pages: Array<{ id: string; name: string; igUsername: string }> };
+  posts: DirectPost[];
+};
+
+type StatusPayload = { ok: true; storageConfigured: boolean; providers: Record<Provider, ProviderState> };
+
+type CreatorInfo = {
+  avatarUrl: string;
+  username: string;
+  nickname: string;
+  privacyLevelOptions: string[];
+  commentDisabled: boolean;
+  duetDisabled: boolean;
+  stitchDisabled: boolean;
+  maxVideoPostDurationSec: number | null;
+};
+
+type SelectedMedia = { file: File; url: string; durationSec: number | null; width: number | null; height: number | null; isVideo: boolean };
+
+const API = "/api/marketing/direct-publish";
+const PROVIDER_META: Record<Provider, { label: string; icon: ReactNode }> = {
+  tiktok: { label: "TikTok", icon: <TiktokLogo size={20} weight="fill" /> },
+  snapchat: { label: "Snapchat", icon: <SnapchatLogo size={20} weight="fill" /> },
+  meta: { label: "Facebook + Instagram", icon: <FacebookLogo size={20} weight="fill" /> },
+};
+const PRIVACY_LABELS: Record<string, string> = {
+  PUBLIC_TO_EVERYONE: "Everyone · الجميع",
+  MUTUAL_FOLLOW_FRIENDS: "Friends · الأصدقاء",
+  FOLLOWER_OF_CREATOR: "Followers · المتابعون",
+  SELF_ONLY: "Only me · أنا فقط",
+};
+const STATUS_LABELS: Record<DirectPost["status"], string> = {
+  draft: "مسودة",
+  uploading: "جاري الرفع",
+  processing: "قيد المعالجة",
+  published: "تم النشر",
+  submitted: "قيد مراجعة المنصة",
+  failed: "فشل",
+  cancelled: "ملغي",
+};
+const KIND_LABELS: Record<string, string> = {
+  video: "فيديو",
+  image: "صورة",
+  story: "ستوري",
+  saved_story: "ستوري محفوظة",
+  spotlight: "سبوتلايت",
+  facebook_video: "فيسبوك · فيديو",
+  facebook_photo: "فيسبوك · صورة",
+  instagram_reel: "إنستجرام · ريلز",
+  instagram_photo: "إنستجرام · صورة",
+};
+const ACCEPT: Record<Provider, string> = {
+  tiktok: "video/mp4,video/quicktime,video/webm",
+  snapchat: "video/mp4,image/jpeg,image/png",
+  meta: "video/mp4,video/quicktime,image/jpeg,image/png",
+};
+
+function api<T>(body: Record<string, unknown>) {
+  return marketingFetch<T>(API, { method: "POST", body: JSON.stringify(body) });
+}
+function number(value: unknown) {
+  const parsed = Number(value);
+  return value === null || value === undefined || !Number.isFinite(parsed) ? "—" : parsed.toLocaleString("en-US");
+}
+function money(value: unknown, currency = "") {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "—";
+  return `${parsed.toLocaleString("en-US", { maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ""}`;
+}
+function bytes(value: number) {
+  if (!value) return "—";
+  const units = ["B", "KB", "MB", "GB"];
+  let size = value;
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) { size /= 1024; index += 1; }
+  return `${size.toLocaleString("en-US", { maximumFractionDigits: 1 })} ${units[index]}`;
+}
+function wait(ms: number) { return new Promise((resolve) => window.setTimeout(resolve, ms)); }
+
+function readMedia(file: File): Promise<SelectedMedia> {
+  const url = URL.createObjectURL(file);
+  const isVideo = file.type.startsWith("video/");
+  return new Promise((resolve) => {
+    if (isVideo) {
+      const video = document.createElement("video");
+      video.preload = "metadata";
+      video.onloadedmetadata = () => resolve({ file, url, isVideo, durationSec: Number.isFinite(video.duration) ? video.duration : null, width: video.videoWidth || null, height: video.videoHeight || null });
+      video.onerror = () => resolve({ file, url, isVideo, durationSec: null, width: null, height: null });
+      video.src = url;
+    } else {
+      const image = new Image();
+      image.onload = () => resolve({ file, url, isVideo, durationSec: null, width: image.naturalWidth || null, height: image.naturalHeight || null });
+      image.onerror = () => resolve({ file, url, isVideo, durationSec: null, width: null, height: null });
+      image.src = url;
+    }
+  });
+}
+
+function putFile(url: string, file: File, onProgress: (percent: number) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress((event.loaded / event.total) * 100); };
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`تعذر رفع الملف للتخزين (${xhr.status})`)));
+    xhr.onerror = () => reject(new Error("انقطع الاتصال أثناء رفع الملف"));
+    xhr.send(file);
+  });
+}
+
+/** Uploads the file to private storage, sends it to the platform, then follows the job until the platform answers. */
+async function runPublish(provider: Provider, media: SelectedMedia, publishBody: Record<string, unknown>, onStage: (text: string, percent: number) => void) {
+  onStage("تجهيز الرفع", 0);
+  const prepared = await api<{ postId: string; uploadUrl: string }>({
+    action: "prepare_media", provider, fileName: media.file.name, mimeType: media.file.type, fileSize: media.file.size,
+    durationSec: media.durationSec, width: media.width, height: media.height,
+  });
+  try {
+    await putFile(prepared.uploadUrl, media.file, (percent) => onStage("رفع الملف إلى تخزين المنصة", percent * 0.4));
+  } catch (error) {
+    await api({ action: "cancel_draft", provider, postId: prepared.postId }).catch(() => undefined);
+    throw error;
+  }
+  onStage(`إرسال الملف إلى ${PROVIDER_META[provider].label}`, 40);
+  let result = await api<{ post?: DirectPost; posts?: DirectPost[]; done: boolean }>({ ...publishBody, action: "publish", provider, postId: prepared.postId });
+  while (!result.done && result.post?.status === "uploading") {
+    onStage(`رفع الملف إلى ${PROVIDER_META[provider].label}`, 40 + (result.post.progress || 0) * 0.5);
+    result = await api({ action: "continue_upload", provider, postId: prepared.postId });
+  }
+  onStage("بانتظار رد المنصة", 92);
+  return result.posts || (result.post ? [result.post] : []);
+}
+
+function StatusBadge({ post }: { post: DirectPost }) {
+  return <span className={`dp-status dp-status-${post.status}`}>{STATUS_LABELS[post.status] || post.status}{post.providerStatus && !["published", "failed"].includes(post.status) ? ` · ${post.providerStatus}` : ""}</span>;
+}
+
+function PostsList({ provider, posts, onRefresh, refreshing }: { provider: Provider; posts: DirectPost[]; onRefresh: () => void; refreshing: boolean }) {
+  return (
+    <section className="dp-card">
+      <div className="dp-card-head">
+        <h3><PaperPlaneTilt size={18} /> سجل النشر المباشر</h3>
+        <button type="button" className="secondary compact-button" onClick={onRefresh} disabled={refreshing}>
+          {refreshing ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث الحالات
+        </button>
+      </div>
+      {!posts.length ? <p className="dp-muted">لا توجد منشورات بعد على {PROVIDER_META[provider].label} من هذه الصفحة.</p> : (
+        <div className="dp-table-wrap">
+          <table className="dp-table">
+            <thead><tr><th>التاريخ</th><th>النوع</th><th>النص</th><th>الملف</th><th>الحالة</th><th>الرابط</th></tr></thead>
+            <tbody>
+              {posts.map((post) => (
+                <tr key={post.id}>
+                  <td>{marketingDate(post.createdAtIso, true)}</td>
+                  <td>{KIND_LABELS[post.kind] || post.kind}</td>
+                  <td className="dp-text-cell">{post.title || "—"}</td>
+                  <td>{post.mediaName || "—"}<small>{bytes(post.mediaSize)}</small></td>
+                  <td><StatusBadge post={post} />{post.error ? <small className="dp-error-text">{post.error}</small> : null}</td>
+                  <td>{post.externalUrl ? <a href={post.externalUrl} target="_blank" rel="noreferrer">فتح</a> : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ConnectionCard({ provider, state, canManage, onConnect, onDisconnect, busy, children }: {
+  provider: Provider; state: ProviderState; canManage: boolean; onConnect: () => void; onDisconnect: () => void; busy: boolean; children?: ReactNode;
+}) {
+  const connection = state.connection;
+  return (
+    <section className="dp-card dp-connection">
+      <div className="dp-connection-main">
+        <div className={`dp-provider-logo dp-logo-${provider}`}>{PROVIDER_META[provider].icon}</div>
+        <div className="dp-connection-copy">
+          <h3>{PROVIDER_META[provider].label}</h3>
+          {connection.connected ? (
+            <p><CheckCircle size={16} weight="fill" className="dp-ok" /> مربوط: <b>{connection.accountName || connection.username}</b>{connection.username ? ` (@${connection.username})` : ""} · منذ {marketingDate(connection.connectedAtIso)}</p>
+          ) : <p className="dp-muted">غير مربوط بعد</p>}
+          {connection.lastError ? <p className="dp-error-text"><WarningCircle size={15} /> {connection.lastError}</p> : null}
+        </div>
+        <div className="dp-connection-actions">
+          {connection.avatarUrl ? <img src={connection.avatarUrl} alt="" className="dp-avatar" /> : null}
+          {canManage ? (connection.connected ? (
+            <>
+              <button type="button" className="secondary" onClick={onConnect} disabled={busy || !state.configured}><LinkSimple size={16} /> إعادة الربط</button>
+              <button type="button" className="danger" onClick={onDisconnect} disabled={busy}><LinkBreak size={16} /> فصل</button>
+            </>
+          ) : (
+            <button type="button" className="primary" onClick={onConnect} disabled={busy || !state.configured}>
+              {busy ? <SpinnerGap className="marketing-spin" size={16} /> : <LinkSimple size={16} />} ربط الحساب
+            </button>
+          )) : null}
+        </div>
+      </div>
+      {!state.configured ? (
+        <div className="dp-config-warning">
+          <WarningCircle size={18} />
+          <div>
+            <b>إعداد المنصة غير مكتمل في Vercel:</b> {state.missing.join("، ")}
+            {state.redirectUri ? <div>رابط الرجوع (Redirect URI): <code>{state.redirectUri}</code></div> : null}
+          </div>
+        </div>
+      ) : null}
+      {children}
+    </section>
+  );
+}
+
+function useMediaPicker() {
+  const [media, setMedia] = useState<SelectedMedia | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => () => { if (media) URL.revokeObjectURL(media.url); }, [media]);
+  const pick = useCallback(async (file: File | null | undefined) => {
+    if (!file) { setMedia(null); return; }
+    setMedia(await readMedia(file));
+  }, []);
+  const clear = useCallback(() => { setMedia(null); if (inputRef.current) inputRef.current.value = ""; }, []);
+  return { media, pick, clear, inputRef };
+}
+
+function MediaField({ provider, picker, disabled }: { provider: Provider; picker: ReturnType<typeof useMediaPicker>; disabled: boolean }) {
+  const { media } = picker;
+  return (
+    <div className="dp-media-field">
+      <label className="dp-file-button">
+        <UploadSimple size={18} /> {media ? "تغيير الملف" : provider === "tiktok" ? "اختر فيديو" : "اختر فيديو أو صورة"}
+        <input ref={picker.inputRef} type="file" accept={ACCEPT[provider]} disabled={disabled} onChange={(event) => void picker.pick(event.target.files?.[0])} />
+      </label>
+      {media ? (
+        <div className="dp-preview">
+          {media.isVideo ? <video src={media.url} controls playsInline /> : <img src={media.url} alt="" />}
+          <div className="dp-preview-meta">
+            <b>{media.file.name}</b>
+            <span>{bytes(media.file.size)}{media.durationSec ? ` · ${Math.round(media.durationSec)} ثانية` : ""}{media.width && media.height ? ` · ${media.width}×${media.height}` : ""}</span>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ProgressLine({ stage }: { stage: { text: string; percent: number } | null }) {
+  if (!stage) return null;
+  return (
+    <div className="dp-progress">
+      <div className="dp-progress-bar"><span style={{ width: `${Math.max(2, Math.min(100, stage.percent))}%` }} /></div>
+      <small>{stage.text} · {Math.round(stage.percent)}%</small>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- TikTok */
+
+function TikTokComposer({ onPublished, canPublish }: { onPublished: () => void; canPublish: boolean }) {
+  const picker = useMediaPicker();
+  const [creator, setCreator] = useState<CreatorInfo | null>(null);
+  const [creatorError, setCreatorError] = useState("");
+  const [loadingCreator, setLoadingCreator] = useState(false);
+  const [title, setTitle] = useState("");
+  const [privacy, setPrivacy] = useState("");
+  const [allowComment, setAllowComment] = useState(false);
+  const [allowDuet, setAllowDuet] = useState(false);
+  const [allowStitch, setAllowStitch] = useState(false);
+  const [disclosure, setDisclosure] = useState(false);
+  const [yourBrand, setYourBrand] = useState(false);
+  const [brandedContent, setBrandedContent] = useState(false);
+  const [isAigc, setIsAigc] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState<{ text: string; percent: number } | null>(null);
+  const [message, setMessage] = useState<{ type: "error" | "success" | "info"; text: string } | null>(null);
+
+  const loadCreator = useCallback(async () => {
+    setLoadingCreator(true);
+    setCreatorError("");
+    try {
+      const result = await api<{ creator: CreatorInfo }>({ action: "tiktok_creator_info", provider: "tiktok" });
+      setCreator(result.creator);
+      setPrivacy((current) => (result.creator.privacyLevelOptions.includes(current) ? current : ""));
+    } catch (error: any) {
+      setCreator(null);
+      setCreatorError(error?.message || "تعذر قراءة بيانات حساب TikTok");
+    } finally {
+      setLoadingCreator(false);
+    }
+  }, []);
+  useEffect(() => { if (canPublish) void loadCreator(); }, [canPublish, loadCreator]);
+  useEffect(() => { if (brandedContent && privacy === "SELF_ONLY") setPrivacy(""); }, [brandedContent, privacy]);
+  useEffect(() => { if (!disclosure) { setYourBrand(false); setBrandedContent(false); } }, [disclosure]);
+
+  const media = picker.media;
+  const tooLong = Boolean(media?.durationSec && creator?.maxVideoPostDurationSec && media.durationSec > creator.maxVideoPostDurationSec);
+  const disclosureIncomplete = disclosure && !yourBrand && !brandedContent;
+  const blockedReason = !creator ? "لا يمكن النشر قبل قراءة بيانات حساب TikTok"
+    : !media ? "اختر الفيديو"
+      : tooLong ? `مدة الفيديو أطول من المسموح لهذا الحساب (${creator.maxVideoPostDurationSec} ثانية)`
+        : !privacy ? "اختر من يمكنه مشاهدة الفيديو"
+          : disclosureIncomplete ? "You need to indicate if your content promotes yourself, a third party, or both."
+            : "";
+  const label = brandedContent ? "Paid partnership" : yourBrand ? "Promotional content" : "";
+
+  async function submit() {
+    if (!media || blockedReason) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const posts = await runPublish("tiktok", media, {
+        title, privacyLevel: privacy, allowComment, allowDuet, allowStitch, commercialDisclosure: disclosure, yourBrand, brandedContent, isAigc, consent: true,
+      }, (text, percent) => setStage({ text, percent }));
+      const post = posts[0];
+      if (post?.status === "failed") throw new Error(post.error || "فشل النشر على TikTok");
+      setMessage({ type: "success", text: "Your video was sent to TikTok. It may take a few minutes for the content to process and be visible on your profile. · تم إرسال الفيديو إلى TikTok، وقد يستغرق ظهوره على الحساب بضع دقائق." });
+      picker.clear();
+      setTitle("");
+      setPrivacy("");
+      setAllowComment(false); setAllowDuet(false); setAllowStitch(false);
+      setDisclosure(false); setIsAigc(false);
+      onPublished();
+      if (post?.id) {
+        for (let attempt = 0; attempt < 24; attempt += 1) {
+          await wait(5000);
+          const refreshed = await api<{ post: DirectPost }>({ action: "refresh_status", provider: "tiktok", postId: post.id }).catch(() => null);
+          if (!refreshed || refreshed.post.status !== "processing") { onPublished(); break; }
+        }
+      }
+    } catch (error: any) {
+      setMessage({ type: "error", text: error?.message || "تعذر النشر على TikTok" });
+      onPublished();
+    } finally {
+      setBusy(false);
+      setStage(null);
+      void loadCreator();
+    }
+  }
+
+  if (!canPublish) return <section className="dp-card"><p className="dp-muted">لا توجد صلاحية «النشر الآن» لهذا المستخدم.</p></section>;
+  return (
+    <section className="dp-card dp-composer">
+      <div className="dp-card-head">
+        <h3><TiktokLogo size={18} /> Post to TikTok · نشر فيديو على تيك توك</h3>
+        <button type="button" className="secondary compact-button" onClick={() => void loadCreator()} disabled={loadingCreator || busy}>
+          {loadingCreator ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث الحساب
+        </button>
+      </div>
+      {creatorError ? <MarketingAlert>{creatorError}</MarketingAlert> : null}
+      {creator ? (
+        <div className="dp-creator">
+          {creator.avatarUrl ? <img src={creator.avatarUrl} alt="" className="dp-avatar" /> : null}
+          <div><small>Posting to · النشر على حساب</small><b>{creator.nickname}</b>{creator.username ? <span>@{creator.username}</span> : null}</div>
+          {creator.maxVideoPostDurationSec ? <span className="dp-chip">Max {creator.maxVideoPostDurationSec}s</span> : null}
+        </div>
+      ) : null}
+      <div className="dp-grid">
+        <div>
+          <MediaField provider="tiktok" picker={picker} disabled={busy || !creator} />
+          {tooLong ? <p className="dp-error-text">مدة الفيديو أطول من الحد المسموح لهذا الحساب.</p> : null}
+        </div>
+        <div className="dp-fields">
+          <label className="dp-field">
+            <span>Title · العنوان والوصف</span>
+            <textarea value={title} maxLength={2200} rows={4} onChange={(event) => setTitle(event.target.value)} disabled={busy} placeholder="اكتب الوصف والهاشتاجات" />
+            <small>{title.length}/2200</small>
+          </label>
+          <label className="dp-field">
+            <span>Who can view this video · من يمكنه المشاهدة</span>
+            <select value={privacy} onChange={(event) => setPrivacy(event.target.value)} disabled={busy || !creator}>
+              <option value="" disabled>اختر · Select</option>
+              {(creator?.privacyLevelOptions || []).map((option) => (
+                <option key={option} value={option} disabled={brandedContent && option === "SELF_ONLY"} title={brandedContent && option === "SELF_ONLY" ? "Branded content visibility cannot be set to private." : undefined}>
+                  {PRIVACY_LABELS[option] || option}
+                </option>
+              ))}
+            </select>
+            {brandedContent ? <small className="dp-muted">Branded content visibility cannot be set to private.</small> : null}
+          </label>
+          <fieldset className="dp-field dp-checks">
+            <legend>Allow users to · السماح للمستخدمين بـ</legend>
+            <label className={creator?.commentDisabled ? "dp-disabled" : ""}><input type="checkbox" checked={allowComment} disabled={busy || !creator || creator.commentDisabled} onChange={(event) => setAllowComment(event.target.checked)} /> Comment · التعليق</label>
+            <label className={creator?.duetDisabled ? "dp-disabled" : ""}><input type="checkbox" checked={allowDuet} disabled={busy || !creator || creator.duetDisabled} onChange={(event) => setAllowDuet(event.target.checked)} /> Duet</label>
+            <label className={creator?.stitchDisabled ? "dp-disabled" : ""}><input type="checkbox" checked={allowStitch} disabled={busy || !creator || creator.stitchDisabled} onChange={(event) => setAllowStitch(event.target.checked)} /> Stitch</label>
+          </fieldset>
+          <div className="dp-field dp-disclosure">
+            <label className="dp-switch">
+              <input type="checkbox" checked={disclosure} disabled={busy} onChange={(event) => setDisclosure(event.target.checked)} />
+              <span><b>Disclose video content · الإفصاح عن محتوى ترويجي</b><small>Turn on to disclose that this video promotes goods or services in exchange for something of value.</small></span>
+            </label>
+            {disclosure ? (
+              <div className="dp-disclosure-options">
+                <label><input type="checkbox" checked={yourBrand} disabled={busy} onChange={(event) => setYourBrand(event.target.checked)} /> <span><b>Your brand · علامتك التجارية</b><small>You are promoting yourself or your own business.</small></span></label>
+                <label><input type="checkbox" checked={brandedContent} disabled={busy} onChange={(event) => setBrandedContent(event.target.checked)} /> <span><b>Branded content · محتوى مدفوع لطرف ثالث</b><small>You are promoting another brand or a third party.</small></span></label>
+                {label ? <p className="dp-label-note">Your video will be labeled as "{label}".</p> : null}
+                {disclosureIncomplete ? <p className="dp-error-text">You need to indicate if your content promotes yourself, a third party, or both.</p> : null}
+              </div>
+            ) : null}
+          </div>
+          <label className="dp-check-inline"><input type="checkbox" checked={isAigc} disabled={busy} onChange={(event) => setIsAigc(event.target.checked)} /> AI-generated content · محتوى مولد بالذكاء الاصطناعي</label>
+          <p className="dp-consent">
+            {brandedContent ? (
+              <>By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noreferrer">Branded Content Policy</a> and <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noreferrer">Music Usage Confirmation</a>.</>
+            ) : (
+              <>By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noreferrer">Music Usage Confirmation</a>.</>
+            )}
+          </p>
+          <ProgressLine stage={stage} />
+          {message ? <MarketingAlert type={message.type}>{message.text}</MarketingAlert> : null}
+          <button type="button" className="primary dp-publish" disabled={busy || Boolean(blockedReason)} title={blockedReason || undefined} onClick={() => void submit()}>
+            {busy ? <SpinnerGap className="marketing-spin" size={18} /> : <PaperPlaneTilt size={18} />} Post · نشر
+          </button>
+          {blockedReason && !busy ? <small className="dp-muted">{blockedReason}</small> : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function TikTokInsights() {
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try { setData(await api({ action: "overview", provider: "tiktok" })); } catch (failure: any) { setError(failure?.message || "تعذر تحميل الإحصائيات"); } finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const profile = data?.profile;
+  return (
+    <section className="dp-card">
+      <div className="dp-card-head"><h3><ChartBar size={18} /> نتائج الحساب والفيديوهات</h3><button type="button" className="secondary compact-button" onClick={() => void load()} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button></div>
+      {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+      {profile ? (
+        <div className="dp-kpis">
+          <div><small>المتابعون</small><b>{number(profile.followers)}</b></div>
+          <div><small>يتابع</small><b>{number(profile.following)}</b></div>
+          <div><small>الإعجابات</small><b>{number(profile.likes)}</b></div>
+          <div><small>الفيديوهات</small><b>{number(profile.videos)}</b></div>
+        </div>
+      ) : null}
+      {data?.videosError ? <p className="dp-muted">{data.videosError}</p> : null}
+      {data?.videos?.length ? (
+        <div className="dp-table-wrap">
+          <table className="dp-table">
+            <thead><tr><th>الفيديو</th><th>التاريخ</th><th>المشاهدات</th><th>الإعجابات</th><th>التعليقات</th><th>المشاركات</th></tr></thead>
+            <tbody>{data.videos.map((video: any) => (
+              <tr key={video.id}>
+                <td className="dp-media-cell">{video.coverUrl ? <img src={video.coverUrl} alt="" /> : null}<a href={video.shareUrl} target="_blank" rel="noreferrer">{video.title || video.id}</a></td>
+                <td>{marketingDate(video.createdAtIso)}</td><td>{number(video.views)}</td><td>{number(video.likes)}</td><td>{number(video.comments)}</td><td>{number(video.shares)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- Snapchat */
+
+function SnapchatComposer({ onPublished, canPublish }: { onPublished: () => void; canPublish: boolean }) {
+  const picker = useMediaPicker();
+  const [kind, setKind] = useState<"story" | "saved_story" | "spotlight">("story");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [locale, setLocale] = useState("ar_SA");
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState<{ text: string; percent: number } | null>(null);
+  const [message, setMessage] = useState<{ type: "error" | "success" | "info"; text: string } | null>(null);
+  const media = picker.media;
+  const videoOutOfRange = Boolean(media?.isVideo && media.durationSec && (media.durationSec < 5 || media.durationSec > 300));
+  const blockedReason = !media ? "اختر الملف"
+    : kind === "spotlight" && !media.isVideo ? "Spotlight يقبل فيديو فقط"
+      : videoOutOfRange ? "مدة الفيديو يجب أن تكون بين 5 و300 ثانية"
+        : kind === "saved_story" && !title.trim() ? "اكتب عنوان الستوري المحفوظة"
+          : !consent ? "أكد مطابقة المحتوى لإرشادات Snapchat" : "";
+
+  async function submit() {
+    if (!media || blockedReason) return;
+    setBusy(true); setMessage(null);
+    try {
+      const posts = await runPublish("snapchat", media, { kind, title, description, locale, consent }, (text, percent) => setStage({ text, percent }));
+      const post = posts[0];
+      if (post?.status === "failed") throw new Error(post.error || "فشل النشر على Snapchat");
+      setMessage({ type: "success", text: kind === "spotlight" ? "تم إرسال السبوتلايت، وهو الآن قيد مراجعة Snapchat." : "تم النشر على Snapchat." });
+      picker.clear(); setTitle(""); setDescription(""); setConsent(false);
+      onPublished();
+    } catch (error: any) {
+      setMessage({ type: "error", text: error?.message || "تعذر النشر على Snapchat" });
+      onPublished();
+    } finally { setBusy(false); setStage(null); }
+  }
+
+  if (!canPublish) return <section className="dp-card"><p className="dp-muted">لا توجد صلاحية «النشر الآن» لهذا المستخدم.</p></section>;
+  return (
+    <section className="dp-card dp-composer">
+      <div className="dp-card-head"><h3><SnapchatLogo size={18} /> نشر على سناب شات</h3></div>
+      <div className="dp-grid">
+        <MediaField provider="snapchat" picker={picker} disabled={busy} />
+        <div className="dp-fields">
+          <div className="dp-segment">
+            {([["story", "ستوري"], ["saved_story", "ستوري محفوظة"], ["spotlight", "سبوتلايت"]] as const).map(([value, text]) => (
+              <button key={value} type="button" className={kind === value ? "active" : ""} onClick={() => setKind(value)} disabled={busy}>{text}</button>
+            ))}
+          </div>
+          {kind === "saved_story" ? (
+            <label className="dp-field"><span>عنوان الستوري المحفوظة</span><input value={title} maxLength={45} onChange={(event) => setTitle(event.target.value)} disabled={busy} /><small>{title.length}/45</small></label>
+          ) : null}
+          {kind === "spotlight" ? (
+            <>
+              <label className="dp-field"><span>وصف السبوتلايت والهاشتاجات</span><textarea value={description} maxLength={160} rows={3} onChange={(event) => setDescription(event.target.value)} disabled={busy} /><small>{description.length}/160</small></label>
+              <label className="dp-field"><span>لغة المحتوى</span>
+                <select value={locale} onChange={(event) => setLocale(event.target.value)} disabled={busy}>
+                  <option value="ar_SA">العربية (السعودية)</option>
+                  <option value="ar_AE">العربية (الإمارات)</option>
+                  <option value="en_US">English (US)</option>
+                </select>
+              </label>
+            </>
+          ) : null}
+          <p className="dp-muted">الفيديو MP4 بين 5 و300 ثانية، ويفضل 9:16. الصور JPG/PNG للستوري فقط.</p>
+          <label className="dp-check-inline"><input type="checkbox" checked={consent} disabled={busy} onChange={(event) => setConsent(event.target.checked)} /> المحتوى يطابق <a href="https://values.snap.com/policy/policy-community-guidelines" target="_blank" rel="noreferrer">إرشادات مجتمع Snapchat</a></label>
+          <ProgressLine stage={stage} />
+          {message ? <MarketingAlert type={message.type}>{message.text}</MarketingAlert> : null}
+          <button type="button" className="primary dp-publish" disabled={busy || Boolean(blockedReason)} title={blockedReason || undefined} onClick={() => void submit()}>
+            {busy ? <SpinnerGap className="marketing-spin" size={18} /> : <PaperPlaneTilt size={18} />} نشر
+          </button>
+          {blockedReason && !busy ? <small className="dp-muted">{blockedReason}</small> : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const SNAP_STAT_LABELS: Record<string, string> = {
+  SUBSCRIBERS: "المشتركون", SUBSCRIBERS_GAINED: "مشتركون جدد", VIEWS: "المشاهدات", VIEWERS: "المشاهدون", SHARES: "المشاركات",
+  INTERACTIONS: "التفاعلات", AVG_VIEW_TIME_MILLIS: "متوسط المشاهدة (ث)", SPOTLIGHT_VIEWS: "مشاهدات", SPOTLIGHT_UNIQUES: "مشاهدون", SPOTLIGHT_SUBSCRIBES: "اشتراكات",
+};
+function snapValue(key: string, value: number) { return key === "AVG_VIEW_TIME_MILLIS" ? (value / 1000).toFixed(1) : number(value); }
+
+function SnapchatInsights({ posts }: { posts: DirectPost[] }) {
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try { setData(await api({ action: "overview", provider: "snapchat" })); } catch (failure: any) { setError(failure?.message || "تعذر تحميل الإحصائيات"); } finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const spotlightPosts = posts.filter((post) => post.kind === "spotlight" && post.externalPostId);
+  return (
+    <section className="dp-card">
+      <div className="dp-card-head"><h3><ChartBar size={18} /> نتائج الحساب</h3><button type="button" className="secondary compact-button" onClick={() => void load()} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button></div>
+      {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+      {data ? (
+        <>
+          <h4 className="dp-subtitle">إجمالي الحساب</h4>
+          <div className="dp-kpis">{Object.entries(data.lifetime || {}).map(([key, value]) => <div key={key}><small>{SNAP_STAT_LABELS[key] || key}</small><b>{snapValue(key, Number(value))}</b></div>)}</div>
+          <h4 className="dp-subtitle">آخر 28 يوم</h4>
+          <div className="dp-kpis">{Object.entries(data.last28Days || {}).map(([key, value]) => <div key={key}><small>{SNAP_STAT_LABELS[key] || key}</small><b>{snapValue(key, Number(value))}</b></div>)}</div>
+          {spotlightPosts.length ? (
+            <div className="dp-table-wrap">
+              <table className="dp-table">
+                <thead><tr><th>سبوتلايت</th><th>المشاهدات</th><th>المشاهدون</th><th>الاشتراكات</th></tr></thead>
+                <tbody>{spotlightPosts.map((post) => {
+                  const stats = data.spotlightStats?.[post.externalPostId] || {};
+                  return <tr key={post.id}><td>{post.title || post.mediaName}</td><td>{number(stats.SPOTLIGHT_VIEWS)}</td><td>{number(stats.SPOTLIGHT_UNIQUES)}</td><td>{number(stats.SPOTLIGHT_SUBSCRIBES)}</td></tr>;
+                })}</tbody>
+              </table>
+            </div>
+          ) : null}
+          {data.errors?.length ? <p className="dp-muted">{data.errors.join(" · ")}</p> : null}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- Meta */
+
+function MetaComposer({ state, onPublished, canPublish }: { state: ProviderState; onPublished: () => void; canPublish: boolean }) {
+  const picker = useMediaPicker();
+  const hasInstagram = Boolean(state.meta?.igId);
+  const [facebook, setFacebook] = useState(true);
+  const [instagram, setInstagram] = useState(hasInstagram);
+  const [caption, setCaption] = useState("");
+  const [title, setTitle] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState<{ text: string; percent: number } | null>(null);
+  const [message, setMessage] = useState<{ type: "error" | "success" | "info"; text: string } | null>(null);
+  useEffect(() => { if (!hasInstagram) setInstagram(false); }, [hasInstagram]);
+  const media = picker.media;
+  const targets = [facebook ? "facebook" : "", instagram ? "instagram" : ""].filter(Boolean);
+  const blockedReason = !media ? "اختر الملف"
+    : !targets.length ? "اختر فيسبوك أو إنستجرام"
+      : instagram && !media.isVideo && media.file.type !== "image/jpeg" ? "إنستجرام يقبل الصور JPG فقط"
+        : !consent ? "أكد مراجعة المحتوى" : "";
+
+  async function submit() {
+    if (!media || blockedReason) return;
+    setBusy(true); setMessage(null);
+    try {
+      const posts = await runPublish("meta", media, { targets, caption, title, consent }, (text, percent) => setStage({ text, percent }));
+      const failed = posts.filter((post) => post.status === "failed");
+      if (failed.length === posts.length) throw new Error(failed.map((post) => post.error).filter(Boolean).join(" · ") || "فشل النشر");
+      setMessage({ type: failed.length ? "info" : "success", text: failed.length ? `تم الإرسال جزئيًا: ${failed.map((post) => `${KIND_LABELS[post.kind] || post.kind}: ${post.error}`).join(" · ")}` : "تم الإرسال. الفيديو قد يحتاج دقائق للمعالجة قبل الظهور." });
+      picker.clear(); setCaption(""); setTitle(""); setConsent(false);
+      onPublished();
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        const pending = posts.filter((post) => post.status === "processing");
+        if (!pending.length) break;
+        await wait(6000);
+        const refreshed = await api<{ posts: DirectPost[] }>({ action: "refresh_pending", provider: "meta" }).catch(() => null);
+        onPublished();
+        if (refreshed && !refreshed.posts.some((post) => pending.some((item) => item.id === post.id && post.status === "processing"))) break;
+      }
+    } catch (error: any) {
+      setMessage({ type: "error", text: error?.message || "تعذر النشر" });
+      onPublished();
+    } finally { setBusy(false); setStage(null); }
+  }
+
+  if (!canPublish) return <section className="dp-card"><p className="dp-muted">لا توجد صلاحية «النشر الآن» لهذا المستخدم.</p></section>;
+  return (
+    <section className="dp-card dp-composer">
+      <div className="dp-card-head"><h3><PaperPlaneTilt size={18} /> نشر على فيسبوك وإنستجرام</h3></div>
+      <div className="dp-grid">
+        <MediaField provider="meta" picker={picker} disabled={busy} />
+        <div className="dp-fields">
+          <fieldset className="dp-field dp-checks">
+            <legend>النشر على</legend>
+            <label><input type="checkbox" checked={facebook} disabled={busy} onChange={(event) => setFacebook(event.target.checked)} /> <FacebookLogo size={16} /> صفحة {state.meta?.pageName || "فيسبوك"}</label>
+            <label className={!hasInstagram ? "dp-disabled" : ""}><input type="checkbox" checked={instagram} disabled={busy || !hasInstagram} onChange={(event) => setInstagram(event.target.checked)} /> <InstagramLogo size={16} /> {hasInstagram ? `@${state.meta?.igUsername}` : "لا يوجد حساب إنستجرام مرتبط بالصفحة"}</label>
+          </fieldset>
+          <label className="dp-field"><span>الكابشن</span><textarea value={caption} maxLength={2200} rows={5} onChange={(event) => setCaption(event.target.value)} disabled={busy} /><small>{caption.length}/2200</small></label>
+          {facebook && media?.isVideo ? <label className="dp-field"><span>عنوان فيديو فيسبوك (اختياري)</span><input value={title} maxLength={255} onChange={(event) => setTitle(event.target.value)} disabled={busy} /></label> : null}
+          <p className="dp-muted">فيديو إنستجرام يُنشر كـ Reels (MP4/MOV حتى 15 دقيقة)، والصور JPG.</p>
+          <label className="dp-check-inline"><input type="checkbox" checked={consent} disabled={busy} onChange={(event) => setConsent(event.target.checked)} /> راجعت المحتوى والكابشن وجاهز للنشر</label>
+          <ProgressLine stage={stage} />
+          {message ? <MarketingAlert type={message.type}>{message.text}</MarketingAlert> : null}
+          <button type="button" className="primary dp-publish" disabled={busy || Boolean(blockedReason)} title={blockedReason || undefined} onClick={() => void submit()}>
+            {busy ? <SpinnerGap className="marketing-spin" size={18} /> : <PaperPlaneTilt size={18} />} نشر
+          </button>
+          {blockedReason && !busy ? <small className="dp-muted">{blockedReason}</small> : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function MetaPageSelector({ state, canManage, onChanged }: { state: ProviderState; canManage: boolean; onChanged: () => void }) {
+  const pages = state.meta?.pages || [];
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!state.connection.connected || pages.length < 2) return null;
+  return (
+    <div className="dp-page-selector">
+      <span>الصفحة المستخدمة:</span>
+      <select value={state.meta?.pageId || ""} disabled={!canManage || busy} onChange={async (event) => {
+        setBusy(true); setError("");
+        try { await api({ action: "meta_select_page", provider: "meta", pageId: event.target.value }); onChanged(); } catch (failure: any) { setError(failure?.message || "تعذر تغيير الصفحة"); } finally { setBusy(false); }
+      }}>
+        {pages.map((page) => <option key={page.id} value={page.id}>{page.name}{page.igUsername ? ` · @${page.igUsername}` : ""}</option>)}
+      </select>
+      {busy ? <SpinnerGap className="marketing-spin" size={16} /> : null}
+      {error ? <span className="dp-error-text">{error}</span> : null}
+    </div>
+  );
+}
+
+function MetaInsights() {
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try { setData(await api({ action: "overview", provider: "meta" })); } catch (failure: any) { setError(failure?.message || "تعذر تحميل النتائج"); } finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  return (
+    <section className="dp-card">
+      <div className="dp-card-head"><h3><ChartBar size={18} /> نتائج الصفحة والإنستجرام</h3><button type="button" className="secondary compact-button" onClick={() => void load()} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button></div>
+      {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+      {data ? (
+        <>
+          <div className="dp-kpis">
+            <div><small>متابعو الصفحة</small><b>{number(data.page?.followers)}</b></div>
+            <div><small>إعجابات الصفحة</small><b>{number(data.page?.likes)}</b></div>
+            {data.instagram ? <div><small>متابعو إنستجرام</small><b>{number(data.instagram.followers)}</b></div> : null}
+            {data.instagram ? <div><small>منشورات إنستجرام</small><b>{number(data.instagram.mediaCount)}</b></div> : null}
+          </div>
+          {data.instagramMedia?.length ? (
+            <>
+              <h4 className="dp-subtitle"><InstagramLogo size={16} /> آخر منشورات إنستجرام</h4>
+              <div className="dp-table-wrap"><table className="dp-table">
+                <thead><tr><th>المنشور</th><th>التاريخ</th><th>المشاهدات</th><th>الوصول</th><th>الإعجابات</th><th>التعليقات</th><th>الحفظ</th><th>المشاركات</th></tr></thead>
+                <tbody>{data.instagramMedia.map((item: any) => (
+                  <tr key={item.id}><td className="dp-media-cell">{item.imageUrl ? <img src={item.imageUrl} alt="" /> : null}<a href={item.url} target="_blank" rel="noreferrer">{(item.text || item.type || item.id).slice(0, 70)}</a></td>
+                    <td>{marketingDate(item.createdAtIso)}</td><td>{number(item.views)}</td><td>{number(item.reach)}</td><td>{number(item.likes)}</td><td>{number(item.comments)}</td><td>{number(item.saved)}</td><td>{number(item.shares)}</td></tr>
+                ))}</tbody>
+              </table></div>
+            </>
+          ) : null}
+          {data.facebookPosts?.length ? (
+            <>
+              <h4 className="dp-subtitle"><FacebookLogo size={16} /> آخر منشورات فيسبوك</h4>
+              <div className="dp-table-wrap"><table className="dp-table">
+                <thead><tr><th>المنشور</th><th>التاريخ</th><th>التفاعلات</th><th>التعليقات</th><th>المشاركات</th></tr></thead>
+                <tbody>{data.facebookPosts.map((item: any) => (
+                  <tr key={item.id}><td className="dp-media-cell">{item.imageUrl ? <img src={item.imageUrl} alt="" /> : null}<a href={item.url} target="_blank" rel="noreferrer">{(item.text || item.id).slice(0, 70)}</a></td>
+                    <td>{marketingDate(item.createdAtIso)}</td><td>{number(item.reactions)}</td><td>{number(item.comments)}</td><td>{number(item.shares)}</td></tr>
+                ))}</tbody>
+              </table></div>
+            </>
+          ) : null}
+          {data.errors?.length ? <p className="dp-muted">{data.errors.join(" · ")}</p> : null}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- Ads (Snapchat + Meta) */
+
+function AdsPanel({ provider }: { provider: "snapchat" | "meta" }) {
+  const [data, setData] = useState<any>(null);
+  const [account, setAccount] = useState("");
+  const [preset, setPreset] = useState("last_30d");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async (adAccountId = "", datePreset = "last_30d") => {
+    setLoading(true); setError("");
+    try {
+      const result = await api<any>({ action: "ads", provider, adAccountId, datePreset });
+      setData(result);
+      setAccount(result.selectedAccountId || "");
+    } catch (failure: any) { setError(failure?.message || "تعذر تحميل الحملات"); } finally { setLoading(false); }
+  }, [provider]);
+  useEffect(() => { void load(); }, [load]);
+  const currency = data?.currency || "";
+  return (
+    <section className="dp-card">
+      <div className="dp-card-head">
+        <h3><Megaphone size={18} /> الحملات الإعلانية (قراءة فقط)</h3>
+        <div className="dp-inline-controls">
+          {data?.accounts?.length ? (
+            <select value={account} onChange={(event) => { setAccount(event.target.value); void load(event.target.value, preset); }} disabled={loading}>
+              {data.accounts.map((item: any) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
+            </select>
+          ) : null}
+          {provider === "meta" ? (
+            <select value={preset} onChange={(event) => { setPreset(event.target.value); void load(account, event.target.value); }} disabled={loading}>
+              <option value="last_7d">آخر 7 أيام</option><option value="last_30d">آخر 30 يوم</option><option value="this_month">هذا الشهر</option><option value="last_month">الشهر الماضي</option><option value="maximum">كل المدة</option>
+            </select>
+          ) : <span className="dp-muted">إجمالي مدة الحملة</span>}
+          <button type="button" className="secondary compact-button" onClick={() => void load(account, preset)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />}</button>
+        </div>
+      </div>
+      {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+      {data && !data.campaigns?.length ? <p className="dp-muted">لا توجد حملات في هذا الحساب الإعلاني.</p> : null}
+      {data?.campaigns?.length ? (
+        <div className="dp-table-wrap"><table className="dp-table">
+          <thead><tr><th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الظهور</th>{provider === "meta" ? <><th>الوصول</th><th>النقرات</th><th>CTR</th><th>العملاء</th></> : <><th>السوايب</th><th>مشاهدات الفيديو</th></>}<th>الصرف</th></tr></thead>
+          <tbody>{data.campaigns.map((campaign: any) => (
+            <tr key={campaign.id}>
+              <td>{campaign.name}</td><td>{campaign.status}</td><td>{campaign.objective || "—"}</td><td>{number(campaign.impressions)}</td>
+              {provider === "meta" ? <><td>{number(campaign.reach)}</td><td>{number(campaign.clicks)}</td><td>{Number(campaign.ctr || 0).toFixed(2)}%</td><td>{number(campaign.leads)}</td></> : <><td>{number(campaign.swipes)}</td><td>{number(campaign.videoViews)}</td></>}
+              <td>{money(campaign.spend, currency)}{campaign.statsError ? <small className="dp-error-text">{campaign.statsError}</small> : null}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      ) : null}
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- Page */
+
+export function DirectPublishPage() {
+  const { user } = useAuth();
+  const canManage = hasPermission(user, "marketing.connections.manage");
+  const canPublish = hasPermission(user, "marketing.publish.now");
+  const [tab, setTab] = useState<Provider>(() => {
+    const value = new URLSearchParams(window.location.search).get("tab");
+    return value === "snapchat" || value === "meta" ? value : "tiktok";
+  });
+  const [section, setSection] = useState<"publish" | "results" | "ads">("publish");
+  const [status, setStatus] = useState<StatusPayload | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setStatus(await marketingFetch<StatusPayload>(API));
+      setError("");
+    } catch (failure: any) { setError(failure?.message || "تعذر تحميل النشر المباشر"); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin || event.data?.type !== "mzj-direct-social-connection") return;
+      setNotice({ type: event.data.status === "error" ? "error" : "success", text: String(event.data.message || "") });
+      void load();
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [load]);
+  useEffect(() => { setSection("publish"); }, [tab]);
+
+  const state = status?.providers?.[tab];
+  const connected = Boolean(state?.connection.connected);
+
+  async function connect() {
+    setBusy(true); setNotice(null);
+    const popup = window.open("about:blank", `mzj-direct-${tab}`, "width=620,height=760");
+    try {
+      const result = await api<{ authorizationUrl: string }>({ action: "start_oauth", provider: tab });
+      if (popup) popup.location.href = result.authorizationUrl; else window.location.href = result.authorizationUrl;
+    } catch (failure: any) {
+      popup?.close();
+      setNotice({ type: "error", text: failure?.message || "تعذر بدء الربط" });
+    } finally { setBusy(false); }
+  }
+  async function disconnect() {
+    if (!window.confirm(`فصل ${PROVIDER_META[tab].label} من النشر المباشر؟ لن يؤثر ذلك على الربط القديم.`)) return;
+    setBusy(true);
+    try { await api({ action: "disconnect", provider: tab }); await load(); setNotice({ type: "success", text: "تم الفصل" }); }
+    catch (failure: any) { setNotice({ type: "error", text: failure?.message || "تعذر الفصل" }); }
+    finally { setBusy(false); }
+  }
+  async function refreshPending() {
+    setRefreshing(true);
+    try { await api({ action: "refresh_pending", provider: tab }); } catch { /* list reload shows current state */ }
+    await load();
+    setRefreshing(false);
+  }
+
+  const sections = useMemo(() => {
+    const list: Array<{ key: "publish" | "results" | "ads"; label: string }> = [{ key: "publish", label: "النشر" }, { key: "results", label: "النتائج" }];
+    if (tab !== "tiktok") list.push({ key: "ads", label: "الحملات" });
+    return list;
+  }, [tab]);
+
+  return (
+    <MarketingPage title="النشر المباشر" description="ربط ونشر ونتائج تيك توك وسناب شات وفيسبوك/إنستجرام مباشرة">
+      <div className="dp-page">
+        <header className="dp-hero">
+          <div>
+            <h2>النشر المباشر</h2>
+            <p>نشر مباشر عبر تطبيقات MZJ الرسمية على المنصات، مع حالة كل منشور ونتائجه والحملات. مستقل تمامًا عن «ربط المنصات» والأدوات الحالية.</p>
+          </div>
+          <button type="button" className="secondary" onClick={() => void load()}><ArrowClockwise size={16} /> تحديث</button>
+        </header>
+        <nav className="dp-tabs" aria-label="المنصات">
+          {(Object.keys(PROVIDER_META) as Provider[]).map((provider) => (
+            <button key={provider} type="button" className={tab === provider ? "active" : ""} onClick={() => setTab(provider)}>
+              {PROVIDER_META[provider].icon}<span>{PROVIDER_META[provider].label}</span>
+              {status?.providers?.[provider]?.connection.connected ? <CheckCircle size={14} weight="fill" className="dp-ok" /> : <XCircle size={14} className="dp-muted" />}
+            </button>
+          ))}
+        </nav>
+        {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+        {notice ? <MarketingAlert type={notice.type}>{notice.text}</MarketingAlert> : null}
+        {status && !status.storageConfigured ? <MarketingAlert>تخزين R2 غير مضبوط؛ رفع الملفات للنشر المباشر غير متاح.</MarketingAlert> : null}
+        {!status && !error ? <div className="dp-card dp-loading"><SpinnerGap className="marketing-spin" size={20} /> جاري التحميل</div> : null}
+        {state ? (
+          <>
+            <ConnectionCard provider={tab} state={state} canManage={canManage} onConnect={() => void connect()} onDisconnect={() => void disconnect()} busy={busy}>
+              {tab === "meta" ? <MetaPageSelector state={state} canManage={canManage} onChanged={() => void load()} /> : null}
+            </ConnectionCard>
+            {connected ? (
+              <>
+                <div className="dp-sections">
+                  {sections.map((item) => <button key={item.key} type="button" className={section === item.key ? "active" : ""} onClick={() => setSection(item.key)}>{item.label}</button>)}
+                </div>
+                {section === "publish" ? (
+                  <>
+                    {tab === "tiktok" ? <TikTokComposer canPublish={canPublish} onPublished={() => void load()} /> : null}
+                    {tab === "snapchat" ? <SnapchatComposer canPublish={canPublish} onPublished={() => void load()} /> : null}
+                    {tab === "meta" ? <MetaComposer key={state.meta?.pageId || "meta"} state={state} canPublish={canPublish} onPublished={() => void load()} /> : null}
+                    <PostsList provider={tab} posts={state.posts} onRefresh={() => void refreshPending()} refreshing={refreshing} />
+                  </>
+                ) : null}
+                {section === "results" ? (
+                  tab === "tiktok" ? <TikTokInsights /> : tab === "snapchat" ? <SnapchatInsights posts={state.posts} /> : <MetaInsights />
+                ) : null}
+                {section === "ads" && tab !== "tiktok" ? <AdsPanel provider={tab} /> : null}
+              </>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </MarketingPage>
+  );
+}

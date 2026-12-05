@@ -215,6 +215,15 @@ export function resolveApiPermission(route: string, request: VercelRequest): Api
   if (route === "marketing") return marketingRequirement(request);
   if (route === "marketing/platform-connections") return req(request.method === "GET" ? "marketing.platforms.view" : "marketing.connections.manage", "marketing", "platforms", request.method === "GET" ? "view" : "manage");
   if (route.startsWith("marketing/platform-connections/callback/")) return null;
+  if (route === "marketing/direct-publish") {
+    const action = clean(body(request).action);
+    if (request.method === "GET") return req("marketing.platforms.view", "marketing", "platforms", "direct_publish_view");
+    if (["start_oauth", "disconnect", "meta_select_page"].includes(action)) return req("marketing.connections.manage", "marketing", "platforms", "direct_publish_connect");
+    if (["prepare_media", "cancel_draft", "tiktok_creator_info", "publish", "continue_upload"].includes(action)) return req("marketing.publish.now", "marketing", "publish_prep", "direct_publish");
+    return req("marketing.platforms.view", "marketing", "platforms", "direct_publish_view");
+  }
+  // OAuth return URLs and Meta's signed data-deletion callback authenticate inside their handlers.
+  if (route === "tiktok/callback" || route === "snapchat/callback" || route === "meta/callback" || route === "meta/data-deletion") return null;
   if (route.startsWith("tracking/")) return trackingRequirement(route, request);
   return null;
 }

@@ -17,6 +17,7 @@ import {
   PlusCircle,
   ClipboardText,
   Robot,
+  RocketLaunch,
   Lightbulb,
   Target,
 } from "@phosphor-icons/react";
@@ -39,6 +40,7 @@ const links = [
   { to: "/marketing/publish-prep", label: W.publishing, icon: PaperPlaneTilt, permission: "marketing.publish_prep.view" },
   { to: "/marketing/campaign-reports", label: "تقارير الحملات", icon: ChartLineUp, permission: "marketing.dashboard.view" },
   { to: "/marketing/engagement", label: "\u062a\u0641\u0627\u0639\u0644 \u0627\u0644\u0646\u0634\u0631", icon: ChatCircleDots, permission: "marketing.engagement.view" },
+  { to: "/marketing/direct-publish", label: "النشر المباشر", icon: RocketLaunch, permission: "marketing.platforms.view" },
   { to: "/marketing/ratings", label: "تقييمات المنفذين", icon: Star, permission: "marketing.dashboard.view" },
   { to: "/marketing/stock", label: "\u0627\u0644\u0627\u0633\u062a\u0648\u0643", icon: Car, permission: "marketing.stock.view" },
   { to: "/marketing/subscriptions", label: "\u0627\u0644\u0627\u0634\u062a\u0631\u0627\u0643\u0627\u062a", icon: CreditCard, permission: "marketing.subscriptions.view" },

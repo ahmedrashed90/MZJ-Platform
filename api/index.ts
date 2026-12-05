@@ -74,6 +74,7 @@ import strategyIdeasHandler from "../server/strategy-ideas.js";
 import strategyAssignmentsHandler from "../server/strategy-assignments.js";
 import marketingLeadFormsHandler from "../server/marketing/lead-forms.js";
 import platformConnectionsHandler from "../server/marketing/platform-connections.js";
+import directPublishHandler, { directSocialCallback, metaDataDeletionHandler } from "../server/marketing/direct-publish.js";
 import instagramMediaHandler from "../server/marketing/instagram-media.js";
 import googleDriveMediaHandler from "../server/marketing/google-drive-media.js";
 import activityHandler from "../server/activity.js";
@@ -180,6 +181,11 @@ const routes = new Map<string, ApiHandler>([
   ["marketing/platform-connections/callback/tiktok", platformConnectionCallback("tiktok")],
   ["marketing/platform-connections/callback/youtube", platformConnectionCallback("youtube")],
   ["marketing/platform-connections/callback/google_ads", platformConnectionCallback("google_ads")],
+  ["marketing/direct-publish", directPublishHandler],
+  ["tiktok/callback", directSocialCallback("tiktok")],
+  ["snapchat/callback", directSocialCallback("snapchat")],
+  ["meta/callback", directSocialCallback("meta")],
+  ["meta/data-deletion", metaDataDeletionHandler],
   ["activity", activityHandler],
   ["notifications", notificationsHandler],
   ["notification-settings", notificationSettingsHandler],

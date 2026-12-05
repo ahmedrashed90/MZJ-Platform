@@ -17,7 +17,7 @@ export function TermsOfServicePage() {
               <span>الشروط والأحكام</span>
             </div>
           </a>
-          <span className="legal-date">آخر تحديث: 12 سبتمبر 2026</span>
+          <span className="legal-date">آخر تحديث: 5 ديسمبر 2026</span>
         </header>
 
         <div className="legal-intro">
@@ -81,6 +81,21 @@ export function TermsOfServicePage() {
           </section>
 
           <section>
+            <h2>6.1 النشر المباشر على TikTok وSnapchat وFacebook/Instagram</h2>
+            <p>
+              تتيح صفحة «النشر المباشر» للمستخدمين المخولين ربط حسابات الشركة على TikTok وSnapchat وFacebook/Instagram
+              ونشر محتوى يختارونه ويؤكدونه بأنفسهم، ومتابعة حالته ونتائجه. يلتزم المستخدم عند النشر بشروط وسياسات كل منصة،
+              بما في ذلك إرشادات المجتمع وسياسات المحتوى الترويجي والموسيقى، وتظل مسؤولية المحتوى المنشور على المستخدم الذي
+              قام بنشره والجهة المالكة للحساب.
+            </p>
+            <p className="legal-en" dir="ltr">
+              Direct publishing lets authorized users connect the company's TikTok, Snapchat and Facebook/Instagram accounts,
+              publish content they select and confirm, and view its status and results. Users must follow each platform's terms
+              and policies, including community guidelines and branded content and music usage policies.
+            </p>
+          </section>
+
+          <section>
             <h2>7. التوفر والصيانة</h2>
             <p>
               نسعى للحفاظ على استمرارية المنصة، إلا أنه قد يتم إجراء صيانة أو تحديثات أو إيقاف مؤقت لبعض
@@ -133,6 +148,7 @@ export function TermsOfServicePage() {
 
         <footer className="legal-footer">
           <Link to="/privacy">سياسة الخصوصية</Link>
+          <Link to="/data-deletion">حذف البيانات</Link>
           <a href="/">MZJ Platform</a>
         </footer>
       </section>

@@ -17,7 +17,7 @@ export function PrivacyPolicyPage() {
               <span>سياسة الخصوصية</span>
             </div>
           </a>
-          <span className="legal-date">آخر تحديث: 12 سبتمبر 2026</span>
+          <span className="legal-date">آخر تحديث: 5 ديسمبر 2026</span>
         </header>
 
         <div className="legal-intro">
@@ -86,7 +86,32 @@ export function PrivacyPolicyPage() {
           </section>
 
           <section>
-            <h2>7. حماية البيانات</h2>
+            <h2>7. TikTok وSnapchat وFacebook/Instagram (النشر المباشر)</h2>
+            <p>
+              عند ربط حساب TikTok أو Snapchat أو صفحة Facebook وحساب Instagram من صفحة «النشر المباشر»، تحصل المنصة
+              بموافقة صاحب الحساب على توكنات وصول مشفرة وبيانات الحساب الأساسية (الاسم، اسم المستخدم، الصورة، المعرف)
+              والإحصائيات العامة للحساب والمنشورات (مثل المتابعين والمشاهدات والإعجابات والتعليقات والمشاركات)،
+              وبيانات الحملات الإعلانية للقراءة فقط في Snapchat وMeta.
+            </p>
+            <p>
+              تُستخدم هذه البيانات فقط لنشر المحتوى الذي يختاره ويؤكده المستخدم المخول على حساب الشركة، ومتابعة حالة
+              النشر وعرض النتائج داخل المنصة. لا يتم نشر أي محتوى دون إجراء صريح من المستخدم، ولا تُباع البيانات أو
+              تُشارك مع أطراف أخرى، ولا تُستخدم لأغراض إعلانية خارج المنصة. تُحفظ التوكنات مشفرة (AES-256) ويمكن
+              فصل الحساب في أي وقت من المنصة أو من إعدادات التطبيقات المتصلة في TikTok أو Snapchat أو Facebook، وعندها
+              تُحذف التوكنات المحفوظة. تفاصيل طلب حذف البيانات متاحة في <Link to="/data-deletion">صفحة حذف البيانات</Link>.
+            </p>
+            <p className="legal-en" dir="ltr">
+              Direct publishing (TikTok, Snapchat, Facebook/Instagram): with the account owner's authorization MZJ Platform stores
+              encrypted access tokens, basic profile information (name, username, avatar, ID), account and post statistics, and
+              read-only ad campaign data (Snapchat, Meta). This data is used only to publish content that an authorized MZJ user
+              selects and confirms, to track publishing status, and to show results inside the platform. Nothing is posted without
+              an explicit user action. Data is not sold, shared with third parties or used for advertising. Disconnecting the
+              account deletes the stored tokens. See the <Link to="/data-deletion">data deletion page</Link>.
+            </p>
+          </section>
+
+          <section>
+            <h2>8. حماية البيانات</h2>
             <p>
               نستخدم ضوابط وصول وصلاحيات وإجراءات تقنية وتنظيمية مناسبة لحماية البيانات من الوصول غير
               المصرح به أو التعديل أو الإفصاح أو الفقد. ومع ذلك، لا توجد وسيلة تخزين أو نقل إلكتروني تضمن
@@ -95,7 +120,7 @@ export function PrivacyPolicyPage() {
           </section>
 
           <section>
-            <h2>8. حقوق المستخدم والتواصل</h2>
+            <h2>9. حقوق المستخدم والتواصل</h2>
             <p>
               يمكن للمستخدم المخول طلب الاستفسار عن بياناته أو تصحيحها أو حذفها وفق الصلاحيات والسياسات
               المعمول بها داخل المنشأة. للاستفسارات المتعلقة بالخصوصية أو تكامل Google، استخدم قنوات الدعم
@@ -104,7 +129,7 @@ export function PrivacyPolicyPage() {
           </section>
 
           <section>
-            <h2>9. تحديثات السياسة</h2>
+            <h2>10. تحديثات السياسة</h2>
             <p>
               قد يتم تحديث هذه السياسة عند تغيير وظائف المنصة أو مزودي الخدمات أو المتطلبات النظامية.
               يظهر تاريخ آخر تحديث أعلى هذه الصفحة.
@@ -114,6 +139,7 @@ export function PrivacyPolicyPage() {
 
         <footer className="legal-footer">
           <Link to="/terms">الشروط والأحكام</Link>
+          <Link to="/data-deletion">حذف البيانات</Link>
           <a href="/">MZJ Platform</a>
         </footer>
       </section>

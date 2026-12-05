@@ -1,0 +1,240 @@
+import crypto from "node:crypto";
+import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { getSql } from "../_db.js";
+import { getSessionUser, requireUser, type SessionUser } from "../_auth.js";
+import { hasPermission } from "../../shared/system-access.js";
+import { ensureAccessControlSchema } from "../_access-control-schema.js";
+import { createDeleteUrl, createDownloadUrl, createUploadUrl, mediaStorageConfigured } from "../_media-storage.js";
+import {
+  clean, directProviderConfig, ensureDirectSocialSchema, listPosts, loadConnection, loadPost, popupHtml, providerFrom,
+  publicConnection, publicPost, requestOrigin, type DirectProvider, type Sql,
+} from "../_direct-social.js";
+import {
+  completeTikTokCallback, continueTikTokUpload, disconnectTikTok, normalizeTikTokPublishInput, refreshTikTokPostStatus,
+  startTikTokOAuth, startTikTokPublish, tiktokCreatorInfo, tiktokOverview, TIKTOK_ALLOWED_VIDEO_TYPES,
+} from "../_direct-tiktok.js";
+import {
+  completeSnapchatCallback, continueSnapchatUpload, disconnectSnapchat, normalizeSnapchatPublishInput, refreshSnapchatPostStatus,
+  snapchatAdsOverview, snapchatOverview, startSnapchatOAuth, startSnapchatPublish, SNAPCHAT_IMAGE_TYPES, SNAPCHAT_VIDEO_TYPES,
+} from "../_direct-snapchat.js";
+import {
+  completeMetaCallback, disconnectMeta, handleMetaDataDeletion, META_IMAGE_TYPES, META_VIDEO_TYPES, metaAdsOverview, metaOverview,
+  metaPublicProfile, normalizeMetaPublishInput, refreshMetaPostStatus, selectMetaPage, startMetaOAuth, startMetaPublish,
+} from "../_direct-meta.js";
+
+export const DIRECT_PUBLISH_CONNECT_ACTIONS = new Set(["start_oauth", "disconnect", "meta_select_page"]);
+export const DIRECT_PUBLISH_POST_ACTIONS = new Set(["prepare_media", "cancel_draft", "tiktok_creator_info", "publish", "continue_upload"]);
+
+const PROVIDERS: DirectProvider[] = ["tiktok", "snapchat", "meta"];
+const MEDIA_LIMITS: Record<DirectProvider, { types: Set<string>; maxBytes: number }> = {
+  tiktok: { types: TIKTOK_ALLOWED_VIDEO_TYPES, maxBytes: 4 * 1024 * 1024 * 1024 },
+  snapchat: { types: new Set([...SNAPCHAT_VIDEO_TYPES, ...SNAPCHAT_IMAGE_TYPES]), maxBytes: 1024 * 1024 * 1024 },
+  meta: { types: new Set([...META_VIDEO_TYPES, ...META_IMAGE_TYPES]), maxBytes: 1024 * 1024 * 1024 },
+};
+
+function bodyObject(request: VercelRequest) {
+  if (request.body && typeof request.body === "object") return request.body as Record<string, any>;
+  if (typeof request.body === "string") { try { return JSON.parse(request.body || "{}"); } catch { return {}; } }
+  return {};
+}
+
+function safeFileName(value: unknown) {
+  const name = clean(value).normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/-+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+  return (name || "media").slice(-120);
+}
+
+async function status(sql: Sql, request: VercelRequest) {
+  const providers: Record<string, unknown> = {};
+  for (const provider of PROVIDERS) {
+    const row = await loadConnection(sql, provider);
+    const config = directProviderConfig(provider, request);
+    providers[provider] = {
+      configured: config.configured,
+      missing: config.missing,
+      redirectUri: config.redirectUri,
+      connection: publicConnection(row),
+      ...(provider === "meta" ? { meta: metaPublicProfile(row) } : {}),
+      posts: await listPosts(sql, provider, 30),
+    };
+  }
+  return { ok: true, storageConfigured: mediaStorageConfigured(), providers };
+}
+
+async function prepareMedia(sql: Sql, user: SessionUser, provider: DirectProvider, body: Record<string, any>) {
+  if (!mediaStorageConfigured()) throw new Error("تخزين R2 غير مضبوط؛ لا يمكن رفع الملفات للنشر المباشر");
+  const mimeType = clean(body.mimeType).toLowerCase();
+  const fileSize = Number(body.fileSize);
+  const limits = MEDIA_LIMITS[provider];
+  if (!limits.types.has(mimeType)) throw new Error(`صيغة الملف (${mimeType || "غير معروفة"}) غير مدعومة لهذه المنصة`);
+  if (!Number.isFinite(fileSize) || fileSize <= 0) throw new Error("حجم الملف غير صالح");
+  if (fileSize > limits.maxBytes) throw new Error("حجم الملف أكبر من الحد المسموح لهذه المنصة");
+  const duration = Number(body.durationSec);
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const key = `marketing/direct-publish/${provider}/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}/${id}/${safeFileName(body.fileName)}`;
+  await sql`delete from marketing.direct_social_posts where status='draft' and created_at<now()-interval '2 days'`;
+  await sql`
+    insert into marketing.direct_social_posts(id,provider,kind,status,media_key,media_name,media_type,media_size,duration_sec,created_by,settings)
+    values(${id}::uuid,${provider},${mimeType.startsWith("video/") ? "video" : "image"},'draft',${key},${clean(body.fileName).slice(0, 200) || null},${mimeType},${Math.round(fileSize)},${Number.isFinite(duration) && duration > 0 ? duration : null},${user.id}::uuid,${sql.json({ width: Number(body.width) || null, height: Number(body.height) || null })})
+  `;
+  return { ok: true, postId: id, uploadUrl: createUploadUrl(key, 3600) };
+}
+
+async function cancelDraft(sql: Sql, provider: DirectProvider, postId: unknown) {
+  const post = await loadPost(sql, provider, postId);
+  if (post.status !== "draft") throw new Error("لا يمكن حذف منشور تم إرساله");
+  await sql`delete from marketing.direct_social_posts where id=${post.id}::uuid and status='draft'`;
+  const [shared] = await sql<{ count: number }[]>`select count(*)::int as count from marketing.direct_social_posts where media_key=${post.media_key}`;
+  if (!shared?.count) await fetch(createDeleteUrl(post.media_key), { method: "DELETE" }).catch(() => undefined);
+  return { ok: true };
+}
+
+async function publish(sql: Sql, user: SessionUser, provider: DirectProvider, body: Record<string, any>) {
+  const post = await loadPost(sql, provider, body.postId);
+  if (provider === "tiktok") return startTikTokPublish(sql, user, post, normalizeTikTokPublishInput(body));
+  if (provider === "snapchat") return startSnapchatPublish(sql, user, post, normalizeSnapchatPublishInput(body, clean(post.media_type).toLowerCase()));
+  return startMetaPublish(sql, user, post, normalizeMetaPublishInput(body, clean(post.media_type).toLowerCase()));
+}
+
+async function continueUpload(sql: Sql, user: SessionUser, provider: DirectProvider, postId: string) {
+  if (provider === "tiktok") return continueTikTokUpload(sql, user, postId);
+  if (provider === "snapchat") return continueSnapchatUpload(sql, user, postId);
+  const post = await loadPost(sql, provider, postId);
+  return { ok: true, post: publicPost(post), done: true };
+}
+
+async function refreshStatus(sql: Sql, provider: DirectProvider, postId: string) {
+  if (provider === "tiktok") return refreshTikTokPostStatus(sql, postId);
+  if (provider === "snapchat") return refreshSnapchatPostStatus(sql, postId);
+  return refreshMetaPostStatus(sql, postId);
+}
+
+async function refreshPending(sql: Sql, provider: DirectProvider) {
+  const rows = await sql<{ id: string }[]>`
+    select id::text from marketing.direct_social_posts
+    where provider=${provider} and status in ('processing','submitted') and created_at>now()-interval '7 days'
+    order by created_at desc limit 10
+  `;
+  const errors: string[] = [];
+  for (const row of rows) {
+    try { await refreshStatus(sql, provider, row.id); } catch (error: any) { errors.push(clean(error?.message)); }
+  }
+  return { ok: true, refreshed: rows.length, errors, posts: await listPosts(sql, provider, 30) };
+}
+
+async function overview(sql: Sql, provider: DirectProvider) {
+  if (provider === "tiktok") return tiktokOverview(sql);
+  if (provider === "snapchat") return snapchatOverview(sql);
+  return metaOverview(sql);
+}
+
+async function ads(sql: Sql, provider: DirectProvider, body: Record<string, any>) {
+  if (provider === "snapchat") return snapchatAdsOverview(sql, clean(body.adAccountId));
+  if (provider === "meta") return metaAdsOverview(sql, clean(body.adAccountId), clean(body.datePreset));
+  throw new Error("حملات TikTok متاحة من صفحة «تقارير الحملات» الحالية");
+}
+
+async function disconnect(sql: Sql, user: SessionUser, provider: DirectProvider) {
+  if (provider === "tiktok") return disconnectTikTok(sql, user);
+  if (provider === "snapchat") return disconnectSnapchat(sql, user);
+  return disconnectMeta(sql, user);
+}
+
+async function startOAuth(sql: Sql, user: SessionUser, provider: DirectProvider, request: VercelRequest) {
+  if (provider === "tiktok") return startTikTokOAuth(sql, user, request);
+  if (provider === "snapchat") return startSnapchatOAuth(sql, user, request);
+  return startMetaOAuth(sql, user, request);
+}
+
+export function requiredDirectPublishPermission(method: string, action: string) {
+  if (method === "GET") return "marketing.platforms.view";
+  if (DIRECT_PUBLISH_CONNECT_ACTIONS.has(action)) return "marketing.connections.manage";
+  if (DIRECT_PUBLISH_POST_ACTIONS.has(action)) return "marketing.publish.now";
+  return "marketing.platforms.view";
+}
+
+export default async function handler(request: VercelRequest, response: VercelResponse) {
+  response.setHeader("Cache-Control", "no-store");
+  try {
+    await ensureAccessControlSchema();
+    await ensureDirectSocialSchema();
+    const user = await requireUser(request, response);
+    if (!user) return;
+    const sql = getSql();
+    if (request.method === "GET") {
+      if (!hasPermission(user, "marketing.platforms.view")) return response.status(403).json({ ok: false, error: "لا توجد صلاحية لمشاهدة النشر المباشر" });
+      return response.status(200).json(await status(sql, request));
+    }
+    if (request.method !== "POST") return response.status(405).json({ ok: false, error: "Method not allowed" });
+    const body = bodyObject(request);
+    const action = clean(body.action);
+    const permission = requiredDirectPublishPermission("POST", action);
+    if (!hasPermission(user, permission)) return response.status(403).json({ ok: false, error: "لا توجد صلاحية لتنفيذ هذا الإجراء" });
+    const provider = providerFrom(body.provider);
+    const postId = clean(body.postId);
+    switch (action) {
+      case "start_oauth": return response.status(200).json(await startOAuth(sql, user, provider, request));
+      case "disconnect": return response.status(200).json(await disconnect(sql, user, provider));
+      case "meta_select_page": return response.status(200).json(await selectMetaPage(sql, user, body.pageId));
+      case "prepare_media": return response.status(200).json(await prepareMedia(sql, user, provider, body));
+      case "cancel_draft": return response.status(200).json(await cancelDraft(sql, provider, postId));
+      case "tiktok_creator_info": return response.status(200).json(await tiktokCreatorInfo(sql));
+      case "publish": return response.status(200).json(await publish(sql, user, provider, body));
+      case "continue_upload": return response.status(200).json(await continueUpload(sql, user, provider, postId));
+      case "refresh_status": return response.status(200).json(await refreshStatus(sql, provider, postId));
+      case "refresh_pending": return response.status(200).json(await refreshPending(sql, provider));
+      case "overview": return response.status(200).json(await overview(sql, provider));
+      case "ads": return response.status(200).json(await ads(sql, provider, body));
+      case "preview_url": {
+        const post = await loadPost(sql, provider, postId);
+        return response.status(200).json({ ok: true, url: createDownloadUrl(post.media_key, 900) });
+      }
+      default: return response.status(400).json({ ok: false, error: "الإجراء غير مدعوم" });
+    }
+  } catch (error: any) {
+    console.error("Direct publish API failed", error);
+    const message = clean(error?.message) || "تعذر تنفيذ العملية";
+    if (!response.headersSent) return response.status(/صلاحية/.test(message) && /لا توجد/.test(message) ? 403 : 400).json({ ok: false, error: message });
+  }
+}
+
+// OAuth return URLs: /api/tiktok/callback, /api/snapchat/callback, /api/meta/callback
+export function directSocialCallback(provider: DirectProvider) {
+  return async (request: VercelRequest, response: VercelResponse) => {
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    let origin = "";
+    try { origin = requestOrigin(request); } catch { origin = ""; }
+    try {
+      if (request.method !== "GET") return response.status(405).send("Method not allowed");
+      await ensureAccessControlSchema();
+      await ensureDirectSocialSchema();
+      const user = await getSessionUser(request);
+      if (!user) throw new Error("انتهت جلسة الدخول. ارجع إلى المنصة وابدأ الربط من جديد.");
+      if (!hasPermission(user, "marketing.connections.manage")) throw new Error("لا توجد صلاحية لإدارة ربط المنصات");
+      const sql = getSql();
+      const result = provider === "tiktok" ? await completeTikTokCallback(sql, user, request)
+        : provider === "snapchat" ? await completeSnapchatCallback(sql, user, request)
+          : await completeMetaCallback(sql, user, request);
+      return response.status(result.status === "error" ? 400 : 200).send(popupHtml({ provider, ...result }));
+    } catch (error: any) {
+      console.error("Direct social OAuth callback failed", { provider, error });
+      return response.status(400).send(popupHtml({ provider, returnOrigin: origin, status: "error", message: clean(error?.message) || "تعذر إكمال الربط" }));
+    }
+  };
+}
+
+// Meta "Data Deletion Request Callback URL": POST /api/meta/data-deletion with signed_request.
+export async function metaDataDeletionHandler(request: VercelRequest, response: VercelResponse) {
+  response.setHeader("Cache-Control", "no-store");
+  if (request.method !== "POST") return response.status(405).json({ ok: false, error: "Method not allowed" });
+  try {
+    await ensureDirectSocialSchema();
+    const body = bodyObject(request);
+    const signed = clean(body.signed_request || request.query.signed_request);
+    const result = await handleMetaDataDeletion(getSql(), signed, requestOrigin(request));
+    return response.status(200).json(result);
+  } catch (error: any) {
+    return response.status(400).json({ ok: false, error: clean(error?.message) || "طلب غير صالح" });
+  }
+}
