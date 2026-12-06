@@ -779,6 +779,41 @@ async function readStandaloneTikTokMedia(token: string, accountId: string,
   }
 }
 
+async function readTikTokCampaignAdGroups(token: string, accountId: string, selectedCampaign: string) {
+  const groups = new Map<string,{name:string;status:string}>();
+  const warnings:string[]=[];
+  let incomplete=false;
+  try {
+    for(let page=1;page<=10;page++) {
+      const result=await execute(token,'adgroup_get',{
+        advertiser_id:accountId,filtering:{campaign_ids:[selectedCampaign]},page,page_size:100,
+      },16_000);
+      const data=object(result.data),chunk=list(data.list);
+      for(const row of chunk) if(clean(row.campaign_id)===selectedCampaign) {
+        const id=clean(row.adgroup_id);
+        if(id)groups.set(id,{name:clean(row.adgroup_name),status:clean(row.operation_status||row.secondary_status)});
+      }
+      if(!chunk.length || (Number(object(data.page_info).total_page)||0)<=page)break;
+      if(page===10){incomplete=true;warnings.push('قائمة المجموعات الإعلانية تجاوزت حد الصفحات؛ المعروض جزء من المجموعات.');}
+    }
+  } catch {warnings.push('تعذر قراءة مجموعات TikTok الإعلانية لهذا الحساب.');}
+  return {groups:[...groups].map(([groupId,value])=>({groupId,groupName:value.name||'مجموعة إعلانية بدون اسم',status:value.status})),warnings,incomplete};
+}
+
+/** Lightweight ad-group list for Publishing Preparation. */
+export async function tiktokStandaloneCampaignAdGroups(sql: Sql, accountIdInput: string, campaignIdInput: string) {
+  const accountId=advertiserId(accountIdInput), selectedCampaign=campaignId(campaignIdInput);
+  if(!accountId||!selectedCampaign)throw new Error('معرف حساب TikTok أو الحملة غير صالح');
+  return withTikTokAuth(sql,async token=>{
+    const account=(await discoverAccounts(token)).find(item=>item.id===accountId);
+    if(!account)throw new Error('حساب TikTok الإعلاني غير مصرح به للتوكن الحالي');
+    const parent=await execute(token,'campaign_get',{advertiser_id:accountId,filtering:{campaign_ids:[selectedCampaign]},page:1,page_size:20},17_000);
+    if(!list(object(parent.data).list).some(row=>clean(row.campaign_id)===selectedCampaign))
+      throw new Error('حملة TikTok غير موجودة ضمن الحساب المصرح به');
+    return readTikTokCampaignAdGroups(token,accountId,selectedCampaign);
+  });
+}
+
 /** Read-only on-demand ads inside ONE advertiser/campaign for the independent
  * Marketing > Campaign Reports page. Uses the saved MCP OAuth and never writes. */
 export async function tiktokStandaloneCampaignAds(sql: Sql, accountIdInput: string, campaignIdInput: string, from: string, to: string) {
@@ -807,19 +842,10 @@ export async function tiktokStandaloneCampaignAds(sql: Sql, accountIdInput: stri
       if(page===10){incomplete=true;break;}
     }
     // Ad-group labels are optional: never hide individual ads on group API failures.
-    const groups=new Map<string,string>();
-    try {
-      for(let page=1;page<=5;page++) {
-        const result=await execute(token,'adgroup_get',{
-          advertiser_id:accountId,filtering:{campaign_ids:[selectedCampaign]},page,page_size:100,
-        },16_000);
-        const data=object(result.data),chunk=list(data.list);
-        for(const row of chunk) if(clean(row.campaign_id)===selectedCampaign)
-          groups.set(clean(row.adgroup_id),clean(row.adgroup_name));
-        if(!chunk.length || (Number(object(data.page_info).total_page)||0)<=page)break;
-        if(page===5){warnings.push('بعض أسماء المجموعات الإعلانية قد لا تظهر بسبب حد الصفحات.');break;}
-      }
-    } catch {warnings.push('تعذر قراءة أسماء بعض المجموعات؛ الإعلانات نفسها معروضة.');}
+    const groupRead=await readTikTokCampaignAdGroups(token,accountId,selectedCampaign);
+    const groups=new Map(groupRead.groups.map(group=>[group.groupId,group.groupName]));
+    warnings.push(...groupRead.warnings);
+    incomplete ||= groupRead.incomplete;
     // Reporting BASIC / AUCTION_AD uses ad_id, never campaign_id totals.
     const metricRows=new Map<string,Json>();
     try {
@@ -903,6 +929,11 @@ export async function tiktokStandaloneCampaignAds(sql: Sql, accountIdInput: stri
     if(!account.currency) warnings.push('عملة حساب TikTok غير متاحة؛ عرض المصروف بالريال يتطلب تحديد العملة من الحساب.');
     if(incomplete)warnings.push('تجاوزت الإعلانات أو الإحصائيات حد الصفحات؛ النتائج المعروضة جزئية.');
     if(!ads.length)warnings.push('لا توجد إعلانات راجعة من TikTok لهذه الحملة.');
-    return {ads,sourceCurrency:account.currency,warnings,incomplete};
+    const groupCounts=new Map<string,number>();
+    for(const ad of ads)if(ad.groupId)groupCounts.set(ad.groupId,(groupCounts.get(ad.groupId)||0)+1);
+    const adGroups=groupRead.groups.map(group=>({...group,adCount:groupCounts.get(group.groupId)||0}));
+    for(const ad of ads)if(ad.groupId&&!adGroups.some(group=>group.groupId===ad.groupId))
+      adGroups.push({groupId:ad.groupId,groupName:ad.groupName||'مجموعة إعلانية',status:'',adCount:groupCounts.get(ad.groupId)||0});
+    return {ads,adGroups,sourceCurrency:account.currency,warnings,incomplete};
   });
 }

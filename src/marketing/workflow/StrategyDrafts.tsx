@@ -6,6 +6,7 @@ import { Empty, Readiness, Status, W, WorkAlert } from './components';
 import { showDate, useWorkQuery, workPost } from './api';
 import { marketingFetch, marketingQuery } from '../api';
 import type { CampaignGoalOption } from '../../../shared/marketing-campaign-goals';
+import type { CampaignAdGroupsPayload, CampaignAdGroup } from '../../../shared/campaign-ad-details';
 import { campaignReportPlatformCode, type CampaignReportPayload, type CampaignReportRow } from '../../../shared/campaign-report';
 import type { WorkPlanLine } from '../../../shared/marketing-workflow';
 import { PlanExecutorDates } from './PlanExecutorDates';
@@ -453,7 +454,14 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
   const [platformFilter,setPlatformFilter] = useState('all');
   const [accountFilter,setAccountFilter] = useState('all');
   const [visibleCount,setVisibleCount] = useState(25);
-  const [lineIds, setLineIds] = useState<string[]>(() => lines.filter(line => !line.strategy_campaign_link).map(line => line.id));
+  const [lineIds, setLineIds] = useState<string[]>(() => lines.filter(line => !line.strategy_campaign_link?.adGroupId).map(line => line.id));
+  const [adGroups,setAdGroups] = useState<CampaignAdGroup[]>([]);
+  const [adGroupsLoading,setAdGroupsLoading] = useState(false);
+  const [adGroupsSchemaReady,setAdGroupsSchemaReady] = useState(false);
+  const [adGroupsError,setAdGroupsError] = useState('');
+  const [adGroupsWarnings,setAdGroupsWarnings] = useState<string[]>([]);
+  const [groupByLine,setGroupByLine] = useState<Record<string,string>>({});
+  const [bulkGroupId,setBulkGroupId] = useState('');
   useEffect(() => {
     let active = true;
     setLoading(true); setError(''); setReport(null); setOldestDate(from);
@@ -508,31 +516,62 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
   },[report,singlePlatform,platformFilter,accountFilter,search]);
   useEffect(()=>{setVisibleCount(25)},[search,platformFilter,accountFilter]);
   const selected = (report?.rows || []).find(row => row.key === selectedKey) || null;
+  useEffect(() => {
+    if (!selected) { setAdGroups([]); setAdGroupsError(''); setAdGroupsWarnings([]); setAdGroupsSchemaReady(false); return; }
+    const controller = new AbortController();
+    setAdGroupsLoading(true); setAdGroupsError(''); setAdGroupsWarnings([]); setAdGroups([]); setAdGroupsSchemaReady(false); setBulkGroupId('');
+    const query = new URLSearchParams({ view:'marketing', mode:'ad_groups', platform:selected.platform,
+      accountId:selected.accountId, campaignId:selected.campaignId, from:oldestDate, to:today });
+    void marketingFetch<CampaignAdGroupsPayload>(`/api/campaign-insights?${query}`, { signal:controller.signal })
+      .then(payload => {
+        if (controller.signal.aborted) return;
+        const groups = payload.groups || [];
+        setAdGroups(groups); setAdGroupsWarnings(payload.warnings || []); setAdGroupsSchemaReady(Boolean(payload.schemaReady));
+        const next:Record<string,string> = {};
+        for (const line of lines) {
+          const link = line.strategy_campaign_link;
+          next[line.id] = link && link.platform === selected.platform && link.accountId === selected.accountId &&
+            link.campaignId === selected.campaignId ? (link.adGroupId || '') : '';
+        }
+        setGroupByLine(next);
+      })
+      .catch(failure => { if (!controller.signal.aborted) setAdGroupsError(failure instanceof Error ? failure.message : 'تعذر تحميل مجموعات الحملة'); })
+      .finally(() => { if (!controller.signal.aborted) setAdGroupsLoading(false); });
+    return () => controller.abort();
+  }, [selected?.key, selected?.platform, selected?.accountId, selected?.campaignId, oldestDate, today]);
+  const selectedGroup = adGroups.find(group => group.groupId === bulkGroupId) || null;
+  const missingGroupCount = lineIds.filter(lineId => !groupByLine[lineId]).length;
+  function applyGroupToSelected() {
+    if (!selectedGroup || !lineIds.length) return;
+    setGroupByLine(current => {
+      const next = { ...current };
+      for (const lineId of lineIds) next[lineId] = selectedGroup.groupId;
+      return next;
+    });
+  }
   async function save() {
     if (!selected || !lineIds.length || busy) return;
+    if (missingGroupCount) { setError(`اختر المجموعة الإعلانية لكل منشور محدد. المتبقي: ${missingGroupCount}`); return; }
+    const lineAssignments = lineIds.map(lineId => {
+      const group = adGroups.find(item => item.groupId === groupByLine[lineId]);
+      return { lineId, adGroupId: group?.groupId || '', adGroupName: group?.groupName || '' };
+    });
+    if (lineAssignments.some(item => !item.adGroupId)) { setError('إحدى المجموعات المختارة لم تعد متاحة. أعد تحميل المجموعات.'); return; }
     setBusy(true); setError(''); setMessage('');
     try {
-      // حملات الاستراتيجية تمر بتحقق ملفات الاستراتيجية؛ الحملات المستقلة تُربط مباشرة
+      // حملات الاستراتيجية تمر بتحقق ملفات الاستراتيجية؛ الحملات المستقلة تُربط مباشرة.
       const action = lines[0]?.strategy_draft_id ? 'strategy_link_campaign' : 'save_prep_campaign_link';
-      await workPost(action, { planId: lines[0].plan_id, lineIds, platform: selected.platform, accountId: selected.accountId,
-        campaignId: selected.campaignId, campaignName: selected.campaignName });
-      setMessage('تم ربط الحملة بتقارير الحملات'); onChanged();
+      await workPost(action, { planId: lines[0].plan_id, lineIds, lineAssignments,
+        platform: selected.platform, accountId: selected.accountId, campaignId: selected.campaignId,
+        campaignName: selected.campaignName, from:oldestDate, to:today });
+      setMessage(`تم ربط ${lineIds.length} منشور بالحملة ومجموعاتها الإعلانية`); onChanged();
     } catch (failure) { setError(failure instanceof Error ? failure.message : W.invalid); }
     finally { setBusy(false); }
   }
   return <Modal open level={1} title={singlePlatform ? `ربط الحملة بتقارير الحملات — ${platformLabel}` : 'ربط الحملة بتقارير الحملات'} onClose={onClose} className="mkw-fullscreen mkw-strategy-link-modal">
     <div className="mkw mkw-strategy-link">
       <WorkAlert>{error}</WorkAlert><WorkAlert success>{message}</WorkAlert>
-      <p className="mkw-muted">اختر الحملة المنشورة من «تفاعل النشر — تقارير الحملات»{singlePlatform ? ` الخاصة بمنصة ${platformLabel}` : ''}. يوم الربط يُقارن بتاريخ النشر المخطط: في نفس اليوم أو قبله = نشر في الموعد، بعده = تأخر في النشر.</p>
-      <div className="mkw-table-wrap"><table>
-        <thead><tr><th>اختيار</th><th>الفكرة</th><th>المنصة · نوع النشر</th><th>تاريخ التمويل</th><th>الحالة</th></tr></thead>
-        <tbody>{lines.map(line => <tr key={line.id}>
-          <td><input type="checkbox" aria-label={`اختيار ${line.idea_name}`} checked={lineIds.includes(line.id)} onChange={event => setLineIds(current => event.target.checked ? [...current, line.id] : current.filter(value => value !== line.id))}/></td>
-          <td>{line.idea_name}</td><td>{line.platform_name || '—'} · {(line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : '—')}</td>
-          <td>{showDate(line.strategy_funding_on || line.scheduled_on)}</td>
-          <td>{line.strategy_campaign_link ? <span className={`mkw-publish-timing ${line.publication_timing === 'late' ? 'is-late' : 'is-on-time'}`}>مرتبطة: {line.strategy_campaign_link.campaignName} · {showDate(line.strategy_campaign_link.linkedOn)}</span> : <span className="mkw-publish-timing is-pending">غير مرتبطة</span>}</td>
-        </tr>)}</tbody>
-      </table></div>
+      <p className="mkw-muted">اختَر الحملة أولًا، ثم المجموعة الإعلانية المناسبة، وبعدها اربطها بكل منشور. الحملات مأخوذة من «تفاعل النشر — تقارير الحملات»{singlePlatform ? ` الخاصة بمنصة ${platformLabel}` : ''}. يوم الربط يُقارن بتاريخ النشر المخطط: في نفس اليوم أو قبله = نشر في الموعد، بعده = تأخر في النشر.</p>
       <div className="mkw-campaign-quick-filters">
         {!singlePlatform&&platforms.length>1?<select aria-label="منصة الحملة" value={platformFilter} onChange={event=>{setPlatformFilter(event.target.value);setAccountFilter('all')}}>
           <option value="all">كل المنصات</option>{platforms.map(code=><option key={code} value={code}>{(report?.rows||[]).find(row=>row.platform===code)?.platformName||code}</option>)}
@@ -542,23 +581,65 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
         </select>:null}
         <label className="mkw-search"><MagnifyingGlass size={17}/><input type="search" placeholder="ابحث باسم الحملة..." value={search} onChange={event => setSearch(event.target.value)}/></label>
       </div>
-      {selected?<p className="mkw-campaign-current-choice">الحملة المختارة: <strong>{selected.campaignName}</strong></p>:null}
+      {selected?<p className="mkw-campaign-current-choice"><strong>الحملة المختارة:</strong> {selected.campaignName} <small>{selected.platformName} · {selected.accountName} · <bdi dir="ltr">{selected.campaignId}</bdi></small></p>:null}
       <p className="mkw-muted">{rows.length} حملة مطابقة · الأحدث أولًا · الفترة من {showDate(oldestDate)} إلى {showDate(today)}</p>
       {report?.providers.some(provider => (!singlePlatform || provider.platform === singlePlatform) && (provider.incomplete || provider.status !== 'ready')) &&
         <WorkAlert>بعض نتائج المنصة غير مكتملة أو الربط غير متاح. القائمة تعرض الحملات التي أعادتها المنصة فقط؛ راجع تقرير الحملات وحالة الربط.</WorkAlert>}
       {loading ? <Empty>جاري قراءة الحملات من المنصات الإعلانية…</Empty> : <div className="mkw-strategy-link-list" role="radiogroup" aria-label="حملات تقارير الحملات">
         {rows.slice(0,visibleCount).map(row => <label key={row.key} className={row.key === selectedKey ? 'is-checked' : ''}>
           <input type="radio" name="strategy-campaign" checked={row.key === selectedKey} onChange={() => setSelectedKey(row.key)}/>
-          <span><strong>{row.campaignName}</strong><small>{row.platformName} · {row.accountName}</small></span>
+          <span className="mkw-strategy-campaign-card-main"><strong>{row.campaignName}</strong><small>{row.platformName} · {row.accountName}</small><small>معرّف الحملة: <bdi dir="ltr">{row.campaignId}</bdi></small></span>
+          <span className="mkw-strategy-campaign-card-tag">{row.key === selectedKey ? 'محددة' : 'اختيار الحملة'}</span>
         </label>)}
         {!rows.length && <Empty>{singlePlatform ? `لا توجد حملات لمنصة ${platformLabel} في تقارير الحملات.` : 'لا توجد حملات في تقارير الحملات.'}</Empty>}
       </div>}
       {rows.length>visibleCount?<button type="button" className="secondary mkw-campaign-show-more" onClick={()=>setVisibleCount(count=>count+25)}>
         عرض {Math.min(25,rows.length-visibleCount)} حملة إضافية
       </button>:null}
+      {selected?<section className="mkw-campaign-adgroups-panel">
+        <div className="mkw-campaign-adgroups-head"><div><strong>مجموعات الإعلانات داخل الحملة</strong><small>{selected.campaignName} · اختر المجموعة ثم طبّقها على المنشورات المحددة، أو عيّن مجموعة مختلفة لكل منشور.</small></div><span>{adGroups.length} مجموعة</span></div>
+        {adGroupsLoading?<Empty>جاري تحميل مجموعات الإعلانات من المنصة…</Empty>:null}
+        {adGroupsError?<WorkAlert>{adGroupsError}</WorkAlert>:null}
+        {!adGroupsSchemaReady&&!adGroupsLoading?<WorkAlert>يلزم تحديث قاعدة بيانات التسويق إلى schema-25 من لوحة الإدارة قبل حفظ ربط المجموعات الإعلانية.</WorkAlert>:null}
+        {!adGroupsLoading&&!adGroupsError&&!adGroups.length?<WorkAlert>لم تُرجع المنصة مجموعات إعلانية بمعرّفات لهذه الحملة والفترة؛ لن يتم حفظ ربط غير موثق.</WorkAlert>:null}
+        {adGroupsWarnings.map((warning,index)=><small className="mkw-muted" key={`${warning}-${index}`}>{warning}</small>)}
+        {!!adGroups.length&&<>
+          <div className="mkw-campaign-adgroups-grid">{adGroups.map(group=><button type="button" key={group.groupId}
+            className={`mkw-campaign-adgroup-card ${bulkGroupId===group.groupId?'is-selected':''}`} onClick={()=>setBulkGroupId(group.groupId)}>
+            <strong>{group.groupName}</strong><small>معرّف المجموعة: <bdi dir="ltr">{group.groupId}</bdi></small>{group.status&&<span>{group.status}</span>}
+          </button>)}</div>
+          <div className="mkw-campaign-adgroups-apply"><label>المجموعة المختارة<select value={bulkGroupId} onChange={event=>setBulkGroupId(event.target.value)}><option value="">اختر مجموعة إعلانية</option>{adGroups.map(group=><option key={group.groupId} value={group.groupId}>{group.groupName} · {group.groupId}</option>)}</select></label>
+            <button type="button" className="secondary" disabled={!selectedGroup||!lineIds.length} onClick={applyGroupToSelected}>تطبيق على {lineIds.length} منشور محدد</button>
+          </div>
+        </>}
+      </section>:null}
+      <section className="mkw-campaign-link-lines">
+        <div className="mkw-campaign-link-lines-head"><div><strong>المنشورات المطلوب ربطها</strong><small>اختر المنشورات ثم عيّن المجموعة الإعلانية لكل منشور</small></div><span>{lineIds.length} محدد · {missingGroupCount} بدون مجموعة</span></div>
+        <div className="mkw-table-wrap"><table>
+          <thead><tr><th>اختيار</th><th>الفكرة / البوست</th><th>المنصة · نوع النشر</th><th>تاريخ التمويل</th><th>المجموعة الإعلانية</th><th>الحالة</th></tr></thead>
+          <tbody>{lines.map(line => {
+            const checked = lineIds.includes(line.id);
+            const previousLink = line.strategy_campaign_link;
+            return <tr key={line.id}>
+              <td><input type="checkbox" aria-label={`اختيار ${line.idea_name}`} checked={checked} onChange={event => setLineIds(current => event.target.checked ? [...current, line.id] : current.filter(value => value !== line.id))}/></td>
+              <td><strong>{line.idea_name}</strong><small className="mkw-muted" style={{display:'block'}}>{line.task_no} · {line.task_name}</small></td>
+              <td>{line.platform_name || '—'} · {(line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : '—')}</td>
+              <td>{showDate(line.strategy_funding_on || line.scheduled_on)}</td>
+              <td><select aria-label={`المجموعة الإعلانية للبوست ${line.idea_name}`} value={groupByLine[line.id] || ''}
+                disabled={!checked || !selected || adGroupsLoading || !adGroups.length}
+                onChange={event => setGroupByLine(current => ({...current,[line.id]:event.target.value}))}>
+                <option value="">{checked ? 'اختر المجموعة' : (previousLink?.adGroupName || 'حدد المنشور أولًا')}</option>
+                {previousLink?.adGroupId && !adGroups.some(group=>group.groupId===previousLink.adGroupId) ? <option value={previousLink.adGroupId}>{previousLink.adGroupName || previousLink.adGroupId} · محفوظة سابقًا</option> : null}
+                {adGroups.map(group=><option key={group.groupId} value={group.groupId}>{group.groupName} · {group.groupId}</option>)}
+              </select></td>
+              <td>{previousLink ? <span className={`mkw-publish-timing ${line.publication_timing === 'late' ? 'is-late' : 'is-on-time'}`}>مرتبطة: {previousLink.campaignName}{previousLink.adGroupName ? ` · ${previousLink.adGroupName}` : ' · مجموعة غير محددة'}</span> : <span className="mkw-publish-timing is-pending">غير مرتبطة</span>}</td>
+            </tr>;
+          })}</tbody>
+        </table></div>
+      </section>
       <div className="mkw-actions">
         <button type="button" className="secondary" disabled={historyLoading || loading} onClick={() => void loadOlderCampaigns()}>{historyLoading ? 'جاري تحميل الحملات الأقدم…' : 'تحميل حملات أقدم'}</button>
-        <button type="button" className="primary" disabled={busy || !selected || !lineIds.length} onClick={() => void save()}><LinkSimple size={17}/>ربط {lineIds.length} منشور بالحملة المختارة</button>
+        <button type="button" className="primary" disabled={busy || !selected || !lineIds.length || adGroupsLoading || !adGroupsSchemaReady || !adGroups.length || missingGroupCount>0} title={missingGroupCount ? `حدد المجموعة الإعلانية لكل منشور. المتبقي ${missingGroupCount}` : ''} onClick={() => void save()}><LinkSimple size={17}/>ربط {lineIds.length} منشور بالحملة والمجموعات</button>
       </div>
     </div>
   </Modal>;

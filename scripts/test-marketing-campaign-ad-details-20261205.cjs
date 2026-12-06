@@ -135,7 +135,7 @@ const sql=async (strings,...values)=>{
     const insider=fs.readFileSync(path.join(root,'src/marketing/components/CampaignReportPage.tsx'),'utf8');
     const api=fs.readFileSync(path.join(root,'server/campaign-insights.ts'),'utf8');
     assert(page.includes('CampaignAdsDetailsPanel'));
-    assert(page.includes('عرض منتجات الحملة'));
+    assert(page.includes('عرض المجموعات والإعلانات'));
     assert(!insider.includes('CampaignAdsDetailsPanel'));
     assert(api.includes("mode === 'ad_details'")&&api.includes("view !== 'marketing'"));
     assert(!api.includes('insert into marketing.campaign_ad_details'));

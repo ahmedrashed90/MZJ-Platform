@@ -2,7 +2,7 @@ import {useEffect, useMemo, useState} from 'react';
 import {ArrowSquareOut, FilmStrip, ImagesSquare, SpinnerGap, WarningCircle} from '@phosphor-icons/react';
 import {marketingFetch} from '../api';
 import {countText, moneyText, platformText, type CampaignOption} from './campaignInsightsTypes';
-import {groupCampaignAdChoices, type CampaignAdChoice, type CampaignAdDetail, type CampaignAdDetailsPayload} from '../../../shared/campaign-ad-details';
+import {groupCampaignAdChoices, type CampaignAdChoice, type CampaignAdDetail, type CampaignAdDetailsPayload, type CampaignAdGroup} from '../../../shared/campaign-ad-details';
 
 function formatLabel(kind: CampaignAdDetail['kind']) {
   return {image:'صورة',video:'فيديو',carousel:'مجموعة صور / أصول',unknown:'نوع المحتوى غير متاح'}[kind];
@@ -26,6 +26,7 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
   const [visibleCount,setVisibleCount]=useState(8);
+  const [selectedGroupKey,setSelectedGroupKey]=useState('');
   const [linkState,setLinkState]=useState<{schemaReady:boolean;canEdit:boolean;links:Array<{adId:string;itemId:string;ideaName:string;taskNo:string}>}|null>(null);
   const [selectedAds,setSelectedAds]=useState<string[]>([]);
   const [linkOpen,setLinkOpen]=useState(false);
@@ -86,7 +87,7 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
   const toggleAd=(id:string,checked:boolean)=>setSelectedAds(old=>checked?[...old.filter(x=>x!==id),id]:old.filter(x=>x!==id));
   useEffect(()=>{
     let live=true;
-    setLoading(true);setError('');setResult(null);setVisibleCount(8);
+    setLoading(true);setError('');setResult(null);setVisibleCount(8);setSelectedGroupKey('');
     if(!campaign.platform || !campaign.accountId || !campaign.campaignId) {
       setError('لا توجد معرّفات موثقة للحساب والحملة، لذلك لا يمكن جلب الإعلانات بأمان.');
       setLoading(false);return;
@@ -104,13 +105,17 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
     return ()=>{live=false};
   },[campaign.platform,campaign.accountId,campaign.campaignId,from,to]);
   const groups=useMemo(()=>{
-    const map=new Map<string,{name:string;items:CampaignAdChoice[]}>();
+    const map=new Map<string,{id:string;name:string;status:string;items:CampaignAdChoice[]}>();
+    for(const group of result?.adGroups||[]){
+      const key=group.groupId||`name:${group.groupName}`;
+      if(!map.has(key))map.set(key,{id:group.groupId,name:group.groupName||'مجموعة إعلانية',status:group.status||'',items:[]});
+    }
     for(const ad of groupCampaignAdChoices(result?.ads||[])){
-      const key=ad.groupId||ad.groupName||'unknown';
-      if(!map.has(key))map.set(key,{name:groupTitle(ad),items:[]});
+      const key=ad.groupId||`name:${ad.groupName||'unknown'}`;
+      if(!map.has(key))map.set(key,{id:ad.groupId,name:groupTitle(ad),status:'',items:[]});
       map.get(key)!.items.push(ad);
     }
-    return [...map.values()];
+    return [...map.values()].sort((a,b)=>a.name.localeCompare(b.name,'ar'));
   },[result]);
   const choices=useMemo(()=>groupCampaignAdChoices(result?.ads||[]),[result]);
   const linkedIdeas=useMemo(()=>{
@@ -133,12 +138,15 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
   const linkedByAd=useMemo(()=>new Map((linkState?.links||[]).map(link=>[link.adId,link])),[linkState]);
   const spendTotal=result && !result.incomplete && result.ads.length>0 && result.ads.every(ad=>ad.spend!==null)
     ? result.ads.reduce((sum,ad)=>sum+(ad.spend||0),0):null;
+  const groupKey=(group:{id:string;name:string})=>group.id||`name:${group.name}`;
+  const filteredGroups=selectedGroupKey?groups.filter(group=>groupKey(group)===selectedGroupKey):groups;
+  const filteredAdCount=filteredGroups.reduce((sum,group)=>sum+group.items.length,0);
   let remaining=visibleCount;
-  const visibleGroups=groups.map(group=>{const items=group.items.slice(0,remaining);remaining=Math.max(0,remaining-items.length);return {...group,items};}).filter(group=>group.items.length);
+  const visibleGroups=filteredGroups.map(group=>{const items=group.items.slice(0,remaining);remaining=Math.max(0,remaining-items.length);return {...group,items,fullCount:group.items.length,allItems:group.items};}).filter(group=>group.items.length>0 || group.fullCount===0);
   return <section className="ci-campaign-ads" aria-label={`منتجات حملة ${campaign.name}`}>
     <div className="ci-campaign-ads-head"><div><h3>إعلانات ومنتجات الحملة: {campaign.name}</h3>
       <p>{platformText(campaign.platform||'')} · {campaign.accountName||campaign.accountId||'الحساب'} · بيانات الحساب الإعلاني الفعلية</p></div>
-      {result?<span className="ci-ad-total">{choices.length} إعلان{choices.length!==result.ads.length?` · ${result.ads.length} نسخة`:''}</span>:null}
+      {result?<span className="ci-ad-total">{groups.length} مجموعة · {choices.length} إعلان{choices.length!==result.ads.length?` · ${result.ads.length} نسخة`:''}</span>:null}
     </div>
     {loading?<div className="ci-ad-notice"><SpinnerGap size={20} className="spin"/> جاري تحميل إعلانات هذه الحملة فقط...</div>:null}
     {error?<div className="ci-error"><WarningCircle size={18}/> {error}</div>:null}
@@ -171,9 +179,24 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
         {linkedIdeas.map(idea=><tr key={idea.id}><td><strong>{idea.name}</strong><small>{idea.taskNo}</small></td><td>{countText(idea.ads)}</td><td>{moneyText(idea.spend)}</td><td>{countText(idea.leads)}</td><td>{countText(idea.impressions)}</td></tr>)}
       </tbody></table></div>:null}
       {!result.ads.length?<p className="ci-muted">لا توجد إعلانات قابلة للعرض من حساب هذه الحملة في الاتصال الحالي.</p>:null}
-      {visibleGroups.map((group,index)=><div className="ci-ad-group" key={`${group.name}-${index}`}>
-        <h4>{group.name}<small>{group.items.length} إعلان</small></h4>
-        <div className="ci-ad-list">{group.items.map(ad=><article className="ci-ad-item" key={ad.adId}>
+      {groups.length>0?<nav className="ci-adgroups-choices" aria-label="اختيار المجموعة الإعلانية داخل الحملة">
+        <button type="button" aria-pressed={!selectedGroupKey} className={!selectedGroupKey?'is-selected':''}
+          onClick={()=>{setSelectedGroupKey('');setVisibleCount(8)}}>كل المجموعات <small>{groups.length}</small></button>
+        {groups.map(group=><button type="button" key={groupKey(group)} aria-pressed={selectedGroupKey===groupKey(group)}
+          className={selectedGroupKey===groupKey(group)?'is-selected':''}
+          onClick={()=>{setSelectedGroupKey(groupKey(group));setVisibleCount(8)}}>
+          <span>{group.name}</span><small>{group.items.length} إعلان</small>
+        </button>)}
+      </nav>:null}
+      {visibleGroups.map((group,index)=>{
+        const sumMetric=(key:'spend'|'leads'|'impressions')=>group.allItems.length&&group.allItems.every(ad=>ad[key]!==null)
+          ?group.allItems.reduce((sum,ad)=>sum+Number(ad[key]),0):null;
+        return <div className="ci-ad-group" key={`${group.id||group.name}-${index}`}>
+        <header className="ci-ad-group-head">
+          <div><h4>{group.name}</h4><small>{group.id?`معرّف المجموعة: ${group.id}`:'معرّف المجموعة غير متاح'} · {group.fullCount} إعلان</small></div>
+          <div className="ci-ad-group-metrics"><span>الصرف <b>{moneyText(sumMetric('spend'))}</b></span><span>الليدات <b>{countText(sumMetric('leads'))}</b></span><span>الظهور <b>{countText(sumMetric('impressions'))}</b></span></div>
+        </header>
+        {group.items.length?<div className="ci-ad-list">{group.items.map(ad=><article className="ci-ad-item" key={ad.adId}>
           {linkState?.canEdit && linkState.schemaReady ? <label className="ci-ad-select" title="تحديد الإعلان للربط بالفكرة"><input type="checkbox"
             checked={selectedAds.includes(ad.adId)} onChange={event=>toggleAd(ad.adId,event.target.checked)}/><span>تحديد</span></label>:null}
           <AdPreview ad={ad}/>
@@ -197,9 +220,9 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
             </div>
             {(ad.videoUrl||ad.thumbnailUrl||ad.mediaUrls[0])?<a className="ci-ad-open" href={ad.videoUrl||ad.thumbnailUrl||ad.mediaUrls[0]} target="_blank" rel="noopener noreferrer"><ArrowSquareOut size={15}/> فتح الملف المتاح من المنصة</a>:null}
           </div>
-        </article>)}</div>
-      </div>)}
-      {choices.length>visibleCount?<button type="button" className="ci-more-ads" onClick={()=>setVisibleCount(n=>n+8)}>عرض المزيد من الإعلانات ({choices.length-visibleCount} متبقي)</button>:null}
+        </article>)}</div>:<p className="ci-muted ci-ad-group-empty">لا توجد إعلانات راجعة لهذه المجموعة ضمن الفترة المختارة.</p>}
+      </div>})}
+      {filteredAdCount>visibleCount?<button type="button" className="ci-more-ads" onClick={()=>setVisibleCount(n=>n+8)}>عرض المزيد من الإعلانات ({filteredAdCount-visibleCount} متبقي)</button>:null}
     </>:null}
   </section>;
 }

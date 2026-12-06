@@ -141,7 +141,8 @@ const schema = load('server/_marketing-workflow-schema.ts');
             : script.includes("values('schema-21')") ? 'schema-21'
             : script.includes("values('schema-22')") ? 'schema-22'
             : script.includes("values('schema-23')") ? 'schema-23'
-            : script.includes("values('schema-24')") ? 'schema-24' : 'unexpected';
+            : script.includes("values('schema-24')") ? 'schema-24'
+            : script.includes("values('schema-25')") ? 'schema-25' : 'unexpected';
           assert.notEqual(code,'unexpected','Only additive workflow migrations are needed');
           executed.push(code); appliedCodes.add(code);
           if(code==='schema-8') reviewingReady=true;
@@ -162,8 +163,8 @@ const schema = load('server/_marketing-workflow-schema.ts');
     await loaded.ensureMarketingWorkflowSchema();
     return executed;
   }
-  assert.deepEqual(await reviewUpgradeFixture(false), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24']);
-  console.log('PASS: schema-7 to schema-24 safely upgrades once without touching old records');
-  assert.deepEqual(await reviewUpgradeFixture(true), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24']);
+  assert.deepEqual(await reviewUpgradeFixture(false), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24','schema-25']);
+  console.log('PASS: schema-7 to schema-25 safely upgrades once without touching old records');
+  assert.deepEqual(await reviewUpgradeFixture(true), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24','schema-25']);
   console.log('PASS: present migration markers with missing review structures are repaired');
 })().catch(error => { console.error(error); process.exitCode = 1; });

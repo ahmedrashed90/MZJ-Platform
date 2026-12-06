@@ -23,6 +23,23 @@ export type CampaignAdDetail = {
   interactions: number | null;
   videoViews: number | null;
 };
+export type CampaignAdGroup = {
+  groupId: string;
+  groupName: string;
+  status: string;
+  /** Number of distinct ads returned for this group in the selected campaign. */
+  adCount?: number;
+};
+export type CampaignAdGroupsPayload = {
+  ok: true;
+  platform: 'meta' | 'tiktok' | 'snapchat';
+  campaignId: string;
+  accountId: string;
+  groups: CampaignAdGroup[];
+  incomplete: boolean;
+  warnings: string[];
+  schemaReady?: boolean;
+};
 export type CampaignAdDetailsPayload = {
   ok: true;
   platform: 'meta' | 'tiktok' | 'snapchat';
@@ -33,6 +50,7 @@ export type CampaignAdDetailsPayload = {
   currency: 'SAR';
   sourceCurrency: string;
   ads: CampaignAdDetail[];
+  adGroups: CampaignAdGroup[];
   incomplete: boolean;
   warnings: string[];
 };

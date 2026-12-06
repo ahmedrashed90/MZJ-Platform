@@ -15,7 +15,7 @@ import { finalCoverage, isWorkDate, supportsWorkMediaOn, workItemReadiness, type
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { canonicalPostTypeId, type PublishKind } from '../../shared/marketing-publish-kinds.js';
 import { classifyWorkPublicationTiming, saudiCalendarDay } from '../../shared/marketing-publication-timing.js';
-import { marketingStrategyDraftsReady } from '../_marketing-workflow-schema.js';
+import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady } from '../_marketing-workflow-schema.js';
 import type { getSql } from '../_db.js';
 
 type Sql = ReturnType<typeof getSql>;
@@ -681,9 +681,17 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
   const lineIds = [...new Set(list(body.lineIds).map(id))];
   const platform = text(body.platform, 40).toLowerCase(), accountId = text(body.accountId, 180), campaignId = text(body.campaignId, 180);
   const campaignName = text(body.campaignName, 300);
+  const rawAssignments = list(body.lineAssignments).map(row => ({ lineId:id(row.lineId), adGroupId:text(row.adGroupId,180), adGroupName:text(row.adGroupName,300) }));
+  const from = text(body.from,10), to = text(body.to,10);
   if (!lineIds.length || lineIds.length > 500 || !/^[a-z0-9_-]{2,40}$/.test(platform) || !accountId || !campaignId ||
-      /[\u0000-\u001f]/.test(accountId + campaignId)) throw new Error(W.invalid);
+      /[\u0000-\u001f]/.test(accountId + campaignId) || rawAssignments.length !== lineIds.length ||
+      new Set(rawAssignments.map(row=>row.lineId)).size !== lineIds.length || lineIds.some(lineId=>!rawAssignments.some(row=>row.lineId===lineId))) throw new Error(W.invalid);
   if (!hasPermission(user, 'marketing.publish_prep.manage') && !(await deps.canReviewPlan(sql, user))) throw new Error(W.denied);
+  if (!(await marketingStrategyDraftsReady(sql))) throw new Error(STRATEGY_DRAFT_MIGRATION_MESSAGE);
+  if (!(await marketingStrategyCampaignAdGroupLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-25 لتفعيل ربط مجموعات الإعلانات.');
+  const {verifyCampaignAdGroupAssignments}=await import('../_campaign-ad-choices.js');
+  const verifiedAssignments=await verifyCampaignAdGroupAssignments(sql,platform,accountId,campaignId,rawAssignments,from,to);
+  const assignmentByLine=new Map(verifiedAssignments.map(row=>[row.lineId,row]));
   const today = saudiCalendarDay();
   return sql.begin(async tx => {
     const [plan] = await tx<any[]>`select p.id::text,p.kind,p.review_status,p.is_deleted from marketing.work_plans p
@@ -695,10 +703,13 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
     const pendingIds = await strategyItemsPendingFiles(tx as unknown as Sql, (await tx<any[]>`select distinct product_id::text from marketing.work_plan_items where id=any(${lineIds}::uuid[])`).map(row => row.product_id));
     if (pendingIds.size) throw new Error('بعض المنشورات المختارة لم يُسلَّم منتجها النهائي بعد — لا يمكن ربطها بتقارير الحملات قبل التنفيذ والاعتماد');
     // The FIRST link fixes the publication day; re-linking only corrects the campaign identity.
-    for (const lineId of lineIds) await tx`insert into marketing.strategy_campaign_links(line_id,platform,account_id,campaign_id,campaign_name,linked_on,linked_by)
-      values(${lineId}::uuid,${platform},${accountId},${campaignId},${campaignName},${today}::date,${user.id}::uuid)
-      on conflict(line_id) do update set platform=excluded.platform,account_id=excluded.account_id,campaign_id=excluded.campaign_id,
-        campaign_name=excluded.campaign_name,updated_at=now()`;
+    for (const lineId of lineIds) {
+      const group=assignmentByLine.get(lineId)!;
+      await tx`insert into marketing.strategy_campaign_links(line_id,platform,account_id,campaign_id,campaign_name,ad_group_id,ad_group_name,linked_on,linked_by)
+        values(${lineId}::uuid,${platform},${accountId},${campaignId},${campaignName},${group.adGroupId},${group.adGroupName},${today}::date,${user.id}::uuid)
+        on conflict(line_id) do update set platform=excluded.platform,account_id=excluded.account_id,campaign_id=excluded.campaign_id,
+          campaign_name=excluded.campaign_name,ad_group_id=excluded.ad_group_id,ad_group_name=excluded.ad_group_name,updated_at=now()`;
+    }
     await tx`update marketing.work_plan_items set updated_at=now() where id=any(${lineIds}::uuid[])`;
     return { ok: true, id: planId, linkedOn: today, message: 'تم ربط الحملة بتقارير الحملات' };
   });
@@ -711,9 +722,12 @@ export async function decorateStrategyPlanLines<T extends Row>(sql: Sql, rows: T
   if (!rows.length || !(await marketingStrategyDraftsReady(sql))) return rows;
   const lineIds = rows.map(row => String(row.id));
   const planIds = [...new Set(rows.map(row => String(row.plan_id)))];
+  const groupsReady=await marketingStrategyCampaignAdGroupLinksReady(sql);
   const [meta, links, drafts] = await Promise.all([
     sql<any[]>`select line_id::text,funding_on::text from marketing.strategy_plan_line_meta where line_id=any(${lineIds}::uuid[])`,
-    sql<any[]>`select line_id::text,platform,account_id,campaign_id,campaign_name,linked_on::text from marketing.strategy_campaign_links where line_id=any(${lineIds}::uuid[])`,
+    groupsReady
+      ? sql<any[]>`select line_id::text,platform,account_id,campaign_id,campaign_name,ad_group_id,ad_group_name,linked_on::text from marketing.strategy_campaign_links where line_id=any(${lineIds}::uuid[])`
+      : sql<any[]>`select line_id::text,platform,account_id,campaign_id,campaign_name,null::text as ad_group_id,null::text as ad_group_name,linked_on::text from marketing.strategy_campaign_links where line_id=any(${lineIds}::uuid[])`,
     sql<any[]>`select id::text,work_plan_id::text from marketing.strategy_plan_drafts where work_plan_id=any(${planIds}::uuid[])`,
   ]);
   if (!drafts.length) return rows;
@@ -734,7 +748,7 @@ export async function decorateStrategyPlanLines<T extends Row>(sql: Sql, rows: T
     const publishedReady = Boolean(row.published_ready) || Boolean(link);
     return { ...row, strategy_draft_id: draftId, strategy_product_pending, strategy_funding_on: fundingOn,
       strategy_campaign_link: link ? { platform: link.platform, accountId: link.account_id, campaignId: link.campaign_id,
-        campaignName: link.campaign_name, linkedOn } : null,
+        campaignName: link.campaign_name, adGroupId: link.ad_group_id || null, adGroupName: link.ad_group_name || null, linkedOn } : null,
       published_ready: publishedReady,
       published_on: link ? linkedOn : row.published_on,
       publication_timing: classifyWorkPublicationTiming(fundingOn || row.scheduled_on, Boolean(link), linkedOn, today),

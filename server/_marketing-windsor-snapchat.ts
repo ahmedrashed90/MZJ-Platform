@@ -284,6 +284,38 @@ export async function snapchatStandaloneCampaignAds(accountId: string, campaignI
   });
   if(ads.some(ad=>ad.spend===null))warnings.push('بعض بيانات الصرف غير مكتملة أو عملة الحساب غير مدعومة؛ لم تُعرض أرقام تقديرية.');
   if(records.length>=35000)warnings.push('وصلت نتيجة Windsor إلى حد الصفوف؛ قد تكون أرقام الإعلانات جزئية.');
-  return {ads,sourceCurrency:adsById.values().next().value?.currency||'',warnings,
+  const groupCounts=new Map<string,number>();
+  for(const ad of ads)if(ad.groupId)groupCounts.set(ad.groupId,(groupCounts.get(ad.groupId)||0)+1);
+  const adGroups=[...new Map([...adsById.values()].filter(ad=>ad.groupId).map(ad=>[ad.groupId,{groupId:ad.groupId,groupName:ad.groupName||'مجموعة إعلانية',status:'',adCount:groupCounts.get(ad.groupId)||0}])).values()];
+  return {ads,adGroups,sourceCurrency:adsById.values().next().value?.currency||'',warnings,
     incomplete:records.length>=35000};
+}
+
+/** Lightweight Snapchat Ad Squad list from Windsor rows for campaign linking.
+ * Windsor only exposes squads represented in the selected reporting window. */
+export async function snapchatStandaloneCampaignAdGroups(accountIdInput: string, campaignIdInput: string, from: string, to: string) {
+  validateCampaignReportRange(from,to);
+  const accountId=text(accountIdInput),campaignId=text(campaignIdInput),key=text(process.env.WINDSOR_SNAPCHAT_API_KEY);
+  if(!accountId||!campaignId)throw new Error('معرف حساب Snapchat أو الحملة غير صالح');
+  if(!key)throw new Error('Windsor.ai غير مرتبط: مفتاح Snapchat غير متاح');
+  const fields=['date','source','campaign','campaign_id','account_id','account_name','ad_squad_id','ad_squad_name'];
+  const records=(await windsorRows(key,from,to,fields,'snapchat')) as unknown[];
+  const groups=new Map<string,{groupName:string;status:string}>();
+  let skipped=0;
+  for(const raw of records){
+    const row=rowObject(raw),source=text(row.source||row.datasource).toLowerCase();
+    if(source&&!source.includes('snap'))continue;
+    if((text(row.account_id)||text(row.account_name))!==accountId ||
+      (text(row.campaign_id)||text(row.campaign))!==campaignId)continue;
+    const date=text(row.date).slice(0,10);
+    if(date && (date<from||date>to))continue;
+    const id=text(row.ad_squad_id);
+    if(!id){skipped++;continue;}
+    if(!groups.has(id))groups.set(id,{groupName:text(row.ad_squad_name)||'مجموعة إعلانية بدون اسم',status:''});
+  }
+  const warnings:string[]=[];
+  if(skipped)warnings.push(`تم تجاهل ${skipped} صفًا من Windsor لعدم وجود معرّف مجموعة إعلانية.`);
+  if(!groups.size)warnings.push('لم يُرجع Windsor مجموعات إعلانية بمعرّفات لهذه الحملة والفترة.');
+  if(records.length>=35000)warnings.push('وصلت نتيجة Windsor إلى حد الصفوف؛ قائمة المجموعات قد تكون جزئية.');
+  return {groups:[...groups].map(([groupId,value])=>({groupId,...value})),warnings,incomplete:records.length>=35000};
 }

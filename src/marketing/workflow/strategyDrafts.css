@@ -217,3 +217,34 @@
 .mkw-strategy-link .mkw-campaign-current-choice{background:#f3e8dc;color:#4a211c;border-radius:8px;padding:8px 11px}
 .mkw-strategy-link .mkw-campaign-show-more{align-self:start}
 @media(max-width:650px){.mkw-strategy-link .mkw-campaign-quick-filters select{max-width:none;flex:1 1 155px}}
+
+/* Campaign -> ad-group -> post linking: isolated to the publish-preparation campaign picker. */
+.mkw-strategy-link .mkw-strategy-link-list{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;max-height:265px;overflow-y:auto;padding:3px;overscroll-behavior:contain}
+.mkw-strategy-link .mkw-strategy-link-list label{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:52px;padding:8px 12px;background:#fffaf6;border:1px solid #e4d1c3;border-radius:8px;cursor:pointer;transition:border-color .15s,background .15s}
+.mkw-strategy-link .mkw-strategy-link-list label:hover{border-color:#9b6a55}
+.mkw-strategy-link .mkw-strategy-link-list label.is-checked{border-color:#4a211c;background:#f4e8dc;box-shadow:inset 3px 0 0 #4a211c}
+.mkw-strategy-link .mkw-strategy-link-list label>input{width:17px;height:17px;min-height:17px;margin:0;accent-color:#4a211c}
+.mkw-strategy-link .mkw-strategy-link-list .mkw-strategy-campaign-card-main{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;min-width:0;align-items:baseline}
+.mkw-strategy-link .mkw-strategy-link-list .mkw-strategy-campaign-card-main strong{font-size:12px;line-height:1.4;overflow-wrap:anywhere;color:#4a211c}
+.mkw-strategy-link .mkw-strategy-link-list .mkw-strategy-campaign-card-main small{font-size:11px;color:#80665a;overflow-wrap:anywhere}
+.mkw-strategy-link .mkw-strategy-link-list .mkw-strategy-campaign-card-tag{display:inline-flex;align-items:center;justify-content:center;padding:5px 8px;border-radius:20px;background:#efe2d5;color:#765144;font-size:10px;font-weight:800;white-space:nowrap}
+.mkw-strategy-link .mkw-strategy-link-list label.is-checked .mkw-strategy-campaign-card-tag{background:#4a211c;color:#f3e8dc}
+.mkw-strategy-link .mkw-campaign-link-lines{display:grid;gap:9px}
+.mkw-strategy-link .mkw-campaign-link-lines-head,.mkw-strategy-link .mkw-campaign-adgroups-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 13px;border:1px solid #e4d1c3;border-radius:11px;background:#f6ece3}
+.mkw-strategy-link .mkw-campaign-link-lines-head>div,.mkw-strategy-link .mkw-campaign-adgroups-head>div{display:grid;gap:3px}
+.mkw-strategy-link .mkw-campaign-link-lines-head strong,.mkw-strategy-link .mkw-campaign-adgroups-head strong{font-size:13px;color:#4a211c}
+.mkw-strategy-link .mkw-campaign-link-lines-head small,.mkw-strategy-link .mkw-campaign-adgroups-head small{font-size:11px;color:#80665a}
+.mkw-strategy-link .mkw-campaign-link-lines-head>span,.mkw-strategy-link .mkw-campaign-adgroups-head>span{padding:5px 9px;border-radius:20px;background:#fffaf6;border:1px solid #e4d1c3;color:#68483d;font-size:11px;font-weight:800}
+.mkw-strategy-link .mkw-campaign-link-lines table select{min-width:170px;max-width:250px;min-height:34px;padding:6px 8px;border:1px solid #d7c0b0;border-radius:8px;background:#fffaf6;color:#4a211c;font:inherit;font-size:11px}
+.mkw-strategy-link .mkw-campaign-adgroups-panel{display:grid;gap:10px;padding:13px;border:1px solid #ddc6b5;border-radius:13px;background:#fffaf6}
+.mkw-strategy-link .mkw-campaign-adgroups-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;max-height:230px;overflow:auto;padding:2px;overscroll-behavior:contain}
+.mkw-strategy-link .mkw-campaign-adgroup-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px;min-width:0;text-align:right;padding:9px 12px;border:1px solid #e5d4c7;border-radius:8px;background:#fbf4ed;color:#4a211c;cursor:pointer}
+.mkw-strategy-link .mkw-campaign-adgroup-card strong{font-size:12px;overflow-wrap:anywhere}
+.mkw-strategy-link .mkw-campaign-adgroup-card small,.mkw-strategy-link .mkw-campaign-adgroup-card span{font-size:10px;color:#80665a;overflow-wrap:anywhere}
+.mkw-strategy-link .mkw-campaign-adgroup-card.is-selected{border-color:#4a211c;background:#f1e2d5;box-shadow:inset 3px 0 0 #4a211c}
+.mkw-strategy-link .mkw-campaign-adgroups-apply{display:flex;align-items:flex-end;gap:9px;flex-wrap:wrap;padding-top:9px;border-top:1px solid #eadbd0}
+.mkw-strategy-link .mkw-campaign-adgroups-apply label{display:grid;gap:5px;min-width:min(300px,100%);flex:1;font-size:11px;color:#68483d}
+.mkw-strategy-link .mkw-campaign-adgroups-apply select{min-height:38px;border:1px solid #d6c1ae;border-radius:8px;background:#fff;color:#4a211c;padding:7px}
+.mkw-strategy-link .mkw-campaign-current-choice{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mkw-strategy-link .mkw-campaign-current-choice small{color:#80665a;font-weight:500}
+@media(max-width:650px){.mkw-strategy-link .mkw-strategy-link-list .mkw-strategy-campaign-card-main{grid-template-columns:minmax(0,1fr)}.mkw-strategy-link .mkw-campaign-adgroup-card{grid-template-columns:minmax(0,1fr)}.mkw-strategy-link .mkw-campaign-link-lines table select{min-width:140px;max-width:190px}}

@@ -269,6 +269,37 @@ export async function saveMetaAdsCampaignManager(sql: Sql, input: {
 export const metaAdsTestHelpers = { metaAdsPreset, metaAdsTimeRange, metaLeadCount, budgetAmount, insightView, safeAccountId };
 
 
+
+async function readMetaCampaignAdGroups(token: string, campaignId: string) {
+  const result = await graphCollection(`${campaignId}/adsets`, token, {
+    fields: 'id,name,status,effective_status', limit: '100',
+  }, 8);
+  const seen = new Set<string>();
+  const groups = result.data.map(row => ({
+    groupId: clean(row.id), groupName: clean(row.name) || 'مجموعة إعلانية بدون اسم',
+    status: clean(row.effective_status || row.status),
+  })).filter(group => {
+    if (!group.groupId || seen.has(group.groupId)) return false;
+    seen.add(group.groupId); return true;
+  });
+  return { groups, incomplete: result.more };
+}
+
+/** Lightweight ad-set list for campaign linking in Publishing Preparation. */
+export async function metaStandaloneCampaignAdGroups(sql: Sql, accountIdInput: string, campaignIdInput: string) {
+  const accountId = safeAccountId(accountIdInput);
+  const campaignId = clean(campaignIdInput);
+  if (!accountId || !CAMPAIGN_ID_RE.test(campaignId)) throw new Error('معرف حساب Meta أو الحملة غير صالح');
+  const credential = await adsCredential(sql);
+  if (!credential.token) throw new Error('Meta Ads غير متصل بصلاحية ads_read');
+  const accounts = await availableAccounts(credential.token);
+  if (!accounts.accounts.some(entry => entry.id === accountId)) throw new Error('حساب Meta الإعلاني غير مصرح به للتوكن الحالي');
+  const parent = await graphGet(campaignId, credential.token, { fields: 'id,account_id' });
+  if (clean(parent.id) !== campaignId || safeAccountId(parent.account_id) !== accountId)
+    throw new Error('الحملة لا تتبع حساب Meta المحدد');
+  return readMetaCampaignAdGroups(credential.token, campaignId);
+}
+
 /** On-demand, read-only ad media for Marketing's STANDALONE Campaign Reports.
  * Does not change the existing paid-ads screens or consolidated report. */
 export async function metaStandaloneCampaignAds(sql: Sql, accountIdInput: string, campaignIdInput: string, from: string, to: string) {
@@ -285,6 +316,10 @@ export async function metaStandaloneCampaignAds(sql: Sql, accountIdInput: string
   if (clean(parent.id) !== campaignId || safeAccountId(parent.account_id) !== accountId)
     throw new Error('الحملة لا تتبع حساب Meta المحدد');
   const warnings: string[] = [];
+  let adGroups: Array<{groupId:string;groupName:string;status:string;adCount?:number}> = [];
+  let groupsIncomplete = false;
+  try { const groupRead = await readMetaCampaignAdGroups(credential.token, campaignId); adGroups = groupRead.groups; groupsIncomplete = groupRead.incomplete; }
+  catch { warnings.push('تعذر قراءة قائمة المجموعات الإعلانية من Meta؛ ستظهر المجموعات التي أمكن التعرف عليها من الإعلانات.'); }
   let adsList: {data:GraphRow[];more:boolean};
   try {
     adsList = await graphCollection(`${campaignId}/ads`, credential.token, {
@@ -350,5 +385,13 @@ export async function metaStandaloneCampaignAds(sql: Sql, accountIdInput: string
   if (adsList.more || insightList.more) warnings.push('المنصة لديها صفحات إضافية من الإعلانات أو النتائج؛ الأرقام الجزئية ليست إجمالي الحملة.');
   if (!ads.length) warnings.push('الحملة لا تحتوي إعلانات متاحة لقراءة هذا الحساب.');
   if (ads.some(ad=>ad.kind==='carousel' && ad.mediaUrls.length<2)) warnings.push('بعض الكاروسيل يعرض صورة معاينة فقط؛ Meta لم يرجع روابط جميع الأصول.');
-  return {ads,sourceCurrency:account.currency,warnings,incomplete:adsList.more||insightList.more};
+  const groupCounts = new Map<string,number>();
+  for (const ad of ads) if (ad.groupId) groupCounts.set(ad.groupId,(groupCounts.get(ad.groupId)||0)+1);
+  const knownGroups = new Set(adGroups.map(group=>group.groupId));
+  for (const ad of ads) if (ad.groupId && !knownGroups.has(ad.groupId)) {
+    adGroups.push({groupId:ad.groupId,groupName:ad.groupName||'مجموعة إعلانية',status:'',adCount:groupCounts.get(ad.groupId)||0});
+    knownGroups.add(ad.groupId);
+  }
+  adGroups = adGroups.map(group=>({...group,adCount:groupCounts.get(group.groupId)||0}));
+  return {ads,adGroups,sourceCurrency:account.currency,warnings,incomplete:adsList.more||insightList.more||groupsIncomplete};
 }
