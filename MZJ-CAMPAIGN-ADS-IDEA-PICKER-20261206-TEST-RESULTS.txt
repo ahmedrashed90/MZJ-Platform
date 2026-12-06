@@ -33,3 +33,12 @@ PASS extra cross-feature tests:
 PASS TypeScript/TSX syntax transpile for changed/new components and modules. TypeScript full semantic typecheck and application bundle/build NOT RUN here: dependencies needed for full Vercel build are not installed in this container.
 PASS complete-source comparison: all original baseline entries accounted for; only targeted files changed and a few source/test/docs files added.
 NOT TESTED: Vercel real deployment, migration against live PostgreSQL, provider OAuth on production MZJ domain, benchmark of end-user page time. No production write operations executed.
+
+
+TYPECHECK BUILD-FIX REVIEW - December 6, 2026
+- Corrected string[] normalization in server/campaign-ad-links.ts, and null guard in CampaignAdsDetailsPanel.tsx.
+- Updated existing focused regression with assertions for both TypeScript errors.
+- PASS 25 offline regression scripts across marketing campaigns, campaign insights, CRM report isolation, publish preparation, social providers, and API imports.
+- PASS isolated strict TypeScript semantic check of source-extracted adId normalization and nullable-state guard assertion.
+- NOT RUN: complete pnpm build/tsc -b against all dependencies, because npm registry DNS EAI_AGAIN prevented installing project dependencies here. Verify Vercel Build.
+- No database or external-platform mutations. No SQL migrations executed.

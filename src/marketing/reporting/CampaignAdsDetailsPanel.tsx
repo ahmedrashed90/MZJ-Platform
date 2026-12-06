@@ -181,7 +181,7 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
             <div className="ci-ad-title"><strong>{ad.name}</strong><span>{formatLabel(ad.kind)}</span>{ad.variantCount>1?<span>{ad.variantCount} نسخ إعلانية</span>:null}</div>
             {linkedByAd.has(ad.adId) ? <div className="ci-ad-linked">
               <span>الفكرة: {linkedByAd.get(ad.adId)?.ideaName}</span>
-              {linkState.canEdit?<button type="button" disabled={linkBusy} onClick={()=>{
+              {linkState?.canEdit?<button type="button" disabled={linkBusy} onClick={()=>{
                 if(window.confirm('فك الربط بين هذا الإعلان والفكرة؟ لن يتأثر الإعلان أو بيانات العملاء.'))void updateLink('unlink',[ad.adId]);
               }}>فك الربط</button>:null}
             </div>:null}

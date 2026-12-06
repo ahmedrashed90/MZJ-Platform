@@ -34,6 +34,7 @@ assert.match(picker,/setPlatform\(code\)/,'quick filter by platform');
 const panel=load('src/marketing/reporting/CampaignAdsDetailsPanel.tsx');
 assert.match(panel,/ci-linked-summary/,'linked-idea aggregate shown');
 assert.match(panel,/linkedByAd\.has\(ad\.adId\)/,'one authoritative ad-to-idea lookup');
+assert.match(panel,/\{linkState\?\.canEdit\?<button/,'nullable link state must be guarded while rendering unlink action');
 assert.match(panel,/groupCampaignAdChoices\(result\?\.ads\|\|\[\]\)/,'all variants grouped by verified parent');
 assert.match(panel,/loading="lazy"/,'media previews lazy');
 assert.match(panel,/setVideoOpen\(true\)/,'videos play on demand');
@@ -54,6 +55,7 @@ assert.ok(unlinkPos>=0&&unlinkPos<verifyPos,'unlink is local-only, no provider r
 assert.match(route,/if\(input\.confirmed!==true\)/);
 assert.match(route,/i\.status='approved'/,'only approved MZJ ideas selectable');
 assert.match(route,/if\(adIds\.some\(id=>!choices\.has\(id\)\)\)/,'verify ad ownership');
+assert.match(route,/const adIds: string\[\]/,'user-provided ad ids must be string[] before reaching typed Postgres bindings');
 assert.match(route,/!canEdit\(user\)/,'validate edit permission');
 assert.match(route,/replaceExisting!==true/,'explicit confirmation to replace existing links');
 for(const file of ['shared/campaign-ad-details.ts','server/campaign-ad-links.ts','server/_campaign-ad-choices.ts','server/_marketing-campaign-report.ts','server/_marketing-tiktok-ads.ts','server/campaign-insights.ts','api/index.ts','src/marketing/reporting/CampaignMultiPicker.tsx','src/marketing/reporting/CampaignAdsDetailsPanel.tsx','src/marketing/pages/MarketingCampaignReportsPage.tsx','src/marketing/workflow/StrategyDrafts.tsx']){

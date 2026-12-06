@@ -61,7 +61,12 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
     if(req.method!=='POST'||!['save','unlink'].includes(mode))return res.status(400).json({ok:false,error:'نوع الطلب غير صالح'});
     if(!canEdit(user))return res.status(403).json({ok:false,error:'لا توجد صلاحية لربط الإعلانات بالأفكار'});
     if(input.confirmed!==true)return res.status(400).json({ok:false,error:'راجع اختيار الإعلان والفكرة أولاً ثم أكد الحفظ'});
-    const adIds=Array.isArray(input.adIds)?[...new Set(input.adIds.map(safeText))]:[];
+    // Normalize request input to a real string[] before passing IDs to Postgres.js.
+    // Without this boundary, Vercel's typed query values become unknown[].
+    const rawAdIds: unknown = input.adIds;
+    const adIds: string[] = Array.isArray(rawAdIds)
+      ? Array.from(new Set(rawAdIds.map((value: unknown) => safeText(value))))
+      : [];
     if(!adIds.length||adIds.length>30||adIds.some(v=>v.length<1||v.length>180||/[\x00-\x1f]/.test(v)))
       return res.status(400).json({ok:false,error:'اختر من إعلان واحد إلى 30 إعلانًا'});
     // Unlink only pre-existing Marketing associations. Do not trigger remote
