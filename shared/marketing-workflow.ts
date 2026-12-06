@@ -84,7 +84,7 @@ export type WorkPlanLine = {
   /** Strategy flow only: the draft this plan came from, the per-idea funding
    * date, and the «تقارير الحملات» campaign that marks the line as published. */
   strategy_draft_id?: string | null; strategy_funding_on?: string | null; strategy_product_pending?: boolean;
-  strategy_campaign_link?: { platform: string; accountId: string; campaignId: string; campaignName: string; adGroupId?: string | null; adGroupName?: string | null; linkedOn: string | null } | null;
+  strategy_campaign_link?: { platform: string; accountId: string; campaignId: string; campaignName: string; adGroupId?: string | null; adGroupName?: string | null; adId?: string | null; adName?: string | null; creativeId?: string | null; linkedOn: string | null } | null;
 };
 export type WorkCapabilities = { createTask: boolean; editTask: boolean; review: boolean; manageFormats: boolean; createAgenda: boolean; createCampaign: boolean; products: boolean; prepare: boolean; publish: boolean; viewAll: boolean };
 

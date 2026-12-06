@@ -4,6 +4,9 @@ import {marketingFetch} from '../api';
 import {countText, moneyText, platformText, type CampaignOption} from './campaignInsightsTypes';
 import {groupCampaignAdChoices, type CampaignAdChoice, type CampaignAdDetail, type CampaignAdDetailsPayload, type CampaignAdGroup} from '../../../shared/campaign-ad-details';
 
+type IdeaLinksState={schemaReady:boolean;canEdit:boolean;
+  links:Array<{adId:string;itemId:string;ideaName:string;taskNo:string}>;
+  postLinks?:Array<{lineId:string;adId:string;adGroupId:string;ideaName:string;taskNo:string;adName:string;creativeId:string}>};
 function formatLabel(kind: CampaignAdDetail['kind']) {
   return {image:'صورة',video:'فيديو',carousel:'مجموعة صور / أصول',unknown:'نوع المحتوى غير متاح'}[kind];
 }
@@ -27,7 +30,7 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
   const [loading,setLoading]=useState(true);
   const [visibleCount,setVisibleCount]=useState(8);
   const [selectedGroupKey,setSelectedGroupKey]=useState('');
-  const [linkState,setLinkState]=useState<{schemaReady:boolean;canEdit:boolean;links:Array<{adId:string;itemId:string;ideaName:string;taskNo:string}>}|null>(null);
+  const [linkState,setLinkState]=useState<IdeaLinksState|null>(null);
   const [selectedAds,setSelectedAds]=useState<string[]>([]);
   const [linkOpen,setLinkOpen]=useState(false);
   const [ideaSearch,setIdeaSearch]=useState('');
@@ -39,14 +42,14 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
   const [linkMessage,setLinkMessage]=useState('');
   const linksQuery=new URLSearchParams({mode:'links',platform:campaign.platform||'',accountId:campaign.accountId||'',campaignId:campaign.campaignId||''}).toString();
   async function refreshLinks(){
-    try{setLinkState(await marketingFetch<{schemaReady:boolean;canEdit:boolean;links:Array<{adId:string;itemId:string;ideaName:string;taskNo:string}>}>(`/api/campaign-ad-links?${linksQuery}`));}
+    try{setLinkState(await marketingFetch<IdeaLinksState>(`/api/campaign-ad-links?${linksQuery}`));}
     catch{setLinkState({schemaReady:false,canEdit:false,links:[]});}
   }
   useEffect(()=>{
     setLinkState(null);setSelectedAds([]);setLinkOpen(false);setIdeaId('');setLinkError('');setLinkMessage('');
     if(!campaign.platform||!campaign.accountId||!campaign.campaignId)return;
     let active=true;
-    void marketingFetch<{schemaReady:boolean;canEdit:boolean;links:Array<{adId:string;itemId:string;ideaName:string;taskNo:string}>}>(`/api/campaign-ad-links?${linksQuery}`)
+    void marketingFetch<IdeaLinksState>(`/api/campaign-ad-links?${linksQuery}`)
       .then(payload=>{if(active)setLinkState(payload)})
       .catch(()=>{if(active)setLinkState({schemaReady:false,canEdit:false,links:[]})});
     return ()=>{active=false};
@@ -119,8 +122,11 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
   },[result]);
   const choices=useMemo(()=>groupCampaignAdChoices(result?.ads||[]),[result]);
   const linkedIdeas=useMemo(()=>{
-    if(!linkState?.links.length || !choices.length)return [];
-    const linkedByAd=new Map(linkState.links.map(link=>[link.adId,link]));
+    if(!(linkState?.links.length||linkState?.postLinks?.length) || !choices.length)return [];
+    const linkedByAd=new Map<string,{itemId:string;ideaName:string;taskNo:string}>(linkState.links.map(link=>[link.adId,link]));
+    // The post-level link is the strongest evidence. Never count the same ad
+    // once via its post and again via an older, manual idea association.
+    for(const post of linkState.postLinks||[])linkedByAd.set(post.adId,{...post,itemId:post.lineId});
     const groups=new Map<string,{id:string;name:string;taskNo:string;ads:number;spend:number|null;leads:number|null;impressions:number|null}>();
     const add=(total:number|null,value:number|null)=>total===null||value===null?null:total+value;
     for(const ad of choices){
@@ -136,6 +142,7 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
     return [...groups.values()].sort((a,b)=>(b.spend??-1)-(a.spend??-1));
   },[linkState,choices]);
   const linkedByAd=useMemo(()=>new Map((linkState?.links||[]).map(link=>[link.adId,link])),[linkState]);
+  const postsByAd=useMemo(()=>new Map((linkState?.postLinks||[]).map(link=>[link.adId,link])),[linkState]);
   const spendTotal=result && !result.incomplete && result.ads.length>0 && result.ads.every(ad=>ad.spend!==null)
     ? result.ads.reduce((sum,ad)=>sum+(ad.spend||0),0):null;
   const groupKey=(group:{id:string;name:string})=>group.id||`name:${group.name}`;
@@ -202,7 +209,8 @@ export function CampaignAdsDetailsPanel({campaign,from,to}:{campaign:CampaignOpt
           <AdPreview ad={ad}/>
           <div className="ci-ad-main">
             <div className="ci-ad-title"><strong>{ad.name}</strong><span>{formatLabel(ad.kind)}</span>{ad.variantCount>1?<span>{ad.variantCount} نسخ إعلانية</span>:null}</div>
-            {linkedByAd.has(ad.adId) ? <div className="ci-ad-linked">
+            {postsByAd.has(ad.adId)?<div className="ci-ad-linked"><span>بوست MZJ المرتبط: <strong>{postsByAd.get(ad.adId)?.ideaName}</strong> · {postsByAd.get(ad.adId)?.taskNo}</span><small>معرّف الكرييتيف: {postsByAd.get(ad.adId)?.creativeId||ad.creativeId||'غير متاح'}</small></div>:null}
+            {!postsByAd.has(ad.adId)&&linkedByAd.has(ad.adId) ? <div className="ci-ad-linked">
               <span>الفكرة: {linkedByAd.get(ad.adId)?.ideaName}</span>
               {linkState?.canEdit?<button type="button" disabled={linkBusy} onClick={()=>{
                 if(window.confirm('فك الربط بين هذا الإعلان والفكرة؟ لن يتأثر الإعلان أو بيانات العملاء.'))void updateLink('unlink',[ad.adId]);

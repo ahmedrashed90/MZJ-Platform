@@ -6,7 +6,7 @@ import { Empty, Readiness, Status, W, WorkAlert } from './components';
 import { showDate, useWorkQuery, workPost } from './api';
 import { marketingFetch, marketingQuery } from '../api';
 import type { CampaignGoalOption } from '../../../shared/marketing-campaign-goals';
-import type { CampaignAdGroupsPayload, CampaignAdGroup } from '../../../shared/campaign-ad-details';
+import { groupCampaignAdChoices, type CampaignAdDetailsPayload, type CampaignAdChoice, type CampaignAdGroupsPayload, type CampaignAdGroup } from '../../../shared/campaign-ad-details';
 import { campaignReportPlatformCode, type CampaignReportPayload, type CampaignReportRow } from '../../../shared/campaign-report';
 import type { WorkPlanLine } from '../../../shared/marketing-workflow';
 import { PlanExecutorDates } from './PlanExecutorDates';
@@ -460,7 +460,13 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
   const [adGroupsSchemaReady,setAdGroupsSchemaReady] = useState(false);
   const [adGroupsError,setAdGroupsError] = useState('');
   const [adGroupsWarnings,setAdGroupsWarnings] = useState<string[]>([]);
+  const [creativeSchemaReady,setCreativeSchemaReady]=useState(false);
+  const [creativeChoices,setCreativeChoices]=useState<CampaignAdChoice[]>([]);
+  const [creativeLoading,setCreativeLoading]=useState(false);
+  const [creativeError,setCreativeError]=useState('');
+  const [creativeWarnings,setCreativeWarnings]=useState<string[]>([]);
   const [groupByLine,setGroupByLine] = useState<Record<string,string>>({});
+  const [creativeByLine,setCreativeByLine]=useState<Record<string,string>>({});
   const [bulkGroupId,setBulkGroupId] = useState('');
   useEffect(() => {
     let active = true;
@@ -517,16 +523,16 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
   useEffect(()=>{setVisibleCount(25)},[search,platformFilter,accountFilter]);
   const selected = (report?.rows || []).find(row => row.key === selectedKey) || null;
   useEffect(() => {
-    if (!selected) { setAdGroups([]); setAdGroupsError(''); setAdGroupsWarnings([]); setAdGroupsSchemaReady(false); return; }
+    if (!selected) { setAdGroups([]); setAdGroupsError(''); setAdGroupsWarnings([]); setAdGroupsSchemaReady(false); setCreativeSchemaReady(false); return; }
     const controller = new AbortController();
-    setAdGroupsLoading(true); setAdGroupsError(''); setAdGroupsWarnings([]); setAdGroups([]); setAdGroupsSchemaReady(false); setBulkGroupId('');
+    setAdGroupsLoading(true); setAdGroupsError(''); setAdGroupsWarnings([]); setAdGroups([]); setAdGroupsSchemaReady(false); setCreativeSchemaReady(false); setBulkGroupId(''); setCreativeChoices([]); setCreativeByLine({});
     const query = new URLSearchParams({ view:'marketing', mode:'ad_groups', platform:selected.platform,
       accountId:selected.accountId, campaignId:selected.campaignId, from:oldestDate, to:today });
     void marketingFetch<CampaignAdGroupsPayload>(`/api/campaign-insights?${query}`, { signal:controller.signal })
       .then(payload => {
         if (controller.signal.aborted) return;
         const groups = payload.groups || [];
-        setAdGroups(groups); setAdGroupsWarnings(payload.warnings || []); setAdGroupsSchemaReady(Boolean(payload.schemaReady));
+        setAdGroups(groups); setAdGroupsWarnings(payload.warnings || []); setAdGroupsSchemaReady(Boolean(payload.schemaReady)); setCreativeSchemaReady(Boolean(payload.creativeSchemaReady));
         const next:Record<string,string> = {};
         for (const line of lines) {
           const link = line.strategy_campaign_link;
@@ -534,12 +540,37 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
             link.campaignId === selected.campaignId ? (link.adGroupId || '') : '';
         }
         setGroupByLine(next);
+        setCreativeByLine(Object.fromEntries(lines.map(line=>[line.id,line.strategy_campaign_link?.platform===selected.platform &&
+          line.strategy_campaign_link?.accountId===selected.accountId && line.strategy_campaign_link?.campaignId===selected.campaignId
+            ? (line.strategy_campaign_link?.adId||'') : ''])));
       })
       .catch(failure => { if (!controller.signal.aborted) setAdGroupsError(failure instanceof Error ? failure.message : 'تعذر تحميل مجموعات الحملة'); })
       .finally(() => { if (!controller.signal.aborted) setAdGroupsLoading(false); });
     return () => controller.abort();
   }, [selected?.key, selected?.platform, selected?.accountId, selected?.campaignId, oldestDate, today]);
+  const shouldLoadCreatives=Boolean(selected && (bulkGroupId || Object.values(groupByLine).some(Boolean)));
+  useEffect(()=>{
+    if(!selected || !shouldLoadCreatives){setCreativeChoices([]);setCreativeError('');setCreativeWarnings([]);return;}
+    const controller=new AbortController();
+    const dateFrom=oldestDate < new Date(Date.parse(`${today}T12:00:00Z`)-365*86400000).toISOString().slice(0,10)
+      ? new Date(Date.parse(`${today}T12:00:00Z`)-365*86400000).toISOString().slice(0,10) : oldestDate;
+    const query=new URLSearchParams({view:'marketing',mode:'ad_details',platform:selected.platform,
+      accountId:selected.accountId,campaignId:selected.campaignId,from:dateFrom,to:today});
+    setCreativeLoading(true);setCreativeError('');setCreativeChoices([]);
+    void marketingFetch<CampaignAdDetailsPayload>(`/api/campaign-insights?${query}`,{signal:controller.signal})
+      .then(payload=>{if(!controller.signal.aborted){
+        setCreativeChoices(groupCampaignAdChoices(payload.ads||[]));setCreativeWarnings(payload.warnings||[]);
+        if(payload.incomplete)setCreativeError('بيانات الكرييتيف غير مكتملة من المنصة؛ لن يتم حفظ ربط غير موثّق.');
+      }})
+      .catch(err=>{if(!controller.signal.aborted)setCreativeError(err instanceof Error?err.message:'تعذر جلب كرييتيف الحملة')})
+      .finally(()=>{if(!controller.signal.aborted)setCreativeLoading(false)});
+    return ()=>controller.abort();
+  },[selected?.key,shouldLoadCreatives,oldestDate,today]);
   const selectedGroup = adGroups.find(group => group.groupId === bulkGroupId) || null;
+  const selectedGroupCreatives=creativeChoices.filter(ad=>ad.groupId===bulkGroupId);
+  const missingCreativeCount=lineIds.filter(lineId=>!creativeByLine[lineId] ||
+    !creativeChoices.some(ad=>ad.adId===creativeByLine[lineId]&&ad.groupId===groupByLine[lineId])).length;
+  const duplicateCreatives=lineIds.map(lineId=>creativeByLine[lineId]).filter(Boolean);
   const missingGroupCount = lineIds.filter(lineId => !groupByLine[lineId]).length;
   function applyGroupToSelected() {
     if (!selectedGroup || !lineIds.length) return;
@@ -548,13 +579,23 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
       for (const lineId of lineIds) next[lineId] = selectedGroup.groupId;
       return next;
     });
+    setCreativeByLine(current=>{
+      const next={...current};
+      for(const lineId of lineIds) if(groupByLine[lineId]!==selectedGroup.groupId)next[lineId]='';
+      return next;
+    });
   }
   async function save() {
     if (!selected || !lineIds.length || busy) return;
     if (missingGroupCount) { setError(`اختر المجموعة الإعلانية لكل منشور محدد. المتبقي: ${missingGroupCount}`); return; }
+    if (!creativeSchemaReady) { setError('يلزم تحديث قاعدة بيانات التسويق إلى schema-26 لحفظ ربط الكرييتيف.'); return; }
+    if(creativeLoading||creativeError){setError('يجب اكتمال قراءة كرييتيف الحملة من المنصة قبل الحفظ.');return;}
+    if(missingCreativeCount){setError(`اختر الكرييتيف الصحيح لكل منشور محدد. المتبقي: ${missingCreativeCount}`);return;}
+    if(new Set(duplicateCreatives).size!==duplicateCreatives.length){setError('لا تربط نفس الإعلان بأكثر من بوست. اختر الكرييتيف المناسب لكل بوست.');return;}
     const lineAssignments = lineIds.map(lineId => {
       const group = adGroups.find(item => item.groupId === groupByLine[lineId]);
-      return { lineId, adGroupId: group?.groupId || '', adGroupName: group?.groupName || '' };
+      const creative=creativeChoices.find(ad=>ad.adId===creativeByLine[lineId]&&ad.groupId===group?.groupId);
+      return { lineId, adGroupId: group?.groupId || '', adGroupName: group?.groupName || '',adId:creative?.adId||'' };
     });
     if (lineAssignments.some(item => !item.adGroupId)) { setError('إحدى المجموعات المختارة لم تعد متاحة. أعد تحميل المجموعات.'); return; }
     setBusy(true); setError(''); setMessage('');
@@ -564,7 +605,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
       await workPost(action, { planId: lines[0].plan_id, lineIds, lineAssignments,
         platform: selected.platform, accountId: selected.accountId, campaignId: selected.campaignId,
         campaignName: selected.campaignName, from:oldestDate, to:today });
-      setMessage(`تم ربط ${lineIds.length} منشور بالحملة ومجموعاتها الإعلانية`); onChanged();
+      setMessage(`تم ربط ${lineIds.length} منشور بالحملة والمجموعة والكرييتيف الفعلي لكل بوست`); onChanged();
     } catch (failure) { setError(failure instanceof Error ? failure.message : W.invalid); }
     finally { setBusy(false); }
   }
@@ -597,10 +638,11 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
         عرض {Math.min(25,rows.length-visibleCount)} حملة إضافية
       </button>:null}
       {selected?<section className="mkw-campaign-adgroups-panel">
-        <div className="mkw-campaign-adgroups-head"><div><strong>مجموعات الإعلانات داخل الحملة</strong><small>{selected.campaignName} · اختر المجموعة ثم طبّقها على المنشورات المحددة، أو عيّن مجموعة مختلفة لكل منشور.</small></div><span>{adGroups.length} مجموعة</span></div>
+        <div className="mkw-campaign-adgroups-head"><div><strong>مجموعات الإعلانات داخل الحملة</strong><small>{selected.campaignName} · اختر المجموعة ثم الكرييتيف الخاص بكل بوست من الإعلانات الموجودة داخلها.</small></div><span>{adGroups.length} مجموعة</span></div>
         {adGroupsLoading?<Empty>جاري تحميل مجموعات الإعلانات من المنصة…</Empty>:null}
         {adGroupsError?<WorkAlert>{adGroupsError}</WorkAlert>:null}
         {!adGroupsSchemaReady&&!adGroupsLoading?<WorkAlert>يلزم تحديث قاعدة بيانات التسويق إلى schema-25 من لوحة الإدارة قبل حفظ ربط المجموعات الإعلانية.</WorkAlert>:null}
+        {!creativeSchemaReady&&!adGroupsLoading?<WorkAlert>يلزم تحديث قاعدة بيانات التسويق إلى schema-26 قبل حفظ ربط الكرييتيف بالبوست.</WorkAlert>:null}
         {!adGroupsLoading&&!adGroupsError&&!adGroups.length?<WorkAlert>لم تُرجع المنصة مجموعات إعلانية بمعرّفات لهذه الحملة والفترة؛ لن يتم حفظ ربط غير موثق.</WorkAlert>:null}
         {adGroupsWarnings.map((warning,index)=><small className="mkw-muted" key={`${warning}-${index}`}>{warning}</small>)}
         {!!adGroups.length&&<>
@@ -611,12 +653,31 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
           <div className="mkw-campaign-adgroups-apply"><label>المجموعة المختارة<select value={bulkGroupId} onChange={event=>setBulkGroupId(event.target.value)}><option value="">اختر مجموعة إعلانية</option>{adGroups.map(group=><option key={group.groupId} value={group.groupId}>{group.groupName} · {group.groupId}</option>)}</select></label>
             <button type="button" className="secondary" disabled={!selectedGroup||!lineIds.length} onClick={applyGroupToSelected}>تطبيق على {lineIds.length} منشور محدد</button>
           </div>
+          {bulkGroupId?<div className="mkw-campaign-creatives-panel">
+            <div className="mkw-campaign-adgroups-head"><div><strong>الكرييتيف داخل المجموعة المحددة</strong>
+              <small>{selectedGroup?.groupName} · كل بطاقة تمثل إعلانًا حقيقيًا من المنصة، وليس ملفًا مخزنًا في MZJ.</small></div>
+              <span>{selectedGroupCreatives.length} كرييتيف</span></div>
+            {creativeLoading?<Empty>جاري تحميل الكرييتيف من الحساب الإعلاني…</Empty>:null}
+            {creativeError?<WorkAlert>{creativeError}</WorkAlert>:null}
+            {!creativeLoading&&!creativeError&&!selectedGroupCreatives.length?<WorkAlert>لم تُرجع المنصة إعلانات قابلة للربط داخل هذه المجموعة للفترة المحددة.</WorkAlert>:null}
+            {creativeWarnings.map((warning,i)=><small className="mkw-muted" key={`${warning}-${i}`}>{warning}</small>)}
+            <div className="mkw-campaign-creatives-grid">{selectedGroupCreatives.map(ad=><button key={ad.adId} type="button"
+              className={`mkw-campaign-creative-card ${lineIds.length===1&&creativeByLine[lineIds[0]]===ad.adId?'is-selected':''}`}
+              onClick={()=>{if(lineIds.length!==1){setError('حدد بوستًا واحدًا لاختيار الكرييتيف من البطاقة، أو استخدم القائمة بجانب كل بوست.');return;}
+                setError('');setCreativeByLine(current=>({...current,[lineIds[0]]:ad.adId}));}}>
+              <span className="mkw-campaign-creative-media">{ad.thumbnailUrl||ad.mediaUrls[0]
+                ? <img src={ad.thumbnailUrl||ad.mediaUrls[0]} alt={`معاينة ${ad.name}`} loading="lazy" referrerPolicy="no-referrer"/>
+                : <span>المعاينة غير متاحة</span>}{ad.kind==='video'?<em>فيديو</em>:null}</span>
+              <strong>{ad.name}</strong><small>{ad.kind==='video'?'فيديو':ad.kind==='carousel'?'كاروسيل':ad.kind==='image'?'صورة':'محتوى غير محدد'} · Ad ID: <bdi dir="ltr">{ad.adId}</bdi></small>
+              {ad.variantCount>1?<small>{ad.variantCount} نسخ لنفس الإعلان</small>:null}
+            </button>)}</div>
+          </div>:null}
         </>}
       </section>:null}
       <section className="mkw-campaign-link-lines">
-        <div className="mkw-campaign-link-lines-head"><div><strong>المنشورات المطلوب ربطها</strong><small>اختر المنشورات ثم عيّن المجموعة الإعلانية لكل منشور</small></div><span>{lineIds.length} محدد · {missingGroupCount} بدون مجموعة</span></div>
+        <div className="mkw-campaign-link-lines-head"><div><strong>المنشورات المطلوب ربطها</strong><small>اختر المجموعة والكرييتيف الصحيح لكل منشور بشكل مستقل</small></div><span>{lineIds.length} محدد · {missingGroupCount} بدون مجموعة · {missingCreativeCount} بدون كرييتيف</span></div>
         <div className="mkw-table-wrap"><table>
-          <thead><tr><th>اختيار</th><th>الفكرة / البوست</th><th>المنصة · نوع النشر</th><th>تاريخ التمويل</th><th>المجموعة الإعلانية</th><th>الحالة</th></tr></thead>
+          <thead><tr><th>اختيار</th><th>الفكرة / البوست</th><th>المنصة · نوع النشر</th><th>تاريخ التمويل</th><th>المجموعة الإعلانية</th><th>الكرييتيف / الإعلان</th><th>الحالة</th></tr></thead>
           <tbody>{lines.map(line => {
             const checked = lineIds.includes(line.id);
             const previousLink = line.strategy_campaign_link;
@@ -627,19 +688,32 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
               <td>{showDate(line.strategy_funding_on || line.scheduled_on)}</td>
               <td><select aria-label={`المجموعة الإعلانية للبوست ${line.idea_name}`} value={groupByLine[line.id] || ''}
                 disabled={!checked || !selected || adGroupsLoading || !adGroups.length}
-                onChange={event => setGroupByLine(current => ({...current,[line.id]:event.target.value}))}>
+                onChange={event => {setGroupByLine(current => ({...current,[line.id]:event.target.value}));setCreativeByLine(current=>({...current,[line.id]:''}));}}>
                 <option value="">{checked ? 'اختر المجموعة' : (previousLink?.adGroupName || 'حدد المنشور أولًا')}</option>
                 {previousLink?.adGroupId && !adGroups.some(group=>group.groupId===previousLink.adGroupId) ? <option value={previousLink.adGroupId}>{previousLink.adGroupName || previousLink.adGroupId} · محفوظة سابقًا</option> : null}
                 {adGroups.map(group=><option key={group.groupId} value={group.groupId}>{group.groupName} · {group.groupId}</option>)}
               </select></td>
-              <td>{previousLink ? <span className={`mkw-publish-timing ${line.publication_timing === 'late' ? 'is-late' : 'is-on-time'}`}>مرتبطة: {previousLink.campaignName}{previousLink.adGroupName ? ` · ${previousLink.adGroupName}` : ' · مجموعة غير محددة'}</span> : <span className="mkw-publish-timing is-pending">غير مرتبطة</span>}</td>
+              <td><select aria-label={`الكرييتيف للبوست ${line.idea_name}`}
+                value={creativeByLine[line.id]||''} disabled={!checked||!groupByLine[line.id]||creativeLoading||!creativeChoices.length}
+                onChange={event=>setCreativeByLine(current=>({...current,[line.id]:event.target.value}))}>
+                <option value="">اختر الكرييتيف الفعلي</option>
+                {previousLink?.adId&&previousLink.adGroupId===groupByLine[line.id]&&
+                  !creativeChoices.some(ad=>ad.adId===previousLink.adId)?
+                  <option value={previousLink.adId} disabled>{previousLink.adName||previousLink.adId} · محفوظ سابقًا، غير متاح</option>:null}
+                {creativeChoices.filter(ad=>ad.groupId===groupByLine[line.id]).map(ad=><option key={ad.adId} value={ad.adId}>
+                  {ad.name} · {ad.kind==='video'?'فيديو':ad.kind==='image'?'صورة':ad.kind==='carousel'?'كاروسيل':'محتوى'} · {ad.adId}
+                </option>)}
+              </select></td>
+              <td>{previousLink ? <span className={`mkw-publish-timing ${line.publication_timing === 'late' ? 'is-late' : 'is-on-time'}`}>مرتبطة: {previousLink.campaignName}{previousLink.adGroupName ? ` · ${previousLink.adGroupName}` : ' · مجموعة غير محددة'}{previousLink.adName ? ` · ${previousLink.adName}` : ' · كرييتيف غير محدد'}</span> : <span className="mkw-publish-timing is-pending">غير مرتبطة</span>}</td>
             </tr>;
           })}</tbody>
         </table></div>
       </section>
       <div className="mkw-actions">
         <button type="button" className="secondary" disabled={historyLoading || loading} onClick={() => void loadOlderCampaigns()}>{historyLoading ? 'جاري تحميل الحملات الأقدم…' : 'تحميل حملات أقدم'}</button>
-        <button type="button" className="primary" disabled={busy || !selected || !lineIds.length || adGroupsLoading || !adGroupsSchemaReady || !adGroups.length || missingGroupCount>0} title={missingGroupCount ? `حدد المجموعة الإعلانية لكل منشور. المتبقي ${missingGroupCount}` : ''} onClick={() => void save()}><LinkSimple size={17}/>ربط {lineIds.length} منشور بالحملة والمجموعات</button>
+        <button type="button" className="primary" disabled={busy || !selected || !lineIds.length || adGroupsLoading || creativeLoading || !adGroupsSchemaReady || !creativeSchemaReady || !adGroups.length || missingGroupCount>0 || missingCreativeCount>0 || !!creativeError || new Set(duplicateCreatives).size!==duplicateCreatives.length}
+          title={missingGroupCount?`حدد المجموعة لكل منشور. المتبقي ${missingGroupCount}`:missingCreativeCount?`حدد الكرييتيف لكل منشور. المتبقي ${missingCreativeCount}`:''}
+          onClick={() => void save()}><LinkSimple size={17}/>ربط {lineIds.length} منشور بالحملة والمجموعة والكرييتيف</button>
       </div>
     </div>
   </Modal>;

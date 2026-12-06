@@ -6,6 +6,7 @@ import {requireUser} from './_auth.js';
 import {hasPermission} from '../shared/system-access.js';
 import {validateCampaignReportRange} from '../shared/campaign-report.js';
 import {campaignAdChoices,loadCampaignAdChoices} from './_campaign-ad-choices.js';
+import {marketingStrategyCampaignCreativeLinksReady} from './_marketing-workflow-schema.js';
 
 const UUID=/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const safeText=(value:unknown)=>String(value||'').trim();
@@ -44,9 +45,22 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
       return res.status(200).json({ok:true,ideas:rows});
     }
     const {platform,accountId,campaignId}=validCampaign(input);
+    // Read the post-specific creative links written in Publish Preparation, even
+    // when the older standalone idea-link table has not been migrated yet.
+    const creativeReady=mode==='links'&&req.method==='GET' && await marketingStrategyCampaignCreativeLinksReady(sql);
+    const postLinks=creativeReady ? await sql<Array<{lineId:string;adId:string;adGroupId:string;ideaName:string;taskNo:string;adName:string;creativeId:string}>>`
+      select l.line_id::text as "lineId",l.ad_id as "adId",l.ad_group_id as "adGroupId",
+        coalesce(nullif(btrim(i.idea_name),''),left(i.idea,90),'فكرة بدون اسم') as "ideaName",
+        t.task_no as "taskNo",l.ad_name as "adName",l.creative_id as "creativeId"
+      from marketing.strategy_campaign_links l
+        join marketing.work_plan_items p on p.id=l.line_id and p.is_deleted=false
+        join marketing.work_items i on i.id=p.product_id
+        join marketing.work_tasks t on t.id=i.task_id
+      where l.platform=${platform} and l.account_id=${accountId} and l.campaign_id=${campaignId}
+        and l.ad_id is not null order by t.task_no,p.scheduled_on` : [];
     const [status]=await sql<Array<{ready:boolean}>>`select to_regclass('marketing.campaign_ad_idea_links') is not null as ready`;
     if(!status?.ready){
-      if(req.method==='GET')return res.status(200).json({ok:true,schemaReady:false,links:[],canEdit:canEdit(user)});
+      if(req.method==='GET')return res.status(200).json({ok:true,schemaReady:false,links:[],postLinks,canEdit:canEdit(user)});
       return res.status(409).json({ok:false,error:'قاعدة بيانات ربط الإعلانات بالفكرة لم تُجهّز بعد. نفّذ Migration الجديدة بعد مراجعتها.'});
     }
     if(mode==='links'&&req.method==='GET'){
@@ -56,7 +70,7 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
         from marketing.campaign_ad_idea_links l join marketing.work_items i on i.id=l.item_id
         join marketing.work_tasks t on t.id=i.task_id
         where l.platform=${platform} and l.account_id=${accountId} and l.campaign_id=${campaignId}`;
-      return res.status(200).json({ok:true,schemaReady:true,links,canEdit:canEdit(user)});
+      return res.status(200).json({ok:true,schemaReady:true,links,postLinks,canEdit:canEdit(user)});
     }
     if(req.method!=='POST'||!['save','unlink'].includes(mode))return res.status(400).json({ok:false,error:'نوع الطلب غير صالح'});
     if(!canEdit(user))return res.status(403).json({ok:false,error:'لا توجد صلاحية لربط الإعلانات بالأفكار'});

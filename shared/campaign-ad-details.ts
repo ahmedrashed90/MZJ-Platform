@@ -39,6 +39,7 @@ export type CampaignAdGroupsPayload = {
   incomplete: boolean;
   warnings: string[];
   schemaReady?: boolean;
+  creativeSchemaReady?: boolean;
 };
 export type CampaignAdDetailsPayload = {
   ok: true;

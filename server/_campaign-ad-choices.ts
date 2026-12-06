@@ -55,6 +55,25 @@ export async function loadCampaignAdGroups(sql:Sql,platform:string,accountId:str
   }finally{if(groupPending.get(key)===job)groupPending.delete(key);}
 }
 
+/** Verify each exact provider creative against its parent group before linking to a post.
+ * Never infer a link from a title or filename; incomplete API reads cannot be saved. */
+export async function verifyCampaignCreativeAssignments(sql:Sql,platform:string,accountId:string,campaignId:string,
+  assignments:Array<{lineId:string;adGroupId:string;adId:string}>,from:string,to:string){
+  const data=await loadCampaignAdChoices(sql,platform,accountId,campaignId,from,to);
+  if(data.incomplete)throw new Error('بيانات الكرييتيف غير مكتملة من المنصة. أعد التحميل قبل الحفظ.');
+  const byId=new Map(campaignAdChoices(data).map(ad=>[ad.adId,ad]));
+  const used=new Set<string>();
+  if(!assignments.length)throw new Error('اختر كرييتيف لكل منشور محدد.');
+  return assignments.map(item=>{
+    const adId=String(item.adId||'').trim(),adGroupId=String(item.adGroupId||'').trim();
+    const ad=byId.get(adId);
+    if(!ad||!adId||ad.groupId!==adGroupId)throw new Error('إحدى الكرييتيفات المختارة لا تتبع المجموعة الإعلانية الحالية. أعد تحميل الإعلانات.');
+    if(used.has(adId))throw new Error('لا يمكن ربط الإعلان نفسه بأكثر من منشور في نفس الحملة؛ اختر الإعلان الصحيح لكل منشور.');
+    used.add(adId);
+    return {lineId:item.lineId,adGroupId,adId:ad.adId,adName:ad.name,creativeId:ad.creativeId||''};
+  });
+}
+
 /** Verify every selected group against the provider's current campaign catalog. */
 export async function verifyCampaignAdGroupAssignments(sql:Sql,platform:string,accountId:string,campaignId:string,
   assignments:Array<{lineId:string;adGroupId:string;adGroupName?:string}>,from:string,to:string) {

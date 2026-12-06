@@ -25,7 +25,7 @@ import { buildCalendarPlanEvents, type CalendarPlanRow } from '../../shared/mark
 import { evaluationSettings, manageEvaluationSetting, saveItemRating, manageItemReviewNote, ratingsReport, canGradeWorkItem, saveRejectedItemRating } from './evaluations.js';
 import { decorateStrategyPlanLines, decorateStrategyProducts, strategyPendingProduct, strategyPlanProducts, saveStrategyLineCopy, strategyDraftsForDashboard, strategyDraftDetail, strategyPlanReport, strategyProducts,
   saveStrategyDraftEntry, saveStrategyDraftEntryDates, saveStrategyDraftSettings, deleteStrategyDraft, submitStrategyDraft, linkStrategyCampaign, type StrategyDraftDeps } from './strategy-drafts.js';
-import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady } from '../_marketing-workflow-schema.js';
+import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady } from '../_marketing-workflow-schema.js';
 import { strategyCodeMap, calculateIdeaTracking, type StrategyAssignedItem, type StrategyMarker } from '../../shared/marketing-idea-identity.js';
 import { sendAgendaPublicationSnapshot } from './agenda-publication-sync.js';
 import { getAgendaIdeaSchedule, saveAgendaIdeaSchedule } from './agenda-idea-schedule.js';
@@ -1946,7 +1946,7 @@ async function savePrepCampaignLink(sql: Sql, user: SessionUser, body: Row) {
   const accountId = text(body.accountId, 180);
   const campaignId = text(body.campaignId, 180);
   const campaignName = text(body.campaignName, 300);
-  const rawAssignments = list(body.lineAssignments).map(row => ({ lineId:id(row.lineId), adGroupId:text(row.adGroupId,180), adGroupName:text(row.adGroupName,300) }));
+  const rawAssignments = list(body.lineAssignments).map(row => ({ lineId:id(row.lineId), adGroupId:text(row.adGroupId,180), adGroupName:text(row.adGroupName,300), adId:text(row.adId,180) }));
   const from = text(body.from,10), to = text(body.to,10);
   if (!lineIds.length || lineIds.length > 500 || !platform || !accountId || !campaignId ||
       /[\u0000-\u001f]/.test(accountId + campaignId) || rawAssignments.length !== lineIds.length ||
@@ -1954,8 +1954,11 @@ async function savePrepCampaignLink(sql: Sql, user: SessionUser, body: Row) {
   if (!hasPermission(user, 'marketing.publish_prep.manage') && !(await canReviewPlan(sql, user))) throw new Error(W.denied);
   if (!(await marketingStrategyDraftsReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق لتفعيل ربط تقارير الحملات.');
   if (!(await marketingStrategyCampaignAdGroupLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-25 لتفعيل ربط مجموعات الإعلانات.');
-  const {verifyCampaignAdGroupAssignments}=await import('../_campaign-ad-choices.js');
-  const verifiedAssignments=await verifyCampaignAdGroupAssignments(sql,platform,accountId,campaignId,rawAssignments,from,to);
+  if (!(await marketingStrategyCampaignCreativeLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-26 لتفعيل ربط الكرييتيف بالمنشورات.');
+  const {verifyCampaignAdGroupAssignments,verifyCampaignCreativeAssignments}=await import('../_campaign-ad-choices.js');
+  const verifiedGroups=await verifyCampaignAdGroupAssignments(sql,platform,accountId,campaignId,rawAssignments,from,to);
+  const verifiedAssignments=await verifyCampaignCreativeAssignments(sql,platform,accountId,campaignId,rawAssignments,from,to);
+  const groupNameByLine=new Map(verifiedGroups.map(row=>[row.lineId,row.adGroupName]));
   const assignmentByLine=new Map(verifiedAssignments.map(row=>[row.lineId,row]));
   const today = saudiCalendarDay();
   return sql.begin(async tx => {
@@ -1967,13 +1970,28 @@ async function savePrepCampaignLink(sql: Sql, user: SessionUser, body: Row) {
     const valid = await tx<any[]>`select id::text from marketing.work_plan_items
       where plan_id=${planId}::uuid and is_deleted=false and id=any(${lineIds}::uuid[])`;
     if (valid.length !== lineIds.length) throw new Error(W.invalid);
+    // One live provider ad belongs to one post within this campaign. Reject cross-post
+    // conflicts, then clear only the selected posts inside the same transaction so
+    // switching two existing creatives cannot violate the unique provider-ad index.
+    const adIds=verifiedAssignments.map(item=>item.adId);
+    const conflicts=await tx<any[]>`select line_id::text from marketing.strategy_campaign_links
+      where platform=${platform} and account_id=${accountId} and campaign_id=${campaignId}
+        and ad_id=any(${adIds}::text[]) and line_id<>all(${lineIds}::uuid[]) for update`;
+    if(conflicts.length) throw new Error('إحدى الكرييتيفات مرتبطة بالفعل بمنشور آخر داخل نفس الحملة. اختر الكرييتيف الصحيح.');
+    await tx`update marketing.strategy_campaign_links set ad_id=null,ad_name=null,creative_id=null
+      where line_id=any(${lineIds}::uuid[])`;
+    // The original first link date is intentionally preserved on conflict.
     for (const lineId of lineIds) {
-      const group=assignmentByLine.get(lineId)!;
-      await tx`insert into marketing.strategy_campaign_links(line_id,platform,account_id,campaign_id,campaign_name,ad_group_id,ad_group_name,linked_on,linked_by)
-        values(${lineId}::uuid,${platform},${accountId},${campaignId},${campaignName},${group.adGroupId},${group.adGroupName},${today}::date,${user.id}::uuid)
+      const ad=assignmentByLine.get(lineId)!;
+      await tx`insert into marketing.strategy_campaign_links
+        (line_id,platform,account_id,campaign_id,campaign_name,ad_group_id,ad_group_name,ad_id,ad_name,creative_id,linked_on,linked_by)
+        values(${lineId}::uuid,${platform},${accountId},${campaignId},${campaignName},
+          ${ad.adGroupId},${groupNameByLine.get(lineId)||''},
+          ${ad.adId},${ad.adName},${ad.creativeId||null},${today}::date,${user.id}::uuid)
         on conflict(line_id) do update set platform=excluded.platform,account_id=excluded.account_id,
-          campaign_id=excluded.campaign_id,campaign_name=excluded.campaign_name,ad_group_id=excluded.ad_group_id,
-          ad_group_name=excluded.ad_group_name,updated_at=now()`;
+          campaign_id=excluded.campaign_id,campaign_name=excluded.campaign_name,
+          ad_group_id=excluded.ad_group_id,ad_group_name=excluded.ad_group_name,
+          ad_id=excluded.ad_id,ad_name=excluded.ad_name,creative_id=excluded.creative_id,updated_at=now()`;
     }
     await tx`update marketing.work_plan_items set updated_at=now() where id=any(${lineIds}::uuid[])`;
     return { ok: true, message: 'تم ربط الحملة بتقارير الحملات' };
@@ -2459,11 +2477,15 @@ async function decorateNativeCampaignLinks(sql: Sql, rows: any[], today: string)
   // readiness before querying it — on an un-migrated install it does not exist.
   if (!nativeIds.length || !(await marketingStrategyDraftsReady(sql))) return rows;
   const groupsReady=await marketingStrategyCampaignAdGroupLinksReady(sql);
-  const links = groupsReady
-    ? await sql<any[]>`select line_id::text,platform,account_id,campaign_id,campaign_name,ad_group_id,ad_group_name,linked_on::text
+  const creativeReady=await marketingStrategyCampaignCreativeLinksReady(sql);
+  const links = creativeReady
+    ? await sql<any[]>`select line_id::text,platform,account_id,campaign_id,campaign_name,ad_group_id,ad_group_name,ad_id,ad_name,creative_id,linked_on::text
         from marketing.strategy_campaign_links where line_id=any(${nativeIds}::uuid[])`
-    : await sql<any[]>`select line_id::text,platform,account_id,campaign_id,campaign_name,null::text as ad_group_id,null::text as ad_group_name,linked_on::text
-        from marketing.strategy_campaign_links where line_id=any(${nativeIds}::uuid[])`;
+    : groupsReady
+      ? await sql<any[]>`select line_id::text,platform,account_id,campaign_id,campaign_name,ad_group_id,ad_group_name,null::text as ad_id,null::text as ad_name,null::text as creative_id,linked_on::text
+          from marketing.strategy_campaign_links where line_id=any(${nativeIds}::uuid[])`
+      : await sql<any[]>`select line_id::text,platform,account_id,campaign_id,campaign_name,null::text as ad_group_id,null::text as ad_group_name,null::text as ad_id,null::text as ad_name,null::text as creative_id,linked_on::text
+          from marketing.strategy_campaign_links where line_id=any(${nativeIds}::uuid[])`;
   if (!links.length) return rows;
   const byLine = new Map(links.map(row => [row.line_id, row]));
   return rows.map(row => {
@@ -2473,7 +2495,7 @@ async function decorateNativeCampaignLinks(sql: Sql, rows: any[], today: string)
     return { ...row,
       strategy_campaign_link: { platform: link.platform, accountId: link.account_id,
         campaignId: link.campaign_id, campaignName: link.campaign_name,
-        adGroupId: link.ad_group_id || null, adGroupName: link.ad_group_name || null, linkedOn },
+        adGroupId: link.ad_group_id || null, adGroupName: link.ad_group_name || null, adId:link.ad_id||null, adName:link.ad_name||null, creativeId:link.creative_id||null, linkedOn },
       published_ready: true,
       published_on: linkedOn,
       publication_timing: classifyWorkPublicationTiming(workDate(row.scheduled_on), true, linkedOn, today),

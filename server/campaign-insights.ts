@@ -2,7 +2,7 @@
  * campaign's totals to each marketing product without an ad-level link. */
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getSql } from './_db.js';
-import { marketingStrategyCampaignAdGroupLinksReady } from './_marketing-workflow-schema.js';
+import { marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady } from './_marketing-workflow-schema.js';
 import { requireUser, type SessionUser } from './_auth.js';
 import { userScope, crmLeadScopeSql } from './_crm-utils.js';
 import { hasPermission } from '../shared/system-access.js';
@@ -336,8 +336,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const details=await loadCampaignAdGroups(sql,platform,accountId,campaignId,period.from,period.to);
       res.setHeader('Cache-Control','private, no-store');
       const schemaReady=await marketingStrategyCampaignAdGroupLinksReady(sql);
+      const creativeSchemaReady=await marketingStrategyCampaignCreativeLinksReady(sql);
       return res.status(200).json({ok:true,platform,accountId,campaignId,from:period.from,to:period.to,
-        groups:details.groups,incomplete:details.incomplete,warnings:details.warnings,schemaReady});
+        groups:details.groups,incomplete:details.incomplete,warnings:details.warnings,schemaReady,creativeSchemaReady});
     }
     if (mode === 'ad_details') {
       if (view !== 'marketing') return res.status(403).json({ok:false,error:'هذه التفاصيل متاحة لتقارير التسويق فقط'});
