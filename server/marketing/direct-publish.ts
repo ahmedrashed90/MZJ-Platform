@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsOverview } from "../_direct-tiktok-ads.js";
+import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsOverview, tiktokAdsCampaignDetails } from "../_direct-tiktok-ads.js";
 import { getSql } from "../_db.js";
 import { getSessionUser, requireUser, type SessionUser } from "../_auth.js";
 import { hasPermission } from "../../shared/system-access.js";
@@ -20,7 +20,7 @@ import {
 } from "../_direct-snapchat.js";
 import {
   completeMetaCallback, disconnectMeta, handleMetaDataDeletion, META_IMAGE_TYPES, META_VIDEO_TYPES, metaAdsOverview, metaOverview,
-  metaPublicProfile, normalizeMetaPublishInput, refreshMetaPostStatus, selectMetaPage, startMetaOAuth, startMetaPublish,
+  metaPublicProfile, metaAdsCampaignDetails, normalizeMetaPublishInput, refreshMetaPostStatus, selectMetaPage, startMetaOAuth, startMetaPublish,
 } from "../_direct-meta.js";
 
 export const DIRECT_PUBLISH_CONNECT_ACTIONS = new Set(["start_oauth", "disconnect", "meta_select_page", "tiktok_ads_connect", "tiktok_ads_disconnect"]);
@@ -173,6 +173,19 @@ export default async function handler(request: VercelRequest, response: VercelRe
     if (!hasPermission(user, permission)) return response.status(403).json({ ok: false, error: "لا توجد صلاحية لتنفيذ هذا الإجراء" });
     const provider = providerFrom(body.provider);
     const postId = clean(body.postId);
+    // Campaign drill-down is a read-only operation under marketing.platforms.view.
+    // Never use publishing permissions or update provider objects for this action.
+    if (action === "ads_details") {
+      if (provider === "snapchat") return response.status(400).json({ ok: false, error: "تفاصيل إعلانات سناب شات ليست ضمن هذه الشاشة" });
+      const query = {
+        accountId: clean(body.adAccountId), campaignId: clean(body.campaignId),
+        datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until),
+      };
+      const details = provider === "tiktok"
+        ? await tiktokAdsCampaignDetails(sql, request, query)
+        : await metaAdsCampaignDetails(sql, query);
+      return response.status(200).json(details);
+    }
     switch (action) {
       case "start_oauth": return response.status(200).json(await startOAuth(sql, user, provider, request));
       case "disconnect": return response.status(200).json(await disconnect(sql, user, provider));

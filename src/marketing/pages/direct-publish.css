@@ -109,3 +109,67 @@
 .dp-ads-connection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: #4a2b22; }
 .dp-ads-connection > span { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: auto; }
 .dp-config-warning small { display: block; margin-top: 4px; }
+
+/* Read-only drill-down for TikTok / Meta campaigns, ad groups and creatives. */
+.dp-campaign-open { border: 0; background: none; color: #4a211c; padding: 0; text-align: start; cursor: pointer; font: inherit; display: grid; gap: 4px; max-width: 320px; }
+.dp-campaign-open:hover b, .dp-campaign-open:focus-visible b { text-decoration: underline; }
+.dp-campaign-open span { color: #6c3329; font-weight: 700; font-size: 12px; }
+.dp-campaign-open[aria-expanded="true"] span { color: #1f6b3d; }
+.dp-drill-row > td { background: #faf6f2; padding: 12px !important; }
+.dp-drilldown { display: grid; gap: 14px; padding: 16px; background: #fff; border: 1px solid #dbc5bb; border-radius: 14px; min-width: 0; white-space: normal; }
+.dp-drill-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+.dp-drill-head h4 { margin: 0 0 6px; color: #4a211c; font-size: 16px; }
+.dp-drill-head p { margin: 0; color: #80675d; font-size: 12px; }
+.dp-drill-pending, .dp-drill-error, .dp-drill-warning { display: flex; gap: 9px; align-items: center; margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 13px; }
+.dp-drill-pending { background: #f7f1ed; }
+.dp-drill-error { color: #a32f24; background: #fff0ed; }
+.dp-drill-warning { color: #795123; background: #fff8eb; }
+.dp-drill-counts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.dp-drill-counts span { background: #f4ebe4; padding: 6px 12px; border-radius: 999px; font-size: 12px; color: #4a211c; }
+.dp-drill-groups { display: flex; gap: 8px; overflow-x: auto; padding: 4px 1px 9px; }
+.dp-drill-group { display: grid; gap: 4px; flex: 0 0 220px; text-align: start; padding: 12px; background: #fcf8f5; border: 1px solid #e5d3c7; border-radius: 12px; color: #4a211c; cursor: pointer; font: inherit; }
+.dp-drill-group b { font-size: 13px; overflow-wrap: anywhere; }
+.dp-drill-group small { color: #95796a; }
+.dp-drill-group span { justify-self: start; color: #6c3329; font-weight: 700; font-size: 12px; }
+.dp-drill-group:hover, .dp-drill-group:focus-visible { border-color: #85574b; }
+.dp-drill-group.active { border: 2px solid #6c3329; background: #f3e8dc; padding: 11px; }
+.dp-drill-group-info { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 9px 12px; background: #faf5f2; border-radius: 10px; }
+.dp-drill-group-info strong { color: #4a211c; }
+.dp-drill-group-info small { color: #80675d; font-size: 11px; }
+.dp-drill-ad-list { display: grid; gap: 10px; }
+.dp-drill-ad { border-radius: 12px; border: 1px solid #eadbd4; background: #fff; overflow: hidden; }
+.dp-drill-ad.open { border-color: #c8a295; }
+.dp-drill-ad-main { display: flex; gap: 12px; align-items: center; text-align: start; width: 100%; border: 0; background: transparent; padding: 10px; cursor: pointer; font: inherit; color: #3b2721; }
+.dp-drill-ad-main:hover { background: #fffaf7; }
+.dp-drill-thumb { width: 65px; height: 68px; border-radius: 8px; background: #f1e6e1; display: grid; place-items: center; flex-shrink: 0; overflow: hidden; }
+.dp-drill-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.dp-drill-thumb span { font-size: 10px; text-align: center; color: #94756d; padding: 5px; }
+.dp-drill-ad-title { flex: 1; min-width: 135px; display: grid; gap: 4px; }
+.dp-drill-ad-title b { color: #4a211c; font-size: 13px; overflow-wrap: anywhere; }
+.dp-drill-ad-title small { color: #8a726b; font-size: 11px; }
+.dp-drill-ad-mini { display: flex; flex: 1; gap: 16px; flex-wrap: wrap; }
+.dp-drill-ad-mini span { display: grid; gap: 5px; font-size: 11px; color: #8a726b; }
+.dp-drill-ad-mini b { color: #3b2721; font-size: 13px; }
+.dp-drill-toggle { color: #6c3329; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.dp-drill-ad-details { border-top: 1px solid #eadbd4; background: #fffcfa; display: grid; gap: 14px; padding: 14px; }
+.dp-drill-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+.dp-drill-stats > div { display: grid; gap: 5px; background: #f3e8dc; padding: 10px; border-radius: 9px; }
+.dp-drill-stats small { color: #80675d; }
+.dp-drill-stats b { color: #4a211c; font-size: 14px; }
+.dp-drill-media { display: flex; flex-wrap: wrap; align-items: start; gap: 10px; }
+.dp-drill-media video { width: min(310px, 100%); max-height: 340px; border-radius: 9px; background: #1a1412; }
+.dp-drill-media a { display: block; width: 125px; height: 142px; border: 1px solid #eadbd4; border-radius: 9px; overflow: hidden; }
+.dp-drill-media a img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.dp-drill-meta { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.dp-drill-meta > div { display: grid; gap: 3px; padding: 8px 10px; border-radius: 8px; background: #f8f1eb; min-width: 0; }
+.dp-drill-meta dt { font-size: 11px; color: #80675d; }
+.dp-drill-meta dd { margin: 0; font-size: 12px; color: #4a211c; overflow-wrap: anywhere; white-space: pre-wrap; }
+.dp-drill-meta-full { grid-column: 1 / -1; }
+.dp-drill-meta a { color: #6c3329; text-decoration: underline; }
+@media (max-width: 780px) {
+  .dp-drilldown { padding: 10px; }
+  .dp-drill-ad-main { align-items: flex-start; flex-wrap: wrap; }
+  .dp-drill-ad-mini { order: 3; flex-basis: 100%; padding-inline-start: 4px; }
+  .dp-drill-toggle { margin-inline-start: auto; }
+  .dp-drill-group { flex-basis: 180px; }
+}

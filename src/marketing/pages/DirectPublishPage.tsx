@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowClockwise,
   ChartBar,
@@ -959,6 +959,175 @@ function TikTokAdsConnection({ connection, onChanged }: { connection: any; onCha
   );
 }
 
+
+type DirectAdGroup = {
+  groupId: string; groupName: string; status: string; adCount: number;
+  dailyBudget?: number | null; lifetimeBudget?: number | null; startTime?: string; endTime?: string;
+};
+type DirectAdCreative = {
+  adId: string; name: string; groupId: string; groupName: string; status: string;
+  creativeId: string; creativeName?: string; kind: string; thumbnailUrl: string;
+  mediaUrls: string[]; videoUrl: string; postId?: string; adText?: string; callToAction?: string;
+  destinationUrl?: string; createdAt?: string; updatedAt?: string;
+  spend: number | null; impressions: number | null; clicks: number | null; reach?: number | null;
+  leads: number | null; results: number | null; resultLabel: string; videoViews: number | null;
+  interactions: number | null; ctr?: number | null; costPerResult: number | null;
+};
+type DirectCampaignDetails = {
+  ok: true; campaignId: string; accountId: string; currency: string;
+  groups: DirectAdGroup[]; ads: DirectAdCreative[]; warnings: string[]; incomplete: boolean;
+};
+
+const DIRECT_CREATIVE_KINDS: Record<string, string> = {
+  video: "فيديو", image: "صورة", carousel: "كاروسيل", unknown: "نوع غير محدد",
+};
+function directAdMoney(value: number | null | undefined, currency: string) {
+  return value === null || value === undefined ? "—" : money(value, currency);
+}
+function DirectCampaignHierarchy({ provider, campaign, period, since, until }: {
+  provider: "meta" | "tiktok"; campaign: AdCampaign; period: string; since: string; until: string;
+}) {
+  const [details, setDetails] = useState<DirectCampaignDetails | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [selectedGroup, setSelectedGroup] = useState("");
+  const [expandedAd, setExpandedAd] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    setError("");
+    setDetails(null);
+    const request: Record<string, unknown> = {
+      action: "ads_details", provider, adAccountId: campaign.accountId, campaignId: campaign.id,
+    };
+    if (period === "custom") { request.since = since; request.until = until; }
+    else request.datePreset = period;
+    void api<DirectCampaignDetails>(request).then((payload) => {
+      if (!current) return;
+      setDetails(payload);
+      setSelectedGroup(payload.groups[0]?.groupId || "");
+      setExpandedAd(null);
+    }).catch((failure: any) => { if (current) setError(failure?.message || "تعذر قراءة تفاصيل الإعلانات");
+    }).finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [provider, campaign.accountId, campaign.id, period, since, until, reloadKey]);
+
+  const groups = details?.groups || [];
+  const ads = details?.ads || [];
+  const groupAds = selectedGroup ? ads.filter((ad) => ad.groupId === selectedGroup) : ads;
+  const selected = groups.find((group) => group.groupId === selectedGroup);
+  const periodLabel = period === "custom" ? `${since} — ${until}` : META_PERIODS.find((item) => item.value === period)?.label || period;
+  return (
+    <div className="dp-drilldown" dir="rtl">
+      <div className="dp-drill-head">
+        <div>
+          <h4>المجموعات الإعلانية والكرييتيفات — {campaign.name}</h4>
+          <p>الحساب: {campaign.accountName} · أداء الإعلانات خلال {periodLabel} · عرض مباشر من الحساب الإعلاني (قراءة فقط)</p>
+        </div>
+        <button type="button" className="secondary compact-button" disabled={loading} onClick={() => setReloadKey((key) => key + 1)}>
+          {loading ? <SpinnerGap size={16} className="marketing-spin" /> : <ArrowClockwise size={16} />} تحديث التفاصيل
+        </button>
+      </div>
+      {loading ? <div className="dp-drill-pending"><SpinnerGap size={18} className="marketing-spin" /> جاري قراءة المجموعات والإعلانات والكرييتيفات من المنصة…</div> : null}
+      {error ? <div className="dp-drill-error" role="alert">{error} <button type="button" className="secondary compact-button" onClick={() => setReloadKey((key) => key + 1)}>إعادة المحاولة</button></div> : null}
+      {details ? (
+        <>
+          {details.warnings.map((warning, index) => <p key={`${index}:${warning}`} className="dp-drill-warning"><WarningCircle size={15} /> {warning}</p>)}
+          <div className="dp-drill-counts">
+            <span><b>{number(groups.length)}</b> مجموعة إعلانية</span>
+            <span><b>{number(ads.length)}</b> إعلان / كرييتيف</span>
+            <span>المصروفات بالعملة الأصلية: <b>{details.currency || campaign.currency || "—"}</b></span>
+          </div>
+          {groups.length ? (
+            <div className="dp-drill-groups" aria-label="مجموعات الحملة">
+              {groups.map((group) => (
+                <button key={group.groupId} type="button" className={`dp-drill-group ${selectedGroup === group.groupId ? "active" : ""}`}
+                  aria-pressed={selectedGroup === group.groupId} onClick={() => { setSelectedGroup(group.groupId); setExpandedAd(null); }}>
+                  <b>{group.groupName}</b><small>{group.status || "حالة غير متاحة"}</small>
+                  <span>{number(group.adCount)} إعلان</span>
+                </button>
+              ))}
+            </div>
+          ) : <p className="dp-muted">لم ترجع المنصة مجموعات إعلانية متاحة لهذه الحملة.</p>}
+          {selected ? (
+            <div className="dp-drill-group-info">
+              <strong>{selected.groupName}</strong>
+              <small dir="ltr">Ad Group / Ad Set ID: {selected.groupId}</small>
+              {selected.dailyBudget != null ? <small>الميزانية اليومية: {directAdMoney(selected.dailyBudget, details.currency)}</small> : null}
+              {selected.lifetimeBudget != null ? <small>الميزانية الإجمالية: {directAdMoney(selected.lifetimeBudget, details.currency)}</small> : null}
+              {selected.startTime ? <small>البداية: {marketingDate(selected.startTime)}</small> : null}
+            </div>
+          ) : null}
+          {groupAds.length ? (
+            <div className="dp-drill-ad-list">
+              {groupAds.map((ad) => {
+                const expanded = expandedAd === ad.adId;
+                const uniqueImages = [...new Set(ad.mediaUrls || [])];
+                return (
+                  <article key={ad.adId} className={`dp-drill-ad ${expanded ? "open" : ""}`}>
+                    <button type="button" className="dp-drill-ad-main" aria-expanded={expanded}
+                      onClick={() => setExpandedAd(expanded ? null : ad.adId)}>
+                      <div className="dp-drill-thumb">{ad.thumbnailUrl ? <img src={ad.thumbnailUrl} loading="lazy" alt={`معاينة ${ad.name}`} /> : <span>لا توجد معاينة</span>}</div>
+                      <div className="dp-drill-ad-title">
+                        <b>{ad.name}</b>
+                        <small>{DIRECT_CREATIVE_KINDS[ad.kind] || ad.kind} · {ad.status || "الحالة غير متاحة"}</small>
+                        <small dir="ltr">Ad ID: {ad.adId}</small>
+                      </div>
+                      <div className="dp-drill-ad-mini">
+                        <span>المصروف <b>{directAdMoney(ad.spend, details.currency)}</b></span>
+                        <span>النتائج <b>{number(ad.results)}</b></span>
+                        <span>النقرات <b>{number(ad.clicks)}</b></span>
+                      </div>
+                      <span className="dp-drill-toggle">{expanded ? "إغلاق التفاصيل" : "فتح التفاصيل"}</span>
+                    </button>
+                    {expanded ? (
+                      <div className="dp-drill-ad-details">
+                        <div className="dp-drill-stats">
+                          {[
+                            ["المصروف", directAdMoney(ad.spend, details.currency)],
+                            [ad.resultLabel || "النتائج", number(ad.results)],
+                            ["تكلفة النتيجة", directAdMoney(ad.costPerResult, details.currency)],
+                            ["مرات الظهور", number(ad.impressions)],
+                            ["الوصول", number(ad.reach)],
+                            ["النقرات", number(ad.clicks)],
+                            ["العملاء المحتملون", number(ad.leads)],
+                            ["مشاهدات الفيديو", number(ad.videoViews)],
+                            ["التفاعل", number(ad.interactions)],
+                          ].map(([label, value]) => <div key={label}><small>{label}</small><b>{value}</b></div>)}
+                        </div>
+                        <div className="dp-drill-media">
+                          {ad.videoUrl ? <video src={ad.videoUrl} controls preload="none" poster={ad.thumbnailUrl || undefined} /> : null}
+                          {uniqueImages.length ? uniqueImages.map((url, index) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" aria-label={`فتح صورة الكرييتيف ${index + 1}`}>
+                            <img src={url} loading="lazy" alt={`صورة الكرييتيف ${index + 1}`} />
+                          </a>) : !ad.videoUrl ? <p className="dp-muted">لم توفر المنصة رابط معاينة للصورة أو الفيديو لهذا الإعلان.</p> : null}
+                        </div>
+                        <dl className="dp-drill-meta">
+                          <div><dt>اسم المجموعة</dt><dd>{ad.groupName || selected?.groupName || "—"}</dd></div>
+                          <div><dt>معرف المجموعة</dt><dd dir="ltr">{ad.groupId || "—"}</dd></div>
+                          <div><dt>معرف الكرييتيف</dt><dd dir="ltr">{ad.creativeId || "—"}</dd></div>
+                          {ad.creativeName ? <div><dt>اسم الكرييتيف</dt><dd>{ad.creativeName}</dd></div> : null}
+                          {ad.postId ? <div><dt>معرف المنشور</dt><dd dir="ltr">{ad.postId}</dd></div> : null}
+                          <div><dt>تاريخ الإنشاء</dt><dd>{ad.createdAt || "—"}</dd></div>
+                          <div><dt>آخر تعديل</dt><dd>{ad.updatedAt || "—"}</dd></div>
+                          {ad.callToAction ? <div><dt>زر الإجراء</dt><dd>{ad.callToAction}</dd></div> : null}
+                          {ad.adText ? <div className="dp-drill-meta-full"><dt>النص الإعلاني</dt><dd>{ad.adText}</dd></div> : null}
+                          {ad.destinationUrl ? <div className="dp-drill-meta-full"><dt>رابط الإعلان</dt><dd><a href={ad.destinationUrl} target="_blank" rel="noopener noreferrer">فتح الرابط الأصلي</a></dd></div> : null}
+                        </dl>
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
+          ) : <p className="dp-muted">لا توجد إعلانات متاحة داخل المجموعة المختارة{details.incomplete ? " ضمن البيانات التي أرجعتها المنصة" : ""}.</p>}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
   const [data, setData] = useState<any>(null);
   const [account, setAccount] = useState("all");
@@ -972,14 +1141,19 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
   const [deliveryOnly, setDeliveryOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<MetaSort>("spend");
+  const [appliedPeriod, setAppliedPeriod] = useState({ period: "last_30d", since: "", until: "" });
+  const [expandedCampaign, setExpandedCampaign] = useState<{ accountId: string; id: string } | null>(null);
 
   const load = useCallback(async (next: { account: string; period: string; since: string; until: string }) => {
     if (next.period === "custom" && (!next.since || !next.until)) { setError("اختر تاريخ البداية والنهاية ثم اضغط تطبيق"); return; }
     setLoading(true); setError("");
+    setExpandedCampaign(null);
     try {
       const body: Record<string, unknown> = { action: "ads", provider, adAccountId: next.account };
       if (next.period === "custom") { body.since = next.since; body.until = next.until; } else body.datePreset = next.period;
-      setData(await api<any>(body));
+      const payload = await api<any>(body);
+      setData(payload);
+      setAppliedPeriod({ period: next.period, since: next.since, until: next.until });
     } catch (failure: any) { setError(failure?.message || "تعذر تحميل الحملات"); } finally { setLoading(false); }
   }, [provider]);
   useEffect(() => { void load({ account: "all", period: "last_30d", since: "", until: "" }); }, [load]);
@@ -1145,8 +1319,16 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
               <th>النقرات</th><th>CTR</th><th>CPM</th><th>النتائج</th><th>تكلفة النتيجة</th><th>الصرف</th>
             </tr></thead>
             <tbody>{filtered.map((campaign) => (
-              <tr key={campaign.id}>
-                <td className="dp-text-cell"><b>{campaign.name}</b><small>{campaign.accountName}</small></td>
+              <Fragment key={`${campaign.accountId}:${campaign.id}`}>
+              <tr>
+                <td className="dp-text-cell">
+                  <button type="button" className="dp-campaign-open"
+                    aria-expanded={expandedCampaign?.accountId === campaign.accountId && expandedCampaign?.id === campaign.id}
+                    onClick={() => setExpandedCampaign((previous) => previous?.accountId === campaign.accountId && previous?.id === campaign.id ? null : { accountId: campaign.accountId, id: campaign.id })}>
+                    <b>{campaign.name}</b><small>{campaign.accountName}</small>
+                    <span>المجموعات والإعلانات ←</span>
+                  </button>
+                </td>
                 <td><span className={`dp-status dp-meta-${metaStatusGroup(campaign.status)}`}>{META_STATUS_LABELS[campaign.status] || campaign.status}</span></td>
                 <td>{META_OBJECTIVE_LABELS[campaign.objective] || campaign.objective || "—"}</td>
                 <td>{metaBudget(campaign)}</td>
@@ -1158,6 +1340,13 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
                 <td>{campaign.costPerResult == null ? "—" : money(campaign.costPerResult, campaign.currency)}</td>
                 <td><b>{money(campaign.spend, campaign.currency)}</b></td>
               </tr>
+              {expandedCampaign?.accountId === campaign.accountId && expandedCampaign?.id === campaign.id ? (
+                <tr className="dp-drill-row"><td colSpan={14}>
+                  <DirectCampaignHierarchy key={`${provider}:${campaign.accountId}:${campaign.id}`} provider={provider} campaign={campaign}
+                    period={appliedPeriod.period} since={appliedPeriod.since} until={appliedPeriod.until} />
+                </td></tr>
+              ) : null}
+              </Fragment>
             ))}</tbody>
           </table></div>
         </>

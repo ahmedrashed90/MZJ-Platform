@@ -301,3 +301,179 @@ export async function tiktokAdsOverview(sql: Sql, request: VercelRequest, query:
     .sort((a, b) => Number(b.active) - Number(a.active) || Number(b.campaignCount || 0) - Number(a.campaignCount || 0) || a.name.localeCompare(b.name));
   return { ok: true, connection, accounts: accountsWithCounts, selectedAccountId: requested === "all" ? "all" : scope[0]?.id || requested, campaigns, accountErrors, period };
 }
+
+/* ------------------------------------------------------------ campaign drill-down
+ * Uses only the direct-publish TikTok Ads OAuth connection. Read-only API calls.
+ * A click loads one verified campaign; do not multiply metrics by media assets.
+ */
+export type DirectTikTokCampaignDetailsQuery = TikTokAdsQuery & { campaignId: string; accountId: string };
+
+function directMediaUrl(input: unknown) {
+  const value = clean(input);
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) return "";
+    if (["access_token", "appsecret_proof", "secret"].some((key) => url.searchParams.has(key))) return "";
+    return value;
+  } catch { return ""; }
+}
+
+function optionalMetric(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric >= 0 ? numeric : null;
+}
+
+async function directTikTokPages(path: string, token: string, params: Record<string, unknown>, pageSize: number, maxPages: number) {
+  const rows: Record<string, any>[] = [];
+  let incomplete = false;
+  for (let page = 1; page <= maxPages; page += 1) {
+    const data = await ttGet(path, token, { ...params, page, page_size: pageSize });
+    const chunk = array(data.list);
+    rows.push(...chunk);
+    const pageInfo = object(data.page_info);
+    const total = Number(pageInfo.total_page || 0);
+    const more = total ? page < total : chunk.length >= pageSize;
+    if (!more) break;
+    if (page === maxPages) incomplete = true;
+  }
+  return { rows, incomplete };
+}
+
+export async function tiktokAdsCampaignDetails(sql: Sql, request: VercelRequest, query: DirectTikTokCampaignDetailsQuery) {
+  const accountId = clean(query.accountId);
+  const campaignId = clean(query.campaignId);
+  if (!/^\d{5,32}$/.test(accountId) || !/^\d{5,32}$/.test(campaignId)) throw new Error("معرف الحملة أو الحساب الإعلاني غير صالح");
+  const row = await loadConnection(sql, "tiktok_ads");
+  if (!row?.connected || !row.access_token_encrypted) throw new Error("أعد ربط TikTok for Business من النشر المباشر");
+  const token = decryptSecret(row.access_token_encrypted);
+  const granted = await listAuthorizedAdvertisers(token);
+  if (!granted.some((item) => item.id === accountId)) throw new Error("حساب TikTok غير مصرح به في هذا الاتصال");
+  const [account] = await loadAdvertisers(token, granted.filter((item) => item.id === accountId));
+  const campaignData = await ttGet("/campaign/get/", token, { advertiser_id: accountId, filtering: { campaign_ids: [campaignId] }, page: 1, page_size: 100 });
+  const campaign = array(campaignData.list).find((item) => clean(item.campaign_id) === campaignId);
+  if (!campaign) throw new Error("الحملة لا تتبع حساب TikTok الإعلاني المختار أو لم تعد متاحة");
+  const period = resolvePeriod(query, account.timezone);
+  const warnings: string[] = [];
+  let incomplete = false;
+  const [groupRead, adRead] = await Promise.allSettled([
+    directTikTokPages("/adgroup/get/", token, { advertiser_id: accountId, filtering: { campaign_ids: [campaignId] } }, 100, 8),
+    directTikTokPages("/ad/get/", token, { advertiser_id: accountId, filtering: { campaign_ids: [campaignId] } }, 100, 10),
+  ]);
+  if (adRead.status === "rejected") throw adRead.reason;
+  const rawAds = adRead.value.rows.filter((ad) => clean(ad.campaign_id) === campaignId);
+  incomplete ||= adRead.value.incomplete;
+  const groupRows = groupRead.status === "fulfilled" ? groupRead.value.rows.filter((item) => clean(item.campaign_id) === campaignId) : [];
+  if (groupRead.status === "rejected") warnings.push("تعذر جلب بعض المجموعات من TikTok؛ سيتم عرض المجموعات المرتبطة بالإعلانات المتاحة.");
+  else incomplete ||= groupRead.value.incomplete;
+  const groups = new Map<string, { groupId: string; groupName: string; status: string; adCount: number }>();
+  for (const item of groupRows) {
+    const groupId = clean(item.adgroup_id);
+    if (groupId) groups.set(groupId, { groupId, groupName: clean(item.adgroup_name) || groupId, status: clean(item.secondary_status || item.operation_status), adCount: 0 });
+  }
+  const rawById = new Map<string, Record<string, any>>();
+  for (const ad of rawAds) {
+    const adId = clean(ad.ad_id);
+    if (!adId) continue;
+    rawById.set(adId, ad);
+    const groupId = clean(ad.adgroup_id);
+    if (groupId && !groups.has(groupId)) groups.set(groupId, { groupId, groupName: groupId, status: "", adCount: 0 });
+  }
+  const metricRows = new Map<string, Record<string, any>>();
+  const reportParams = {
+    advertiser_id: accountId, report_type: "BASIC", data_level: "AUCTION_AD", dimensions: ["ad_id"],
+    ...(period.lifetime ? { query_lifetime: "true" } : { start_date: period.since, end_date: period.until }),
+  };
+  let metricsLoaded = false;
+  for (const metrics of [
+    ["spend", "impressions", "clicks", "result", "onsite_form", "video_play_actions", "likes", "comments", "shares"],
+    ["spend", "impressions", "clicks", "result", "video_play_actions"],
+    ["spend", "impressions", "clicks"],
+  ]) {
+    try {
+      const report = await directTikTokPages("/report/integrated/get/", token, { ...reportParams, metrics }, 1000, 6);
+      incomplete ||= report.incomplete;
+      for (const item of report.rows) {
+        const adId = clean(object(item.dimensions).ad_id || item.ad_id);
+        if (adId && rawById.has(adId)) metricRows.set(adId, object(item.metrics));
+      }
+      metricsLoaded = true;
+      break;
+    } catch { metricRows.clear(); }
+  }
+  if (!metricsLoaded) warnings.push("إحصائيات الإعلانات الفردية غير متاحة حاليًا من TikTok؛ عرضنا الإعلانات بدون أرقام مفترضة.");
+  const videoIds = [...new Set([...rawById.values()].map((ad) => clean(ad.video_id)).filter(Boolean))];
+  const imageIds = [...new Set([...rawById.values()].flatMap((ad) => array(ad.image_ids).map(clean)).filter(Boolean))];
+  const videos = new Map<string, Record<string, any>>();
+  const images = new Map<string, Record<string, any>>();
+  const mediaJobs: Promise<void>[] = [];
+  if (videoIds.length > 120 || imageIds.length > 200) warnings.push("تم تحديد عدد معاينات الوسائط لحماية سرعة الصفحة؛ باقي الإعلانات ستظهر بأسمائها.");
+  for (let offset = 0; offset < Math.min(120, videoIds.length); offset += 60) {
+    mediaJobs.push(ttGet("/file/video/ad/info/", token, { advertiser_id: accountId, video_ids: videoIds.slice(offset, offset + 60) }).then((data) => {
+      for (const item of array(data.list)) if (clean(item.video_id)) videos.set(clean(item.video_id), item);
+    }).catch(() => { warnings.push("تعذر قراءة بعض معاينات الفيديو من TikTok."); }));
+  }
+  for (let offset = 0; offset < Math.min(200, imageIds.length); offset += 100) {
+    mediaJobs.push(ttGet("/file/image/ad/info/", token, { advertiser_id: accountId, image_ids: imageIds.slice(offset, offset + 100) }).then((data) => {
+      for (const item of array(data.list)) if (clean(item.image_id)) images.set(clean(item.image_id), item);
+    }).catch(() => { warnings.push("تعذر قراءة بعض الصور من TikTok."); }));
+  }
+  await Promise.all(mediaJobs);
+  const sparkMedia = new Map<string, Record<string, any>>();
+  const sparkAds = [...rawById.values()].filter((ad) => clean(ad.tiktok_item_id) && clean(ad.identity_id)
+    && ["AUTH_CODE", "TT_USER", "BC_AUTH_TT"].includes(clean(ad.identity_type).toUpperCase()));
+  if (sparkAds.length > 12) warnings.push("بعض معاينات Spark Ads لن تُحمّل بسبب حد الطلبات؛ ستظل الإعلانات ومقاييسها ظاهرة.");
+  await Promise.all(sparkAds.slice(0, 12).map(async (ad) => {
+    try {
+      const data = await ttGet("/identity/video/info/", token, {
+        advertiser_id: accountId, identity_type: clean(ad.identity_type), identity_id: clean(ad.identity_id),
+        item_id: clean(ad.tiktok_item_id),
+        ...(clean(ad.identity_authorized_bc_id) ? { identity_authorized_bc_id: clean(ad.identity_authorized_bc_id) } : {}),
+      });
+      sparkMedia.set(clean(ad.tiktok_item_id), object(data.video_info || data));
+    } catch { /* This particular Spark media is unavailable to the authorized identity. */ }
+  }));
+  const objective = clean(campaign.objective_type || campaign.objective);
+  const resultName = resultLabel(objective);
+  const ads = [...rawById.values()].map((ad) => {
+    const adId = clean(ad.ad_id);
+    const videoId = clean(ad.video_id);
+    const video = videos.get(videoId) || {};
+    const spark = sparkMedia.get(clean(ad.tiktok_item_id)) || {};
+    const ids = array(ad.image_ids).map(clean).filter(Boolean);
+    const assetImages = ids.map((id) => {
+      const image = images.get(id) || {};
+      return directMediaUrl(image.image_url || image.url || image.preview_url);
+    }).filter(Boolean);
+    const cover = directMediaUrl(video.video_cover_url || spark.video_cover_url || spark.cover_image_url || ad.video_cover_url || ad.thumbnail_url || ad.preview_image_url);
+    const mediaUrls = [...new Set([...assetImages, ...(cover ? [cover] : [])])];
+    const groupId = clean(ad.adgroup_id);
+    const metric = metricRows.get(adId);
+    const result = optionalMetric(metric?.result ?? metric?.conversion);
+    const spend = optionalMetric(metric?.spend);
+    const like = optionalMetric(metric?.likes);
+    const comment = optionalMetric(metric?.comments);
+    const share = optionalMetric(metric?.shares);
+    const interactions = like !== null && comment !== null && share !== null ? like + comment + share : null;
+    const kind = ids.length > 1 ? "carousel" : videoId || clean(ad.tiktok_item_id) ? "video" : ids.length ? "image" : "unknown";
+    return {
+      adId, name: clean(ad.ad_name) || adId, groupId, groupName: groups.get(groupId)?.groupName || groupId,
+      status: clean(ad.secondary_status || ad.operation_status), creativeId: videoId || ids[0] || clean(ad.tiktok_item_id),
+      kind, thumbnailUrl: cover || mediaUrls[0] || "", mediaUrls, videoUrl: directMediaUrl(video.preview_url || spark.url || spark.preview_url || ad.preview_url),
+      postId: clean(ad.tiktok_item_id), adText: clean(ad.ad_text), callToAction: clean(ad.call_to_action),
+      destinationUrl: directMediaUrl(ad.landing_page_url || ad.website_url),
+      createdAt: clean(ad.create_time), updatedAt: clean(ad.modify_time),
+      spend, impressions: optionalMetric(metric?.impressions), clicks: optionalMetric(metric?.clicks),
+      leads: objective.toUpperCase() === "LEAD_GENERATION" ? optionalMetric(metric?.onsite_form ?? metric?.result) : optionalMetric(metric?.onsite_form),
+      results: result, resultLabel: resultName, videoViews: optionalMetric(metric?.video_play_actions), interactions,
+      costPerResult: spend !== null && result !== null && result > 0 ? spend / result : null,
+    };
+  });
+  for (const ad of ads) {
+    const group = groups.get(ad.groupId);
+    if (group) group.adCount += 1;
+  }
+  if (incomplete) warnings.push("الحملة تحتوي على صفحات إضافية لم تُحمّل؛ المعروض جزء من الإعلانات أو الإحصائيات.");
+  return { ok: true, platform: "tiktok" as const, campaignId, accountId, currency: account.currency,
+    period, groups: [...groups.values()], ads, warnings: [...new Set(warnings)], incomplete };
+}

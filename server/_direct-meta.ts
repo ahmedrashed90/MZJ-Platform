@@ -593,3 +593,180 @@ export async function handleMetaDataDeletion(sql: Sql, signedRequest: string, or
   return { url: `${origin}/data-deletion?code=${code}`, confirmation_code: code };
 }
 
+
+/* ------------------------------------------------------------ campaign drill-down
+ * Meta ads in Direct Publish use the existing direct Meta user token only.
+ * All requests below are GET, scoped to a verified account and campaign.
+ */
+export type DirectMetaCampaignDetailsQuery = MetaAdsQuery & { accountId: string; campaignId: string };
+
+function directMetaMedia(value: unknown) {
+  const raw = clean(value);
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password) return "";
+    if (["access_token", "appsecret_proof", "secret"].some((key) => url.searchParams.has(key))) return "";
+    return raw;
+  } catch { return ""; }
+}
+
+function directMetaMetric(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount >= 0 ? amount : null;
+}
+
+async function graphDetailsPages(path: string, token: string, params: Record<string, unknown>, maxPages = 8) {
+  const rows: Record<string, any>[] = [];
+  let after = "";
+  let incomplete = false;
+  for (let page = 0; page < maxPages; page += 1) {
+    const response = await graph("GET", path, token, { ...params, limit: 100, ...(after ? { after } : {}) });
+    rows.push(...array(response.data));
+    const next = clean(object(object(response.paging).cursors).after);
+    if (!response.paging?.next || !next || next === after) break;
+    if (page === maxPages - 1) { incomplete = true; break; }
+    after = next;
+  }
+  return { rows, incomplete };
+}
+
+export async function metaAdsCampaignDetails(sql: Sql, query: DirectMetaCampaignDetailsQuery) {
+  const accountId = clean(query.accountId);
+  const campaignId = clean(query.campaignId);
+  if (!/^act_\d{5,32}$/.test(accountId) || !/^\d{5,32}$/.test(campaignId)) throw new Error("معرف الحملة أو الحساب الإعلاني في Meta غير صالح");
+  const { userToken } = await metaAccess(sql);
+  if (!userToken) throw new Error("أعد ربط Meta بصلاحية ads_read من النشر المباشر");
+  const accounts = await graphAll("/me/adaccounts", userToken, { fields: "id,name,currency" });
+  const account = accounts.find((item) => clean(item.id) === accountId);
+  if (!account) throw new Error("حساب Meta الإعلاني غير مصرح به في الاتصال الحالي");
+  const parent = await graph("GET", `/${campaignId}`, userToken, { fields: "id,account_id,objective" });
+  if (clean(parent.id) !== campaignId || `act_${clean(parent.account_id).replace(/^act_/, "")}` !== accountId) {
+    throw new Error("الحملة لا تتبع حساب Meta الإعلاني المحدد");
+  }
+  const time = metaTimeParams(query);
+  const warnings: string[] = [];
+  let incomplete = false;
+  let groupRows: Record<string, any>[] = [];
+  try {
+    const result = await graphDetailsPages(`/${campaignId}/adsets`, userToken, {
+      fields: "id,name,status,effective_status,daily_budget,lifetime_budget,start_time,end_time",
+    });
+    groupRows = result.rows;
+    incomplete ||= result.incomplete;
+  } catch {
+    warnings.push("تعذر جلب تفاصيل بعض المجموعات الإعلانية من Meta؛ سيتم استخدام المجموعات المرتبطة بالإعلانات.");
+  }
+  let adRead: { rows: Record<string, any>[]; incomplete: boolean };
+  try {
+    adRead = await graphDetailsPages(`/${campaignId}/ads`, userToken, {
+      fields: "id,name,status,effective_status,created_time,updated_time,adset{id,name},creative{id,name,thumbnail_url,object_type,object_story_spec,asset_feed_spec}",
+    });
+  } catch {
+    adRead = await graphDetailsPages(`/${campaignId}/ads`, userToken, {
+      fields: "id,name,status,effective_status,created_time,updated_time,adset{id,name},creative{id,name,thumbnail_url}",
+    });
+    warnings.push("بعض تفاصيل الوسائط غير متاحة من Meta، وسيتم عرض المعاينات المتوفرة فقط.");
+  }
+  incomplete ||= adRead.incomplete;
+  let insightRows: Record<string, any>[] = [];
+  try {
+    const result = await graphDetailsPages(`/${campaignId}/insights`, userToken, {
+      level: "ad", ...time.params, fields: `ad_id,${INSIGHT_FIELDS}`,
+    });
+    insightRows = result.rows;
+    incomplete ||= result.incomplete;
+  } catch {
+    warnings.push("تعذر قراءة إحصائيات بعض الإعلانات لهذه الفترة، ولن يتم افتراض أن أرقامها صفر.");
+  }
+  const insightById = new Map(insightRows.map((insight) => [clean(insight.ad_id), insight]));
+  const groupMap = new Map<string, { groupId: string; groupName: string; status: string; adCount: number; dailyBudget: number | null; lifetimeBudget: number | null; startTime: string; endTime: string }>();
+  for (const item of groupRows) {
+    const groupId = clean(item.id);
+    if (!groupId) continue;
+    groupMap.set(groupId, {
+      groupId, groupName: clean(item.name) || groupId, status: clean(item.effective_status || item.status), adCount: 0,
+      dailyBudget: item.daily_budget == null ? null : Number(item.daily_budget) / 100,
+      lifetimeBudget: item.lifetime_budget == null ? null : Number(item.lifetime_budget) / 100,
+      startTime: clean(item.start_time), endTime: clean(item.end_time),
+    });
+  }
+  const unique = new Map<string, Record<string, any>>();
+  for (const ad of adRead.rows) if (clean(ad.id)) unique.set(clean(ad.id), ad);
+  const videoIds = [...new Set([...unique.values()].map((ad) => {
+    const creative = object(ad.creative);
+    const feedVideos = array(object(creative.asset_feed_spec).videos);
+    return clean(object(object(creative.object_story_spec).video_data).video_id || creative.video_id || object(feedVideos[0]).video_id);
+  }).filter(Boolean))];
+  const videoMeta = new Map<string, Record<string, any>>();
+  if (videoIds.length > 24) warnings.push("تم تحديد معاينات الفيديو المباشرة إلى 24 حفاظًا على سرعة القراءة؛ بقية الإعلانات تحتفظ بصورها المصغرة.");
+  // Multi-ID Graph lookup prevents N extra API calls for N videos. This is optional:
+  // ads, images and metrics must remain visible if video-source access is denied.
+  const videoBatches: string[][] = [];
+  for (let offset = 0; offset < Math.min(24, videoIds.length); offset += 12) videoBatches.push(videoIds.slice(offset, offset + 12));
+  await Promise.all(videoBatches.map(async (ids) => {
+    try {
+      const payload = await graph("GET", "/", userToken, { ids: ids.join(","), fields: "source,picture,length" });
+      for (const id of ids) {
+        const info = object(payload[id]);
+        if (Object.keys(info).length) videoMeta.set(id, info);
+      }
+    } catch { /* An ad preview can still render its creative thumbnail. */ }
+  }));
+  const ads = [...unique.values()].map((ad) => {
+    const adId = clean(ad.id);
+    const groupId = clean(object(ad.adset).id);
+    if (groupId && !groupMap.has(groupId)) {
+      groupMap.set(groupId, { groupId, groupName: clean(object(ad.adset).name) || groupId, status: "", adCount: 0,
+        dailyBudget: null, lifetimeBudget: null, startTime: "", endTime: "" });
+    }
+    const creative = object(ad.creative);
+    const story = object(creative.object_story_spec);
+    const link = object(story.link_data);
+    const video = object(story.video_data);
+    const photo = object(story.photo_data);
+    const feed = object(creative.asset_feed_spec);
+    const attachments = array(link.child_attachments);
+    const feedImages = array(feed.images);
+    const feedVideos = array(feed.videos);
+    const videoId = clean(video.video_id || creative.video_id || object(feedVideos[0]).video_id);
+    const videoInfo = videoMeta.get(videoId) || {};
+    const mediaUrls = [...new Set([
+      ...attachments.map((item) => directMetaMedia(item.picture || item.image_url)),
+      ...feedImages.map((item) => directMetaMedia(item.url || item.image_url)),
+      ...feedVideos.map((item) => directMetaMedia(item.thumbnail_url || item.image_url)),
+      directMetaMedia(link.picture), directMetaMedia(photo.url), directMetaMedia(video.image_url),
+      directMetaMedia(videoInfo.picture), directMetaMedia(creative.thumbnail_url),
+    ].filter(Boolean))];
+    const carousel = attachments.length > 1 || feedImages.length > 1 || feedVideos.length > 1;
+    const kind = carousel ? "carousel" : videoId || feedVideos.length || clean(creative.object_type).toUpperCase() === "VIDEO" ? "video" : mediaUrls.length ? "image" : "unknown";
+    const insight = insightById.get(adId);
+    const metric = insight ? insightMetrics(insight) : null;
+    const result = metric ? campaignResult(clean(parent.objective), metric) : null;
+    const spend = directMetaMetric(insight?.spend);
+    return {
+      adId, name: clean(ad.name) || adId, groupId, groupName: groupMap.get(groupId)?.groupName || groupId,
+      status: clean(ad.effective_status || ad.status), creativeId: clean(creative.id), creativeName: clean(creative.name),
+      kind, thumbnailUrl: directMetaMedia(creative.thumbnail_url) || mediaUrls[0] || "", mediaUrls,
+      videoUrl: directMetaMedia(videoInfo.source), postId: clean(creative.effective_object_story_id),
+      adText: clean(link.message || video.message || photo.message || object(story.text_data).message),
+      callToAction: clean(link.call_to_action?.type || video.call_to_action?.type),
+      destinationUrl: directMetaMedia(link.link || object(video.call_to_action).value?.link),
+      createdAt: clean(ad.created_time), updatedAt: clean(ad.updated_time),
+      spend, impressions: directMetaMetric(insight?.impressions), clicks: directMetaMetric(insight?.clicks),
+      reach: directMetaMetric(insight?.reach), ctr: directMetaMetric(insight?.ctr),
+      leads: metric ? directMetaMetric(metric.leads) : null,
+      results: result ? directMetaMetric(result.value) : null, resultLabel: result?.label || "نتائج",
+      videoViews: metric ? directMetaMetric(metric.videoViews) : null,
+      interactions: metric ? directMetaMetric(metric.engagement) : null,
+      costPerResult: spend !== null && result && result.value > 0 ? spend / result.value : null,
+    };
+  });
+  for (const ad of ads) {
+    const group = groupMap.get(ad.groupId);
+    if (group) group.adCount += 1;
+  }
+  if (incomplete) warnings.push("هناك صفحات إضافية من إعلانات أو مجموعات Meta لم تُحمّل؛ البيانات المعروضة جزئية.");
+  return { ok: true, platform: "meta" as const, accountId, campaignId, currency: clean(account.currency), period: time.period,
+    groups: [...groupMap.values()], ads, warnings, incomplete };
+}
