@@ -27,7 +27,7 @@ const ADAPTERS: readonly Adapter[] = [
     read: (_sql, from, to, fresh) => windsorSnapchatAdsData(from, to, fresh) },
 ];
 
-export async function consolidatedCampaignReport(sql: Sql, fromInput: unknown, toInput: unknown, fresh = false): Promise<CampaignReportPayload> {
+async function readConsolidatedCampaignReport(sql: Sql, fromInput: unknown, toInput: unknown, fresh = false): Promise<CampaignReportPayload> {
   const { from, to } = validateCampaignReportRange(fromInput, toInput);
   const completed = await Promise.allSettled(ADAPTERS.map(adapter => adapter.read(sql, from, to, fresh)));
   const rows: CampaignReportRow[] = [];
@@ -125,6 +125,29 @@ export async function consolidatedCampaignReport(sql: Sql, fromInput: unknown, t
   // Neither empty API responses nor missing lead metrics can be treated as zero.
   rows.sort((a, b) => (b.spend ?? -1) - (a.spend ?? -1) || a.campaignName.localeCompare(b.campaignName, 'ar'));
   return { ok: true, from, to, generatedAt: new Date().toISOString(), rows, providers };
+}
+
+/** Warm-instance paid-provider cache. One in-flight query per date window, so a
+ * campaign list, another report tab and simultaneous employees do not all
+ * fan out to TikTok/Meta/Snapchat/Google again. No CRM/customer rows are cached.
+ * Cold serverless instances still fetch normally; an explicit refresh bypasses it. */
+const paidReportCache = new Map<string,{expiresAt:number;data:CampaignReportPayload}>();
+const paidReportPending = new Map<string,Promise<CampaignReportPayload>>();
+const PAID_REPORT_TTL_MS = 90_000;
+export async function consolidatedCampaignReport(sql: Sql, fromInput: unknown, toInput: unknown, fresh = false): Promise<CampaignReportPayload> {
+  const range=validateCampaignReportRange(fromInput,toInput);
+  const key=`${range.from}:${range.to}`;
+  const cached=paidReportCache.get(key);
+  if (!fresh && cached && cached.expiresAt>Date.now()) return cached.data;
+  if (!fresh && paidReportPending.has(key)) return paidReportPending.get(key)!;
+  const pending=readConsolidatedCampaignReport(sql,range.from,range.to,fresh);
+  if (!fresh) paidReportPending.set(key,pending);
+  try {
+    const data=await pending;
+    paidReportCache.set(key,{expiresAt:Date.now()+PAID_REPORT_TTL_MS,data});
+    while(paidReportCache.size>4) paidReportCache.delete(paidReportCache.keys().next().value!);
+    return data;
+  } finally {if (paidReportPending.get(key)===pending) paidReportPending.delete(key);}
 }
 
 /** Local annotation only. Does not touch budgets, ads or external providers. */

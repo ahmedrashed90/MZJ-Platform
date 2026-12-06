@@ -24,6 +24,7 @@ import crmManualLeadsHandler from "../server/crm/manual-leads.js";
 import crmSheetLeadsHandler from "../server/crm/sheet-leads.js";
 import crmReportsHandler from "../server/crm/reports.js";
 import campaignInsightsHandler from "../server/campaign-insights.js";
+import campaignAdLinksHandler from "../server/campaign-ad-links.js";
 import crmDataReviewHandler from "../server/crm/data-review.js";
 import crmKpiHandler from "../server/crm/kpi.js";
 import crmTransferHandler from "../server/crm/transfer.js";
@@ -123,6 +124,7 @@ const routes = new Map<string, ApiHandler>([
   ["crm/sheet-leads", crmSheetLeadsHandler],
   ["crm/reports", crmReportsHandler],
   ["campaign-insights", campaignInsightsHandler],
+  ["campaign-ad-links", campaignAdLinksHandler],
   ["crm/data-review", crmDataReviewHandler],
   ["crm/kpi", crmKpiHandler],
   ["crm/transfer", crmTransferHandler],

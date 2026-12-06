@@ -331,9 +331,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         accountId.length>180 || campaignId.length>180 || /[\u0000-\u001f]/.test(accountId+campaignId))
         return res.status(400).json({ok:false,error:'معرّف الحملة أو المنصة غير صالح'});
       const period=validateCampaignReportRange(req.query.from||from,req.query.to||to);
-      const details=platform==='meta' ? await (await import('./_marketing-meta-ads.js')).metaStandaloneCampaignAds(sql,accountId,campaignId,period.from,period.to)
-        : platform==='tiktok' ? await (await import('./_marketing-tiktok-ads.js')).tiktokStandaloneCampaignAds(sql,accountId,campaignId,period.from,period.to)
-        : await (await import('./_marketing-windsor-snapchat.js')).snapchatStandaloneCampaignAds(accountId,campaignId,period.from,period.to);
+      const {loadCampaignAdChoices}=await import('./_campaign-ad-choices.js');
+      const details=await loadCampaignAdChoices(sql,platform,accountId,campaignId,period.from,period.to);
       const payload:CampaignAdDetailsPayload={ok:true,platform:platform as CampaignAdDetailsPayload['platform'],
         accountId,campaignId,from:period.from,to:period.to,currency:'SAR',
         sourceCurrency:details.sourceCurrency,ads:details.ads,incomplete:details.incomplete,warnings:details.warnings};

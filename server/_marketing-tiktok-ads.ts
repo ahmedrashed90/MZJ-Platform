@@ -857,17 +857,21 @@ export async function tiktokStandaloneCampaignAds(sql: Sql, accountIdInput: stri
     if(rawAds.some(ad=>clean(ad.video_id)) && videoIds.length===60)warnings.push('تم الاكتفاء بالدفعة الأولى من معاينات الفيديوهات (60 أصلًا) عند تجاوز الحد.');
     if(rawAds.some(ad=>Array.isArray(ad.image_ids)&&ad.image_ids.length) && imageIds.length===100)warnings.push('تم الاكتفاء بالدفعة الأولى من معاينات الصور (100 أصل) عند تجاوز الحد.');
     const videos=new Map<string,Json>(),images=new Map<string,Json>();
-    if(videoIds.length) {
-      try {
-        const result=await readStandaloneTikTokMedia(token,accountId,'file_video_ad_info',videoIds);
-        for(const item of list(object(result.data).list))videos.set(clean(item.video_id),item);
-      } catch {warnings.push('TikTok MCP لم يتيح روابط معاينة بعض الفيديوهات؛ أسماء الإعلانات والإحصائيات ما زالت متاحة.');}
+    // Independent media metadata reads happen in parallel: a slow image lookup
+    // must not make video lookup (or vice versa) wait unnecessarily.
+    const [videoResult,imageResult]=await Promise.allSettled([
+      videoIds.length?readStandaloneTikTokMedia(token,accountId,'file_video_ad_info',videoIds):Promise.resolve(null),
+      imageIds.length?readStandaloneTikTokMedia(token,accountId,'file_image_ad_info',imageIds):Promise.resolve(null),
+    ]);
+    if(videoIds.length){
+      if(videoResult.status==='fulfilled' && videoResult.value){
+        for(const item of list(object(videoResult.value.data).list))videos.set(clean(item.video_id),item);
+      }else warnings.push('TikTok MCP لم يتيح روابط معاينة بعض الفيديوهات؛ أسماء الإعلانات والإحصائيات ما زالت متاحة.');
     }
-    if(imageIds.length) {
-      try {
-        const result=await readStandaloneTikTokMedia(token,accountId,'file_image_ad_info',imageIds);
-        for(const item of list(object(result.data).list))images.set(clean(item.image_id),item);
-      } catch {warnings.push('TikTok MCP لم يتيح روابط بعض الصور؛ لن نفترض وجود معاينة غير مؤكدة.');}
+    if(imageIds.length){
+      if(imageResult.status==='fulfilled' && imageResult.value){
+        for(const item of list(object(imageResult.value.data).list))images.set(clean(item.image_id),item);
+      }else warnings.push('TikTok MCP لم يتيح روابط بعض الصور؛ لن نفترض وجود معاينة غير مؤكدة.');
     }
     const seen=new Set<string>();
     const ads=rawAds.filter(ad=>{
@@ -891,7 +895,7 @@ export async function tiktokStandaloneCampaignAds(sql: Sql, accountIdInput: stri
         :adMetric(metrics?.engagements??metrics?.engagement);
       return {adId:id,name:clean(ad.ad_name)||'إعلان بدون اسم',groupId:clean(ad.adgroup_id),
         groupName:groups.get(clean(ad.adgroup_id))||'',status:clean(ad.operation_status||ad.secondary_status),
-        creativeId:videoId||ids[0]||clean(ad.tiktok_item_id),kind,thumbnailUrl:preview||mediaUrls[0]||'',
+        creativeId:videoId||ids[0]||clean(ad.tiktok_item_id),parentAdId:clean(ad.smart_plus_ad_id)||id,postId:clean(ad.tiktok_item_id),kind,thumbnailUrl:preview||mediaUrls[0]||'',
         mediaUrls,videoUrl,spend:adMoneySar(metrics?.spend,account.currency),
         impressions:adMetric(metrics?.impressions),clicks:adMetric(metrics?.clicks),
         leads:adMetric(metrics?.onsite_form),interactions,videoViews:adMetric(metrics?.video_play_actions)};

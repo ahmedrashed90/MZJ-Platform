@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChartBar, FilePdf, ArrowClockwise } from '@phosphor-icons/react';
 import { marketingFetch } from '../api';
 import { PlanReport } from '../workflow/PlanReport';
 import { printCampaignInsightsPdf } from '../reporting/campaignInsightsPdf';
 import { CampaignAdsDetailsPanel } from '../reporting/CampaignAdsDetailsPanel';
+import { CampaignMultiPicker } from '../reporting/CampaignMultiPicker';
 import { countText, moneyText, percentText, qualityLabel, platformText, type CampaignOption, type CampaignInsightReport } from '../reporting/campaignInsightsTypes';
 import '../reporting/campaignInsights.css';
 
 export function MarketingCampaignReportsPage() {
   const [options,setOptions] = useState<CampaignOption[]>([]);
-  const [campaignSearch,setCampaignSearch]=useState('');
   const [selected,setSelected] = useState<string[]>([]);
   const [kind,setKind] = useState<'initial'|'final'>('final');
   const [report,setReport] = useState<CampaignInsightReport|null>(null);
@@ -18,17 +18,18 @@ export function MarketingCampaignReportsPage() {
   const [loading,setLoading] = useState(false);
   const [error,setError] = useState('');
   const [optionsError,setOptionsError] = useState('');
+  const [optionsLoading,setOptionsLoading] = useState(true);
   useEffect(()=>{
     let active=true;
     const qs=new URLSearchParams({view:'marketing',mode:'options'});
     setOptionsError('');
+    setOptionsLoading(true);
     void marketingFetch<{campaigns:CampaignOption[]}>(`/api/campaign-insights?${qs}`)
       .then(payload=>{if(active){setOptions(payload.campaigns)}})
-      .catch(err=>{if(active)setOptionsError(String(err?.message||err))});
+      .catch(err=>{if(active)setOptionsError(String(err?.message||err))})
+      .finally(()=>{if(active)setOptionsLoading(false)});
     return ()=>{active=false};
   },[]);
-  const visibleCampaigns=useMemo(()=>options.filter(c=>`${c.name} ${c.planNo} ${c.accountName||''}`.toLowerCase().includes(campaignSearch.trim().toLowerCase())),[options,campaignSearch]);
-  const selectedNames=useMemo(()=>options.filter(x=>selected.includes(x.id)).map(x=>x.name),[options,selected]);
   async function load(which: 'initial'|'final'=kind) {
     setKind(which);setError('');setReport(null);setDetailCampaignId('');
     if(!selected.length){setError('اختر حملة واحدة على الأقل');return}
@@ -37,16 +38,15 @@ export function MarketingCampaignReportsPage() {
       const query=new URLSearchParams({view:'marketing',mode:which,keys:selected.join(',')});
       const data=await marketingFetch<CampaignInsightReport>(`/api/campaign-insights?${query}`);
       setReport(data);
-      // Single-campaign selection opens its real ads immediately; multiple
-      // campaigns remain individually expandable without duplicate requests.
-      if((data.campaigns||[]).length===1)setDetailCampaignId(data.campaigns![0].id);
+      // Individual ads and remote media are deliberately on demand: opening
+      // the report never triggers another heavy media API read.
     } catch(err){setError(err instanceof Error?err.message:'تعذر تحميل التقرير')}
     finally{setLoading(false)}
   }
   return <div className="mzj-ci" dir="rtl">
     <header className="ci-head"><h1><ChartBar size={26} weight="duotone"/> تقارير الحملات</h1></header>
     <section className="ci-panel ci-filters">
-      <div className="ci-picker"><label>الحملة أو الحملات</label><details><summary>{selectedNames.length?selectedNames.join('، '):'اختر حملة أو أكثر'} ({selected.length})</summary><div className="options"><input type="search" value={campaignSearch} onChange={e=>setCampaignSearch(e.target.value)} placeholder="بحث باسم الحملة أو المنصة أو الحساب" aria-label="بحث الحملات الإعلانية"/><label><input type="checkbox" checked={visibleCampaigns.length>0&&visibleCampaigns.every(c=>selected.includes(c.id))} onChange={ev=>setSelected(old=>ev.target.checked?[...new Set([...old,...visibleCampaigns.map(x=>x.id)])].slice(0,30):old.filter(key=>!visibleCampaigns.some(c=>c.id===key)))} />تحديد النتائج المعروضة (بحد أقصى 30)</label>{visibleCampaigns.map(option=><label key={option.id}><input type="checkbox" checked={selected.includes(option.id)} onChange={ev=>setSelected(old=>ev.target.checked?[...old.filter(id=>id!==option.id),option.id].slice(0,30):old.filter(id=>id!==option.id))}/>{option.planNo} — {option.name} ({option.accountName || option.accountId || 'حساب إعلاني'})</label>)}{!visibleCampaigns.length?<p className="ci-muted">لا توجد نتائج مطابقة للبحث.</p>:null}</div></details></div>
+      <CampaignMultiPicker options={options} selected={selected} onChange={setSelected} loading={optionsLoading}/>
       <button type="button" className="primary" disabled={loading} onClick={()=>void load()}><ArrowClockwise size={17}/> {loading?'جاري التحميل':'عرض التقرير'}</button>
       <button type="button" disabled={!report||loading} onClick={()=>{if(report)try{printCampaignInsightsPdf(report,kind)}catch(err){setError(err instanceof Error?err.message:'تعذر التصدير')}}}><FilePdf size={17}/> تصدير PDF</button>
     </section>

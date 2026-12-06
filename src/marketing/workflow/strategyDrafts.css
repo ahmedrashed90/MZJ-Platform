@@ -208,3 +208,12 @@
 .mkw-sd-review-note-actions small { color:#84695d; font-weight:400; }
 
 .mkw-products-filterbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.mkw-products-status-select{display:inline-flex;align-items:center;gap:10px;font-weight:700;color:#4A211C}.mkw-products-status-select select{min-width:190px;border:1px solid #d9c7bb;border-radius:10px;padding:9px 12px;background:#fffdfb;color:#4A211C}
+
+/* Campaign-link selection: compact filters and paged rows (RTL, Marketing only). */
+.mkw-strategy-link .mkw-campaign-quick-filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mkw-strategy-link .mkw-campaign-quick-filters select{min-height:38px;max-width:220px;min-width:135px;border-radius:8px;border:1px solid #d6c1ae;background:#f3e8dc;color:#4a211c;padding:7px}
+.mkw-strategy-link .mkw-campaign-quick-filters .mkw-search{flex:1 1 230px;display:flex;align-items:center;gap:7px;min-width:190px}
+.mkw-strategy-link .mkw-campaign-quick-filters .mkw-search input{flex:1;min-width:0}
+.mkw-strategy-link .mkw-campaign-current-choice{background:#f3e8dc;color:#4a211c;border-radius:8px;padding:8px 11px}
+.mkw-strategy-link .mkw-campaign-show-more{align-self:start}
+@media(max-width:650px){.mkw-strategy-link .mkw-campaign-quick-filters select{max-width:none;flex:1 1 155px}}

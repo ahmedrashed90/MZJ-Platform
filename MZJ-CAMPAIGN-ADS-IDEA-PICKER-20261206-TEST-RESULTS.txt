@@ -1,0 +1,35 @@
+MZJ Campaign Ad/Idea Picker — verification — 2026-12-06
+Baseline: MZJ-Platform-Full-20261205-DirectPublish-v3.zip
+
+PASS focused tests:
+- test-marketing-ad-idea-picker-20261206.mjs
+- test-marketing-campaign-ad-details-20261205.cjs
+- test-campaign-insights-20261204.mjs
+- test-campaign-report-provider-source-20261204.mjs
+- test-campaign-source-nov-20261204.mjs
+- test-campaign-source-only-stability-20261205.mjs
+- test-crm-campaign-picker-visible-20261204.mjs
+- test-campaign-report-plain-language-20261205.mjs
+- test-campaign-pdf-provider-20261204.mjs
+- test-campaign-worker-safe-20261204.mjs
+- test-marketing-campaign-report-20261021.mjs
+- check-api-imports.mjs
+- check-no-merge-conflicts.mjs
+- check-marketing-manual-publish-standalone-v1230.mjs
+- check-marketing-schema-upgrade-clean.cjs
+- check-marketing-publish-prep-errors-files-v1215.mjs
+- check-direct-social-publish-v11919.mjs
+
+PASS extra cross-feature tests:
+- test-marketing-plan-review-calendar-20261102.cjs
+- test-marketing-plan-review-funding-ui-20261102.cjs
+- test-marketing-plan-reviewers-20261102.cjs
+- test-marketing-plan-executor-dates-campaign-draft-20261124.cjs
+- test-marketing-campaign-summary-export-fullscreen-20261101.cjs
+- test-marketing-utm-snap-publishing-date-20261104.cjs
+- test-marketing-agenda-report-visible-parity-20261103.cjs
+- test-marketing-tiktok-ads-full-builder-20261021.mjs (36/36 checks)
+
+PASS TypeScript/TSX syntax transpile for changed/new components and modules. TypeScript full semantic typecheck and application bundle/build NOT RUN here: dependencies needed for full Vercel build are not installed in this container.
+PASS complete-source comparison: all original baseline entries accounted for; only targeted files changed and a few source/test/docs files added.
+NOT TESTED: Vercel real deployment, migration against live PostgreSQL, provider OAuth on production MZJ domain, benchmark of end-user page time. No production write operations executed.

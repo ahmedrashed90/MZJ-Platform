@@ -38,3 +38,60 @@
 .mzj-ci .ci-ad-open{display:flex;align-items:center;gap:6px;color:#4a211c;font-size:12px;text-decoration:underline;font-weight:700}
 .mzj-ci .ci-ad-footnote{font-size:11px;color:#73594e}
 @media(max-width:670px){.mzj-ci .ci-ad-item{grid-template-columns:minmax(0,1fr)}.mzj-ci .ci-ad-preview{max-width:280px}.mzj-ci .ci-ad-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Fast RTL campaign picker: no heavy thumbnails or giant checkbox lists on open. */
+.mzj-ci .ci-campaign-picker{position:relative;flex:1 1 360px;min-width:min(320px,100%);max-width:680px;display:grid;gap:7px}
+.mzj-ci .ci-campaign-picker-trigger{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:right;background:#f3e8dc;font-weight:750;min-height:44px}
+.mzj-ci .ci-campaign-selected{display:flex;gap:5px;align-items:center;flex-wrap:wrap;max-height:72px;overflow:auto}
+.mzj-ci .ci-campaign-selected>span{display:flex;align-items:center;gap:5px;min-width:0;max-width:210px;padding:3px 7px;border-radius:6px;background:#f3e8dc;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mzj-ci .ci-campaign-selected span button{padding:0;border:0;background:transparent;min-height:18px;height:18px;flex-shrink:0}
+.mzj-ci .ci-clear-campaigns{padding:3px 5px;min-height:24px;border:0;background:transparent;font-size:11px;text-decoration:underline}
+.mzj-ci .ci-campaign-picker-popup{position:absolute;top:calc(100% + 4px);right:0;left:0;z-index:40;border:1px solid #d6bca8;box-shadow:0 15px 36px #4a211c33;background:#f8f1e8;border-radius:12px;display:grid;gap:9px;padding:11px;max-width:min(94vw,680px)}
+.mzj-ci .ci-campaign-platforms{display:flex;gap:6px;flex-wrap:wrap}
+.mzj-ci .ci-campaign-platforms button{padding:6px 9px;min-height:32px;background:#efe3d7;border-color:#e0cdbd;font-size:12px;display:inline-flex;align-items:center;gap:6px}
+.mzj-ci .ci-campaign-platforms button.active{background:#4a211c;color:#f3e8dc;border-color:#4a211c}
+.mzj-ci .ci-campaign-platforms small{opacity:.75}
+.mzj-ci .ci-campaign-search-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mzj-ci .ci-campaign-search-line .ci-searchbox{display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid #d8c3b1;border-radius:8px;background:#fffaf6;flex:1;min-width:170px}
+.mzj-ci .ci-campaign-search-line .ci-searchbox input{padding:8px 0;flex:1;min-width:0;border:0;background:transparent;outline:0;min-height:36px}
+.mzj-ci .ci-campaign-search-line select{flex:0 1 200px;max-width:100%;min-height:36px;font-size:12px}
+.mzj-ci .ci-picker-results-header{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:#775a4c}
+.mzj-ci .ci-picker-results-header button{padding:5px;min-height:30px;border:0;background:transparent;font-size:11px;display:flex;align-items:center;gap:4px}
+.mzj-ci .ci-campaign-results{overflow-y:auto;max-height:min(40vh,330px);overscroll-behavior:contain;display:grid;gap:3px}
+.mzj-ci .ci-campaign-choice{display:flex;align-items:center;gap:9px;background:#fffaf6;padding:10px 9px;border:1px solid #e9dace;border-radius:8px;font-size:12px;cursor:pointer;min-width:0}
+.mzj-ci .ci-campaign-choice:hover{border-color:#8d6050}
+.mzj-ci .ci-campaign-choice input{min-height:16px;width:16px;height:16px;flex:0 0 16px;accent-color:#4a211c;margin:0}
+.mzj-ci .ci-campaign-choice-name{min-width:0;display:grid;gap:3px;flex:1}
+.mzj-ci .ci-campaign-choice-name strong{white-space:normal;overflow-wrap:anywhere;font-size:12px}
+.mzj-ci .ci-campaign-choice-name small{font-weight:400;color:#80665a;font-size:11px}
+.mzj-ci .ci-more-campaigns,.mzj-ci .ci-more-ads{background:#f3e8dc!important;border:1px solid #d8c3b1!important;color:#4a211c!important}
+.mzj-ci .ci-campaign-picker-bottom{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid #decbbc;padding-top:8px}
+.mzj-ci .ci-campaign-picker-bottom small{color:#796257;font-size:11px}
+.mzj-ci .ci-preview-cover{position:relative;min-height:155px}
+.mzj-ci .ci-preview-cover img{width:100%;height:155px;object-fit:contain;border-radius:9px;background:#ede4dc}
+.mzj-ci .ci-preview-cover button.ci-video-play{position:absolute;inset:auto 8px 8px 8px;background:#4a211c;color:#f3e8dc;min-height:30px;font-size:11px}
+@media(max-width:660px){.mzj-ci .ci-campaign-picker-popup{max-width:calc(100vw - 28px)}.mzj-ci .ci-campaign-search-line select{flex:1 1 100%}.mzj-ci .ci-campaign-picker-bottom{flex-wrap:wrap}}
+
+/* Approved-idea selection is an isolated metadata action; ad details stay read-only. */
+.mzj-ci .ci-link-toolbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:#fffaf6;padding:10px;border:1px solid #e1cbbc;border-radius:9px}
+.mzj-ci .ci-link-toolbar strong{flex:1;font-size:12px;min-width:170px}
+.mzj-ci .ci-link-success{color:#2f6547;background:#edf4ec;padding:9px;border-radius:6px;font-size:12px}
+.mzj-ci .ci-link-editor{display:grid;gap:10px;padding:12px;background:#fffaf6;border:1px solid #b7957f;border-radius:12px}
+.mzj-ci .ci-link-editor>label input{width:100%}
+.mzj-ci .ci-idea-list{display:grid;gap:5px;max-height:240px;overflow:auto;overscroll-behavior:contain}
+.mzj-ci .ci-idea-list label{display:flex;align-items:center;gap:9px;padding:9px;border:1px solid #e1cfc0;border-radius:7px;cursor:pointer}
+.mzj-ci .ci-idea-list label.chosen{border-color:#4a211c;background:#f3e8dc}
+.mzj-ci .ci-idea-list label input{min-height:16px;accent-color:#4a211c}
+.mzj-ci .ci-idea-list label span{display:grid;gap:3px;overflow-wrap:anywhere}
+.mzj-ci .ci-idea-list label small{color:#80665a;font-size:11px}
+.mzj-ci .ci-link-actions{display:flex;gap:9px;flex-wrap:wrap}
+.mzj-ci .ci-ad-item{position:relative}
+.mzj-ci .ci-ad-select{position:absolute;left:10px;top:10px;padding:4px 6px;border-radius:7px;background:#f3e8dc;display:flex;gap:5px;align-items:center;font-size:11px}
+.mzj-ci .ci-ad-select input{min-height:16px;accent-color:#4a211c}
+.mzj-ci .ci-ad-linked{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:6px 9px;background:#efe9dd;border:1px solid #ded1bd;border-radius:8px;font-size:12px}
+.mzj-ci .ci-ad-linked button{padding:4px 7px;min-height:24px;font-size:11px}
+
+/* One compact per-idea report, calculated from verified and linked ad identities. */
+.mzj-ci .ci-linked-summary{border:1px solid #dfccbc;border-radius:10px;background:#fffaf6}
+.mzj-ci .ci-linked-summary td:first-child{white-space:normal;min-width:180px}
+.mzj-ci .ci-linked-summary td small{display:block;color:#80665a;font-size:11px;margin-top:2px}

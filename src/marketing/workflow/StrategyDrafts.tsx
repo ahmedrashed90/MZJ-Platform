@@ -429,8 +429,9 @@ export function StrategyLineCopyModal({ line, onClose, onChanged }: { line: Work
  * «نشر في الموعد» / «تأخر في النشر». */
 export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines: WorkPlanLine[]; onClose: () => void; onChanged: () => void }) {
   const today = new Date().toISOString().slice(0, 10);
-  // أوسع فترة يسمح بها تقرير الحملات (365 يومًا؛ الحد الأقصى 366) حتى تظهر كل الحملات الحديثة
-  const from = new Date(Date.parse(`${today}T12:00:00Z`) - 365 * 86400000).toISOString().slice(0, 10);
+  // Show current campaigns first: initial read is deliberately narrower.
+  // Older campaigns remain available through the existing "تحميل حملات أقدم" action.
+  const from = new Date(Date.parse(`${today}T12:00:00Z`) - 120 * 86400000).toISOString().slice(0, 10);
   // لو كل السطور على منصة واحدة، نفلتر قائمة الحملات على محوّل التقرير المقابل.
   // يوتيوب وجوجل يُنشران إعلانات عبر حساب Google Ads، وفيسبوك وانستجرام عبر Meta،
   // فتُطابَق منصة النشر مع كود المحوّل الموحّد (google / meta / tiktok / snapchat).
@@ -449,6 +450,9 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
   const [historyLoading, setHistoryLoading] = useState(false);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const [search, setSearch] = useState(''), [selectedKey, setSelectedKey] = useState('');
+  const [platformFilter,setPlatformFilter] = useState('all');
+  const [accountFilter,setAccountFilter] = useState('all');
+  const [visibleCount,setVisibleCount] = useState(25);
   const [lineIds, setLineIds] = useState<string[]>(() => lines.filter(line => !line.strategy_campaign_link).map(line => line.id));
   useEffect(() => {
     let active = true;
@@ -486,10 +490,23 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'تعذر قراءة الحملات الأقدم'); }
     finally { setHistoryLoading(false); }
   }
-  const term = search.trim().toLocaleLowerCase();
-  const rows: CampaignReportRow[] = (report?.rows || []).filter(row =>
-    (!singlePlatform || String(row.platform || '').toLowerCase() === singlePlatform) &&
-    (!term || `${row.campaignName} ${row.accountName} ${row.platformName}`.toLocaleLowerCase().includes(term)));
+  const platforms=useMemo(()=>[...new Set((report?.rows||[])
+    .filter(row=>!singlePlatform||row.platform===singlePlatform)
+    .map(row=>row.platform).filter(Boolean))],[report,singlePlatform]);
+  const accounts=useMemo(()=>[...new Map((report?.rows||[])
+    .filter(row=>(!singlePlatform||row.platform===singlePlatform)&&(platformFilter==='all'||row.platform===platformFilter))
+    .map(row=>[`${row.platform}:${row.accountId}`,{id:`${row.platform}:${row.accountId}`,name:row.accountName||'حساب إعلاني'}])).values()],
+    [report,singlePlatform,platformFilter]);
+  const rows=useMemo(()=>{
+    const term = search.trim().toLocaleLowerCase('ar');
+    return (report?.rows||[]).filter(row=>
+      (!singlePlatform || row.platform===singlePlatform) &&
+      (platformFilter==='all'||row.platform===platformFilter) &&
+      (accountFilter==='all'||`${row.platform}:${row.accountId}`===accountFilter) &&
+      (!term||`${row.campaignName} ${row.accountName} ${row.platformName}`.toLocaleLowerCase('ar').includes(term)))
+      .sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')) || a.campaignName.localeCompare(b.campaignName,'ar'));
+  },[report,singlePlatform,platformFilter,accountFilter,search]);
+  useEffect(()=>{setVisibleCount(25)},[search,platformFilter,accountFilter]);
   const selected = (report?.rows || []).find(row => row.key === selectedKey) || null;
   async function save() {
     if (!selected || !lineIds.length || busy) return;
@@ -516,17 +533,29 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
           <td>{line.strategy_campaign_link ? <span className={`mkw-publish-timing ${line.publication_timing === 'late' ? 'is-late' : 'is-on-time'}`}>مرتبطة: {line.strategy_campaign_link.campaignName} · {showDate(line.strategy_campaign_link.linkedOn)}</span> : <span className="mkw-publish-timing is-pending">غير مرتبطة</span>}</td>
         </tr>)}</tbody>
       </table></div>
-      <label className="mkw-search"><input placeholder="ابحث باسم الحملة أو الحساب" value={search} onChange={event => setSearch(event.target.value)}/></label>
-      <p className="mkw-muted">يعرض {rows.length} حملة مطابقة من بيانات المنصات للفترة من {showDate(oldestDate)} إلى {showDate(today)}. الحملات الأقدم متاحة بالتحميل الإضافي؛ بعض المنصات لا تُرجع حملات بلا نشاط خلال الفترة.</p>
+      <div className="mkw-campaign-quick-filters">
+        {!singlePlatform&&platforms.length>1?<select aria-label="منصة الحملة" value={platformFilter} onChange={event=>{setPlatformFilter(event.target.value);setAccountFilter('all')}}>
+          <option value="all">كل المنصات</option>{platforms.map(code=><option key={code} value={code}>{(report?.rows||[]).find(row=>row.platform===code)?.platformName||code}</option>)}
+        </select>:null}
+        {accounts.length>1?<select aria-label="الحساب الإعلاني" value={accountFilter} onChange={event=>setAccountFilter(event.target.value)}>
+          <option value="all">كل الحسابات</option>{accounts.map(account=><option key={account.id} value={account.id}>{account.name}</option>)}
+        </select>:null}
+        <label className="mkw-search"><MagnifyingGlass size={17}/><input type="search" placeholder="ابحث باسم الحملة..." value={search} onChange={event => setSearch(event.target.value)}/></label>
+      </div>
+      {selected?<p className="mkw-campaign-current-choice">الحملة المختارة: <strong>{selected.campaignName}</strong></p>:null}
+      <p className="mkw-muted">{rows.length} حملة مطابقة · الأحدث أولًا · الفترة من {showDate(oldestDate)} إلى {showDate(today)}</p>
       {report?.providers.some(provider => (!singlePlatform || provider.platform === singlePlatform) && (provider.incomplete || provider.status !== 'ready')) &&
         <WorkAlert>بعض نتائج المنصة غير مكتملة أو الربط غير متاح. القائمة تعرض الحملات التي أعادتها المنصة فقط؛ راجع تقرير الحملات وحالة الربط.</WorkAlert>}
       {loading ? <Empty>جاري قراءة الحملات من المنصات الإعلانية…</Empty> : <div className="mkw-strategy-link-list" role="radiogroup" aria-label="حملات تقارير الحملات">
-        {rows.map(row => <label key={row.key} className={row.key === selectedKey ? 'is-checked' : ''}>
+        {rows.slice(0,visibleCount).map(row => <label key={row.key} className={row.key === selectedKey ? 'is-checked' : ''}>
           <input type="radio" name="strategy-campaign" checked={row.key === selectedKey} onChange={() => setSelectedKey(row.key)}/>
           <span><strong>{row.campaignName}</strong><small>{row.platformName} · {row.accountName}</small></span>
         </label>)}
         {!rows.length && <Empty>{singlePlatform ? `لا توجد حملات لمنصة ${platformLabel} في تقارير الحملات.` : 'لا توجد حملات في تقارير الحملات.'}</Empty>}
       </div>}
+      {rows.length>visibleCount?<button type="button" className="secondary mkw-campaign-show-more" onClick={()=>setVisibleCount(count=>count+25)}>
+        عرض {Math.min(25,rows.length-visibleCount)} حملة إضافية
+      </button>:null}
       <div className="mkw-actions">
         <button type="button" className="secondary" disabled={historyLoading || loading} onClick={() => void loadOlderCampaigns()}>{historyLoading ? 'جاري تحميل الحملات الأقدم…' : 'تحميل حملات أقدم'}</button>
         <button type="button" className="primary" disabled={busy || !selected || !lineIds.length} onClick={() => void save()}><LinkSimple size={17}/>ربط {lineIds.length} منشور بالحملة المختارة</button>
