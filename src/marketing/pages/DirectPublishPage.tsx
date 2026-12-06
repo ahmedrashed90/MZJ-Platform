@@ -1,6 +1,11 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowClockwise,
+  ArrowRight,
+  CaretDown,
+  ImageSquare,
+  PlayCircle,
+  VideoCamera,
   ChartBar,
   CheckCircle,
   FacebookLogo,
@@ -20,6 +25,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { hasPermission } from "../../systemAccess";
 import { marketingDate, marketingFetch } from "../api";
 import { MarketingAlert, MarketingPage } from "../components/MarketingPage";
+import { creativeCountsByGroup, visibleCreativeAds } from "./direct-campaign-display";
 import "./direct-publish.css";
 
 type Provider = "tiktok" | "snapchat" | "meta";
@@ -213,7 +219,7 @@ function PostsList({ provider, posts, onRefresh, refreshing }: { provider: Provi
         </button>
       </div>
       {!posts.length ? <p className="dp-muted">لا توجد منشورات بعد على {PROVIDER_META[provider].label} من هذه الصفحة.</p> : (
-        <div className="dp-table-wrap">
+        <div className="dp-table-wrap" tabIndex={0}>
           <table className="dp-table">
             <thead><tr><th>التاريخ</th><th>النوع</th><th>النص</th><th>الملف</th><th>الحالة</th><th>الرابط</th></tr></thead>
             <tbody>
@@ -246,7 +252,7 @@ function ConnectionCard({ provider, state, canManage, onConnect, onDisconnect, b
         <div className="dp-connection-copy">
           <h3>{PROVIDER_META[provider].label}</h3>
           {connection.connected ? (
-            <p><CheckCircle size={16} weight="fill" className="dp-ok" /> مربوط: <b>{connection.accountName || connection.username}</b>{connection.username ? ` (@${connection.username})` : ""} · منذ {marketingDate(connection.connectedAtIso)}</p>
+            <p><span className="dp-connection-state"><CheckCircle size={15} weight="fill" className="dp-ok" /> مرتبط</span><span className="dp-account-name" title={connection.accountName || connection.username}>{connection.accountName || connection.username}</span>{connection.username ? <span className="dp-muted dp-account-name" title={connection.username}>@{connection.username}</span> : null}<small className="dp-muted">منذ {marketingDate(connection.connectedAtIso)}</small></p>
           ) : <p className="dp-muted">غير مربوط بعد</p>}
           {connection.lastError ? <p className="dp-error-text"><WarningCircle size={15} /> {connection.lastError}</p> : null}
         </div>
@@ -508,7 +514,7 @@ function TikTokInsights() {
       ) : null}
       {data?.videosError ? <p className="dp-muted">{data.videosError}</p> : null}
       {data?.videos?.length ? (
-        <div className="dp-table-wrap">
+        <div className="dp-table-wrap" tabIndex={0}>
           <table className="dp-table">
             <thead><tr><th>الفيديو</th><th>التاريخ</th><th>المشاهدات</th><th>الإعجابات</th><th>التعليقات</th><th>المشاركات</th></tr></thead>
             <tbody>{data.videos.map((video: any) => (
@@ -778,7 +784,7 @@ function MetaInsights() {
           {data.instagramMedia?.length ? (
             <>
               <h4 className="dp-subtitle"><InstagramLogo size={16} /> آخر منشورات إنستجرام</h4>
-              <div className="dp-table-wrap"><table className="dp-table">
+              <div className="dp-table-wrap" tabIndex={0}><table className="dp-table">
                 <thead><tr><th>المنشور</th><th>التاريخ</th><th>المشاهدات</th><th>الوصول</th><th>الإعجابات</th><th>التعليقات</th><th>الحفظ</th><th>المشاركات</th></tr></thead>
                 <tbody>{data.instagramMedia.map((item: any) => (
                   <tr key={item.id}><td className="dp-media-cell">{item.imageUrl ? <img src={item.imageUrl} alt="" /> : null}<a href={item.url} target="_blank" rel="noreferrer">{(item.text || item.type || item.id).slice(0, 70)}</a></td>
@@ -790,7 +796,7 @@ function MetaInsights() {
           {data.facebookPosts?.length ? (
             <>
               <h4 className="dp-subtitle"><FacebookLogo size={16} /> آخر منشورات فيسبوك</h4>
-              <div className="dp-table-wrap"><table className="dp-table">
+              <div className="dp-table-wrap" tabIndex={0}><table className="dp-table">
                 <thead><tr><th>المنشور</th><th>التاريخ</th><th>التفاعلات</th><th>التعليقات</th><th>المشاركات</th></tr></thead>
                 <tbody>{data.facebookPosts.map((item: any) => (
                   <tr key={item.id}><td className="dp-media-cell">{item.imageUrl ? <img src={item.imageUrl} alt="" /> : null}<a href={item.url} target="_blank" rel="noreferrer">{(item.text || item.id).slice(0, 70)}</a></td>
@@ -826,27 +832,27 @@ function SnapchatAdsPanel() {
   useEffect(() => { void load(); }, [load]);
   const currency = data?.currency || "";
   return (
-    <section className="dp-card">
+    <section className="dp-card dp-campaigns">
       <div className="dp-card-head">
-        <h3><Megaphone size={18} /> الحملات الإعلانية (قراءة فقط)</h3>
+        <h3><Megaphone size={18} /> الحملات الإعلانية <small className="dp-readonly">قراءة فقط</small></h3>
         <div className="dp-inline-controls">
           {data?.accounts?.length ? (
-            <select value={account} onChange={(event) => { setAccount(event.target.value); void load(event.target.value, preset); }} disabled={loading}>
+            <select aria-label="الحساب الإعلاني" value={account} onChange={(event) => { setAccount(event.target.value); void load(event.target.value, preset); }} disabled={loading}>
               {data.accounts.map((item: any) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
             </select>
           ) : null}
           <span className="dp-muted">إجمالي مدة الحملة</span>
-          <button type="button" className="secondary compact-button" onClick={() => void load(account, preset)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />}</button>
+          <button type="button" className="secondary compact-button" onClick={() => void load(account, preset)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button>
         </div>
       </div>
       {error ? <MarketingAlert>{error}</MarketingAlert> : null}
       {data && !data.campaigns?.length ? <p className="dp-muted">لا توجد حملات في هذا الحساب الإعلاني.</p> : null}
       {data?.campaigns?.length ? (
-        <div className="dp-table-wrap"><table className="dp-table">
+        <div className="dp-table-wrap" tabIndex={0} aria-label="جدول حملات سناب شات"><table className="dp-table dp-snap-campaign-table">
           <thead><tr><th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الظهور</th><th>السوايب</th><th>مشاهدات الفيديو</th><th>الصرف</th></tr></thead>
           <tbody>{data.campaigns.map((campaign: any) => (
             <tr key={campaign.id}>
-              <td>{campaign.name}</td><td>{campaign.status}</td><td>{campaign.objective || "—"}</td><td>{number(campaign.impressions)}</td>
+              <td className="dp-text-cell"><b dir="auto">{campaign.name}</b></td><td><DeliveryBadge status={String(campaign.status || "")} /></td><td>{campaign.objective || "—"}</td><td>{number(campaign.impressions)}</td>
               <td>{number(campaign.swipes)}</td><td>{number(campaign.videoViews)}</td>
               <td>{money(campaign.spend, currency)}{campaign.statsError ? <small className="dp-error-text">{campaign.statsError}</small> : null}</td>
             </tr>
@@ -931,7 +937,7 @@ function TikTokAdsConnection({ connection, onChanged }: { connection: any; onCha
   if (connection.connected) {
     return (
       <div className="dp-ads-connection">
-        <span><CheckCircle size={16} weight="fill" className="dp-ok" /> TikTok for Business مربوط: <b>{connection.accountName}</b> (قراءة فقط)</span>
+        <div className="dp-ads-connection-info"><span className="dp-connection-state"><CheckCircle size={16} weight="fill" className="dp-ok" /> TikTok for Business</span><span className="dp-account-name" title={connection.accountName}>{connection.accountName}</span><small className="dp-muted">قراءة فقط</small></div>
         <button type="button" className="secondary compact-button" disabled={busy} onClick={() => void connect()}><LinkSimple size={15} /> إعادة الربط</button>
         <button type="button" className="secondary compact-button" disabled={busy} onClick={() => void disconnect()}><LinkBreak size={15} /> فصل</button>
         {error ? <MarketingAlert>{error}</MarketingAlert> : null}
@@ -981,11 +987,95 @@ type DirectCampaignDetails = {
 const DIRECT_CREATIVE_KINDS: Record<string, string> = {
   video: "فيديو", image: "صورة", carousel: "كاروسيل", unknown: "نوع غير محدد",
 };
+const DIRECT_DELIVERY_LABELS: Record<string, string> = {
+  ...META_STATUS_LABELS,
+  ENABLE: "مفعّل", DISABLE: "متوقف",
+  AD_STATUS_DELIVERY_OK: "نشط", ADGROUP_STATUS_DELIVERY_OK: "نشطة",
+  AD_STATUS_PAUSED: "متوقف", ADGROUP_STATUS_PAUSED: "متوقفة",
+};
+function DeliveryBadge({ status }: { status: string }) {
+  const tone = ["ACTIVE", "ENABLE", "AD_STATUS_DELIVERY_OK", "ADGROUP_STATUS_DELIVERY_OK"].includes(status)
+    ? "active" : status === "DISABLE" || status.includes("PAUSED") ? "paused" : metaStatusGroup(status);
+  return <span className={`dp-status dp-meta-${tone}`} title={status || undefined}>{DIRECT_DELIVERY_LABELS[status] || status || "غير متاحة"}</span>;
+}
 function directAdMoney(value: number | null | undefined, currency: string) {
   return value === null || value === undefined ? "—" : money(value, currency);
 }
-function DirectCampaignHierarchy({ provider, campaign, period, since, until }: {
-  provider: "meta" | "tiktok"; campaign: AdCampaign; period: string; since: string; until: string;
+function CreativeThumbnail({ ad }: { ad: DirectAdCreative }) {
+  const sources = [...new Set([ad.thumbnailUrl, ...(ad.mediaUrls || [])].filter(Boolean))];
+  const [failed, setFailed] = useState<string[]>([]);
+  const source = sources.find((url) => !failed.includes(url));
+  return (
+    <span className="dp-drill-thumb">
+      {source ? <img src={source} loading="lazy" alt="" onError={() => setFailed((previous) => [...previous, source])} /> : (
+        <span className="dp-thumb-empty">{ad.kind === "video" ? <VideoCamera size={24} /> : <ImageSquare size={24} />}<small>{ad.videoUrl ? "معاينة الفيديو" : "لا توجد معاينة"}</small></span>
+      )}
+      {ad.videoUrl ? <span className="dp-thumb-play"><PlayCircle size={24} weight="fill" /></span> : null}
+    </span>
+  );
+}
+function CreativeImage({ url, index }: { url: string; index: number }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? <div className="dp-media-unavailable"><ImageSquare size={22} /> الصورة غير متاحة</div> : (
+    <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`فتح صورة الكرييتيف ${index + 1}`}>
+      <img src={url} loading="lazy" alt={`صورة الكرييتيف ${index + 1}`} onError={() => setFailed(true)} />
+    </a>
+  );
+}
+function CreativeVideo({ ad }: { ad: DirectAdCreative }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? <p className="dp-media-unavailable"><VideoCamera size={22} /> تعذر تشغيل المعاينة من المنصة.</p> : (
+    <video src={ad.videoUrl} controls playsInline preload="none" poster={ad.thumbnailUrl || undefined} onError={() => setFailed(true)} />
+  );
+}
+function CreativeDetails({ ad, currency, selected }: { ad: DirectAdCreative; currency: string; selected?: DirectAdGroup }) {
+  const mediaImages = [...new Set((ad.mediaUrls || []).filter(Boolean))];
+  const uniqueImages = mediaImages.length ? mediaImages : ad.thumbnailUrl ? [ad.thumbnailUrl] : [];
+  const stats = [
+    ["المصروف", directAdMoney(ad.spend, currency)],
+    [ad.resultLabel || "النتائج", number(ad.results)],
+    ["تكلفة النتيجة", directAdMoney(ad.costPerResult, currency)],
+    ["مرات الظهور", number(ad.impressions)], ["الوصول", number(ad.reach)], ["النقرات", number(ad.clicks)],
+    ["العملاء المحتملون", number(ad.leads)], ["مشاهدات الفيديو", number(ad.videoViews)], ["التفاعل", number(ad.interactions)],
+    ...(ad.ctr != null ? [["CTR", `${number(ad.ctr)}%`]] : []),
+  ];
+  return (
+    <div className="dp-drill-ad-details">
+      <div className="dp-drill-stats">
+        {stats.map(([label, value], index) => <div key={`${index}:${label}`}><small>{label}</small><b dir="ltr">{value}</b></div>)}
+      </div>
+      <div className="dp-creative-content">
+        <div className="dp-creative-preview">
+          <h5>معاينة المحتوى</h5>
+          <div className="dp-drill-media">
+            {ad.videoUrl ? <CreativeVideo key={ad.videoUrl} ad={ad} /> : null}
+            {uniqueImages.map((url, index) => <CreativeImage key={url} url={url} index={index} />)}
+            {!uniqueImages.length && !ad.videoUrl ? <div className="dp-media-unavailable"><ImageSquare size={28} /> لم توفر المنصة رابط معاينة لهذا الإعلان.</div> : null}
+          </div>
+        </div>
+        <div className="dp-creative-information">
+          <h5>بيانات الإعلان</h5>
+          <dl className="dp-drill-meta">
+            <div className="dp-drill-meta-full"><dt>اسم الإعلان</dt><dd dir="auto">{ad.name}</dd></div>
+            <div><dt>معرف الإعلان</dt><dd dir="ltr">{ad.adId}</dd></div>
+            <div><dt>اسم المجموعة</dt><dd dir="auto">{ad.groupName || selected?.groupName || "—"}</dd></div>
+            <div><dt>معرف المجموعة</dt><dd dir="ltr">{ad.groupId || "—"}</dd></div>
+            <div><dt>معرف الكرييتيف</dt><dd dir="ltr">{ad.creativeId || "—"}</dd></div>
+            {ad.creativeName ? <div className="dp-drill-meta-full"><dt>اسم الكرييتيف</dt><dd dir="auto">{ad.creativeName}</dd></div> : null}
+            {ad.postId ? <div><dt>معرف المنشور</dt><dd dir="ltr">{ad.postId}</dd></div> : null}
+            <div><dt>تاريخ الإنشاء</dt><dd dir="auto">{ad.createdAt || "—"}</dd></div>
+            <div><dt>آخر تعديل</dt><dd dir="auto">{ad.updatedAt || "—"}</dd></div>
+            {ad.callToAction ? <div><dt>زر الإجراء</dt><dd dir="auto">{ad.callToAction}</dd></div> : null}
+            {ad.adText ? <div className="dp-drill-meta-full"><dt>النص الإعلاني</dt><dd dir="auto">{ad.adText}</dd></div> : null}
+            {ad.destinationUrl ? <div className="dp-drill-meta-full"><dt>رابط الإعلان</dt><dd><a href={ad.destinationUrl} target="_blank" rel="noopener noreferrer">فتح الرابط الأصلي</a></dd></div> : null}
+          </dl>
+        </div>
+      </div>
+    </div>
+  );
+}
+function DirectCampaignHierarchy({ provider, campaign, period, since, until, onBack }: {
+  provider: "meta" | "tiktok"; campaign: AdCampaign; period: string; since: string; until: string; onBack: () => void;
 }) {
   const [details, setDetails] = useState<DirectCampaignDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1007,7 +1097,9 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until }: {
     void api<DirectCampaignDetails>(request).then((payload) => {
       if (!current) return;
       setDetails(payload);
-      setSelectedGroup(payload.groups[0]?.groupId || "");
+      const visible = visibleCreativeAds(payload.ads);
+      const counts = creativeCountsByGroup(visible);
+      setSelectedGroup(payload.groups.find((group) => counts.has(group.groupId))?.groupId || payload.groups[0]?.groupId || "");
       setExpandedAd(null);
     }).catch((failure: any) => { if (current) setError(failure?.message || "تعذر قراءة تفاصيل الإعلانات");
     }).finally(() => { if (current) setLoading(false); });
@@ -1016,112 +1108,85 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until }: {
 
   const groups = details?.groups || [];
   const ads = details?.ads || [];
-  const groupAds = selectedGroup ? ads.filter((ad) => ad.groupId === selectedGroup) : ads;
+  const visibleAds = useMemo(() => visibleCreativeAds(details?.ads || []), [details]);
+  const groupCounts = useMemo(() => creativeCountsByGroup(visibleAds), [visibleAds]);
+  const groupAds = selectedGroup ? visibleAds.filter((ad) => ad.groupId === selectedGroup) : visibleAds;
+  const hiddenCount = ads.length - visibleAds.length;
   const selected = groups.find((group) => group.groupId === selectedGroup);
   const periodLabel = period === "custom" ? `${since} — ${until}` : META_PERIODS.find((item) => item.value === period)?.label || period;
   return (
     <div className="dp-drilldown" dir="rtl">
       <div className="dp-drill-head">
-        <div>
-          <h4>المجموعات الإعلانية والكرييتيفات — {campaign.name}</h4>
-          <p>الحساب: {campaign.accountName} · أداء الإعلانات خلال {periodLabel} · عرض مباشر من الحساب الإعلاني (قراءة فقط)</p>
+        <div className="dp-drill-heading">
+          <button type="button" className="dp-back-button" onClick={onBack}><ArrowRight size={16} /> الحملات</button>
+          <h4 dir="auto">{campaign.name}</h4>
+          <div className="dp-drill-context"><span title={campaign.accountName} className="dp-account-name">{campaign.accountName}</span><span>{periodLabel}</span><span>قراءة فقط</span></div>
         </div>
         <button type="button" className="secondary compact-button" disabled={loading} onClick={() => setReloadKey((key) => key + 1)}>
           {loading ? <SpinnerGap size={16} className="marketing-spin" /> : <ArrowClockwise size={16} />} تحديث التفاصيل
         </button>
       </div>
-      {loading ? <div className="dp-drill-pending"><SpinnerGap size={18} className="marketing-spin" /> جاري قراءة المجموعات والإعلانات والكرييتيفات من المنصة…</div> : null}
-      {error ? <div className="dp-drill-error" role="alert">{error} <button type="button" className="secondary compact-button" onClick={() => setReloadKey((key) => key + 1)}>إعادة المحاولة</button></div> : null}
+      {loading ? <div className="dp-drill-pending" role="status"><SpinnerGap size={18} className="marketing-spin" /> جاري قراءة المجموعات والإعلانات والكرييتيفات من المنصة…</div> : null}
+      {error ? <div className="dp-drill-error" role="alert"><span>{error}</span><button type="button" className="secondary compact-button" onClick={() => setReloadKey((key) => key + 1)}>إعادة المحاولة</button></div> : null}
       {details ? (
         <>
-          {details.warnings.map((warning, index) => <p key={`${index}:${warning}`} className="dp-drill-warning"><WarningCircle size={15} /> {warning}</p>)}
           <div className="dp-drill-counts">
-            <span><b>{number(groups.length)}</b> مجموعة إعلانية</span>
-            <span><b>{number(ads.length)}</b> إعلان / كرييتيف</span>
-            <span>المصروفات بالعملة الأصلية: <b>{details.currency || campaign.currency || "—"}</b></span>
+            <div><small>المجموعات الإعلانية</small><b>{number(groups.length)}</b></div>
+            <div><small>الإعلانات المعروضة</small><b>{number(visibleAds.length)}</b></div>
+            <div><small>عملة المصروفات</small><b dir="ltr">{details.currency || campaign.currency || "—"}</b></div>
           </div>
+          {details.warnings.length ? <details className="dp-drill-warnings"><summary><WarningCircle size={16} /> ملاحظات البيانات والمعاينات ({details.warnings.length})</summary>{details.warnings.map((warning, index) => <p key={`${index}:${warning}`}>{warning}</p>)}</details> : null}
+          <div className="dp-drill-section-title"><h5>المجموعات الإعلانية</h5><small>{number(groups.length)} مجموعة</small></div>
           {groups.length ? (
             <div className="dp-drill-groups" aria-label="مجموعات الحملة">
+              <button type="button" className={`dp-drill-group ${selectedGroup === "" ? "active" : ""}`} aria-pressed={selectedGroup === ""} onClick={() => { setSelectedGroup(""); setExpandedAd(null); }}><b>كل المجموعات</b><small>عرض كل الإعلانات المتاحة</small><span>{number(visibleAds.length)} إعلان</span></button>
               {groups.map((group) => (
                 <button key={group.groupId} type="button" className={`dp-drill-group ${selectedGroup === group.groupId ? "active" : ""}`}
                   aria-pressed={selectedGroup === group.groupId} onClick={() => { setSelectedGroup(group.groupId); setExpandedAd(null); }}>
-                  <b>{group.groupName}</b><small>{group.status || "حالة غير متاحة"}</small>
-                  <span>{number(group.adCount)} إعلان</span>
+                  <b dir="auto" title={group.groupName}>{group.groupName}</b><DeliveryBadge status={group.status} />
+                  <span className="dp-group-count">{number(groupCounts.get(group.groupId) || 0)} إعلان</span>
                 </button>
               ))}
             </div>
           ) : <p className="dp-muted">لم ترجع المنصة مجموعات إعلانية متاحة لهذه الحملة.</p>}
           {selected ? (
             <div className="dp-drill-group-info">
-              <strong>{selected.groupName}</strong>
+              <strong dir="auto">{selected.groupName}</strong>
               <small dir="ltr">Ad Group / Ad Set ID: {selected.groupId}</small>
               {selected.dailyBudget != null ? <small>الميزانية اليومية: {directAdMoney(selected.dailyBudget, details.currency)}</small> : null}
               {selected.lifetimeBudget != null ? <small>الميزانية الإجمالية: {directAdMoney(selected.lifetimeBudget, details.currency)}</small> : null}
               {selected.startTime ? <small>البداية: {marketingDate(selected.startTime)}</small> : null}
+              {selected.endTime ? <small>النهاية: {marketingDate(selected.endTime)}</small> : null}
             </div>
           ) : null}
+          <div className="dp-drill-section-title"><h5>الإعلانات والكرييتيفات</h5><small>{number(groupAds.length)} إعلان{hiddenCount ? ` · ${number(hiddenCount)} بدون نشاط مخفي في الحملة` : ""}</small></div>
           {groupAds.length ? (
             <div className="dp-drill-ad-list">
               {groupAds.map((ad) => {
                 const expanded = expandedAd === ad.adId;
-                const uniqueImages = [...new Set(ad.mediaUrls || [])];
                 return (
                   <article key={ad.adId} className={`dp-drill-ad ${expanded ? "open" : ""}`}>
                     <button type="button" className="dp-drill-ad-main" aria-expanded={expanded}
                       onClick={() => setExpandedAd(expanded ? null : ad.adId)}>
-                      <div className="dp-drill-thumb">{ad.thumbnailUrl ? <img src={ad.thumbnailUrl} loading="lazy" alt={`معاينة ${ad.name}`} /> : <span>لا توجد معاينة</span>}</div>
-                      <div className="dp-drill-ad-title">
-                        <b>{ad.name}</b>
-                        <small>{DIRECT_CREATIVE_KINDS[ad.kind] || ad.kind} · {ad.status || "الحالة غير متاحة"}</small>
-                        <small dir="ltr">Ad ID: {ad.adId}</small>
-                      </div>
-                      <div className="dp-drill-ad-mini">
-                        <span>المصروف <b>{directAdMoney(ad.spend, details.currency)}</b></span>
-                        <span>النتائج <b>{number(ad.results)}</b></span>
-                        <span>النقرات <b>{number(ad.clicks)}</b></span>
-                      </div>
-                      <span className="dp-drill-toggle">{expanded ? "إغلاق التفاصيل" : "فتح التفاصيل"}</span>
+                      <CreativeThumbnail ad={ad} />
+                      <span className="dp-drill-ad-title">
+                        <b dir="auto" title={ad.name}>{ad.name}</b>
+                        <span className="dp-ad-labels"><small>{DIRECT_CREATIVE_KINDS[ad.kind] || ad.kind}</small><DeliveryBadge status={ad.status} /></span>
+                        <small className="dp-ad-id" dir="ltr">Ad ID: {ad.adId}</small>
+                      </span>
+                      <span className="dp-drill-ad-mini">
+                        <span>المصروف <b dir="ltr">{directAdMoney(ad.spend, details.currency)}</b></span>
+                        <span>النتائج <b dir="ltr">{number(ad.results)}</b></span>
+                        <span>النقرات <b dir="ltr">{number(ad.clicks)}</b></span>
+                      </span>
+                      <span className="dp-drill-toggle">{expanded ? "إغلاق التفاصيل" : "فتح التفاصيل"}<CaretDown size={14} className={expanded ? "is-open" : ""} /></span>
                     </button>
-                    {expanded ? (
-                      <div className="dp-drill-ad-details">
-                        <div className="dp-drill-stats">
-                          {[
-                            ["المصروف", directAdMoney(ad.spend, details.currency)],
-                            [ad.resultLabel || "النتائج", number(ad.results)],
-                            ["تكلفة النتيجة", directAdMoney(ad.costPerResult, details.currency)],
-                            ["مرات الظهور", number(ad.impressions)],
-                            ["الوصول", number(ad.reach)],
-                            ["النقرات", number(ad.clicks)],
-                            ["العملاء المحتملون", number(ad.leads)],
-                            ["مشاهدات الفيديو", number(ad.videoViews)],
-                            ["التفاعل", number(ad.interactions)],
-                          ].map(([label, value]) => <div key={label}><small>{label}</small><b>{value}</b></div>)}
-                        </div>
-                        <div className="dp-drill-media">
-                          {ad.videoUrl ? <video src={ad.videoUrl} controls preload="none" poster={ad.thumbnailUrl || undefined} /> : null}
-                          {uniqueImages.length ? uniqueImages.map((url, index) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" aria-label={`فتح صورة الكرييتيف ${index + 1}`}>
-                            <img src={url} loading="lazy" alt={`صورة الكرييتيف ${index + 1}`} />
-                          </a>) : !ad.videoUrl ? <p className="dp-muted">لم توفر المنصة رابط معاينة للصورة أو الفيديو لهذا الإعلان.</p> : null}
-                        </div>
-                        <dl className="dp-drill-meta">
-                          <div><dt>اسم المجموعة</dt><dd>{ad.groupName || selected?.groupName || "—"}</dd></div>
-                          <div><dt>معرف المجموعة</dt><dd dir="ltr">{ad.groupId || "—"}</dd></div>
-                          <div><dt>معرف الكرييتيف</dt><dd dir="ltr">{ad.creativeId || "—"}</dd></div>
-                          {ad.creativeName ? <div><dt>اسم الكرييتيف</dt><dd>{ad.creativeName}</dd></div> : null}
-                          {ad.postId ? <div><dt>معرف المنشور</dt><dd dir="ltr">{ad.postId}</dd></div> : null}
-                          <div><dt>تاريخ الإنشاء</dt><dd>{ad.createdAt || "—"}</dd></div>
-                          <div><dt>آخر تعديل</dt><dd>{ad.updatedAt || "—"}</dd></div>
-                          {ad.callToAction ? <div><dt>زر الإجراء</dt><dd>{ad.callToAction}</dd></div> : null}
-                          {ad.adText ? <div className="dp-drill-meta-full"><dt>النص الإعلاني</dt><dd>{ad.adText}</dd></div> : null}
-                          {ad.destinationUrl ? <div className="dp-drill-meta-full"><dt>رابط الإعلان</dt><dd><a href={ad.destinationUrl} target="_blank" rel="noopener noreferrer">فتح الرابط الأصلي</a></dd></div> : null}
-                        </dl>
-                      </div>
-                    ) : null}
+                    {expanded ? <CreativeDetails ad={ad} currency={details.currency || campaign.currency} selected={selected} /> : null}
                   </article>
                 );
               })}
             </div>
-          ) : <p className="dp-muted">لا توجد إعلانات متاحة داخل المجموعة المختارة{details.incomplete ? " ضمن البيانات التي أرجعتها المنصة" : ""}.</p>}
+          ) : <div className="dp-empty">{(selectedGroup ? ads.some((ad) => ad.groupId === selectedGroup) : ads.length > 0) ? "لا توجد إعلانات بها نشاط معروض خلال الفترة المختارة." : `لا توجد إعلانات متاحة${details.incomplete ? " ضمن البيانات التي أرجعتها المنصة" : ""}.`}</div>}
         </>
       ) : null}
     </div>
@@ -1223,16 +1288,35 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
     </option>
   );
   const current = { account, period, since, until };
+  const selectedCampaign = filtered.find((campaign) => campaign.accountId === expandedCampaign?.accountId && campaign.id === expandedCampaign?.id);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const campaignButtons = useRef(new Map<string, HTMLButtonElement>());
+  const returnToCampaign = useRef<string | null>(null);
+  useEffect(() => {
+    if (selectedCampaign) {
+      detailRef.current?.focus({ preventScroll: true });
+      detailRef.current?.scrollIntoView({ block: "start" });
+    } else if (returnToCampaign.current) {
+      campaignButtons.current.get(returnToCampaign.current)?.focus();
+      returnToCampaign.current = null;
+    } else if (expandedCampaign) {
+      setExpandedCampaign(null);
+    }
+  }, [selectedCampaign, expandedCampaign]);
+  const closeCampaign = () => {
+    if (selectedCampaign) returnToCampaign.current = `${selectedCampaign.accountId}:${selectedCampaign.id}`;
+    setExpandedCampaign(null);
+  };
   const tiktokConnection = provider === "tiktok" ? data?.connection : null;
   const reloadAll = () => void load({ account: "all", period, since, until });
   const resetFilters = () => { setStatusFilter("all"); setObjectiveFilter("all"); setDeliveryOnly(false); setSearch(""); setSort("spend"); };
   return (
-    <section className="dp-card">
+    <section className="dp-card dp-campaigns">
       <div className="dp-card-head">
-        <h3><Megaphone size={18} /> الحملات الإعلانية (قراءة فقط)</h3>
+        <h3><Megaphone size={18} /> الحملات الإعلانية <small className="dp-readonly">قراءة فقط</small></h3>
         <div className="dp-inline-controls">
           <button type="button" className="secondary compact-button" onClick={exportCsv} disabled={!filtered.length}>تصدير CSV</button>
-          <button type="button" className="secondary compact-button" onClick={() => void load(current)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />}</button>
+          <button type="button" className="secondary compact-button" onClick={() => void load(current)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button>
         </div>
       </div>
 
@@ -1310,23 +1394,28 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
       ))}
 
       {data && !filtered.length && !(tiktokConnection && !tiktokConnection.connected) ? <p className="dp-muted">{campaigns.length ? "لا توجد حملات تطابق الفلاتر." : "لا توجد حملات في الحسابات المختارة."}</p> : null}
-      {filtered.length ? (
+      {selectedCampaign ? (
+        <div className="dp-campaign-detail" ref={detailRef} tabIndex={-1}>
+          <DirectCampaignHierarchy key={`${provider}:${selectedCampaign.accountId}:${selectedCampaign.id}`} provider={provider} campaign={selectedCampaign}
+            period={appliedPeriod.period} since={appliedPeriod.since} until={appliedPeriod.until} onBack={closeCampaign} />
+        </div>
+      ) : filtered.length ? (
         <>
-          <p className="dp-muted">يعرض {number(filtered.length)} من {number(campaigns.length)} حملة</p>
-          <div className="dp-table-wrap"><table className="dp-table">
+          <p className="dp-table-caption">يعرض {number(filtered.length)} من {number(campaigns.length)} حملة</p>
+          <div className="dp-table-wrap dp-campaign-table-wrap" tabIndex={0} aria-label="جدول الحملات الإعلانية"><table className="dp-table dp-campaign-table">
+            <colgroup><col className="dp-col-campaign" /><col className="dp-col-status" /><col className="dp-col-goal" /><col className="dp-col-budget" /><col className="dp-col-duration" /><col span={5} className="dp-col-metric" /><col span={4} className="dp-col-money" /></colgroup>
             <thead><tr>
               <th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الميزانية</th><th>المدة</th><th>الظهور</th><th>الوصول</th><th>التكرار</th>
               <th>النقرات</th><th>CTR</th><th>CPM</th><th>النتائج</th><th>تكلفة النتيجة</th><th>الصرف</th>
             </tr></thead>
             <tbody>{filtered.map((campaign) => (
-              <Fragment key={`${campaign.accountId}:${campaign.id}`}>
-              <tr>
-                <td className="dp-text-cell">
+              <tr key={`${campaign.accountId}:${campaign.id}`}>
+                <td className="dp-campaign-name-cell">
                   <button type="button" className="dp-campaign-open"
-                    aria-expanded={expandedCampaign?.accountId === campaign.accountId && expandedCampaign?.id === campaign.id}
-                    onClick={() => setExpandedCampaign((previous) => previous?.accountId === campaign.accountId && previous?.id === campaign.id ? null : { accountId: campaign.accountId, id: campaign.id })}>
-                    <b>{campaign.name}</b><small>{campaign.accountName}</small>
-                    <span>المجموعات والإعلانات ←</span>
+                    ref={(element) => { const key = `${campaign.accountId}:${campaign.id}`; if (element) campaignButtons.current.set(key, element); else campaignButtons.current.delete(key); }}
+                    onClick={() => setExpandedCampaign({ accountId: campaign.accountId, id: campaign.id })}>
+                    <b dir="auto" title={campaign.name}>{campaign.name}</b><small className="dp-account-name" title={campaign.accountName}>{campaign.accountName}</small>
+                    <span>المجموعات والإعلانات <CaretDown size={12} /></span>
                   </button>
                 </td>
                 <td><span className={`dp-status dp-meta-${metaStatusGroup(campaign.status)}`}>{META_STATUS_LABELS[campaign.status] || campaign.status}</span></td>
@@ -1340,13 +1429,6 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
                 <td>{campaign.costPerResult == null ? "—" : money(campaign.costPerResult, campaign.currency)}</td>
                 <td><b>{money(campaign.spend, campaign.currency)}</b></td>
               </tr>
-              {expandedCampaign?.accountId === campaign.accountId && expandedCampaign?.id === campaign.id ? (
-                <tr className="dp-drill-row"><td colSpan={14}>
-                  <DirectCampaignHierarchy key={`${provider}:${campaign.accountId}:${campaign.id}`} provider={provider} campaign={campaign}
-                    period={appliedPeriod.period} since={appliedPeriod.since} until={appliedPeriod.until} />
-                </td></tr>
-              ) : null}
-              </Fragment>
             ))}</tbody>
           </table></div>
         </>
@@ -1425,17 +1507,17 @@ export function DirectPublishPage() {
 
   return (
     <MarketingPage title="النشر المباشر" description="ربط ونشر ونتائج تيك توك وسناب شات وفيسبوك/إنستجرام مباشرة">
-      <div className="dp-page">
+      <div className="dp-page" dir="rtl">
         <header className="dp-hero">
           <div>
             <h2>النشر المباشر</h2>
-            <p>نشر مباشر عبر تطبيقات MZJ الرسمية على المنصات، مع حالة كل منشور ونتائجه والحملات. مستقل تمامًا عن «ربط المنصات» والأدوات الحالية.</p>
+            <p>إدارة النشر والنتائج والحملات من حسابات المنصات.</p>
           </div>
           <button type="button" className="secondary" onClick={() => void load()}><ArrowClockwise size={16} /> تحديث</button>
         </header>
         <nav className="dp-tabs" aria-label="المنصات">
           {(Object.keys(PROVIDER_META) as Provider[]).map((provider) => (
-            <button key={provider} type="button" className={tab === provider ? "active" : ""} onClick={() => setTab(provider)}>
+            <button key={provider} type="button" className={tab === provider ? "active" : ""} aria-pressed={tab === provider} onClick={() => setTab(provider)}>
               {PROVIDER_META[provider].icon}<span>{PROVIDER_META[provider].label}</span>
               {status?.providers?.[provider]?.connection.connected ? <CheckCircle size={14} weight="fill" className="dp-ok" /> : <XCircle size={14} className="dp-muted" />}
             </button>
@@ -1453,7 +1535,7 @@ export function DirectPublishPage() {
             {connected ? (
               <>
                 <div className="dp-sections">
-                  {sections.map((item) => <button key={item.key} type="button" className={section === item.key ? "active" : ""} onClick={() => setSection(item.key)}>{item.label}</button>)}
+                  {sections.map((item) => <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-pressed={section === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}
                 </div>
                 {section === "publish" ? (
                   <>
