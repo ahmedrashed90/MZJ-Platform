@@ -43,6 +43,9 @@ const sql=async (strings,...values)=>{
       metaCalls.push(u.pathname);
       if(u.pathname.endsWith('/'+account))return response({id:account,name:'MZJ Meta',currency:'SAR',account_status:1});
       if(u.pathname.endsWith('/'+campaign))return response({id:campaign,account_id:account});
+      if(u.pathname.endsWith('/'+campaign+'/adsets'))return response({data:[
+        {id:'22',name:'Ad set 1',effective_status:'ACTIVE'},
+      ]});
       if(u.pathname.endsWith('/'+campaign+'/ads'))return response({data:[
         {id:'111111111',name:'Carousel A',effective_status:'ACTIVE',adset:{id:'22',name:'Ad set 1'},creative:{id:'cr1',thumbnail_url:'https://cdn.example.com/a.png',object_story_spec:{link_data:{child_attachments:[{picture:'https://cdn.example.com/a.png'},{picture:'https://cdn.example.com/b.png'}]}}}},
         {id:'222222222',name:'Video B',effective_status:'ACTIVE',adset:{id:'22',name:'Ad set 1'},creative:{id:'cr2',thumbnail_url:'https://cdn.example.com/video-cover.jpg',object_story_spec:{video_data:{video_id:'333'}}}},
@@ -53,6 +56,11 @@ const sql=async (strings,...values)=>{
       ]});
       throw Error('Unexpected Meta URL '+u.toString());
     };
+    const metaGroups=await meta.metaStandaloneCampaignAdGroups(sql,account,campaign);
+    assert.deepEqual(metaGroups,{
+      groups:[{groupId:'22',groupName:'Ad set 1',status:'ACTIVE'}],
+      incomplete:false,warnings:[],
+    },'Meta ad groups must meet the shared groups/incomplete/warnings contract');
     const metaReport=await meta.metaStandaloneCampaignAds(sql,account,campaign,'2026-11-01','2026-12-05');
     assert.equal(metaReport.ads.length,2);
     assert.equal(metaReport.ads[0].kind,'carousel');

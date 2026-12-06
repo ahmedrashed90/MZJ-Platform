@@ -282,7 +282,10 @@ async function readMetaCampaignAdGroups(token: string, campaignId: string) {
     if (!group.groupId || seen.has(group.groupId)) return false;
     seen.add(group.groupId); return true;
   });
-  return { groups, incomplete: result.more };
+  const warnings: string[] = result.more
+    ? ['بعض مجموعات Meta الإعلانية لم تُحمّل بسبب حد الصفحات؛ القائمة غير مكتملة.']
+    : [];
+  return { groups, incomplete: result.more, warnings };
 }
 
 /** Lightweight ad-set list for campaign linking in Publishing Preparation. */
