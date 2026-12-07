@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { marketingFetch } from "../api";
+import { PREFILL_KEY, buildPrefill, type PrefillInput } from "../agent/draftPrefill";
 import { IdeaRow, isApproved, isEligibleForAssignment, mediaType, wasUsed } from "../ideas/ideasLogic";
 import {
   Car, Executor, Format, IdeaAssignFields, IdeaCfg, Placement, PlanDraft, TaskType, NEW_DRAFT, carFromId, clientKeyFor, dedupeFormats, deliveryModeFor, defaultTypeId, emptyCfg, emptyPlacement,
@@ -106,6 +107,38 @@ export default function AssignmentsPage() {
   const deep = params.get("idea") || "";
   const deepDone = useRef(false);
   useEffect(() => { if (deep && !deepDone.current && eligible.some((i) => i.code === deep)) { deepDone.current = true; toggle(deep); } /* eslint-disable-next-line */ }, [deep, eligible]);
+  // Hand-off from the manager's draft («تجهيز التكليفات»): pre-fills everything; the owner reviews and presses create himself.
+  const prefillDone = useRef(false);
+  useEffect(() => {
+    if (params.get("prefill") !== "1" || prefillDone.current || loading || !ideas.length || !executors.length || !formats.length) return;
+    prefillDone.current = true;
+    let input: PrefillInput | null = null;
+    try { input = JSON.parse(sessionStorage.getItem(PREFILL_KEY) || "null"); sessionStorage.removeItem(PREFILL_KEY); } catch { input = null; }
+    if (!input) { setNotice({ kind: "warn", text: "لا توجد مسودة من المدير لتعبئتها" }); return; }
+    const built = buildPrefill(input, { executors, formats, drafts, types, today });
+    const ok = built.codes.filter((c) => eligible.some((i) => i.code === c));
+    const skipped = built.codes.filter((c) => !ok.includes(c));
+    setSelected(ok); setActive(ok[0] || ""); setCfgs(Object.fromEntries(ok.map((c) => [c, built.cfgs[c]]))); setTypeId(built.typeId || "");
+    ok.forEach((c) => void loadDetail(c));
+    const warn = [...built.warnings, ...(skipped.length ? [`أفكار غير متاحة للتكليف (مستخدمة أو غير معتمدة): ${skipped.join("، ")}`] : [])];
+    setNotice({ kind: warn.length ? "warn" : "ok", text: `تمت تعبئة ${ok.length} فكرة من مسودة المدير. راجع السيارات ثم اضغط إنشاء بنفسك.${warn.length ? " " + warn.join(" · ") : ""}` });
+    // eslint-disable-next-line
+  }, [params, loading, ideas, executors, formats, drafts, types, eligible]);
+  async function suggestCars() {
+    const codes = selected.filter((c) => !confirmed(c));
+    if (!codes.length) { setNotice({ kind: "ok", text: "كل الأفكار المختارة سياراتها مؤكدة" }); return; }
+    setBusy(true); setNotice(null);
+    try {
+      await Promise.all(codes.map((c) => loadDetail(c)));
+      const list = stock.slice(0, 600);
+      const payload = codes.slice(0, 12).map((c) => { const i = byCode.get(c); const d = details[c]; return { code: c, title: i?.title || "", category: i?.marketingCategory || "", kind: i?.kind || "", brief: d ? `${d.briefNotes || ""}\n${d.audienceAndGoal || ""}\n${d.message || ""}` : "" }; });
+      const r = await marketingFetch<{ ok?: boolean; error?: string; suggestions?: { code: string; mode: IdeaCfg["mode"]; indexes: number[]; note: string }[] }>("/api/agent", { method: "POST", body: JSON.stringify({ action: "suggest_cars", ideas: payload, stock: list.map(formatStock) }) });
+      if (r.ok === false || !r.suggestions) throw new Error(r.error || "تعذر اقتراح السيارات");
+      for (const sg of r.suggestions) patch(sg.code, (c) => ({ ...c, mode: sg.mode, cars: sg.indexes.map((n) => stockId(list[n])) }));
+      setNotice({ kind: "ok", text: `اقتراح Claude لـ ${r.suggestions.length} فكرة (غير محفوظ): ${r.suggestions.map((x) => `${x.code}: ${x.note || x.mode}`).join(" · ")}. راجع كل فكرة ثم اضغط «تأكيد سيارات هذه الفكرة».` });
+    } catch (e) { setNotice({ kind: "warn", text: `تعذر اقتراح السيارات: ${e instanceof Error ? e.message : ""}. اختر السيارات يدويًا وسيعمل الاقتراح عند توفر رصيد Claude.` }); }
+    finally { setBusy(false); }
+  }
   useEffect(() => { if (active) { ensureCfg(active); void loadDetail(active); } /* eslint-disable-next-line */ }, [active]);
   useEffect(() => {
     if (!typeId && category && types.length) setTypeId(defaultTypeId(types, category));
@@ -325,6 +358,7 @@ export default function AssignmentsPage() {
                       {!carList.length ? <p className="asg-note">لا توجد سيارات مطابقة.</p> : null}</div>
                   </>
                 ) : null}
+                <button type="button" className="asg-btn" disabled={busy || !selected.length} onClick={() => void suggestCars()}>اقتراح السيارات (Claude) للأفكار غير المؤكدة</button>
                 <button type="button" className="asg-btn primary" disabled={busy || (cfg.mode === "single" && cfg.cars.length < 1) || (cfg.mode === "compare" && cfg.cars.length < 2)} onClick={() => void confirmCars()}>
                   {confirmed(idea.code) ? "حفظ تأكيد السيارات" : "تأكيد سيارات هذه الفكرة"}</button>
               </section>

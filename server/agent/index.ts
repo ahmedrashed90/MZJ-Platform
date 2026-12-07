@@ -1,3 +1,4 @@
+import { suggestCars } from "./_agent-cars.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { requireAdmin } from "../_auth.js";
 import { agentConfig, modelPrice } from "./_agent-config.js";
@@ -109,6 +110,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
       } catch (error) {
         console.error("Experience guide failed", error instanceof Error ? error.message : error);
         return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تنفيذ التحليل" });
+      }
+    }
+    if (rawBody.action === "suggest_cars") {
+      try {
+        const ideas = (Array.isArray(rawBody.ideas) ? rawBody.ideas : []).slice(0, 12).map((i: any) => ({ code: String(i?.code || ""), title: String(i?.title || ""), category: String(i?.category || ""), kind: String(i?.kind || ""), brief: String(i?.brief || "") }));
+        const stock = (Array.isArray(rawBody.stock) ? rawBody.stock : []).slice(0, 600).map((line: unknown) => String(line || ""));
+        return response.status(200).json({ ok: true, suggestions: await suggestCars(ideas, stock) });
+      } catch (error) {
+        return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر اقتراح السيارات" });
       }
     }
     if (rawBody.action === "knowledge_save" || rawBody.action === "knowledge_reset") {

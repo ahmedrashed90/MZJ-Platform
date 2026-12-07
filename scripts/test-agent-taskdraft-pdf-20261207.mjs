@@ -45,6 +45,13 @@ assert.ok(!draft.violations.some((v) => v.rule === "delivery_before_publish"));
 const funding = { sales: "2027-02-15", brand: "2027-02-20", specs: "2027-02-25", website: "2027-03-05" };
 for (const t of draft.perTask) for (const r of t.rows) if (r.fundOn) assert.ok(r.publishOn < r.fundOn && r.fundOn === funding[t.block]);
 
+// size mix: 3 vertical video + 1 horizontal video + 4 vertical image + 1 square image in every task
+for (const t of draft.perTask) assert.deepEqual(t.sizeMix, { videoVertical: 3, videoHorizontal: 1, imageVertical: 4, imageSquare: 1 });
+assert.ok(!draft.violations.some((v) => v.rule === "size_mix"));
+const salesRows = draft.perTask[0].rows;
+assert.equal(salesRows.filter((r) => r.sizeSlot === "imageSquare").length, 1);
+assert.equal(salesRows.filter((r) => r.sizeSlot === "videoHorizontal").length, 1);
+
 // PDF report: same columns/data as the strategy export (Naji row = تصوير, production row carries publish + funding)
 const sales = draft.report.groups[0];
 assert.equal(sales.category, "بيعي - الموسم");
@@ -62,6 +69,17 @@ broken[0].rows[0].najiDate = broken[0].rows[0].executorDelivery;
 const bad = buildAssignmentDraft(broken, 2027, 2);
 assert.ok(bad.violations.some((v) => v.rule === "naji_before_executor"));
 assert.equal(bad.report.groups[0].ideas[0].rows[0].dueOn, broken[0].rows[0].executorDelivery, "date kept as is");
+
+// the day before the executor delivery is fine (no flag); the flag never moves a date
+const dayBefore = (d) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); };
+const ok1 = JSON.parse(JSON.stringify(plan.tasks));
+ok1[0].rows[0].najiDate = dayBefore(ok1[0].rows[0].executorDelivery);
+const fewDays = buildAssignmentDraft(ok1, 2027, 2);
+assert.ok(fewDays.violations.some((v) => v.rule === "naji_before_executor" && v.code === ok1[0].rows[0].code), "Naji only a day before: flagged (too close)");
+ok1[0].rows[0].najiDate = (() => { const t = new Date(ok1[0].rows[0].executorDelivery + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() - 16); return t.toISOString().slice(0, 10); })();
+const okDraft = buildAssignmentDraft(ok1, 2027, 2);
+assert.ok(!okDraft.violations.some((v) => v.rule === "naji_before_executor" && v.code === ok1[0].rows[0].code), "Naji 16 days before the executor: no flag");
+assert.equal(okDraft.report.groups[0].ideas[0].rows[0].dueOn, ok1[0].rows[0].najiDate, "Naji date kept as is");
 
 // PDF module is a verbatim port of the strategy file
 const strategy = "/home/claude/strat10/Content-Strategy-main/site/assignment-pdf.js";

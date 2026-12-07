@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { FilePdf, ArrowClockwise, CalendarBlank, ChartBar, Camera, Flag, Gift, VideoCamera, Image as ImageIcon, WarningCircle } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
+import { useNavigate } from "react-router-dom";
 import { downloadAssignmentPdf } from "./assignment-pdf";
+import { PREFILL_KEY, type PrefillInput, type SizeSlot } from "./draftPrefill";
 
 type Row = { position: number; code: string | null; title: string | null; kind: string; category: string | null; executor: string; executorDelivery: string; naji: string; najiDate: string | null; missing: boolean; season?: string };
 type Excluded = { code: string; title: string; reason: string };
@@ -9,9 +11,10 @@ type Task = { block: string; name: string; complete: boolean; shortage: { video:
 type Needs = { occasions: { key: string; label: string; start: string; end: string; blocks: string[] | null }[]; perBlock: { block: string; name: string; need: { video: number; image: number; total: number }; have: { video: number; image: number; occasion: number }; shortage: { video: number; image: number } }[] };
 type Violation = { block: string; taskName: string; code: string | null; title: string | null; rule: string; message: string };
 type PdfGroup = { number: number; category: string; ideas: unknown[] };
-type Draft = { ok: boolean; violations: Violation[]; perTask: { block: string; funded: number; ideas: number; rows: { position: number; publishOn: string; fundOn: string | null }[] }[]; report: { title: string; season: string; seasonFrom: string; seasonTo: string; campaignEnd: string; groups: PdfGroup[] } };
+type Draft = { ok: boolean; violations: Violation[]; perTask: { block: string; funded: number; ideas: number; rows: { position: number; publishOn: string; fundOn: string | null; sizeSlot: string | null }[] }[]; report: { title: string; season: string; seasonFrom: string; seasonTo: string; campaignEnd: string; groups: PdfGroup[] } };
 type Plan = { draft?: Draft; ok: boolean; needs: Needs; error?: string; month: string; allComplete: boolean; publishWindow: { start: string; end: string; days: number }; campaignEnd: string; najiStart: string | null; najiSource: "manual" | "auto" | "none"; najiLastDelivery: string | null; tasks: Task[]; note: string };
 
+const SLOT_LABEL: Record<string, string> = { videoVertical: "رأسي 9:16", videoHorizontal: "أفقي 16:9", imageVertical: "رأسية 4:5 + 9:16", imageSquare: "مربعة 1:1 (لينكد إن وجوجل)" };
 const dayFmt = new Intl.DateTimeFormat("ar-u-nu-latn-ca-gregory", { day: "numeric", month: "long", timeZone: "UTC" });
 const dayLongFmt = new Intl.DateTimeFormat("ar-u-nu-latn-ca-gregory", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -28,6 +31,7 @@ export function TaskPlanPreview() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 2 > 12 ? 1 : now.getMonth() + 2);
   const [naji, setNaji] = useState("");
+  const navigate = useNavigate();
   const [data, setData] = useState<Plan | null>(null);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
@@ -47,6 +51,14 @@ export function TaskPlanPreview() {
     setPdfErr("");
     try { await downloadAssignmentPdf({ ...data.draft.report, groups }); }
     catch (e) { setPdfErr(e instanceof Error ? e.message : "تعذر تصدير PDF"); }
+  }
+
+  function openInAssignments(task: Task, dt: NonNullable<Draft["perTask"]>[number] | undefined, category: string) {
+    if (!dt) return;
+    const rows = task.rows.map((r, i) => ({ r, d: dt.rows[i] })).filter((x) => x.r.code && !x.r.missing && x.d);
+    const input: PrefillInput = { year, month, block: task.block, category, rows: rows.map(({ r, d }) => ({ code: r.code as string, title: r.title || "", kind: r.kind, executor: r.executor, executorDelivery: r.executorDelivery, naji: r.naji, najiDate: r.najiDate, sizeSlot: d.sizeSlot as SizeSlot | null, publishOn: d.publishOn, fundOn: d.fundOn })) };
+    try { sessionStorage.setItem(PREFILL_KEY, JSON.stringify(input)); } catch { setPdfErr("تعذر تجهيز البيانات للنقل"); return; }
+    navigate("/marketing/assignments?prefill=1");
   }
 
   const total = data ? data.tasks.reduce((n, t) => n + t.ideasFound, 0) : 0;
@@ -127,6 +139,7 @@ export function TaskPlanPreview() {
                   <span className="tp-badge soft">تمويل {fmt(task.funding)}</span>
                   {dt ? <span className={`tp-badge ${dt.funded >= 6 ? "ok" : "bad"}`}>ممولة {dt.funded}</span> : null}
                   {data.draft && dg ? <button type="button" className="tp-build" onClick={() => void exportPdf([dg])}><FilePdf size={16} /> PDF</button> : null}
+                  {data.draft && dg && task.complete ? <button type="button" className="tp-build" onClick={() => openInAssignments(task, dt, String((dg as { category?: string }).category || ""))}>افتح في إنشاء التكليفات</button> : null}
                   {!task.complete ? <span className="tp-badge bad">ينقص {[task.shortage.video ? `${task.shortage.video} فيديو` : "", task.shortage.image ? `${task.shortage.image} صور` : ""].filter(Boolean).join(" و")}</span> : null}
                 </div>
                 <div className="tp-table-wrap"><table className="tp-table tp-rows">
@@ -136,7 +149,7 @@ export function TaskPlanPreview() {
                     <tr key={r.position} className={r.missing ? "missing" : ""}>
                       <td className="tp-num">{r.position}</td>
                       <td>{r.missing ? <span className="tp-missing">فكرة ناقصة</span> : (<><span className="tp-title">{r.title}</span><span className="tp-meta"><code>{r.code}</code>{r.season ? <span className="tp-badge occ">{r.season}</span> : null}</span></>)}</td>
-                      <td><span className={`tp-kind ${r.kind}`}>{r.kind === "video" ? <VideoCamera size={15} /> : <ImageIcon size={15} />}{r.kind === "video" ? "فيديو" : "صورة"}</span></td>
+                      <td><span className={`tp-kind ${r.kind}`}>{r.kind === "video" ? <VideoCamera size={15} /> : <ImageIcon size={15} />}{r.kind === "video" ? "فيديو" : "صورة"}</span>{!r.missing && dt?.rows[r.position - 1]?.sizeSlot ? <small className="tp-dim"> {SLOT_LABEL[dt.rows[r.position - 1].sizeSlot as string]}</small> : null}</td>
                       <td>{r.executor}</td>
                       <td>{fmt(r.executorDelivery, true)}</td>
                       <td>{r.missing ? "" : r.najiDate ? fmt(r.najiDate, true) : <span className="tp-dim">{shoots ? "بدون تاريخ" : "بدون تصوير"}</span>}</td>
