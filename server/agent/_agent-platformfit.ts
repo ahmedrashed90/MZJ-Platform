@@ -4,14 +4,14 @@ import { publishPlatformGroup } from "../../shared/marketing-publish-kinds.js";
  * Platform selection for an agenda draft, by the owner's rules (skill «اختيار المنصات وأنواع النشر»). Pure, no Claude, no I/O.
  *  - Facebook, Instagram, TikTok, Snapchat: every idea, one post per platform (video = reel/Spotlight..., image = photo post/story).
  *  - LinkedIn, YouTube, Google: 2 posts a week (up to 3) on the fitting ideas, about a third of the agenda:
- *    LinkedIn = institutional ideas (brand, website, specs) first, any media; YouTube = Shorts and Google = video, VIDEO ONLY.
+ *    LinkedIn = institutional ideas (brand, website, specs) first, any media; Google = video or image; YouTube = Shorts, VIDEO ONLY (owner: no images on YouTube).
  * Publish days are read for ORDER and gap statistics only: nothing here returns or changes a date.
  */
 export type FitGroup = "facebook" | "instagram" | "tiktok" | "snapchat" | "linkedin" | "youtube" | "google";
 export const DAILY_GROUPS: FitGroup[] = ["facebook", "instagram", "tiktok", "snapchat"];
 export const EXTRA_GROUPS: FitGroup[] = ["linkedin", "youtube", "google"];
 export const GROUP_LABEL: Record<FitGroup, string> = { facebook: "فيسبوك", instagram: "إنستجرام", tiktok: "تيك توك", snapchat: "سناب شات", linkedin: "لينكد إن", youtube: "يوتيوب", google: "جوجل" };
-const VIDEO_ONLY = new Set<FitGroup>(["youtube", "google"]);
+const VIDEO_ONLY = new Set<FitGroup>(["youtube"]);
 
 export type FitIdea = { entryId: string; code: string; title: string; kind: "video" | "image"; category: string; day: string };
 export type FitCatalog = Partial<Record<FitGroup, { video: boolean; image: boolean }>>;
@@ -76,7 +76,7 @@ export function planPlatforms(ideas: FitIdea[], catalog: FitCatalog) {
   const items: FitItem[] = ordered.map((idea) => {
     const groups = [...chosen.get(idea.entryId)!];
     const extras = groups.filter((g) => EXTRA_GROUPS.includes(g));
-    const why = [`الأربع منصات اليومية (${idea.kind === "video" ? "فيديو" : "صورة"})`, ...extras.map((g) => g === "linkedin" ? "لينكد إن: مؤسسي وثقة" : g === "youtube" ? "يوتيوب Shorts: فيديو تعريفي" : "جوجل: فيديو")];
+    const why = [`الأربع منصات اليومية (${idea.kind === "video" ? "فيديو" : "صورة"})`, ...extras.map((g) => g === "linkedin" ? "لينكد إن: مؤسسي وثقة" : g === "youtube" ? "يوتيوب Shorts: فيديو تعريفي" : "جوجل")];
     return { entryId: idea.entryId, code: idea.code, groups, reason: why.join(" + ") };
   });
 

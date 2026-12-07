@@ -29,8 +29,10 @@ assert.equal(plan.items.length, 36);
 for (const it of plan.items) for (const g of DAILY_GROUPS) assert.ok(it.groups.includes(g), `${it.code} is on all four daily platforms`);
 const byCode = new Map(ideas.map((i) => [i.code, i]));
 for (const it of plan.items) {
-  if (it.groups.includes("youtube") || it.groups.includes("google")) assert.equal(byCode.get(it.code).kind, "video", "YouTube and Google are video only");
+  if (it.groups.includes("youtube")) assert.equal(byCode.get(it.code).kind, "video", "YouTube is video only, never images");
 }
+assert.ok(plan.items.some((it) => it.groups.includes("google") && byCode.get(it.code).kind === "image"), "Google also takes images");
+assert.ok(plan.items.some((it) => it.groups.includes("linkedin") && byCode.get(it.code).kind === "image"), "LinkedIn also takes images");
 assert.equal(plan.stats.perGroup.facebook, 36);
 for (const g of EXTRA_GROUPS) {
   assert.ok(plan.stats.perGroup[g] >= 10 && plan.stats.perGroup[g] <= 12, `${g} gets 10-12 posts, got ${plan.stats.perGroup[g]}`);
