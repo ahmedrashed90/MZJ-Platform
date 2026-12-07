@@ -1,5 +1,5 @@
 import { BLOCKS, BLOCK_AR, deliveryDates, najiDates, publishWindow, type Block } from "./_agent-calendar.js";
-import { OCCASION_LABEL, seasonVerdict } from "./_agent-occasions.js";
+import { OCCASION_LABEL, occasionAllowedInBlock, occasionsInWindow, seasonVerdict, type OccasionKey } from "./_agent-occasions.js";
 
 /**
  * Proposal builder for the 4 tasks (4 x 9 ideas). Pure: takes the strategy ideas list, returns a PROPOSAL table.
@@ -44,10 +44,16 @@ export function buildTaskPlan(ideas: StrategyIdea[], year: number, month: number
     // agenda's publishing window. Occasion ideas that fit come first (they must be published in their time), then general ideas.
     const candidates = ideas.filter((i) => isEligible(i) && BLOCK_CATEGORIES[block].includes(String(i.marketingCategory)) && i.code && !used.has(i.code))
       .map((i) => ({ idea: i, season: seasonVerdict(i, window) }));
-    const excluded = candidates.filter((c) => c.season.verdict === "outside")
-      .map((c) => ({ code: c.idea.code || "", title: c.idea.title || "", reason: `عن ${c.season.occasions.map((k) => OCCASION_LABEL[k]).join(" / ")} وهذه المناسبة خارج فترة النشر` }));
+    const names = (keys: OccasionKey[]) => keys.map((k) => OCCASION_LABEL[k]).join(" / ");
+    const reasonOf = (c: (typeof candidates)[number]) => {
+      if (c.season.verdict === "outside") return `عن ${names(c.season.occasions)} وهذه المناسبة خارج فترة النشر`;
+      if (c.season.verdict === "covered") return `عن ${names(c.season.occasions)} وأجندتها وحملتها موجودتان في السيستم`;
+      if (c.season.verdict === "fits" && !c.season.occasions.some((k) => occasionAllowedInBlock(k, block))) return `عن ${names(c.season.occasions)} وهذه المناسبة تخص بيعي (قسط وكاش) فقط`;
+      return "";
+    };
+    const excluded = candidates.filter((c) => reasonOf(c)).map((c) => ({ code: c.idea.code || "", title: c.idea.title || "", reason: reasonOf(c) }));
     const rank = (v: string) => (v === "fits" ? 0 : 1);
-    const pool = candidates.filter((c) => c.season.verdict !== "outside")
+    const pool = candidates.filter((c) => !reasonOf(c))
       .sort((a, b) => rank(a.season.verdict) - rank(b.season.verdict) || String(a.idea.code).localeCompare(String(b.idea.code)));
     const seasonOf = new Map(pool.map((c) => [c.idea.code, c.season.occasions.map((k) => OCCASION_LABEL[k]).join(" / ")]));
     const videos = pool.map((c) => c.idea).filter((i) => i.kind === "video"), images = pool.map((c) => c.idea).filter((i) => i.kind !== "video");
@@ -65,13 +71,17 @@ export function buildTaskPlan(ideas: StrategyIdea[], year: number, month: number
         naji: "احمد ناجي", najiDate: idea ? najiDate : null, missing: !idea,
       });
     });
-    return { block, name: BLOCK_AR[block], complete: shortage.video === 0 && shortage.image === 0, shortage, rows, excluded };
+    return { block, name: BLOCK_AR[block], have: { video: videos.length, image: images.length, occasion: pool.filter((c) => c.season.verdict === "fits").length }, complete: shortage.video === 0 && shortage.image === 0, shortage, rows, excluded };
   });
   return {
     month: `${year}-${String(month).padStart(2, "0")}`,
     status: "proposal-only",
     note: "اقتراح للعرض والتعديل فقط. لم يُنشأ شيء. الاختيار بترتيب الكود، وأحمد يبدّل أي فكرة أو منفذ. تاريخ النشر لا يُلمس. ناجي: تواريخ التصوير للبيعي والمواصفات فقط، والبراند والويب سايت فارغة إلا لو فكرة تحتاج تصوير.",
     tasks,
+    needs: {
+      occasions: occasionsInWindow(window).map((o) => ({ ...o, blocks: o.blocks ? o.blocks.map((b) => BLOCK_AR[b as Block]) : null })),
+      perBlock: tasks.map((t) => ({ block: t.block, name: t.name, need: { video: NEED.video, image: NEED.image, total: 9 }, have: t.have, shortage: t.shortage })),
+    },
     allComplete: tasks.every((t) => t.complete),
   };
 }

@@ -5,7 +5,8 @@ import { marketingFetch } from "../api";
 type Row = { position: number; code: string | null; title: string | null; kind: string; category: string | null; executor: string; executorDelivery: string; naji: string; najiDate: string | null; missing: boolean; season?: string };
 type Excluded = { code: string; title: string; reason: string };
 type Task = { block: string; name: string; complete: boolean; shortage: { video: number; image: number }; funding: string; ideasFound: number; rows: Row[]; excluded?: Excluded[] };
-type Plan = { ok: boolean; error?: string; month: string; allComplete: boolean; publishWindow: { start: string; end: string; days: number }; campaignEnd: string; najiStart: string | null; tasks: Task[]; note: string };
+type Needs = { occasions: { key: string; label: string; start: string; end: string; blocks: string[] | null }[]; perBlock: { block: string; name: string; need: { video: number; image: number; total: number }; have: { video: number; image: number; occasion: number }; shortage: { video: number; image: number } }[] };
+type Plan = { ok: boolean; needs: Needs; error?: string; month: string; allComplete: boolean; publishWindow: { start: string; end: string; days: number }; campaignEnd: string; najiStart: string | null; tasks: Task[]; note: string };
 
 const KIND = (k: string) => (k === "video" ? "فيديو" : "صورة");
 
@@ -41,6 +42,17 @@ export function TaskPlanPreview() {
       {data ? (
         <>
           <p className="agent-note">نافذة النشر {data.publishWindow.start} ← {data.publishWindow.end} ({data.publishWindow.days} يوم) · انتهاء الحملة {data.campaignEnd}. تاريخ نشر كل فكرة تحدده أنت.</p>
+          <div className="agent-taskplan-block" data-testid="task-needs">
+            <b>الأفكار المطلوبة</b>
+            {data.needs.occasions.length ? (
+              <ul>{data.needs.occasions.map((o) => <li key={`${o.key}${o.start}`}>{o.label}: تُنشر من {o.start} إلى {o.end} (قبل المناسبة أو في يومها فقط) · {o.blocks ? `تصنيف ${o.blocks.join(" / ")} فقط` : "كل التصنيفات"}. عدد أفكارها تحدده أنت.</li>)}</ul>
+            ) : <p className="agent-note">لا مناسبة جديدة مطلوبة في هذه الفترة: كل الأفكار عامة.</p>}
+            <div className="agent-table-scroll"><table>
+              <thead><tr><th>التصنيف</th><th>المطلوب</th><th>المتوفر (فيديو / صور)</th><th>منها للمناسبة</th><th>ينقص</th></tr></thead>
+              <tbody>{data.needs.perBlock.map((b) => (
+                <tr key={b.block}><td>{b.name}</td><td>{b.need.total} ({b.need.video} فيديو + {b.need.image} صور)</td><td>{b.have.video} / {b.have.image}</td><td>{b.have.occasion}</td><td>{b.shortage.video + b.shortage.image ? `${b.shortage.video} فيديو و${b.shortage.image} صور` : "—"}</td></tr>))}</tbody>
+            </table></div>
+          </div>
           {!data.allComplete ? <p className="agent-note bad">الأفكار المعتمدة غير المستخدمة لا تكفي لإكمال كل التكليفات. السطور الفارغة ناقصها أفكار جديدة.</p> : null}
           {data.tasks.map((task) => (
             <div key={task.block} className="agent-taskplan-block">
@@ -54,7 +66,7 @@ export function TaskPlanPreview() {
                     <td>{r.executor}</td><td>{r.executorDelivery}</td><td>{r.missing ? "" : r.najiDate || "بدون تاريخ"}</td>
                   </tr>))}</tbody>
               </table></div>
-              {task.excluded?.length ? <details className="agent-note"><summary>{task.excluded.length} فكرة مستبعدة لأن مناسبتها خارج فترة النشر</summary><ul>{task.excluded.map((x) => <li key={x.code}>{x.title} ({x.code}): {x.reason}</li>)}</ul></details> : null}
+              {task.excluded?.length ? <details className="agent-note"><summary>{task.excluded.length} فكرة مستبعدة (مناسبتها خارج فترة النشر أو مغطاة أو لتصنيف آخر)</summary><ul>{task.excluded.map((x) => <li key={x.code}>{x.title} ({x.code}): {x.reason}</li>)}</ul></details> : null}
             </div>
           ))}
           <p className="agent-note">{data.note}</p>

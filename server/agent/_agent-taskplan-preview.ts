@@ -33,6 +33,7 @@ export async function taskPlanPreview(input: { year: number; month: number; naji
     publishWindow: dates.publishWindow,
     campaignEnd: dates.campaignEnd,
     najiStart: najiStart || null,
+    needs: plan.needs,
     tasks,
     note: "عرض للمراجعة فقط. لم يُنشأ شيء، ولا تواريخ النشر لكل فكرة تُحسب هنا: أنت تحددها. التواريخ ظاهرة للقراءة ولا يرسلها المدير في أي أداة كتابة.",
   };
