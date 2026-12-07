@@ -61,4 +61,11 @@ assert.ok(!plan3.needs.occasions.some((o) => o.label === "عيد الفطر"), "
 assert.equal(plan3.needs.perBlock.length, 4);
 const m2 = sales(buildTaskPlan(ideas, 2027, 2));
 assert.ok(m2.excluded.some((x) => x.code === "FOUND-007"), "month 2 is already built: Founding Day idea is covered");
+// occasion from the idea CODE prefix (MOM- = Mother's Day, EID- = Eid, FOUND- = Founding Day)
+const momCode = mk("MOM-104", "إخوان + قسط واحد = هدية أمكم السنة");
+assert.equal(seasonVerdict(momCode, mar).verdict, "fits");
+assert.equal(seasonVerdict(momCode, { start: "2027-05-04", end: "2027-06-05" }).verdict, "outside", "MOM ideas never used after Mother's Day");
+const eidCode = mk("EID-003", "مسابقة محمد ذعار العجمي");
+assert.equal(seasonVerdict(eidCode, mar).verdict, "covered", "EID- ideas follow Eid al-Fitr (already built)");
+assert.equal(seasonVerdict(mk("NINSMWEID-001", "فكرة عامة"), mar).verdict, "neutral", "a prefix inside another code is not a match");
 console.log("agent task plan season fit OK");
