@@ -34,10 +34,10 @@ check('central lifecycle writes selected rep and branch to lead request and conv
   lifecycle.includes('assigned_to=${assignment.assignedTo}::uuid')
   && lifecycle.includes('branch_code=${branchCode}')
   && lifecycle.includes('responsible_name_snapshot=${assignment.assignedName||null}'));
-check('Facebook reactions with actor identity create or reuse CRM customers',
+check('Facebook reactions are recorded as engagement only and never create CRM customers',
   engagement.includes('item.platform === "facebook" && item.metric === "reaction"')
-  && engagement.includes('engagementType: "like"')
-  && engagement.includes('upsertSocialEngagementAndCrm'));
+  && engagement.includes('stored = await recordReactionOnly(sql, post, commentInputFromWebhook(item))')
+  && !engagement.slice(engagement.indexOf('async function recordReactionOnly'), engagement.indexOf('async function upsertCommentAndCrm')).includes('createCrmLeadFromSocialEngagement'));
 check('Facebook reaction removal only retires the engagement event and keeps CRM history',
   engagement.includes('markSocialEngagementRemoved(sql, post, "like", item.eventId)'));
 check('Facebook and Instagram comments use the same routed CRM entry point',

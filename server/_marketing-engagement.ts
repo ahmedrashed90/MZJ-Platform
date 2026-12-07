@@ -1381,49 +1381,46 @@ async function findPublishedPost(sql: ReturnType<typeof getSql>, item: Normalize
   return null;
 }
 
-type CrmSocialEngagementInput = CommentEngagementInput & {
+type SocialEngagementEventInput = CommentEngagementInput & {
   engagementType: "comment" | "like";
 };
 
-function socialEngagementSource(item: CrmSocialEngagementInput) {
+// CRM customers come from comments only: a reaction carries no messaging identity and no way to open a chat.
+function socialEngagementSource(item: CommentEngagementInput) {
   return item.platform === "facebook"
     ? { code: "facebook_post", name: "بوست فيس بوك" }
     : { code: "instagram_post", name: "بوست انستجرام" };
 }
 
-function socialEngagementPreview(item: CrmSocialEngagementInput) {
-  if (item.engagementType === "comment") return item.text || "تعليق على منشور";
-  return item.text ? `تفاعل ${item.text} على منشور` : "إعجاب على منشور";
+function socialEngagementPreview(item: CommentEngagementInput) {
+  return item.text || "تعليق على منشور";
 }
 
 async function persistSocialEngagementChatMessage(
   sql: ReturnType<typeof getSql>,
   conversation: any,
   post: any,
-  item: CrmSocialEngagementInput,
+  item: CommentEngagementInput,
 ) {
   const providerMessageId = `social-engagement:${item.platform}:${item.eventId}`;
   const body = socialEngagementPreview(item);
-  const messageType = item.engagementType === "comment" ? "comment" : "reaction";
   await sql`
     insert into crm.messages(
       conversation_id,legacy_id,direction,message_type,body,provider_status,provider_message_id,sender_type,created_at,metadata
     ) values(
-      ${conversation.id}::uuid,${providerMessageId},'in',${messageType},${body},'received',${providerMessageId},'customer',${item.engagedAt}::timestamptz,
+      ${conversation.id}::uuid,${providerMessageId},'in','comment',${body},'received',${providerMessageId},'customer',${item.engagedAt}::timestamptz,
       ${sql.json({
         origin: "post_engagement",
         socialEngagement: true,
-        engagementType: item.engagementType,
+        engagementType: "comment",
         providerEventId: item.eventId,
         publishedPostId: post.id,
         providerPostId: post.provider_post_id,
         providerMediaId: post.provider_media_id,
         socialActorId: item.actorId,
-        commentId: item.engagementType === "comment" ? item.eventId : null,
+        commentId: item.eventId,
         messagingReady: false,
-        messagingStatus: item.engagementType === "comment"
-          ? "private_reply_available"
-          : "social_only",
+        messagingStatus: "private_reply_available",
       } as any)}
     )
     on conflict(conversation_id,provider_message_id) where provider_message_id is not null do update set
@@ -1436,19 +1433,17 @@ async function socialEngagementConversation(
   sql: ReturnType<typeof getSql>,
   contactId: string,
   post: any,
-  item: CrmSocialEngagementInput,
+  item: CommentEngagementInput,
 ) {
   const genericLegacyId = `post-engagement:${item.platform}:${item.accountId}:${item.actorId}`;
   const legacyCommentId = `post-comment:${item.platform}:${item.accountId}:${item.actorId}`;
   const preview = socialEngagementPreview(item);
   const messagingParticipantId = item.platform === "instagram" ? clean(item.messagingParticipantId) : "";
-  const commentId = item.engagementType === "comment" ? clean(item.eventId) : "";
-  const messagingStatus = item.engagementType === "comment"
-    ? "private_reply_available"
-    : "social_only";
+  const commentId = clean(item.eventId);
+  const messagingStatus = "private_reply_available";
   const metadata = {
     origin: "post_engagement",
-    engagementType: item.engagementType,
+    engagementType: "comment",
     sourceCode: socialEngagementSource(item).code,
     publishedPostId: post.id,
     providerPostId: post.provider_post_id,
@@ -1503,13 +1498,11 @@ async function socialEngagementConversation(
   return conversation;
 }
 
-async function createCrmLeadFromSocialEngagement(sql: ReturnType<typeof getSql>, post: any, item: CrmSocialEngagementInput) {
+async function createCrmLeadFromSocialEngagement(sql: ReturnType<typeof getSql>, post: any, item: CommentEngagementInput) {
   const source = socialEngagementSource(item);
   const messagingParticipantId = item.platform === "instagram" ? clean(item.messagingParticipantId) : "";
-  const commentId = item.engagementType === "comment" ? clean(item.eventId) : "";
-  const messagingStatus = item.engagementType === "comment"
-    ? "private_reply_available"
-    : "social_only";
+  const commentId = clean(item.eventId);
+  const messagingStatus = "private_reply_available";
   const { contact } = await ensureContactIdentity({
     channelCode: item.platform,
     externalId: item.actorId,
@@ -1519,7 +1512,7 @@ async function createCrmLeadFromSocialEngagement(sql: ReturnType<typeof getSql>,
     displayName: item.actorName,
     metadata: {
       origin: "post_engagement",
-      engagementType: item.engagementType,
+      engagementType: "comment",
       sourceCode: source.code,
       providerPostId: post.provider_post_id,
       providerMediaId: post.provider_media_id,
@@ -1538,8 +1531,8 @@ async function createCrmLeadFromSocialEngagement(sql: ReturnType<typeof getSql>,
     conversationId: conversation.id,
     serviceKey: "cash",
     sourceCode: source.code,
-    classificationMethod: item.engagementType === "comment" ? "meta_post_comment" : "meta_post_reaction",
-    eventKey: `${item.platform}:${item.engagementType}:${item.eventId}`,
+    classificationMethod: "meta_post_comment",
+    eventKey: `${item.platform}:comment:${item.eventId}`,
     eventOccurredAt: item.engagedAt,
     skipAutomaticTemplate: true,
     assignPrimary: true,
@@ -1571,7 +1564,7 @@ async function createCrmLeadFromSocialEngagement(sql: ReturnType<typeof getSql>,
       source_history=${sql.json(updatedHistory)},
       extra_data=coalesce(extra_data,'{}'::jsonb)||${sql.json({
         socialEngagement: true,
-        engagementType: item.engagementType,
+        engagementType: "comment",
         publishedPostId: post.id,
         providerPostId: post.provider_post_id,
         providerMediaId: post.provider_media_id,
@@ -1590,7 +1583,7 @@ async function createCrmLeadFromSocialEngagement(sql: ReturnType<typeof getSql>,
 async function ensureExistingSocialLeadAssignment(
   sql: ReturnType<typeof getSql>,
   leadId: string,
-  item: CrmSocialEngagementInput,
+  item: CommentEngagementInput,
 ) {
   const [row] = await sql<any[]>`
     select l.id::text,l.assigned_to::text,l.contact_id::text,
@@ -1614,8 +1607,8 @@ async function ensureExistingSocialLeadAssignment(
     conversationId: row.conversation_id,
     serviceKey: "cash",
     sourceCode: source.code,
-    classificationMethod: item.engagementType === "comment" ? "meta_post_comment" : "meta_post_reaction",
-    eventKey: `${item.platform}:${item.engagementType}:${item.eventId}:assignment`,
+    classificationMethod: "meta_post_comment",
+    eventKey: `${item.platform}:comment:${item.eventId}:assignment`,
     eventOccurredAt: item.engagedAt,
     skipAutomaticTemplate: true,
     assignPrimary: true,
@@ -1670,6 +1663,38 @@ async function repairLegacySocialMessagingIdentity(sql: ReturnType<typeof getSql
       from latest_comment
       where c.lead_id=latest_comment.crm_lead_id and c.channel_code in ('facebook','instagram') and c.metadata->>'origin'='post_engagement'
     `;
+
+    const appliedCommentContextRestore = await tx<any[]>`
+      insert into marketing.data_migrations(migration_key,details)
+      values('20261207_restore_comment_context_after_like',${tx.json({ scope: 'facebook_post_engagement', purpose: 'restore_private_reply_overwritten_by_reaction' } as any)})
+      on conflict(migration_key) do nothing
+      returning migration_key
+    `;
+
+    if (appliedCommentContextRestore.length) {
+      await tx`
+        with latest_comment as (
+          select distinct on(pe.account_id,pe.actor_id) pe.account_id,pe.actor_id,pe.provider_event_id
+          from marketing.post_engagements pe
+          where pe.platform='facebook' and pe.engagement_type='comment' and pe.is_deleted=false
+            and pe.processing_status in ('created','reused')
+          order by pe.account_id,pe.actor_id,coalesce(pe.engaged_at,pe.created_at) desc
+        )
+        update crm.conversations c
+        set metadata=coalesce(c.metadata,'{}'::jsonb)||jsonb_build_object(
+          'engagementType','comment',
+          'commentId',latest_comment.provider_event_id,
+          'messagingStatus',case when c.metadata->>'privateReplySentAt' is not null then 'private_reply_sent' else 'private_reply_available' end
+        ),updated_at=now()
+        from latest_comment
+        where c.channel_code='facebook'
+          and c.metadata->>'origin'='post_engagement'
+          and c.metadata->>'engagementType'='like'
+          and coalesce(c.metadata->>'messagingReady','false')<>'true'
+          and c.page_id=latest_comment.account_id
+          and c.metadata->>'socialActorId'=latest_comment.actor_id
+      `;
+    }
 
     const appliedChatVisibility = await tx<any[]>`
       insert into marketing.data_migrations(migration_key,details)
@@ -1736,19 +1761,19 @@ async function repairLegacySocialMessagingIdentity(sql: ReturnType<typeof getSql
 
 async function repairUnassignedSocialEngagementAssignments(sql: ReturnType<typeof getSql>) {
   const rows = await sql<any[]>`
-    select distinct on(l.id) l.id::text as lead_id,pe.engagement_type,pe.provider_event_id,pe.actor_id,pe.actor_name,pe.event_text,pe.engaged_at,
+    select distinct on(l.id) l.id::text as lead_id,pe.provider_event_id,pe.actor_id,pe.actor_name,pe.event_text,pe.engaged_at,
       pp.platform,pp.account_id,pp.provider_post_id,pp.provider_media_id
     from marketing.post_engagements pe
     join marketing.published_posts pp on pp.id=pe.published_post_id and pp.is_deleted=false
     join crm.leads l on l.id=pe.crm_lead_id and l.is_deleted=false
-    where pe.is_deleted=false and pe.engagement_type in ('comment','like') and pe.processing_status in ('created','reused')
+    where pe.is_deleted=false and pe.engagement_type='comment' and pe.processing_status in ('created','reused')
       and l.assigned_to is null and pp.platform in ('facebook','instagram')
     order by l.id,coalesce(pe.engaged_at,pe.created_at) desc
     limit 500
   `;
   let assigned = 0;
   for (const row of rows) {
-    const item: CrmSocialEngagementInput = {
+    const item: CommentEngagementInput = {
       platform: row.platform,
       accountId: clean(row.account_id),
       postIds: [clean(row.provider_post_id), clean(row.provider_media_id)].filter(Boolean),
@@ -1758,8 +1783,7 @@ async function repairUnassignedSocialEngagementAssignments(sql: ReturnType<typeo
       text: clean(row.event_text),
       engagedAt: commentTimestamp(row.engaged_at),
       raw: {},
-      messagingParticipantId: clean(row.platform) === "instagram" && clean(row.engagement_type) === "comment" ? clean(row.actor_id) : "",
-      engagementType: clean(row.engagement_type) === "like" ? "like" : "comment",
+      messagingParticipantId: clean(row.platform) === "instagram" ? clean(row.actor_id) : "",
     };
     if (!item.accountId || !item.actorId || !item.eventId) continue;
     await ensureExistingSocialLeadAssignment(sql, clean(row.lead_id), item);
@@ -1768,11 +1792,7 @@ async function repairUnassignedSocialEngagementAssignments(sql: ReturnType<typeo
   return assigned;
 }
 
-async function upsertSocialEngagementAndCrm(sql: ReturnType<typeof getSql>, post: any, item: CrmSocialEngagementInput) {
-  if (!item.eventId || !item.actorId || item.actorId === item.accountId) {
-    return { status: "ignored" as const, leadId: "", createdEvent: false };
-  }
-
+async function storeSocialEngagementEvent(sql: ReturnType<typeof getSql>, post: any, item: SocialEngagementEventInput) {
   const [existing] = await sql<any[]>`
     select *,id::text,crm_lead_id::text from marketing.post_engagements
     where platform=${item.platform} and engagement_type=${item.engagementType} and provider_event_id=${item.eventId}
@@ -1799,6 +1819,27 @@ async function upsertSocialEngagementAndCrm(sql: ReturnType<typeof getSql>, post
       updated_at=now()
     returning *,id::text,crm_lead_id::text
   `;
+  return { existing, eventRow };
+}
+
+async function recordReactionOnly(sql: ReturnType<typeof getSql>, post: any, item: CommentEngagementInput) {
+  if (!item.eventId || !item.actorId || item.actorId === item.accountId) return { status: "ignored" as const, leadId: "" };
+  const { existing, eventRow } = await storeSocialEngagementEvent(sql, post, { ...item, engagementType: "like" });
+  if (existing?.deleted_by) return { status: "hidden" as const, leadId: clean(existing.crm_lead_id) };
+  // Rows already converted by the previous behaviour keep their CRM link untouched.
+  await sql`
+    update marketing.post_engagements set processing_status='ignored',processing_error=null,updated_at=now()
+    where id=${eventRow.id}::uuid and processing_status in ('pending','failed')
+  `;
+  return { status: "recorded_only" as const, leadId: "" };
+}
+
+async function upsertCommentAndCrm(sql: ReturnType<typeof getSql>, post: any, item: CommentEngagementInput) {
+  if (!item.eventId || !item.actorId || item.actorId === item.accountId) {
+    return { status: "ignored" as const, leadId: "", createdEvent: false };
+  }
+
+  const { existing, eventRow } = await storeSocialEngagementEvent(sql, post, { ...item, engagementType: "comment" });
 
   if (existing?.deleted_by) return { status: "hidden" as const, leadId: clean(existing.crm_lead_id), createdEvent: false };
   const existingLeadId = clean(eventRow?.crm_lead_id || existing?.crm_lead_id);
@@ -1820,7 +1861,7 @@ async function upsertSocialEngagementAndCrm(sql: ReturnType<typeof getSql>, post
         leadId: lead.leadId,
         publishedPostId: post.id,
         platform: item.platform,
-        engagementType: item.engagementType,
+        engagementType: "comment",
         actorId: item.actorId,
         actorName: item.actorName,
         eventText: item.text,
@@ -1828,7 +1869,7 @@ async function upsertSocialEngagementAndCrm(sql: ReturnType<typeof getSql>, post
       }).catch((notificationError: unknown) => console.error("Post engagement CRM notification failed", {
         eventId: item.eventId,
         leadId: lead.leadId,
-        engagementType: item.engagementType,
+        engagementType: "comment",
         notificationError,
       }));
     }
@@ -1842,10 +1883,6 @@ async function upsertSocialEngagementAndCrm(sql: ReturnType<typeof getSql>, post
     `;
     throw error;
   }
-}
-
-async function upsertCommentAndCrm(sql: ReturnType<typeof getSql>, post: any, item: CommentEngagementInput) {
-  return upsertSocialEngagementAndCrm(sql, post, { ...item, engagementType: "comment" });
 }
 
 async function markSocialEngagementRemoved(
@@ -1900,10 +1937,7 @@ export async function processMetaEngagementWebhook(payload: any) {
           if (item.verb === "remove") {
             removed = await markSocialEngagementRemoved(sql, post, "like", item.eventId);
           } else {
-            stored = await upsertSocialEngagementAndCrm(sql, post, {
-              ...commentInputFromWebhook(item),
-              engagementType: "like",
-            });
+            stored = await recordReactionOnly(sql, post, commentInputFromWebhook(item));
           }
         }
         const refreshed = await refreshOne(sql, post);

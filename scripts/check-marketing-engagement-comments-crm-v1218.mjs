@@ -33,8 +33,8 @@ check('Facebook comments and aggregate reaction/share changes are normalized sep
 check('Facebook removed comments are normalized', engagement.includes('kind: "comment_removed"') && engagement.includes('verb === "remove"'));
 check('Instagram comments are normalized independently', engagement.includes('object === "instagram" && field === "comments"') && engagement.includes('platform: "instagram"'));
 check('direct and changes webhook payloads supported', engagement.includes('function normalizedChanges') && engagement.includes('entry?.field'));
-check('Facebook identified reactions enter CRM while shares stay aggregate-only', engagement.includes('item.platform === "facebook" && item.metric === "reaction"') && engagement.includes('engagementType: "like"') && !engagement.includes('engagementType: "share"'));
-check('comments and Facebook reactions share one CRM engagement entry point', engagement.includes('createCrmLeadFromSocialEngagement') && engagement.includes('upsertSocialEngagementAndCrm') && engagement.includes('engagementType: "comment"') && engagement.includes('engagementType: "like"'));
+check('Facebook reactions are stored without CRM conversion while shares stay aggregate-only', engagement.includes('item.platform === "facebook" && item.metric === "reaction"') && engagement.includes('recordReactionOnly') && !engagement.includes('engagementType: "share"'));
+check('only comments enter the CRM engagement pipeline', engagement.includes('createCrmLeadFromSocialEngagement') && engagement.includes('upsertCommentAndCrm') && engagement.includes('storeSocialEngagementEvent') && engagement.includes('classificationMethod: "meta_post_comment"') && !engagement.includes('meta_post_reaction'));
 check('own account comments excluded from CRM', engagement.includes('own_account_comment'));
 check('comment identity dedupe', engagement.includes('ensureContactIdentity') && engagement.includes('externalId: item.actorId'));
 check('cash CRM distribution reused for identified social engagements', engagement.includes('serviceKey: "cash"') && engagement.includes('assignPrimary: true') && engagement.includes('assignCallCenter: false'));

@@ -628,7 +628,7 @@ export function EngagementPage() {
           <article><Heart size={24} /><span>إجمالي الإعجابات</span><strong>{data ? count(summary.likes) : "—"}</strong><small>{count(summary.likeEvents)} تفاعل Facebook محفوظ بهوية صاحبه ومربوط بالسيستم</small></article>
           <article><ChatCircleDots size={24} /><span>إجمالي التعليقات</span><strong>{data ? count(summary.comments) : "—"}</strong><small>{count(summary.commentEvents)} تعليق محفوظ ومربوط بالسيستم</small></article>
           <article><ShareNetwork size={24} /><span>إجمالي المشاركات</span><strong>{data ? count(summary.shares) : "—"}</strong><small>رقم مباشر من المنصة — لا ينشئ عميل CRM</small></article>
-          <article><UsersThree size={24} /><span>عملاء CRM</span><strong>{data ? count(summary.crmLeads) : "—"}</strong><small>من {count(summary.commentEvents + summary.likeEvents)} تفاعل محفوظ بهوية صاحبه</small></article>
+          <article><UsersThree size={24} /><span>عملاء CRM</span><strong>{data ? count(summary.crmLeads) : "—"}</strong><small>من {count(summary.commentEvents)} تعليق محفوظ بهوية صاحبه</small></article>
         </section>
 
         <section className="panel marketing-engagement-panel marketing-posts-panel">
@@ -684,7 +684,7 @@ export function EngagementPage() {
 
         <section className="panel marketing-engagement-panel marketing-interactions-panel">
           <header>
-            <div><h3>التفاعلات والعملاء</h3><p>تعليقات Facebook وInstagram وتفاعلات Facebook التي ترسل Meta هوية صاحبها تدخل CRM وتُوزّع على مناديب مبيعات الكاش. إعجابات Instagram تبقى رقمًا مجمعًا لأن Meta لا ترسل هوية أصحابها عبر هذا الربط.</p></div>
+            <div><h3>التفاعلات والعملاء</h3><p>تعليقات Facebook وInstagram تدخل CRM وتُوزّع على مناديب مبيعات الكاش. إعجابات Facebook تُسجل كتفاعل فقط ولا تنشئ عميلًا لأنها لا تسمح بمراسلة صاحبها، وإعجابات Instagram تبقى رقمًا مجمعًا.</p></div>
             <div className="marketing-engagement-section-filters">
               <div className="marketing-segmented" aria-label="فلتر حالة التفاعلات"><button type="button" className={engagementStatus === "active" ? "active" : ""} onClick={() => setEngagementStatus("active")}>النشطة</button><button type="button" className={engagementStatus === "archived" ? "active" : ""} onClick={() => setEngagementStatus("archived")}>الأرشيف</button><button type="button" className={engagementStatus === "all" ? "active" : ""} onClick={() => setEngagementStatus("all")}>الكل</button></div>
             </div>
@@ -702,7 +702,7 @@ export function EngagementPage() {
                 <footer><span>{item.campaign_name} — {item.creative_name}</span><strong>{sourceLabel(item.platform)}</strong></footer>
               </div>
               <div className="marketing-engagement-crm-card">
-                <span className={`marketing-sync-status ${item.processing_status === "failed" ? "failed" : item.processing_status === "pending" ? "pending" : "synced"}`}>{processingLabel(item.processing_status)}</span>
+                <span className={`marketing-sync-status ${item.processing_status === "failed" ? "failed" : item.processing_status === "pending" ? "pending" : "synced"}`}>{isLike && item.processing_status === "ignored" ? "تفاعل فقط" : processingLabel(item.processing_status)}</span>
                 {item.crm_lead_id ? <><b>{item.customer_name || item.actor_name}</b><small>{item.crm_source_name || sourceLabel(item.platform)}</small><small>{item.branch_code || "جارٍ التوزيع"} — {item.assigned_name || "غير موزع"}</small></> : null}
                 {item.processing_error ? <details className="marketing-error-compact"><summary>سبب فشل التحويل</summary><p>{item.processing_error}</p></details> : null}
               </div>
