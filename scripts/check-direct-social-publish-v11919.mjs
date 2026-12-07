@@ -1,13 +1,14 @@
 import { readFile } from "node:fs/promises";
 import crypto from "node:crypto";
 
-// Direct TikTok / Snapchat / Meta publishing must stay independent from the existing integrations.
+// Direct TikTok / Snapchat / Meta / YouTube publishing must stay independent from the existing integrations.
 const read = (file) => readFile(new URL(`../${file}`, import.meta.url), "utf8");
 const files = {
   social: await read("server/_direct-social.ts"),
   tiktok: await read("server/_direct-tiktok.ts"),
   snapchat: await read("server/_direct-snapchat.ts"),
   meta: await read("server/_direct-meta.ts"),
+  youtube: await read("server/_direct-youtube.ts"),
   handler: await read("server/marketing/direct-publish.ts"),
   api: await read("api/index.ts"),
   permissions: await read("server/_api-permissions.ts"),
@@ -27,7 +28,7 @@ expect("TikTok uses dedicated keys", files.tiktok.includes("TIKTOK_DIRECT_CLIENT
 expect("Meta uses dedicated app", files.meta.includes("META_DIRECT_APP_ID") && !/process\.env\.META_APP_ID\b/.test(files.meta));
 expect("Snapchat keys", files.snapchat.includes("SNAPCHAT_CLIENT_ID") && files.snapchat.includes("snapchat-profile-api"));
 expect("legacy TikTok connection untouched", files.legacy.includes('process.env.TIKTOK_CLIENT_KEY') && !files.legacy.includes("direct_social"));
-for (const route of ["marketing/direct-publish", "tiktok/callback", "snapchat/callback", "meta/callback", "meta/data-deletion"]) {
+for (const route of ["marketing/direct-publish", "tiktok/callback", "snapchat/callback", "meta/callback", "youtube/callback", "meta/data-deletion"]) {
   expect(`api route ${route}`, files.api.includes(`["${route}"`));
 }
 expect("callbacks are public routes", files.permissions.includes('route === "tiktok/callback"') && files.permissions.includes('route === "meta/data-deletion"'));
@@ -88,9 +89,22 @@ expect("TikTok ads is read-only", !/method:\s*"POST"/.test(files.tiktokAds.repla
 expect("TikTok ads follows paging", files.tiktokAds.includes("page_info") && files.tiktokAds.includes("total_page"));
 expect("TikTok ads lifetime + ranges", files.tiktokAds.includes("query_lifetime") && files.tiktokAds.includes("MAX_RANGE_DAYS"));
 expect("TikTok ads callback route", files.api.includes('["tiktok-ads/callback", directSocialCallback("tiktok_ads")]') && files.permissions.includes('route === "tiktok-ads/callback"'));
-expect("TikTok ads schema v2", files.social.includes("DIRECT_SOCIAL_SCHEMA_VERSION = 2") && files.social.includes("'tiktok_ads'"));
+expect("TikTok ads schema v2", files.social.includes("DIRECT_SOCIAL_SCHEMA_VERSION = 3") && files.social.includes("'tiktok_ads'"));
 expect("Legacy TikTok Ads MCP untouched", !files.legacyTikTokAds.includes("direct_social") && !files.tiktokAds.includes("tiktok_ads_mcp_credentials"));
 expect("Campaigns tab on TikTok", files.page.includes('<CampaignsPanel key={tab} provider={tab} />') && files.page.includes("TikTokAdsConnection"));
+
+// YouTube direct publishing (separate Google OAuth client, resumable upload, no campaigns tab).
+expect("YouTube uses dedicated client", files.youtube.includes("YOUTUBE_DIRECT_CLIENT_ID") && files.youtube.includes("YOUTUBE_DIRECT_CLIENT_SECRET") && !/process\.env\.(GOOGLE|YOUTUBE)_CLIENT_ID\b/.test(files.youtube));
+expect("YouTube only the two approved scopes", files.youtube.includes("youtube.upload") && files.youtube.includes("youtube.readonly") && !files.youtube.includes("youtube.force-ssl") && !/auth\/youtube["`\s]/.test(files.youtube));
+expect("YouTube OAuth offline + PKCE", files.youtube.includes('"access_type", "offline"') && files.youtube.includes("code_challenge_method"));
+expect("YouTube resumable upload", files.youtube.includes("uploadType") && files.youtube.includes("resumable") && files.youtube.includes("Content-Range") && files.youtube.includes("CHUNK_SIZE = 16 * MB") && (16 * 1024 * 1024) % (256 * 1024) === 0);
+expect("YouTube requires made-for-kids + consent", files.youtube.includes("selfDeclaredMadeForKids") && files.youtube.includes("body.consent !== true") && files.youtube.includes('typeof body.madeForKids !== "boolean"'));
+expect("YouTube callback route", files.api.includes('["youtube/callback", directSocialCallback("youtube")]') && files.permissions.includes('route === "youtube/callback"'));
+expect("YouTube schema allows provider", files.social.includes("'tiktok','snapchat','meta','youtube'") && files.social.includes('"youtube"'));
+expect("YouTube wired in handler", ["startYouTubeOAuth", "startYouTubePublish", "continueYouTubeUpload", "refreshYouTubePostStatus", "youtubeOverview", "disconnectYouTube", "completeYouTubeCallback"].every((token) => files.handler.includes(token)));
+expect("YouTube has no campaigns", files.handler.includes("الحملات غير متاحة لليوتيوب") && files.page.includes('if (tab !== "youtube") list.push'));
+expect("YouTube tab UI", files.page.includes("<YouTubeComposer") && files.page.includes("<YouTubeInsights") && files.page.includes('youtube: { label: "YouTube"'));
+expect("YouTube does not touch legacy connection", !files.youtube.includes("platform_connections") && !files.legacy.includes("direct_social"));
 
 if (failures.length) {
   console.error("Direct social publish check failed:");

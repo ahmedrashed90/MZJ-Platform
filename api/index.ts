@@ -188,6 +188,7 @@ const routes = new Map<string, ApiHandler>([
   ["snapchat/callback", directSocialCallback("snapchat")],
   ["meta/callback", directSocialCallback("meta")],
   ["tiktok-ads/callback", directSocialCallback("tiktok_ads")],
+  ["youtube/callback", directSocialCallback("youtube")],
   ["meta/data-deletion", metaDataDeletionHandler],
   ["activity", activityHandler],
   ["notifications", notificationsHandler],
