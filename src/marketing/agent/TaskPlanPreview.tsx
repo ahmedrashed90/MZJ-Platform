@@ -84,7 +84,7 @@ export function TaskPlanPreview() {
     <section className="agent-card agent-taskplan" data-testid="task-plan">
       <div className="agent-section-heading">
         <span className="agent-section-icon"><ChartBar size={23} /></span>
-        <div><h3>تجهيز التكليفات</h3><p>جدول اقتراح الأربع تكليفات للشهر. للمراجعة فقط: لا ينشئ تاسكًا ولا أجندة ولا حملة، ولا يستخدم Claude.</p></div>
+        <div><h3>تجهيز التكليفات</h3><p>جدول اقتراح الأربع تكليفات للشهر. هذه المعاينة للمراجعة فقط ولا تستخدم Claude. الإنشاء يتم بعد موافقتك على المسودة من صندوق الموافقات.</p></div>
       </div>
 
       <div className="tp-controls">

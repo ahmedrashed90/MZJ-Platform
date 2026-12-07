@@ -22,7 +22,7 @@ assert.match(getBranch, /request\.query\.task_plan === "1"/);
 assert.match(page, /TaskPlanPreview/);
 assert.match(page, /aria-selected=\{tab === "plan"\}/);
 assert.match(comp, /data-testid="task-plan"/);
-assert.match(comp, /لا ينشئ تاسكًا/);
+assert.match(comp, /للمراجعة فقط/);
 // nothing is created from the component: it only reads
 // the only write is the owner-requested "send the draft to my approvals inbox" (inbox entry + bell, creates no task/agenda/campaign)
 const posts = comp.match(/method:\s*"POST"/g) || [];

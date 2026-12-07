@@ -5,7 +5,7 @@ let bad = 0; const ok = (c, m) => { if (!c) { console.error("FAIL", m); bad++; }
 ok(/createNotification\(/.test(watch) && /agent_taskdraft_ready/.test(watch) && /notificationDedupe\("agent-taskdraft", ref, round\)/.test(watch), "bell notification once per month");
 ok(/MZJ_AGENT_ALERT_USER_IDS/.test(watch), "same recipients as other agent alerts");
 ok(/changes: \{ from: \["pending"\], to: "rejected" \}/.test(prop) && /اكتب التعديل المطلوب/.test(prop), "request-changes needs a note and needs no schema change");
-ok(/taskdraft:/.test(page) && /"changes"/.test(page) && /مراجعة المسودة/.test(page), "inbox shows review + request changes for task drafts");
+ok(/taskdraft:/.test(page) && /"changes"/.test(page) && /المسودة المجمّدة/.test(page), "inbox shows review + request changes for task drafts");
 ok(!/createProposal[\s\S]{0,40}assign/.test(watch), "watcher still creates nothing but the proposal and the bell");
 if (bad) process.exit(1); console.log("agent task draft review OK");
 const w = r("server/agent/_agent-taskdraft-watch.ts");
