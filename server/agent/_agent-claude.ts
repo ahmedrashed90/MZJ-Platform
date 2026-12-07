@@ -1,3 +1,4 @@
+import { notifyAgent } from "./_agent-notify.js";
 import { agentConfig } from "./_agent-config.js";
 import { AGENT_TOOLS, toolDefinitions } from "./_agent-tools.js";
 import { writeAudit } from "./_agent-audit.js";
@@ -108,6 +109,7 @@ export async function runAgentChat(input: { message: string; history: { role: "u
           ok = false;
           resultText = "تعذر تنفيذ الأداة";
           console.error("Agent tool failed", name, error instanceof Error ? error.message : error);
+          await notifyAgent({ eventType: "agent_tool_failed", title: `تعذر تنفيذ أداة «${name}»`, body: "فشلت أداة أثناء عمل المدير. التفاصيل في سجل النشاط.", severity: "warning", dedupeScope: "agent-tool-failed", dedupeId: `${name}:${new Date().toISOString().slice(0, 13)}` });
           await writeAudit({ requestedBy: input.requestedBy, agentUserId: cfg.agentUserId || null, kind: "error", tool: name, mode: cfg.mode, input: args, resultSummary: resultText, ok: false });
         }
       }

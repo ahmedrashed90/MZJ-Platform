@@ -1,3 +1,4 @@
+import { notifyAgent } from "./_agent-notify.js";
 import { getSql } from "../_db.js";
 import { assertWriteAllowed } from "./_agent-date-guard.js";
 import { sanitizeIdea } from "./_agent-idea.js";
@@ -59,6 +60,10 @@ export async function createProposal(input: Record<string, unknown>) {
   if (Number(n) >= 50) throw new Error("صندوق الموافقات ممتلئ (50 اقتراح معلّق). على المالك المراجعة أولًا");
   const [row] = await sql<{ id: string }[]>`
     insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : platformPlan ? JSON.stringify({ platformPlan }) : taskDraft ? JSON.stringify({ taskDraft }) : null}::text::jsonb) returning id`;
+  if (!taskDraft) {
+    const label = kind === "idea_suggestion" ? "اقتراح فكرة جديدة" : kind === "platform_suggestion" ? "اقتراح منصات" : "اقتراح جديد";
+    await notifyAgent({ eventType: "agent_proposal_created", title: `${label}: ${title}`, body: "في صندوق الموافقات بانتظار قرارك.", severity: "info", entityType: "agent_proposal", entityId: row.id, dedupeScope: "agent-proposal", dedupeId: row.id, metadata: { kind } });
+  }
   return { id: row.id, status: "pending" as const };
 }
 

@@ -2,6 +2,7 @@ import { getSql } from "../_db.js";
 import { createProposal, ensureProposalSchema } from "./_agent-proposals.js";
 import { taskPlanPreview } from "./_agent-taskplan-preview.js";
 import { createNotification, notificationDedupe } from "../_notifications.js";
+import { notifyAgent } from "./_agent-notify.js";
 import { buildSnapshot } from "./_agent-taskcreate.js";
 
 /**
@@ -51,8 +52,23 @@ export async function submitTaskDraft(year: number, month: number, onDemand: boo
   if (!onDemand && existing.length) return { month: label, created: false, reason: "already-proposed" };
   if (onDemand && existing.some((row) => row.status === "pending" || row.status === "approved")) return { month: label, created: false, reason: "already-proposed", proposalId: existing[0].id };
   const preview = await taskPlanPreview({ year, month });
-  if (!preview.ok) return { month: label, created: false, reason: "preview-failed" };
-  if (!preview.allComplete) return { month: label, created: false, reason: "ideas-incomplete" };
+  if (!preview.ok) {
+    await notifyAgent({ eventType: "agent_taskdraft_failed", title: `تعذر تجهيز مسودة شهر ${month} ${year}`, body: String(preview.error || "تعذر قراءة الأفكار من الاستراتيجية"), severity: "danger", entityType: "agent_taskdraft", entityId: ref, dedupeScope: "agent-taskdraft-failed", dedupeId: `${ref}:${new Date().toISOString().slice(0, 10)}` });
+    return { month: label, created: false, reason: "preview-failed" };
+  }
+  if (!preview.allComplete) {
+    const lacking = preview.tasks.map((t) => ({ name: t.name, short: t.rows.filter((r) => r.missing).length })).filter((t) => t.short > 0);
+    const total = lacking.reduce((n, t) => n + t.short, 0);
+    const none = preview.tasks.every((t) => t.rows.every((r) => r.missing));
+    await notifyAgent({
+      eventType: "agent_ideas_short", severity: "warning", entityType: "agent_taskdraft", entityId: ref,
+      title: none ? `لا توجد أفكار معتمدة تناسب شهر ${month} ${year}` : `أفكار شهر ${month} ${year} غير كافية: ينقص ${total} من 36`,
+      body: `${lacking.map((t) => `${t.name}: ينقص ${t.short}`).join(" · ")}. اعتمد أفكارًا تناسب مناسبات وموسم فترة النشر ثم أعد طلب المسودة.`,
+      dedupeScope: "agent-ideas-short", dedupeId: `${ref}:${lacking.map((t) => `${t.name}${t.short}`).join(",")}:${new Date().toISOString().slice(0, 10)}`,
+      metadata: { year, month, total },
+    });
+    return { month: label, created: false, reason: "ideas-incomplete" };
+  }
   const issues = preview.draft?.violations.length || 0;
   const round = existing.length + 1;
   const snapshot = buildSnapshot(preview as unknown as Parameters<typeof buildSnapshot>[0], year, month);

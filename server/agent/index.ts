@@ -1,3 +1,4 @@
+import { notifyAgent } from "./_agent-notify.js";
 import { suggestCars } from "./_agent-cars.js";
 import { applyPlatformFit } from "./_agent-platformfit-run.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
@@ -104,6 +105,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
         const result = decision === "approve"
           ? await approveProposal(String(rawBody.id || ""), user.id)
           : await decideProposal(String(rawBody.id || ""), decision, user.id, String(rawBody.note || ""));
+        if (result.status === "done" && (result as { code?: string | null }).code) await notifyAgent({ eventType: "agent_idea_pushed", title: `رُفعت فكرة للاستراتيجية (${(result as { code?: string | null }).code})`, body: String((result as { note?: string | null }).note || ""), severity: "info", entityType: "agent_proposal", entityId: String(rawBody.id || ""), dedupeScope: "agent-idea-pushed", dedupeId: String(rawBody.id || "") });
         await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: `decision:${rawBody.decision}`, mode: cfg.mode, input: { id: rawBody.id }, resultSummary: [result.status, (result as { note?: string | null }).note || ""].join(" ").trim() });
         return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
       } catch (error) {
@@ -132,6 +134,13 @@ export default async function handler(request: VercelRequest, response: VercelRe
       if (!hasPermission(user, "marketing.assignments.create")) return response.status(403).json({ ok: false, error: "إنشاء التكليفات يحتاج صلاحية «إنشاء التكليفات»" });
       try {
         const result = await createNextTask(String(rawBody.id || ""));
+        const stepId = String(rawBody.id || "");
+        if (!result.ok) {
+          const problems = "problems" in result ? result.problems : [];
+          await notifyAgent({ eventType: "agent_taskcreate_stopped", title: "توقف إنشاء التاسكات", body: `تم إنشاء ${result.done ?? 0} من ${result.total ?? 4}. المشكلة: ${problems.slice(0, 4).join(" | ")}`, severity: "danger", entityType: "agent_taskdraft", entityId: stepId, dedupeScope: "agent-taskcreate-stop", dedupeId: `${stepId}:${problems.join("|").slice(0, 120)}:${result.done ?? 0}` });
+        } else if (!result.finished) {
+          await notifyAgent({ eventType: "agent_taskcreate_step", title: `تم إنشاء تاسك ${result.done} من ${result.total}`, body: "المدير يكمل بقية التاسكات.", severity: "info", entityType: "agent_taskdraft", entityId: stepId, dedupeScope: "agent-taskcreate-step", dedupeId: `${stepId}:${result.done}` });
+        }
         await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: "taskdraft_step", mode: cfg.mode, input: { id: rawBody.id }, resultSummary: "problems" in result ? result.problems.join(" | ").slice(0, 400) : result.note });
         return response.status(200).json(result);
       } catch (error) {
@@ -152,6 +161,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
     if (rawBody.action === "platformfit_apply") {
       try {
         const result = await applyPlatformFit(String(rawBody.id || ""), user);
+        await notifyAgent({ eventType: "agent_platformfit_applied", title: "تم تطبيق المنصات على مسودة الأجندة", body: String(result.note || "راجع مسودة الأجندة وأرسلها للمراجعة."), severity: "info", entityType: "agent_proposal", entityId: String(rawBody.id || ""), dedupeScope: "agent-platformfit-applied", dedupeId: String(rawBody.id || "") });
         await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: "platformfit_apply", mode: cfg.mode, input: { id: rawBody.id }, resultSummary: result.note });
         return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
       } catch (error) {
