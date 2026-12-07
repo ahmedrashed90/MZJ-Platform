@@ -48,8 +48,8 @@ export const COVERED_OCCASIONS: { key: OccasionKey; year: number }[] = [
 ];
 const isCovered = (key: OccasionKey, year: number) => COVERED_OCCASIONS.some((c) => c.key === key && c.year === year);
 
-/** Occasions that belong to one block only (block keys of the calendar). Mother's Day ideas are sales (cash + installment) only. */
-export const OCCASION_BLOCKS: Partial<Record<OccasionKey, string[]>> = { mothers: ["sales"] };
+/** Occasions that belong to one block only (block keys of the calendar). None for now: Mother's Day ideas may come in any category. */
+export const OCCASION_BLOCKS: Partial<Record<OccasionKey, string[]>> = {};
 export const occasionAllowedInBlock = (key: OccasionKey, block: string) => !OCCASION_BLOCKS[key] || OCCASION_BLOCKS[key]!.includes(block);
 
 /**

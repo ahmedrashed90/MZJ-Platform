@@ -43,12 +43,12 @@ export function TaskPlanPreview() {
         <>
           <p className="agent-note">نافذة النشر {data.publishWindow.start} ← {data.publishWindow.end} ({data.publishWindow.days} يوم) · انتهاء الحملة {data.campaignEnd}. تاريخ نشر كل فكرة تحدده أنت.</p>
           <div className="agent-taskplan-block" data-testid="task-needs">
-            <b>الأفكار المطلوبة</b>
+            <b>الأفكار المقترحة</b>
             {data.needs.occasions.length ? (
               <ul>{data.needs.occasions.map((o) => <li key={`${o.key}${o.start}`}>{o.label}: تُنشر من {o.start} إلى {o.end} (قبل المناسبة أو في يومها فقط) · {o.blocks ? `تصنيف ${o.blocks.join(" / ")} فقط` : "كل التصنيفات"}. عدد أفكارها تحدده أنت.</li>)}</ul>
             ) : <p className="agent-note">لا مناسبة جديدة مطلوبة في هذه الفترة: كل الأفكار عامة.</p>}
             <div className="agent-table-scroll"><table>
-              <thead><tr><th>التصنيف</th><th>المطلوب</th><th>المتوفر (فيديو / صور)</th><th>منها للمناسبة</th><th>ينقص</th></tr></thead>
+              <thead><tr><th>التصنيف</th><th>المقترح</th><th>المتوفر (فيديو / صور)</th><th>منها للمناسبة</th><th>ينقص</th></tr></thead>
               <tbody>{data.needs.perBlock.map((b) => (
                 <tr key={b.block}><td>{b.name}</td><td>{b.need.total} ({b.need.video} فيديو + {b.need.image} صور)</td><td>{b.have.video} / {b.have.image}</td><td>{b.have.occasion}</td><td>{b.shortage.video + b.shortage.image ? `${b.shortage.video} فيديو و${b.shortage.image} صور` : "—"}</td></tr>))}</tbody>
             </table></div>
