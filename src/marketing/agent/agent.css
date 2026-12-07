@@ -196,3 +196,19 @@
   .agent-page .tp-occasions li { grid-template-columns: 1fr; }
   .agent-page .tp-occasions li b { grid-row: auto; }
 }
+
+/* المسودة المجمّدة داخل اقتراح التكليفات */
+.agent-draft { margin: 12px 0; border: 1px solid #e6d9c9; border-radius: 12px; background: #fffdf9; overflow: hidden; }
+.agent-draft > summary { cursor: pointer; padding: 10px 14px; font-weight: 700; color: #4a211c; background: #f3e8dc; }
+.agent-draft h4 { margin: 0; padding: 10px 14px 6px; font-size: 14px; color: #4a211c; }
+.agent-draft > div { padding-bottom: 8px; border-top: 1px solid #efe3d3; }
+.agent-draft table { width: calc(100% - 28px); margin: 0 14px; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
+.agent-draft th { text-align: right; padding: 6px 8px; font-weight: 700; color: #6b4a42; border-bottom: 1px solid #e6d9c9; white-space: nowrap; }
+.agent-draft td { padding: 7px 8px; vertical-align: top; border-bottom: 1px solid #f3ebe0; word-break: break-word; }
+.agent-draft tbody tr:nth-child(even) { background: #faf5ee; }
+.agent-draft th:nth-child(1), .agent-draft td:nth-child(1) { width: 28px; text-align: center; }
+.agent-draft th:nth-child(2) { width: 38%; }
+.agent-draft th:nth-child(3) { width: 12%; }
+.agent-draft td:nth-child(n+4) { white-space: nowrap; direction: ltr; text-align: right; font-variant-numeric: tabular-nums; }
+.agent-draft td small { display: block; color: #9a8478; direction: ltr; text-align: right; font-size: 11px; }
+@media (max-width: 760px) { .agent-draft { overflow-x: auto; } .agent-draft table { min-width: 640px; } }
