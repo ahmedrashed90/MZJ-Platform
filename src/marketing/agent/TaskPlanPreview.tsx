@@ -2,8 +2,9 @@ import { useState } from "react";
 import { ArrowClockwise } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
 
-type Row = { position: number; code: string | null; title: string | null; kind: string; category: string | null; executor: string; executorDelivery: string; naji: string; najiDate: string | null; missing: boolean };
-type Task = { block: string; name: string; complete: boolean; shortage: { video: number; image: number }; funding: string; ideasFound: number; rows: Row[] };
+type Row = { position: number; code: string | null; title: string | null; kind: string; category: string | null; executor: string; executorDelivery: string; naji: string; najiDate: string | null; missing: boolean; season?: string };
+type Excluded = { code: string; title: string; reason: string };
+type Task = { block: string; name: string; complete: boolean; shortage: { video: number; image: number }; funding: string; ideasFound: number; rows: Row[]; excluded?: Excluded[] };
 type Plan = { ok: boolean; error?: string; month: string; allComplete: boolean; publishWindow: { start: string; end: string; days: number }; campaignEnd: string; najiStart: string | null; tasks: Task[]; note: string };
 
 const KIND = (k: string) => (k === "video" ? "فيديو" : "صورة");
@@ -49,10 +50,11 @@ export function TaskPlanPreview() {
                 <thead><tr><th>#</th><th>الفكرة</th><th>النوع</th><th>المنفذ</th><th>تسليمه</th><th>ناجي (تصوير)</th></tr></thead>
                 <tbody>{task.rows.map((r) => (
                   <tr key={r.position} className={r.missing ? "missing" : ""}>
-                    <td>{r.position}</td><td>{r.missing ? "— ناقصة —" : `${r.title || ""} (${r.code})`}</td><td>{KIND(r.kind)}</td>
+                    <td>{r.position}</td><td>{r.missing ? "— ناقصة —" : `${r.title || ""} (${r.code})`}{r.season ? <small> · مناسبة: {r.season}</small> : null}</td><td>{KIND(r.kind)}</td>
                     <td>{r.executor}</td><td>{r.executorDelivery}</td><td>{r.missing ? "" : r.najiDate || "بدون تاريخ"}</td>
                   </tr>))}</tbody>
               </table></div>
+              {task.excluded?.length ? <details className="agent-note"><summary>{task.excluded.length} فكرة مستبعدة لأن مناسبتها خارج فترة النشر</summary><ul>{task.excluded.map((x) => <li key={x.code}>{x.title} ({x.code}): {x.reason}</li>)}</ul></details> : null}
             </div>
           ))}
           <p className="agent-note">{data.note}</p>
