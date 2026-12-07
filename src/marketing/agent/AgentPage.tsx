@@ -118,9 +118,9 @@ export function AgentPage() {
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تطبيق المنصات"); }
     finally { setBusyId(""); }
   }
-  async function decide(id: string, decision: "approve" | "reject" | "done" | "reopen") {
+  async function decide(id: string, decision: "approve" | "reject" | "done" | "reopen" | "changes", note = "") {
     setBusyId(id); setError("");
-    try { await marketingFetch("/api/agent", { method: "POST", body: JSON.stringify({ action: "decide", id, decision }) }); await loadInbox(); }
+    try { await marketingFetch("/api/agent", { method: "POST", body: JSON.stringify({ action: "decide", id, decision, note }) }); await loadInbox(); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر تسجيل القرار"); }
     finally { setBusyId(""); }
   }
@@ -258,6 +258,10 @@ export function AgentPage() {
                 {!canDecide ? <span className="agent-note">للعرض فقط — الاعتماد والتنفيذ يحتاجان صلاحية «اعتماد أو رفض اقتراحات المدير».</span> : null}
                 {p.status === "pending" ? <>
                   <button type="button" className="ok" disabled={busyId === p.id || !canDecide} onClick={() => (p.kind === "platform_suggestion" && p.payload?.platformPlan ? applyFit(p.id) : decide(p.id, "approve"))}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : p.kind === "platform_suggestion" && p.payload?.platformPlan ? "تطبيق على المسودة" : "موافقة"}</button>
+                  {p.target_ref?.startsWith("taskdraft:") ? <>
+                    <button type="button" onClick={() => setTab("plan")}>مراجعة المسودة</button>
+                    <button type="button" disabled={busyId === p.id || !canDecide} onClick={() => { const note = window.prompt("اكتب التعديل المطلوب على المسودة:") || ""; if (note.trim()) void decide(p.id, "changes", note); }}>طلب تعديل</button>
+                  </> : null}
                   <button type="button" className="no" disabled={busyId === p.id || !canDecide} onClick={() => decide(p.id, "reject")}><XCircle size={16} weight="fill" /> رفض</button>
                 </> : null}
                 {p.status === "approved" ? <button type="button" className="ok" disabled={busyId === p.id || !canDecide} onClick={() => decide(p.id, "done")}>تم التنفيذ</button> : null}
