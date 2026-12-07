@@ -27,9 +27,12 @@ const makeFile = (id, name, format_id, order_index, mime_type = name.endsWith('.
   ({ id, name, format_id, order_index, mime_type, category:'final', status:'ready' });
 const images = [makeFile('a','a.jpg','main',2), makeFile('b','b.jpg','main',1), makeFile('c','c.jpg','main',3)];
 const regular = workflow.selectWorkflowPreviewFiles(images,'image',{postTypeName:'بوست صور',ideaName:'عرض سيارة'});
-assert.equal(regular.files.length, 1);
-assert.equal(regular.files[0].id, 'b', 'preview first respects order_index');
-assert.equal(regular.carousel, false);
+// 20261207 (owner): more than one image in the same size is a carousel on every platform, whatever the post type is called.
+assert.equal(regular.files.length, 3);
+assert.equal(regular.files.map(f=>f.id).join(','), 'b,a,c', 'preview respects order_index');
+assert.equal(regular.carousel, true);
+const single = workflow.selectWorkflowPreviewFiles([images[1]],'image',{postTypeName:'بوست صور',ideaName:'عرض سيارة'});
+assert.equal(single.files.length, 1); assert.equal(single.files[0].id, 'b'); assert.equal(single.carousel, false);
 const video = workflow.selectWorkflowPreviewFiles([makeFile('v1','v1.mp4','video',1),makeFile('v2','v2.mp4','video',2)],'video',{ideaName:'فيديو'});
 assert.equal(video.files.length, 1); assert.equal(video.carousel, false);
 const carousel = workflow.selectWorkflowPreviewFiles(images,'image',{postTypeName:'كاروسيل إنستجرام'});
