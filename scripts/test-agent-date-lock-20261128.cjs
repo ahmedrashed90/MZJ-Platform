@@ -89,8 +89,13 @@ assert.ok((clientSrc.match(/strategyRead\("[a-z_]+"/g) || []).length === 1 && /s
 assert.ok(!/(reschedule|schedule"|update_post_date|set_due_date)/.test(clientSrc), "client never sends date operations");
 const propSrc2 = fs.readFileSync("server/agent/_agent-proposals.ts", "utf8");
 assert.ok(/status='pending' returning/.test(propSrc2) && /strategyPushIdea\(/.test(propSrc2), "approval claims the proposal before pushing");
-// 6. route is owner-only
-assert.ok(/route === "agent"\) return req\("platform\.superadmin"/.test(fs.readFileSync("server/_api-permissions.ts", "utf8")));
+// 6. route is permission-gated (owner passes everything; others need marketing.agent.*): reads need only «view», every write needs its own sensitive permission
+const apiPermSrc = fs.readFileSync("server/_api-permissions.ts", "utf8");
+const agentRoute = apiPermSrc.slice(apiPermSrc.indexOf('route === "agent"'), apiPermSrc.indexOf('route === "strategy-assignments"'));
+assert.ok(/GET"\) return req\("marketing\.agent\.view"/.test(agentRoute), "agent reads need only the view permission");
+assert.ok(/marketing\.agent\.decide/.test(agentRoute) && /marketing\.agent\.train/.test(agentRoute) && /marketing\.agent\.chat/.test(agentRoute), "agent writes need decide/train/chat");
+const agentIndex = fs.readFileSync("server/agent/index.ts", "utf8");
+assert.ok(/agentPermissionFor\(request\)/.test(agentIndex) && /hasPermission\(user, need\)/.test(agentIndex), "handler re-checks the exact permission itself");
 
 // Integration regression: run the actual approval and HTTP client with a strict
 // strategy receiver, matching Content-Strategy/api/_agent-push-idea.js. Unlike

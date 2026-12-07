@@ -1,7 +1,8 @@
 import { suggestCars } from "./_agent-cars.js";
 import { applyPlatformFit } from "./_agent-platformfit-run.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { requireAdmin } from "../_auth.js";
+import { requireUser } from "../_auth.js";
+import { hasPermission } from "../_access-control.js";
 import { agentConfig, modelPrice } from "./_agent-config.js";
 import { chatCallsToday, recentAudit, tokenTotals, writeAudit } from "./_agent-audit.js";
 import { runAgentChat } from "./_agent-claude.js";
@@ -14,11 +15,22 @@ import { riyadhToday } from "./_agent-live.js";
 import { approveProposal, decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
 import { taskPlanPreview } from "./_agent-taskplan-preview.js";
 
-/** /api/agent — owner (platform.superadmin) only. Phase 1: read-only chat + status + audit view. */
+function agentPermissionFor(request: VercelRequest) {
+  if (request.method === "GET") return "marketing.agent.view";
+  const b = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;
+  const a = String(b.action || "");
+  if (a === "decide" || a === "platformfit_apply" || a === "suggest_cars") return "marketing.agent.decide";
+  if (a.startsWith("experience_") || a === "knowledge_save" || a === "knowledge_reset") return "marketing.agent.train";
+  return "marketing.agent.chat";
+}
+
+/** /api/agent — gated by marketing.agent.* (the owner passes everything). The exact permission per action is also enforced by the API gateway. */
 export default async function handler(request: VercelRequest, response: VercelResponse) {
   response.setHeader("Cache-Control", "no-store");
-  const user = await requireAdmin(request, response);
+  const user = await requireUser(request, response);
   if (!user) return;
+  const need = agentPermissionFor(request);
+  if (!hasPermission(user, need)) return response.status(403).json({ ok: false, error: "ليس لديك صلاحية لهذه العملية" });
   const cfg = agentConfig();
 
   try {

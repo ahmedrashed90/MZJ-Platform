@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { requireAdmin } from "./_auth.js";
+import { requirePermission } from "./_auth.js";
 import { strategyRead } from "./agent/_agent-strategy-client.js";
 import strategyIntegrationHandler from "./strategy-integration.js";
 
@@ -7,7 +7,7 @@ import strategyIntegrationHandler from "./strategy-integration.js";
  * Assignment creation inside the marketing system («إنشاء التكليفات»), same rules as the strategy system.
  * It reuses the SAME server logic that the strategy system calls (strategy-integration), in-process, with the same actor,
  * so tasks/agenda/campaign drafts are created exactly as before. Usage is then written back to the strategy idea.
- * Owner (platform.superadmin) only.
+ * Gated by marketing.assignments.view (read) / marketing.assignments.create (write); the owner passes both.
  *
  * GET  ?resource=stock|executors|catalog|plan-drafts|agenda-products|idea-assignments(&ideaCode=)
  * POST {action:'confirm-cars', code, mode, vehicles}
@@ -40,7 +40,7 @@ function readBody(request: VercelRequest): Record<string, any> {
 export default async function strategyAssignmentsHandler(request: VercelRequest, response: VercelResponse) {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "GET" && request.method !== "POST") return response.status(405).json({ ok: false, error: "Method not allowed" });
-  const user = await requireAdmin(request, response);
+  const user = await requirePermission(request, response, request.method === "GET" ? "marketing.assignments.view" : "marketing.assignments.create");
   if (!user) return;
   try {
     if (request.method === "GET") {

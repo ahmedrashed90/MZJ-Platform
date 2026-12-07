@@ -620,6 +620,12 @@ insert into core.system_pages(system_code,code,name_ar,route,sort_order,is_activ
 ('marketing','idea_tracking','التراكينج','/marketing/marketing-tracking',35,true),
 ('marketing','subscriptions','الاشتراكات','/marketing/subscriptions',120,true),
 ('marketing','lead_forms','فورم المنصات','/marketing/lead-forms',125,true),
+('marketing','agent','مدير التسويق الذكي','/marketing/agent',12,true),
+('marketing','assignments','إنشاء التكليفات','/marketing/assignments',14,true),
+('marketing','ideas','الأفكار','/marketing/ideas',16,true),
+('marketing','campaign_reports','تقارير الحملات','/marketing/campaign-reports',85,true),
+('marketing','direct_publish','النشر المباشر','/marketing/direct-publish',65,true),
+('marketing','ratings','تقييمات المنفذين','/marketing/ratings',95,true),
 ('core','owners_community','MZJ Club Community','/owners-community',60,true),
 ('website','stock','الاستوك في الموقع','/website',10,true)
 on conflict(system_code,code) do update set
@@ -636,6 +642,17 @@ insert into core.permissions(code,name,system_code,page_code,action_code,name_ar
 ('marketing.idea_tracking.view','مشاهدة التراكينج','marketing','idea_tracking','view','مشاهدة التراكينج','تحديد من يمكنه فتح تبويب التراكينج والاطلاع على بياناته','page',true,1535,true),
 ('marketing.subscriptions.renew','تجديد الاشتراكات','marketing','subscriptions','renew','تجديد الاشتراكات','تسجيل تجديد اشتراك وتحديث تاريخ التجديد والقيمة والاستخدام','action',true,1542,true),
 ('marketing.subscriptions.manage','إدارة الاشتراكات','marketing','subscriptions','manage','إدارة الاشتراكات','إضافة وتعديل وإيقاف الاشتراكات من إعدادات سيستم التسويق','settings',true,1543,true),
+('marketing.agent.view','فتح صفحة مدير التسويق الذكي','marketing','agent','view','فتح صفحة مدير التسويق الذكي','فتح الصفحة وقراءة الحالة والاقتراحات والبيان اليومي بدون أي تنفيذ','page',true,1580,true),
+('marketing.agent.chat','محادثة مدير التسويق الذكي','marketing','agent','chat','محادثة مدير التسويق الذكي','إرسال رسائل للمدير (تستهلك رصيد Claude API)','action',true,1581,true),
+('marketing.agent.decide','اعتماد أو رفض اقتراحات المدير وتطبيقها','marketing','agent','decide','اعتماد أو رفض اقتراحات المدير وتطبيقها','اعتماد الاقتراحات ورفضها وتطبيق اقتراح المنصات واقتراح السيارات','action',true,1582,true),
+('marketing.agent.train','تعليم المدير وخبرته','marketing','agent','train','تعليم المدير وخبرته','حفظ وتعديل قواعد ومعرفة المدير وتشغيل تحليل الخبرة','action',true,1583,true),
+('marketing.assignments.view','فتح صفحة إنشاء التكليفات','marketing','assignments','view','فتح صفحة إنشاء التكليفات','فتح الصفحة وقراءة الأفكار والاستوك والمسودات بدون إنشاء','page',true,1585,true),
+('marketing.assignments.create','إنشاء التكليفات وحفظ السيارات','marketing','assignments','create','إنشاء التكليفات وحفظ السيارات','إنشاء التاسك مع الأجندة والحملة، وحفظ تأكيد السيارات، وحذف المسودات','action',true,1586,true),
+('marketing.ideas.view','فتح صفحة الأفكار','marketing','ideas','view','فتح صفحة الأفكار','عرض الأفكار وبريفاتها من سيستم الاستراتيجية','page',true,1590,true),
+('marketing.ideas.review','اعتماد أو رفض الأفكار','marketing','ideas','review','اعتماد أو رفض الأفكار','قرار معتمد أو مرفوض على الفكرة','action',true,1591,true),
+('marketing.campaign_reports.view','مشاهدة تقارير الحملات','marketing','campaign_reports','view','مشاهدة تقارير الحملات','فتح صفحة تقارير الحملات','page',false,1595,true),
+('marketing.direct_publish.view','مشاهدة النشر المباشر','marketing','direct_publish','view','مشاهدة النشر المباشر','فتح صفحة النشر المباشر','page',false,1596,true),
+('marketing.ratings.view','مشاهدة تقييمات المنفذين','marketing','ratings','view','مشاهدة تقييمات المنفذين','عرض تقييمات المنفذين','page',true,1597,true),
 ('marketing.lead_forms.view','مشاهدة فورم المنصات','marketing','lead_forms','view','مشاهدة فورم المنصات','فتح تبويب فورم المنصات','page',false,1570,true),
 ('marketing.lead_forms.create','إنشاء فورم','marketing','lead_forms','create','إنشاء فورم','إنشاء فورم جديد','action',true,1571,true),
 ('marketing.lead_forms.edit','تعديل فورم','marketing','lead_forms','edit','تعديل فورم','تعديل محتوى وتصميم الفورم','action',true,1572,true),
@@ -697,6 +714,24 @@ on conflict do nothing;
 insert into core.role_permissions(role_id,permission_id)
 select r.id,p.id from core.roles r join core.permissions p on p.code='marketing.idea_tracking.view'
 where r.code in ('admin','system_admin')
+on conflict do nothing;
+
+insert into core.role_permissions(role_id,permission_id)
+select r.id,p.id from core.roles r join core.permissions p on p.code in ('marketing.agent.view','marketing.agent.chat','marketing.agent.decide','marketing.agent.train','marketing.assignments.view','marketing.assignments.create','marketing.ideas.view','marketing.ideas.review','marketing.campaign_reports.view','marketing.direct_publish.view','marketing.ratings.view')
+where r.code in ('admin','system_admin')
+on conflict do nothing;
+
+-- Pages that used to share another permission keep their current audience: roles that could open them keep access.
+insert into core.role_permissions(role_id,permission_id)
+select rp.role_id,np.id from core.role_permissions rp
+join core.permissions op on op.id=rp.permission_id and op.code in ('marketing.dashboard.view')
+join core.permissions np on np.code in ('marketing.campaign_reports.view','marketing.ratings.view')
+on conflict do nothing;
+
+insert into core.role_permissions(role_id,permission_id)
+select rp.role_id,np.id from core.role_permissions rp
+join core.permissions op on op.id=rp.permission_id and op.code='marketing.platforms.view'
+join core.permissions np on np.code='marketing.direct_publish.view'
 on conflict do nothing;
 
 insert into core.user_systems(user_id,system_code,is_enabled,role_id,data_scope)
@@ -873,6 +908,14 @@ async function requiredPagePermissionCatalogReady() {
           )
       )
       and exists(select 1 from core.system_pages where system_code='marketing' and code='lead_forms' and is_active=true)
+      and exists(select 1 from core.system_pages where system_code='marketing' and code='agent' and is_active=true)
+      and (select count(*) from core.permissions where is_active=true and code in ('marketing.agent.view','marketing.agent.chat','marketing.agent.decide','marketing.agent.train','marketing.assignments.view','marketing.assignments.create','marketing.ideas.view','marketing.ideas.review','marketing.campaign_reports.view','marketing.direct_publish.view','marketing.ratings.view'))=11
+      and not exists(
+        select 1 from core.roles r
+        cross join (values ('marketing.agent.view'),('marketing.assignments.view'),('marketing.ideas.view')) as rq(code)
+        where r.code in ('admin','system_admin')
+          and not exists(select 1 from core.role_permissions rp join core.permissions p on p.id=rp.permission_id where rp.role_id=r.id and p.code=rq.code)
+      )
       and exists(select 1 from core.permissions where code='marketing.lead_forms.leads.delete' and is_active=true and is_sensitive=true)
       and exists(
         select 1 from core.system_pages

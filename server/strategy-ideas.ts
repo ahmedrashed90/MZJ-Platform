@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { requireAdmin } from "./_auth.js";
+import { requirePermission } from "./_auth.js";
 import { strategyRead } from "./agent/_agent-strategy-client.js";
 
 /**
@@ -7,12 +7,12 @@ import { strategyRead } from "./agent/_agent-strategy-client.js";
  * GET            -> list of ideas (same data the strategy ideas page shows)
  * GET ?code=XXX  -> the full brief of one idea
  * POST {action:'review', code, decision:'معتمد'|'مرفوض'} -> the owner's review decision, written to the strategy idea.
- * Owner (platform.superadmin) only.
+ * Gated by marketing.ideas.view (read) / marketing.ideas.review (decision); the owner passes both.
  */
 export default async function strategyIdeasHandler(request: VercelRequest, response: VercelResponse) {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "GET" && request.method !== "POST") return response.status(405).json({ ok: false, error: "Method not allowed" });
-  const user = await requireAdmin(request, response);
+  const user = await requirePermission(request, response, request.method === "GET" ? "marketing.ideas.view" : "marketing.ideas.review");
   if (!user) return;
   if (request.method === "POST") {
     const body = (typeof request.body === "string" ? JSON.parse(request.body || "{}") : request.body) || {};

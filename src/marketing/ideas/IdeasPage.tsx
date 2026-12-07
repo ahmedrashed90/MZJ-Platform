@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { X } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
+import { useAuth } from "../../auth/AuthContext";
+import { hasPermission } from "../../systemAccess";
 import { IdeaRow, DEFAULT_FILTERS, IdeaFilters, SourceTab, applyFilters, executorOf, isApproved, isLinked, mediaType, reviewCounts, reviewStatusOf, sourceCounts, sourceTabIdeas, visibleIdeas, wasUsed } from "./ideasLogic";
 import { IdeaBrief, IdeaFull } from "./IdeaBrief";
 import "./ideas.css";
@@ -13,6 +15,8 @@ const shorten = (text: string, count = 150) => (text.length > count ? `${text.sl
 const dateLabel = (iso?: string) => (iso ? new Intl.DateTimeFormat("ar-EG-u-nu-latn", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Riyadh" }).format(new Date(`${iso}T12:00:00Z`)) : "لم يُحدد");
 
 export function IdeasPage() {
+  const { user } = useAuth();
+  const canReview = hasPermission(user, "marketing.ideas.review");
   const [ideas, setIdeas] = useState<IdeaRow[]>([]);
   const [filters, setFilters] = useState<IdeaFilters>(DEFAULT_FILTERS);
   const [searchText, setSearchText] = useState("");
@@ -130,7 +134,7 @@ export function IdeasPage() {
           <div className="ideas-drawer-bar"><b>{openCode}</b><button type="button" onClick={() => setOpenCode("")} aria-label="إغلاق"><X size={18} /></button></div>
           {detailError ? <p className="ideas-warn">{detailError}</p> : detail ? (
             <>
-              {detailPending ? (
+              {detailPending && canReview ? (
                 <div className="ideas-decision">
                   <b>قرار الفكرة</b>
                   <button type="button" className="ideas-btn primary" disabled={deciding} onClick={() => void decide("معتمد")}>اعتماد الفكرة</button>

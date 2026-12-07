@@ -234,6 +234,17 @@ export async function requireAdmin(request: VercelRequest, response: VercelRespo
   return user;
 }
 
+/** Permission-gated variant of requireAdmin: the owner (platform.superadmin) always passes, anyone else needs the exact permission. */
+export async function requirePermission(request: VercelRequest, response: VercelResponse, code: string) {
+  const user = await requireUser(request, response);
+  if (!user) return null;
+  if (!hasPermission(user, code)) {
+    response.status(403).json({ ok: false, error: "ليس لديك صلاحية لهذه العملية" });
+    return null;
+  }
+  return user;
+}
+
 export function safeSecretEquals(actual: string, expected: string) {
   const actualBuffer = Buffer.from(actual);
   const expectedBuffer = Buffer.from(expected);

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { marketingFetch } from "../api";
+import { useAuth } from "../../auth/AuthContext";
+import { hasPermission } from "../../systemAccess";
 import { PREFILL_KEY, buildPrefill, type PrefillInput } from "../agent/draftPrefill";
 import { IdeaRow, isApproved, isEligibleForAssignment, mediaType, wasUsed } from "../ideas/ideasLogic";
 import {
@@ -16,6 +18,8 @@ const post = <T,>(body: Record<string, unknown>) => marketingFetch<T>(API, { met
 const kindLabel = (k?: string) => (k === "video" ? "فيديو" : "صورة");
 
 export default function AssignmentsPage() {
+  const { user } = useAuth();
+  const canCreate = hasPermission(user, "marketing.assignments.create");
   const today = useMemo(() => nowInRiyadh(), []);
   const [params] = useSearchParams();
   const [ideas, setIdeas] = useState<IdeaRow[]>([]);
@@ -164,7 +168,7 @@ export default function AssignmentsPage() {
   const taskName = groupedName(category, selected.map((c) => byCode.get(c)?.title || c));
   const typeOk = types.some((t) => t.id === typeId);
   const sizeMix = assignmentSizeMix({ codes: selected, cfgs, ideas: byCode, formats });
-  const canSubmit = selected.length > 0 && typeOk && !allMissing.length && !sizeMix.problems.length && !busy;
+  const canSubmit = canCreate && selected.length > 0 && typeOk && !allMissing.length && !sizeMix.problems.length && !busy;
 
   async function confirmCars() {
     if (!idea) return;

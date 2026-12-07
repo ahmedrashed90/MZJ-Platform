@@ -201,9 +201,23 @@ export function resolveApiPermission(route: string, request: VercelRequest): Api
       request.method === "GET" ? "view" : "manage",
     );
   }
-  if (route === "agent") return req("platform.superadmin", "marketing", "agent", "chat");
-  if (route === "strategy-assignments") return req("platform.superadmin", "marketing", "strategy_assignments", "view");
-  if (route === "strategy-ideas") return req("platform.superadmin", "marketing", "strategy_ideas", "view");
+  if (route === "agent") {
+    if (request.method === "GET") return req("marketing.agent.view", "marketing", "agent", "view");
+    const agentAction = clean(body(request).action);
+    if (agentAction === "decide" || agentAction === "platformfit_apply" || agentAction === "suggest_cars") return req("marketing.agent.decide", "marketing", "agent", agentAction);
+    if (agentAction.startsWith("experience_") || agentAction === "knowledge_save" || agentAction === "knowledge_reset") return req("marketing.agent.train", "marketing", "agent", agentAction);
+    return req("marketing.agent.chat", "marketing", "agent", "chat");
+  }
+  if (route === "strategy-assignments") {
+    return request.method === "GET"
+      ? req("marketing.assignments.view", "marketing", "assignments", "view")
+      : req("marketing.assignments.create", "marketing", "assignments", clean(body(request).action) || "create");
+  }
+  if (route === "strategy-ideas") {
+    return request.method === "GET"
+      ? req("marketing.ideas.view", "marketing", "ideas", "view")
+      : req("marketing.ideas.review", "marketing", "ideas", "review");
+  }
   if (route === "website") return req("website.stock.view", "website", "stock", "view");
   if (route === "access-control" || route === "users" || route === "meta") return null;
   if (route === "dashboard") return req("platform.dashboard.view", "core", "dashboard", "view");

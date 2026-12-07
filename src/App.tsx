@@ -139,12 +139,12 @@ function PlatformRoutes() {
             <Route path="platforms" element={<PermissionGuard permission="marketing.platforms.view"><Navigate to="/settings?section=marketing&tab=platforms" replace /></PermissionGuard>} />
             <Route path="publish-prep" element={<PermissionGuard permission="marketing.publish_prep.view"><PublishPrepPage /></PermissionGuard>} />
             <Route path="engagement" element={<PermissionGuard permission="marketing.engagement.view"><EngagementPage /></PermissionGuard>} />
-            <Route path="direct-publish" element={<PermissionGuard permission="marketing.platforms.view"><DirectPublishPage /></PermissionGuard>} />
-            <Route path="campaign-reports" element={<PermissionGuard permission="marketing.dashboard.view"><MarketingCampaignReportsPage /></PermissionGuard>} />
-            <Route path="assignments" element={<PermissionGuard permission="platform.superadmin"><AssignmentsPage /></PermissionGuard>} />
-            <Route path="ideas" element={<PermissionGuard permission="platform.superadmin"><IdeasPage /></PermissionGuard>} />
-            <Route path="agent" element={<PermissionGuard permission="platform.superadmin"><AgentPage /></PermissionGuard>} />
-            <Route path="ratings" element={<PermissionGuard permission="marketing.dashboard.view"><MarketingRatingsPage /></PermissionGuard>} />
+            <Route path="direct-publish" element={<PermissionGuard permission="marketing.direct_publish.view"><DirectPublishPage /></PermissionGuard>} />
+            <Route path="campaign-reports" element={<PermissionGuard permission="marketing.campaign_reports.view"><MarketingCampaignReportsPage /></PermissionGuard>} />
+            <Route path="assignments" element={<PermissionGuard permission="marketing.assignments.view"><AssignmentsPage /></PermissionGuard>} />
+            <Route path="ideas" element={<PermissionGuard permission="marketing.ideas.view"><IdeasPage /></PermissionGuard>} />
+            <Route path="agent" element={<PermissionGuard permission="marketing.agent.view"><AgentPage /></PermissionGuard>} />
+            <Route path="ratings" element={<PermissionGuard permission="marketing.ratings.view"><MarketingRatingsPage /></PermissionGuard>} />
             <Route path="marketing-tracking" element={<PermissionGuard permission="marketing.idea_tracking.view"><MarketingIdeaTrackingPage /></PermissionGuard>} />
             <Route path="monitoring" element={<Navigate to="/marketing" replace />} />
             <Route path="calendar" element={<Navigate to="/marketing/receipt-calendar" replace />} />

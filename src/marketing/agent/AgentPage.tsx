@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Robot, PaperPlaneRight, CheckCircle, XCircle, ArrowClockwise, Tray, BookOpen, ClockCounterClockwise, ChartBar, Sparkle } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
+import { useAuth } from "../../auth/AuthContext";
+import { hasPermission } from "../../systemAccess";
 import { LiveDashboard } from "./LiveDashboard";
 import { PublishBrief } from "./PublishBrief";
 import { TaskPlanPreview } from "./TaskPlanPreview";
@@ -18,6 +20,10 @@ const IDEA_TYPES: [string, string][] = [["image", "صور"], ["video", "فيدي
 const SUGGESTIONS = ["إيه وضع التسويق النهارده؟", "إيه التاسكات المتأخرة؟ ولو فيه تأخير ضيفه للصندوق", "اعرض جدول النشر الأسبوع الجاي", "لخّص الأجندات الحالية"];
 
 export function AgentPage() {
+  const { user } = useAuth();
+  const canDecide = hasPermission(user, "marketing.agent.decide");
+  const canChat = hasPermission(user, "marketing.agent.chat");
+  const canTrain = hasPermission(user, "marketing.agent.train");
   const [tab, setTab] = useState<"inbox" | "chat" | "plan" | "knowledge" | "log">("inbox");
   const [sections, setSections] = useState<{ key: string; title: string; chars: number }[]>([]);
   const [kKey, setKKey] = useState("");
@@ -249,12 +255,13 @@ export function AgentPage() {
               ) : null}
               {p.decision_note ? <p className="agent-note">{p.decision_note}</p> : null}
               <div className="agent-proposal-actions">
+                {!canDecide ? <span className="agent-note">للعرض فقط — الاعتماد والتنفيذ يحتاجان صلاحية «اعتماد أو رفض اقتراحات المدير».</span> : null}
                 {p.status === "pending" ? <>
-                  <button type="button" className="ok" disabled={busyId === p.id} onClick={() => (p.kind === "platform_suggestion" && p.payload?.platformPlan ? applyFit(p.id) : decide(p.id, "approve"))}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : p.kind === "platform_suggestion" && p.payload?.platformPlan ? "تطبيق على المسودة" : "موافقة"}</button>
-                  <button type="button" className="no" disabled={busyId === p.id} onClick={() => decide(p.id, "reject")}><XCircle size={16} weight="fill" /> رفض</button>
+                  <button type="button" className="ok" disabled={busyId === p.id || !canDecide} onClick={() => (p.kind === "platform_suggestion" && p.payload?.platformPlan ? applyFit(p.id) : decide(p.id, "approve"))}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : p.kind === "platform_suggestion" && p.payload?.platformPlan ? "تطبيق على المسودة" : "موافقة"}</button>
+                  <button type="button" className="no" disabled={busyId === p.id || !canDecide} onClick={() => decide(p.id, "reject")}><XCircle size={16} weight="fill" /> رفض</button>
                 </> : null}
-                {p.status === "approved" ? <button type="button" className="ok" disabled={busyId === p.id} onClick={() => decide(p.id, "done")}>تم التنفيذ</button> : null}
-                {p.status === "rejected" || p.status === "approved" ? <button type="button" disabled={busyId === p.id} onClick={() => decide(p.id, "reopen")}>إعادة للانتظار</button> : null}
+                {p.status === "approved" ? <button type="button" className="ok" disabled={busyId === p.id || !canDecide} onClick={() => decide(p.id, "done")}>تم التنفيذ</button> : null}
+                {p.status === "rejected" || p.status === "approved" ? <button type="button" disabled={busyId === p.id || !canDecide} onClick={() => decide(p.id, "reopen")}>إعادة للانتظار</button> : null}
               </div>
             </article>
           ))}
@@ -269,14 +276,14 @@ export function AgentPage() {
           <div className="agent-body">
             {!messages.length ? (
               <div className="agent-empty"><Robot size={38} weight="duotone" /><h3>كيف أقدر أساعدك اليوم؟</h3><p>اسأل عن حالة التسويق أو اطلب فحصًا. أي إجراء يستحق أضعه في صندوق الموافقات.</p>
-                <div className="agent-chips">{SUGGESTIONS.map((s) => <button type="button" key={s} onClick={() => send(s)}>{s}</button>)}</div></div>
+                <div className="agent-chips">{SUGGESTIONS.map((s) => <button type="button" key={s} disabled={!canChat} onClick={() => send(s)}>{s}</button>)}</div></div>
             ) : messages.map((m, i) => <div key={i} className={`agent-msg ${m.role}`}><span className="agent-msg-name">{m.role === "user" ? "أنت" : "مدير التسويق الذكي"}</span>{m.content}</div>)}
             {busy ? <div className="agent-msg assistant agent-typing">يقرأ البيانات…</div> : null}
             <div ref={endRef} />
           </div>
           <form onSubmit={(e) => { e.preventDefault(); void send(text); }}>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="اكتب سؤالك…" maxLength={4000} />
-            <button type="submit" disabled={busy || !text.trim()} aria-label="إرسال"><PaperPlaneRight size={18} weight="fill" /></button>
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder={canChat ? "اكتب سؤالك…" : "المحادثة تحتاج صلاحية «محادثة مدير التسويق»"} maxLength={4000} disabled={!canChat} />
+            <button type="submit" disabled={busy || !canChat || !text.trim()} aria-label="إرسال"><PaperPlaneRight size={18} weight="fill" /></button>
           </form>
         </section>
       ) : null}
@@ -291,8 +298,8 @@ export function AgentPage() {
             <b>دليل الخبرة</b>
             <p>{plan ? `${plan.items} فكرة في السيستم (${plan.itemsWithReviewNotes} منها عليها ملاحظات مراجعة). التحليل على ${plan.batches} دفعة، وتكلفته التقريبية ${plan.estimateUsd} دولار.` : "جاري تحميل البيانات…"}</p>
             <div className="agent-proposal-actions">
-              <button type="button" className="ok" disabled={!plan || expBusy || !plan.items} onClick={() => void runExperience()}>{plan?.draft ? "إعادة التحليل" : "ابدأ التحليل"}</button>
-              {plan?.draft ? <button type="button" disabled={expBusy} onClick={() => void approveGuide()}>اعتماد المسودة</button> : null}
+              <button type="button" className="ok" disabled={!canTrain || !plan || expBusy || !plan.items} onClick={() => void runExperience()}>{plan?.draft ? "إعادة التحليل" : "ابدأ التحليل"}</button>
+              {plan?.draft ? <button type="button" disabled={expBusy || !canTrain} onClick={() => void approveGuide()}>اعتماد المسودة</button> : null}
               {plan?.activeUpdatedAt ? <small>الدليل المعتمد فعّال</small> : null}
               {expMsg ? <small>{expMsg}</small> : null}
             </div>
@@ -301,8 +308,8 @@ export function AgentPage() {
           {kKey ? <>
             <textarea className="agent-textarea" value={kBody} onChange={(e) => setKBody(e.target.value)} rows={18} dir="rtl" />
             <div className="agent-proposal-actions">
-              <button type="button" className="ok" onClick={() => void saveSection()}>حفظ</button>
-              <button type="button" onClick={() => { if (window.confirm("الرجوع للنص الأصلي؟ سيُستبدل نصك الحالي.")) void saveSection(true); }}>رجوع للنص الأصلي</button>
+              <button type="button" className="ok" disabled={!canTrain} onClick={() => void saveSection()}>حفظ</button>
+              <button type="button" disabled={!canTrain} onClick={() => { if (window.confirm("الرجوع للنص الأصلي؟ سيُستبدل نصك الحالي.")) void saveSection(true); }}>رجوع للنص الأصلي</button>
               {kMsg ? <small>{kMsg}</small> : null}
             </div>
           </> : <p className="agent-note">اختر قسمًا.</p>}
