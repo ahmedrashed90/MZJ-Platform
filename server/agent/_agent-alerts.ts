@@ -1,3 +1,4 @@
+import { watchTaskDraft } from "./_agent-taskdraft-watch.js";
 import { createNotification, notificationDedupe } from "../_notifications.js";
 import { liveSnapshot, riyadhToday, type LiveSnapshot } from "./_agent-live.js";
 import { briefNotificationBody, missingLinks, missingLinksBody, publishBrief } from "./_agent-publish-brief.js";
@@ -80,5 +81,8 @@ export async function runAgentAlerts(now = new Date()) {
     });
     if (id) created += 1;
   }
-  return { skipped: null, created };
+  // Approved-ideas watcher: one inbox entry per agenda month when the 4 assignments are complete.
+  let draft: Awaited<ReturnType<typeof watchTaskDraft>> | null = null;
+  try { draft = await watchTaskDraft(now); if (draft.created) created += 1; } catch (error) { console.warn("Task draft watch failed", error instanceof Error ? error.message : error); }
+  return { skipped: null, created, draft };
 }

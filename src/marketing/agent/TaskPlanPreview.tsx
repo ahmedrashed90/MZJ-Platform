@@ -1,12 +1,16 @@
 import { useState, type ReactNode } from "react";
-import { ArrowClockwise, CalendarBlank, ChartBar, Camera, Flag, Gift, VideoCamera, Image as ImageIcon, WarningCircle } from "@phosphor-icons/react";
+import { FilePdf, ArrowClockwise, CalendarBlank, ChartBar, Camera, Flag, Gift, VideoCamera, Image as ImageIcon, WarningCircle } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
+import { downloadAssignmentPdf } from "./assignment-pdf";
 
 type Row = { position: number; code: string | null; title: string | null; kind: string; category: string | null; executor: string; executorDelivery: string; naji: string; najiDate: string | null; missing: boolean; season?: string };
 type Excluded = { code: string; title: string; reason: string };
 type Task = { block: string; name: string; complete: boolean; shortage: { video: number; image: number }; funding: string; ideasFound: number; rows: Row[]; excluded?: Excluded[] };
 type Needs = { occasions: { key: string; label: string; start: string; end: string; blocks: string[] | null }[]; perBlock: { block: string; name: string; need: { video: number; image: number; total: number }; have: { video: number; image: number; occasion: number }; shortage: { video: number; image: number } }[] };
-type Plan = { ok: boolean; needs: Needs; error?: string; month: string; allComplete: boolean; publishWindow: { start: string; end: string; days: number }; campaignEnd: string; najiStart: string | null; najiSource: "manual" | "auto" | "none"; najiLastDelivery: string | null; tasks: Task[]; note: string };
+type Violation = { block: string; taskName: string; code: string | null; title: string | null; rule: string; message: string };
+type PdfGroup = { number: number; category: string; ideas: unknown[] };
+type Draft = { ok: boolean; violations: Violation[]; perTask: { block: string; funded: number; ideas: number; rows: { position: number; publishOn: string; fundOn: string | null }[] }[]; report: { title: string; season: string; seasonFrom: string; seasonTo: string; campaignEnd: string; groups: PdfGroup[] } };
+type Plan = { draft?: Draft; ok: boolean; needs: Needs; error?: string; month: string; allComplete: boolean; publishWindow: { start: string; end: string; days: number }; campaignEnd: string; najiStart: string | null; najiSource: "manual" | "auto" | "none"; najiLastDelivery: string | null; tasks: Task[]; note: string };
 
 const dayFmt = new Intl.DateTimeFormat("ar-u-nu-latn-ca-gregory", { day: "numeric", month: "long", timeZone: "UTC" });
 const dayLongFmt = new Intl.DateTimeFormat("ar-u-nu-latn-ca-gregory", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
@@ -35,6 +39,14 @@ export function TaskPlanPreview() {
       if (r.ok) setData(r); else { setData(null); setErr(r.error || "تعذر بناء الجدول"); }
     } catch (e) { setData(null); setErr(e instanceof Error ? e.message : "تعذر بناء الجدول"); }
     finally { setLoading(false); }
+  }
+
+  const [pdfErr, setPdfErr] = useState("");
+  async function exportPdf(groups: PdfGroup[]) {
+    if (!data?.draft || !groups.length) return;
+    setPdfErr("");
+    try { await downloadAssignmentPdf({ ...data.draft.report, groups }); }
+    catch (e) { setPdfErr(e instanceof Error ? e.message : "تعذر تصدير PDF"); }
   }
 
   const total = data ? data.tasks.reduce((n, t) => n + t.ideasFound, 0) : 0;
@@ -90,7 +102,22 @@ export function TaskPlanPreview() {
             </table></div>
           </div>
 
+          {data.draft ? (
+            <div className="tp-panel" data-testid="task-draft">
+              <div className="tp-panel-head"><FilePdf size={20} /><h4>مسودة التكليفات</h4>
+                <span className={`tp-badge ${data.draft.ok ? "ok" : "bad"}`}>{data.draft.ok ? "القواعد سليمة" : `${data.draft.violations.length} ملاحظة على القواعد`}</span>
+                <button type="button" className="tp-build" disabled={!data.draft.report.groups.some((g) => g.ideas.length)} onClick={() => void exportPdf(data.draft!.report.groups.filter((g) => g.ideas.length))}><FilePdf size={17} /> تصدير PDF للأربع تكليفات</button>
+              </div>
+              <p className="agent-note">تاريخ النشر والتمويل لكل فكرة من قالب الأجندة الحقيقية. المدير لا يغيّر أي تاريخ: أي مخالفة لقاعدة تظهر هنا فقط لتقرر أنت.</p>
+              {data.draft.violations.length ? <ul className="tp-occasions">{data.draft.violations.map((v, i) => (
+                <li key={i}><b>{v.taskName}</b><span>{v.title ? `${v.title} · ` : ""}{v.message}</span></li>))}</ul> : null}
+              {pdfErr ? <p className="tp-alert bad"><WarningCircle size={18} /> {pdfErr}</p> : null}
+            </div>
+          ) : null}
+
           {data.tasks.map((task) => {
+            const dt = data.draft?.perTask.find((t) => t.block === task.block);
+            const dg = data.draft?.report.groups.find((g) => g.number === (data.tasks.indexOf(task) + 1)) ;
             const shoots = task.block === "sales" || task.block === "specs";
             return (
               <div key={task.block} className="tp-panel tp-task">
@@ -98,11 +125,13 @@ export function TaskPlanPreview() {
                   <h4>{task.name}</h4>
                   <span className={`tp-badge ${task.complete ? "ok" : "bad"}`}>{task.ideasFound} / 9 فكرة</span>
                   <span className="tp-badge soft">تمويل {fmt(task.funding)}</span>
+                  {dt ? <span className={`tp-badge ${dt.funded >= 6 ? "ok" : "bad"}`}>ممولة {dt.funded}</span> : null}
+                  {data.draft && dg ? <button type="button" className="tp-build" onClick={() => void exportPdf([dg])}><FilePdf size={16} /> PDF</button> : null}
                   {!task.complete ? <span className="tp-badge bad">ينقص {[task.shortage.video ? `${task.shortage.video} فيديو` : "", task.shortage.image ? `${task.shortage.image} صور` : ""].filter(Boolean).join(" و")}</span> : null}
                 </div>
                 <div className="tp-table-wrap"><table className="tp-table tp-rows">
-                  <colgroup><col style={{ width: "5%" }} /><col style={{ width: "35%" }} /><col style={{ width: "11%" }} /><col style={{ width: "15%" }} /><col style={{ width: "17%" }} /><col style={{ width: "17%" }} /></colgroup>
-                  <thead><tr><th>#</th><th>الفكرة</th><th>النوع</th><th>المنفذ</th><th>تسليمه</th><th>تصوير ناجي</th></tr></thead>
+                  <colgroup><col style={{ width: "4%" }} /><col style={{ width: "27%" }} /><col style={{ width: "8%" }} /><col style={{ width: "12%" }} /><col style={{ width: "14%" }} /><col style={{ width: "13%" }} /><col style={{ width: "11%" }} /><col style={{ width: "11%" }} /></colgroup>
+                  <thead><tr><th>#</th><th>الفكرة</th><th>النوع</th><th>المنفذ</th><th>تسليمه</th><th>تصوير ناجي</th><th>النشر</th><th>التمويل</th></tr></thead>
                   <tbody>{task.rows.map((r) => (
                     <tr key={r.position} className={r.missing ? "missing" : ""}>
                       <td className="tp-num">{r.position}</td>
@@ -111,6 +140,8 @@ export function TaskPlanPreview() {
                       <td>{r.executor}</td>
                       <td>{fmt(r.executorDelivery, true)}</td>
                       <td>{r.missing ? "" : r.najiDate ? fmt(r.najiDate, true) : <span className="tp-dim">{shoots ? "بدون تاريخ" : "بدون تصوير"}</span>}</td>
+                      <td>{r.missing || !dt ? "" : fmt(dt.rows[r.position - 1]?.publishOn)}</td>
+                      <td>{r.missing || !dt ? "" : dt.rows[r.position - 1]?.fundOn ? fmt(dt.rows[r.position - 1].fundOn) : <span className="tp-dim">أجندة فقط</span>}</td>
                     </tr>))}</tbody>
                 </table></div>
                 {task.excluded?.length ? (

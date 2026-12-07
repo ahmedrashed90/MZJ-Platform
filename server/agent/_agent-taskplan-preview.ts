@@ -1,6 +1,7 @@
 import { getSql } from "../_db.js";
 import { strategyRead } from "./_agent-strategy-client.js";
 import { buildTaskPlan, type StrategyIdea } from "./_agent-taskplan.js";
+import { buildAssignmentDraft } from "./_agent-taskdraft.js";
 import { addDays, planDates } from "./_agent-calendar.js";
 
 /**
@@ -42,8 +43,11 @@ export async function taskPlanPreview(input: { year: number; month: number; naji
     funding: dates.funding[task.block],
     ideasFound: task.rows.filter((row) => !row.missing).length,
   }));
+  const draft = buildAssignmentDraft(tasks as unknown as Parameters<typeof buildAssignmentDraft>[0], year, month);
+  const title = `أجندة وحملة شهر ${month} ${year}`;
   return {
     ok: true as const,
+    draft: { ...draft, report: { ...draft.report, title } },
     month: plan.month,
     status: plan.status,
     allComplete: plan.allComplete,
