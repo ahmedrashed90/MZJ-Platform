@@ -1,0 +1,62 @@
+import { getSql } from "../_db.js";
+import { createProposal, ensureProposalSchema } from "./_agent-proposals.js";
+import { taskPlanPreview } from "./_agent-taskplan-preview.js";
+import { createNotification, notificationDedupe } from "../_notifications.js";
+
+/**
+ * Watcher for approved ideas. Runs inside the existing hourly agent-alerts tick (no extra cron, no Claude call).
+ * When the suggested ideas for the next agenda month are complete (4 tasks x 9) it adds ONE entry to the approvals inbox,
+ * once per month, telling the owner the draft is ready. The month watched is the one after the latest existing agenda (first: month 3 of 2027). It creates no task, agenda or campaign and sends no dates.
+ */
+/** The system starts from agenda month 3 of 2027: months 12 / 1 / 2 are already done by hand. */
+export const FIRST_WATCHED_MONTH = { year: 2027, month: 3 };
+
+/** Pure: the month after the latest agenda that already exists (never earlier than the first watched month). */
+export function monthAfter(latest: { year: number; month: number } | null) {
+  const next = latest ? (latest.month === 12 ? { year: latest.year + 1, month: 1 } : { year: latest.year, month: latest.month + 1 }) : FIRST_WATCHED_MONTH;
+  const before = next.year < FIRST_WATCHED_MONTH.year || (next.year === FIRST_WATCHED_MONTH.year && next.month < FIRST_WATCHED_MONTH.month);
+  return before ? FIRST_WATCHED_MONTH : next;
+}
+
+/** An agenda belongs to the month its first idea is published (publishing starts around the 4th of the agenda month). */
+export async function nextAgendaMonth() {
+  const sql = getSql();
+  const rows = await sql<{ y: number; m: number }[]>`
+    select extract(year from first_day)::int as y, extract(month from first_day)::int as m from (
+      select min(l.scheduled_on) as first_day
+      from marketing.work_plan_items l join marketing.work_plans p on p.id=l.plan_id
+      where l.is_deleted=false and p.is_deleted=false and p.kind='agenda' and l.scheduled_on is not null
+      group by p.id
+    ) t order by y desc, m desc limit 1`;
+  return monthAfter(rows[0] ? { year: rows[0].y, month: rows[0].m } : null);
+}
+
+export const draftRef = (year: number, month: number) => `taskdraft:${year}-${String(month).padStart(2, "0")}`;
+
+export async function watchTaskDraft(now = new Date()) {
+  const { year, month } = await nextAgendaMonth();
+  const ref = draftRef(year, month);
+  await ensureProposalSchema();
+  const sql = getSql();
+  const [{ n }] = await sql<{ n: string }[]>`select count(*)::text as n from marketing.agent_proposals where target_ref=${ref}`;
+  if (Number(n) > 0) return { month: `${year}-${month}`, created: false, reason: "already-proposed" };
+  const preview = await taskPlanPreview({ year, month });
+  if (!preview.ok) return { month: `${year}-${month}`, created: false, reason: "preview-failed" };
+  if (!preview.allComplete) return { month: `${year}-${month}`, created: false, reason: "ideas-incomplete" };
+  const issues = preview.draft?.violations.length || 0;
+  await createProposal({
+    kind: "other", target_ref: ref,
+    title: `مسودة تكليفات شهر ${month} ${year} جاهزة للمراجعة`,
+    body: `الأفكار المقترحة اكتملت (36 فكرة في 4 تكليفات). افتح تبويب «تجهيز التكليفات» واختر الشهر لمراجعة المنفذين والتواريخ وتصدير PDF لكل تكليف.${issues ? ` فيه ${issues} ملاحظة على القواعد تحتاج نظرتك.` : " ولا توجد ملاحظات على القواعد."}`,
+  });
+  // Bell notification so the owner sees it without opening the inbox. Same recipients as the other agent alerts; once per month.
+  const audience = String(process.env.MZJ_AGENT_ALERT_USER_IDS || "").split(",").map((v) => v.trim()).filter(Boolean);
+  await createNotification({
+    systemCode: "marketing", eventType: "agent_taskdraft_ready", title: `مسودة تكليفات شهر ${month} ${year} جاهزة لمراجعتك`,
+    body: issues ? `36 فكرة في 4 تكليفات، وفيها ${issues} ملاحظة على القواعد. اعتمدها أو اطلب تعديلها من صندوق الموافقات.` : "36 فكرة في 4 تكليفات. اعتمدها أو اطلب تعديلها من صندوق الموافقات.",
+    entityType: "agent_taskdraft", entityId: ref, actionUrl: "/marketing/agent", severity: "warning", actorName: "مدير التسويق الذكي",
+    audienceUserIds: audience, metadata: { year, month, issues },
+    dedupeKey: notificationDedupe("agent-taskdraft", ref),
+  }).catch((error) => console.warn("Task draft notification failed", error instanceof Error ? error.message : error));
+  return { month: `${year}-${month}`, created: true, reason: null };
+}
