@@ -24,7 +24,11 @@ assert.match(page, /aria-selected=\{tab === "plan"\}/);
 assert.match(comp, /data-testid="task-plan"/);
 assert.match(comp, /لا ينشئ تاسكًا/);
 // nothing is created from the component: it only reads
-assert.doesNotMatch(comp, /method:\s*"POST"/);
+// the only write is the owner-requested "send the draft to my approvals inbox" (inbox entry + bell, creates no task/agenda/campaign)
+const posts = comp.match(/method:\s*"POST"/g) || [];
+assert.equal(posts.length, 1);
+assert.match(comp, /action: "submit_taskdraft"/);
+assert.doesNotMatch(comp, /action: "(assign|confirm-cars|delete-draft)"/);
 // agent write tools still never accept dates (date lock untouched)
 assert.match(tools, /propose_task_plan[\s\S]{0,400}mode: "read"/);
 console.log("agent task plan preview OK");

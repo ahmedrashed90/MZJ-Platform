@@ -204,7 +204,7 @@ export function resolveApiPermission(route: string, request: VercelRequest): Api
   if (route === "agent") {
     if (request.method === "GET") return req("marketing.agent.view", "marketing", "agent", "view");
     const agentAction = clean(body(request).action);
-    if (agentAction === "decide" || agentAction === "platformfit_apply" || agentAction === "suggest_cars") return req("marketing.agent.decide", "marketing", "agent", agentAction);
+    if (agentAction === "decide" || agentAction === "platformfit_apply" || agentAction === "suggest_cars" || agentAction === "submit_taskdraft" || agentAction === "taskdraft_step") return req("marketing.agent.decide", "marketing", "agent", agentAction);
     if (agentAction.startsWith("experience_") || agentAction === "knowledge_save" || agentAction === "knowledge_reset") return req("marketing.agent.train", "marketing", "agent", agentAction);
     return req("marketing.agent.chat", "marketing", "agent", "chat");
   }

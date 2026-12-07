@@ -99,5 +99,6 @@ assert.doesNotMatch(watch, /_agent-claude|anthropic|insert\s+into|update\s+marke
 const ui = read("src/marketing/agent/TaskPlanPreview.tsx");
 assert.match(ui, /downloadAssignmentPdf/);
 assert.match(ui, /data-testid="task-draft"/);
-assert.doesNotMatch(ui, /method:\s*"POST"/);
+assert.equal((ui.match(/method:\s*"POST"/g) || []).length, 1); // only «أرسل المسودة لمراجعتي» (inbox + bell), never a task/agenda/campaign
+assert.match(ui, /action: "submit_taskdraft"/);
 console.log("agent task draft + pdf OK");

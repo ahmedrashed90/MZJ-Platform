@@ -6,6 +6,7 @@ import { najiDates, planDates } from "./_agent-calendar.js";
 import { buildTaskPlan, type StrategyIdea } from "./_agent-taskplan.js";
 import { getKnowledge, listKnowledge } from "./_agent-knowledge.js";
 import { publishBrief } from "./_agent-publish-brief.js";
+import { submitTaskDraft } from "./_agent-taskdraft-watch.js";
 
 /**
  * Phase 1 tool registry: READ tools (SELECT / read-only strategy gateway) plus one "propose" tool that only adds
@@ -333,3 +334,18 @@ AGENT_TOOLS.push({
 export function toolDefinitions() {
   return AGENT_TOOLS.map(({ name, description, input_schema }) => ({ name, description, input_schema }));
 }
+
+AGENT_TOOLS.push({
+  name: "submit_task_draft",
+  mode: "propose",
+  description: "أرسل مسودة تكليفات شهر (4 × 9 أفكار) لمراجعة المالك: يبني الجدول بالقواعد ويضيف اقتراحًا في صندوق الموافقات ويبعت إشعارًا. لا ينشئ تاسكًا ولا أجندة ولا حملة، ولا يغيّر أي تاريخ. استخدمه لما يطلب المالك «اعمل أجندة وحملة شهر كذا»، بعد ما تراجع الجدول بـ propose_task_plan. لو الأفكار ناقصة يرجّع السبب ولا يرسل شيئًا.",
+  input_schema: {
+    type: "object",
+    properties: { year: { type: "integer", minimum: 2026, maximum: 2040 }, month: { type: "integer", minimum: 1, maximum: 12, description: "رقم شهر الأجندة (شهر العمل)" } },
+    required: ["year", "month"],
+    additionalProperties: false,
+  },
+  async run(input) {
+    return submitTaskDraft(Number(input.year), Number(input.month), true);
+  },
+});

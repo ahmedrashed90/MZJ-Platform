@@ -19,7 +19,7 @@ const PLAN_ID = "mzj-2026-launch-cycle-01";
 
 type Captured = { status: number; body: any };
 
-async function callIntegration(resource: string, method: "GET" | "POST", scope: "read" | "assign", query: Record<string, string>, body?: unknown): Promise<Captured> {
+export async function callIntegration(resource: string, method: "GET" | "POST", scope: "read" | "assign", query: Record<string, string>, body?: unknown): Promise<Captured> {
   const key = String(process.env[scope === "read" ? "MZJ_STRATEGY_READ_KEY" : "MZJ_STRATEGY_ASSIGN_KEY"] || "").trim();
   if (key.length < 32) return { status: 503, body: { ok: false, error: "مفتاح الربط غير مضبوط في Vercel" } };
   const captured: Captured = { status: 200, body: null };
@@ -31,6 +31,35 @@ async function callIntegration(resource: string, method: "GET" | "POST", scope: 
   const fake: any = { method, headers: { authorization: `Bearer ${key}` }, query, body };
   await strategyIntegrationHandler(fake as VercelRequest, response as VercelResponse, resource);
   return captured;
+}
+
+/**
+ * Creates one task (+ agenda / campaign drafts) from an assignment payload and writes the usage back to the strategy ideas.
+ * Used by the «إنشاء التكليفات» screen and by the server-side creation that runs after the owner approves the manager's draft.
+ */
+export async function assignTask(input: Record<string, any>): Promise<Captured> {
+  const { links, ...payload } = input;
+  delete (payload as any).action;
+  const ideaCodes: string[] = Array.isArray(payload?.source?.ideaCodes) ? payload.source.ideaCodes : [];
+  if (!Array.isArray(links) || links.length !== ideaCodes.length) return { status: 400, body: { ok: false, error: "بيانات الربط ناقصة" } };
+  // 1) mark the ideas «in flight» in the strategy system (same retry protection as the strategy screen).
+  const marked = await strategyRead("mark_assignment_pending", { codes: ideaCodes, requestKey: String(payload.requestKey || "") });
+  if (marked.ok === false) return { status: 409, body: marked };
+  // 2) create the task (+ agenda / campaign drafts) through the same server logic.
+  const created = await callIntegration("assignments", "POST", "assign", {}, payload);
+  if (created.status >= 300) return created;
+  const result = created.body;
+  // 3) write the usage back to the strategy idea.
+  const rows = Array.isArray(links) ? links : [];
+  const mapped = rows.map((row: any) => {
+    const item = (result.items || []).find((it: any) => it.client_key === row.clientKey);
+    return { code: String(row.code || ""), taskId: String(result.id || ""), taskNo: String(result.taskNo ?? ""), itemId: String(item?.id || ""),
+      executorName: String(row.executorName || ""), newDueDate: String(row.newDueDate || "") };
+  });
+  if (mapped.some((row) => !row.itemId)) return { status: 200, body: { ...result, linkWarning: "تم إنشاء التاسك لكن ربط المطلوبات لم يكتمل؛ أعد نفس الطلب" } };
+  const linked = await strategyRead("link_idea_usage", { links: mapped });
+  if (linked.ok === false) return { status: 200, body: { ...result, linkWarning: `تم إنشاء التاسك لكن تسجيل الاستخدام في الاستراتيجية فشل: ${linked.error || ""}. أعد نفس الطلب` } };
+  return { status: created.status, body: { ...result, linked: true } };
 }
 
 function readBody(request: VercelRequest): Record<string, any> {
@@ -70,28 +99,8 @@ export default async function strategyAssignmentsHandler(request: VercelRequest,
     }
 
     if (action === "assign") {
-      const { links, ...payload } = body;
-      delete (payload as any).action;
-      const ideaCodes: string[] = Array.isArray(payload?.source?.ideaCodes) ? payload.source.ideaCodes : [];
-      if (!Array.isArray(links) || links.length !== ideaCodes.length) return response.status(400).json({ ok: false, error: "بيانات الربط ناقصة" });
-      // 1) mark the ideas «in flight» in the strategy system (same retry protection as the strategy screen).
-      const marked = await strategyRead("mark_assignment_pending", { codes: ideaCodes, requestKey: String(payload.requestKey || "") });
-      if (marked.ok === false) return response.status(409).json(marked);
-      // 2) create the task (+ agenda / campaign drafts) through the same server logic.
-      const created = await callIntegration("assignments", "POST", "assign", {}, payload);
-      if (created.status >= 300) return response.status(created.status).json(created.body);
-      const result = created.body;
-      // 3) write the usage back to the strategy idea.
-      const rows = Array.isArray(links) ? links : [];
-      const mapped = rows.map((row: any) => {
-        const item = (result.items || []).find((it: any) => it.client_key === row.clientKey);
-        return { code: String(row.code || ""), taskId: String(result.id || ""), taskNo: String(result.taskNo ?? ""), itemId: String(item?.id || ""),
-          executorName: String(row.executorName || ""), newDueDate: String(row.newDueDate || "") };
-      });
-      if (mapped.some((row) => !row.itemId)) return response.status(200).json({ ...result, linkWarning: "تم إنشاء التاسك لكن ربط المطلوبات لم يكتمل؛ أعد نفس الطلب" });
-      const linked = await strategyRead("link_idea_usage", { links: mapped });
-      if (linked.ok === false) return response.status(200).json({ ...result, linkWarning: `تم إنشاء التاسك لكن تسجيل الاستخدام في الاستراتيجية فشل: ${linked.error || ""}. أعد نفس الطلب` });
-      return response.status(created.status).json({ ...result, linked: true });
+      const result = await assignTask(body);
+      return response.status(result.status).json(result.body);
     }
     return response.status(400).json({ ok: false, error: "إجراء غير مدعوم" });
   } catch (error) {

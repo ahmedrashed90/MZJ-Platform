@@ -2,6 +2,8 @@ import { useState, type ReactNode } from "react";
 import { FilePdf, ArrowClockwise, CalendarBlank, ChartBar, Camera, Flag, Gift, VideoCamera, Image as ImageIcon, WarningCircle } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../auth/AuthContext";
+import { hasPermission } from "../../systemAccess";
 import { downloadAssignmentPdf } from "./assignment-pdf";
 import { PREFILL_KEY, type PrefillInput, type SizeSlot } from "./draftPrefill";
 
@@ -28,8 +30,23 @@ function Stat({ icon, label, value, hint }: { icon: ReactNode; label: string; va
 /** «تجهيز التكليفات»: read-only table of the 4 assignments for one agenda month. No Claude call, nothing is created. */
 export function TaskPlanPreview() {
   const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 2 > 12 ? 1 : now.getMonth() + 2);
+  // The system starts from agenda month 3 of 2027 (months 12 / 1 / 2 were done by hand).
+  const calendarNext = { year: now.getMonth() + 2 > 12 ? now.getFullYear() + 1 : now.getFullYear(), month: now.getMonth() + 2 > 12 ? 1 : now.getMonth() + 2 };
+  const start = calendarNext.year * 12 + calendarNext.month < 2027 * 12 + 3 ? { year: 2027, month: 3 } : calendarNext;
+  const [year, setYear] = useState(start.year);
+  const [month, setMonth] = useState(start.month);
+  const { user } = useAuth();
+  const canSend = hasPermission(user, "marketing.agent.decide");
+  const [sendMsg, setSendMsg] = useState("");
+  const [sending, setSending] = useState(false);
+  async function sendDraft() {
+    setSending(true); setSendMsg("");
+    try {
+      const r = await marketingFetch<{ ok: boolean; created: boolean; reason: string | null; error?: string }>("/api/agent", { method: "POST", body: JSON.stringify({ action: "submit_taskdraft", year, month }) });
+      setSendMsg(r.created ? "تم إرسال المسودة لمراجعتك: راجع صندوق الموافقات والإشعارات." : r.reason === "already-proposed" ? "فيه مسودة لنفس الشهر بانتظار قرارك أو معتمدة بالفعل." : r.reason === "ideas-incomplete" ? "الأفكار المعتمدة لا تكفي لهذا الشهر (36 فكرة)، فلم تُرسل المسودة." : r.error || "تعذر إرسال المسودة.");
+    } catch (e) { setSendMsg(e instanceof Error ? e.message : "تعذر إرسال المسودة"); }
+    finally { setSending(false); }
+  }
   const [naji, setNaji] = useState("");
   const navigate = useNavigate();
   const [data, setData] = useState<Plan | null>(null);
@@ -75,7 +92,9 @@ export function TaskPlanPreview() {
         <label><span>شهر الأجندة</span><input type="number" min={1} max={12} value={month} onChange={(e) => setMonth(Number(e.target.value))} /></label>
         <label className="tp-wide"><span>أول يوم تصوير لناجي <small>(اختياري، وإلا يُحسب من آخر تسليم له)</small></span><input type="date" value={naji} onChange={(e) => setNaji(e.target.value)} /></label>
         <button type="button" className="tp-build" disabled={loading} onClick={() => void load()}><ArrowClockwise size={17} /> {loading ? "جارٍ البناء…" : "ابنِ الجدول"}</button>
+        {canSend ? <button type="button" className="tp-build" disabled={sending} onClick={() => void sendDraft()}>{sending ? "جارٍ الإرسال…" : "أرسل المسودة لمراجعتي"}</button> : null}
       </div>
+      {sendMsg ? <p className="tp-alert"><WarningCircle size={18} /> {sendMsg}</p> : null}
       {err ? <p className="tp-alert bad"><WarningCircle size={18} /> {err}</p> : null}
 
       {data ? (

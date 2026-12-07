@@ -14,12 +14,14 @@ import { missingLinks, publishBrief } from "./_agent-publish-brief.js";
 import { riyadhToday } from "./_agent-live.js";
 import { approveProposal, decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
 import { taskPlanPreview } from "./_agent-taskplan-preview.js";
+import { submitTaskDraft } from "./_agent-taskdraft-watch.js";
+import { createNextTask } from "./_agent-taskcreate.js";
 
 function agentPermissionFor(request: VercelRequest) {
   if (request.method === "GET") return "marketing.agent.view";
   const b = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;
   const a = String(b.action || "");
-  if (a === "decide" || a === "platformfit_apply" || a === "suggest_cars") return "marketing.agent.decide";
+  if (a === "decide" || a === "platformfit_apply" || a === "suggest_cars" || a === "submit_taskdraft" || a === "taskdraft_step") return "marketing.agent.decide";
   if (a.startsWith("experience_") || a === "knowledge_save" || a === "knowledge_reset") return "marketing.agent.train";
   return "marketing.agent.chat";
 }
@@ -123,6 +125,28 @@ export default async function handler(request: VercelRequest, response: VercelRe
       } catch (error) {
         console.error("Experience guide failed", error instanceof Error ? error.message : error);
         return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تنفيذ التحليل" });
+      }
+    }
+    if (rawBody.action === "taskdraft_step") {
+      // Creates the next task of an approved draft. Needs both the manager-decision and the assignments-create permissions.
+      if (!hasPermission(user, "marketing.assignments.create")) return response.status(403).json({ ok: false, error: "إنشاء التكليفات يحتاج صلاحية «إنشاء التكليفات»" });
+      try {
+        const result = await createNextTask(String(rawBody.id || ""));
+        await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: "taskdraft_step", mode: cfg.mode, input: { id: rawBody.id }, resultSummary: "problems" in result ? result.problems.join(" | ").slice(0, 400) : result.note });
+        return response.status(200).json(result);
+      } catch (error) {
+        return response.status(400).json({ ok: false, problems: [error instanceof Error ? error.message : "تعذر إنشاء التاسك"] });
+      }
+    }
+    if (rawBody.action === "submit_taskdraft") {
+      try {
+        const year = Number(rawBody.year), month = Number(rawBody.month);
+        if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12 || year < 2026 || year > 2040) return response.status(400).json({ ok: false, error: "السنة أو الشهر غير صالح" });
+        const result = await submitTaskDraft(year, month, true);
+        await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: "submit_taskdraft", mode: cfg.mode, input: { year, month }, resultSummary: result.created ? "sent" : String(result.reason) });
+        return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
+      } catch (error) {
+        return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر إرسال المسودة" });
       }
     }
     if (rawBody.action === "platformfit_apply") {

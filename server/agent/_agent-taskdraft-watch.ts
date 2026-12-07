@@ -2,6 +2,7 @@ import { getSql } from "../_db.js";
 import { createProposal, ensureProposalSchema } from "./_agent-proposals.js";
 import { taskPlanPreview } from "./_agent-taskplan-preview.js";
 import { createNotification, notificationDedupe } from "../_notifications.js";
+import { buildSnapshot } from "./_agent-taskcreate.js";
 
 /**
  * Watcher for approved ideas. Runs inside the existing hourly agent-alerts tick (no extra cron, no Claude call).
@@ -33,30 +34,46 @@ export async function nextAgendaMonth() {
 
 export const draftRef = (year: number, month: number) => `taskdraft:${year}-${String(month).padStart(2, "0")}`;
 
-export async function watchTaskDraft(now = new Date()) {
-  const { year, month } = await nextAgendaMonth();
+export type SubmitResult = { month: string; created: boolean; reason: string | null; proposalId?: string };
+
+/**
+ * Builds the month's draft (rules only, no Claude) and, when the 36 ideas are complete, sends it to the owner:
+ * one approvals-inbox entry + one bell notification. Creates no task, agenda or campaign.
+ * `onDemand` (the owner asked for it): a new round is allowed after the previous one was rejected / changes were requested.
+ * Automatic (hourly watcher): once per month, whatever the earlier decision was.
+ */
+export async function submitTaskDraft(year: number, month: number, onDemand: boolean): Promise<SubmitResult> {
+  const label = `${year}-${month}`;
   const ref = draftRef(year, month);
   await ensureProposalSchema();
   const sql = getSql();
-  const [{ n }] = await sql<{ n: string }[]>`select count(*)::text as n from marketing.agent_proposals where target_ref=${ref}`;
-  if (Number(n) > 0) return { month: `${year}-${month}`, created: false, reason: "already-proposed" };
+  const existing = await sql<{ id: string; status: string }[]>`select id::text, status from marketing.agent_proposals where target_ref=${ref} order by created_at desc`;
+  if (!onDemand && existing.length) return { month: label, created: false, reason: "already-proposed" };
+  if (onDemand && existing.some((row) => row.status === "pending" || row.status === "approved")) return { month: label, created: false, reason: "already-proposed", proposalId: existing[0].id };
   const preview = await taskPlanPreview({ year, month });
-  if (!preview.ok) return { month: `${year}-${month}`, created: false, reason: "preview-failed" };
-  if (!preview.allComplete) return { month: `${year}-${month}`, created: false, reason: "ideas-incomplete" };
+  if (!preview.ok) return { month: label, created: false, reason: "preview-failed" };
+  if (!preview.allComplete) return { month: label, created: false, reason: "ideas-incomplete" };
   const issues = preview.draft?.violations.length || 0;
-  await createProposal({
-    kind: "other", target_ref: ref,
-    title: `مسودة تكليفات شهر ${month} ${year} جاهزة للمراجعة`,
-    body: `الأفكار المقترحة اكتملت (36 فكرة في 4 تكليفات). افتح تبويب «تجهيز التكليفات» واختر الشهر لمراجعة المنفذين والتواريخ وتصدير PDF لكل تكليف.${issues ? ` فيه ${issues} ملاحظة على القواعد تحتاج نظرتك.` : " ولا توجد ملاحظات على القواعد."}`,
+  const round = existing.length + 1;
+  const snapshot = buildSnapshot(preview as unknown as Parameters<typeof buildSnapshot>[0], year, month);
+  const created = await createProposal({
+    kind: "other", target_ref: ref, taskDraft: snapshot, __rulesBuilt: true,
+    title: `مسودة تكليفات شهر ${month} ${year} جاهزة للمراجعة${round > 1 ? ` (المرة ${round})` : ""}`,
+    body: `الأفكار المقترحة اكتملت (36 فكرة في 4 تكليفات). افتح تبويب «تجهيز التكليفات» واختر الشهر لمراجعة المنفذين والتواريخ وتصدير PDF لكل تكليف.${issues ? ` فيه ${issues} ملاحظة على القواعد تحتاج نظرتك.` : " ولا توجد ملاحظات على القواعد."} بعد موافقتك ينشئ المدير التاسكات الأربعة والأجندة والحملة بنفس هذه المسودة. لا يُنشأ شيء قبل موافقتك.`,
   });
-  // Bell notification so the owner sees it without opening the inbox. Same recipients as the other agent alerts; once per month.
+  // Bell notification. Recipients: MZJ_AGENT_ALERT_USER_IDS when set, otherwise the system administrators see it (same as the other agent alerts).
   const audience = String(process.env.MZJ_AGENT_ALERT_USER_IDS || "").split(",").map((v) => v.trim()).filter(Boolean);
   await createNotification({
     systemCode: "marketing", eventType: "agent_taskdraft_ready", title: `مسودة تكليفات شهر ${month} ${year} جاهزة لمراجعتك`,
     body: issues ? `36 فكرة في 4 تكليفات، وفيها ${issues} ملاحظة على القواعد. اعتمدها أو اطلب تعديلها من صندوق الموافقات.` : "36 فكرة في 4 تكليفات. اعتمدها أو اطلب تعديلها من صندوق الموافقات.",
     entityType: "agent_taskdraft", entityId: ref, actionUrl: "/marketing/agent", severity: "warning", actorName: "مدير التسويق الذكي",
-    audienceUserIds: audience, metadata: { year, month, issues },
-    dedupeKey: notificationDedupe("agent-taskdraft", ref),
+    audienceUserIds: audience, metadata: { year, month, issues, round },
+    dedupeKey: notificationDedupe("agent-taskdraft", ref, round),
   }).catch((error) => console.warn("Task draft notification failed", error instanceof Error ? error.message : error));
-  return { month: `${year}-${month}`, created: true, reason: null };
+  return { month: label, created: true, reason: null, proposalId: created.id };
+}
+
+export async function watchTaskDraft(_now = new Date()) {
+  const { year, month } = await nextAgendaMonth();
+  return submitTaskDraft(year, month, false);
 }

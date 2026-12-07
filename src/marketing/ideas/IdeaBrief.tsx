@@ -1,11 +1,5 @@
-export type IdeaFull = {
-  code: string; title: string; kind?: string; audienceAndGoal?: string; message?: string; hook?: string; script?: string; screenText?: string;
-  visualDescription?: string; creativeTreatment?: string; productionNotes?: string; qualityNotes?: string; shootingAssets?: string; imageCount?: number;
-  imageSlides?: { title?: string; screenText?: string; visualDescription?: string; supportingText?: string; notes?: string }[];
-  scenes?: { number?: number; startSecond?: number; endSecond?: number; title?: string; visual?: string; voiceOver?: string; screenText?: string; camera?: string; sound?: string; transition?: string }[];
-  captionsByPlatform?: Record<string, string>; hashtagsByPlatform?: Record<string, string>; marketingCategory?: string; reviewStatus?: string;
-  marketingTaskNo?: string; executionMethod?: string;
-};
+import type { IdeaFull } from "../../../shared/assignment-flow";
+export type { IdeaFull };
 const PLATFORM_NAMES: Record<string, string> = { instagram: "إنستجرام", facebook: "فيسبوك", tiktok: "تيك توك", snapchat: "سناب شات", linkedin: "لينكد إن", youtube: "يوتيوب", google: "جوجل" };
 const clean = (value?: string) => String(value || "").replace(/الشريحة\s+\d+\s+\(I\d+\)\s*[:—-]?\s*/g, "").trim();
 

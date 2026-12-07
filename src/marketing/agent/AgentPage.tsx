@@ -9,7 +9,7 @@ import { TaskPlanPreview } from "./TaskPlanPreview";
 import "./agent.css";
 
 type Msg = { role: "user" | "assistant"; content: string };
-type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { idea?: Record<string, unknown>; platformPlan?: { items?: { code: string; groups: string[]; reason: string }[] } } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
+type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { taskDraft?: { tasks: { block: string; name: string }[]; done: { block: string; taskNo: string }[] }; idea?: Record<string, unknown>; platformPlan?: { items?: { code: string; groups: string[]; reason: string }[] } } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
 type Status = { mode: string; configured: boolean; strategyConfigured: boolean; callsToday: number; dailyCallLimit: number; pending: number; spendTodayUsd: number | null; spendMonthUsd: number | null; audit?: { created_at: string; kind: string; tool: string | null; result_summary: string | null; ok: boolean }[] };
 
 const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", idea_suggestion: "اقتراح فكرة", stock_alert: "تنبيه استوك", other: "اقتراح" };
@@ -118,6 +118,23 @@ export function AgentPage() {
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تطبيق المنصات"); }
     finally { setBusyId(""); }
   }
+  const canCreateTasks = hasPermission(user, "marketing.assignments.create");
+  const [createMsg, setCreateMsg] = useState<Record<string, { text: string; problems?: string[] }>>({});
+  /** Owner approved the draft: the server creates the 4 tasks + agenda + campaign, one task per call (resumable, never duplicates). */
+  async function createFromDraft(id: string, approveFirst: boolean) {
+    setBusyId(id); setError("");
+    try {
+      if (approveFirst) await marketingFetch("/api/agent", { method: "POST", body: JSON.stringify({ action: "decide", id, decision: "approve" }) });
+      for (let guard = 0; guard < 8; guard++) {
+        const r = await marketingFetch<{ ok: boolean; finished?: boolean; done?: number; total?: number; note?: string; problems?: string[] }>("/api/agent", { method: "POST", body: JSON.stringify({ action: "taskdraft_step", id }) });
+        if (!r.ok) { setCreateMsg((cur) => ({ ...cur, [id]: { text: `توقف الإنشاء بعد ${r.done ?? 0} من ${r.total ?? 4} تاسكات. لم يُغيَّر شيء غير ما تم إنشاؤه:`, problems: r.problems } })); break; }
+        setCreateMsg((cur) => ({ ...cur, [id]: { text: r.finished ? (r.note || "تم الإنشاء") : `تم إنشاء ${r.done} من ${r.total} تاسكات…` } }));
+        if (r.finished) break;
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر الإنشاء"); }
+    finally { setBusyId(""); await loadInbox(); }
+  }
+
   async function decide(id: string, decision: "approve" | "reject" | "done" | "reopen" | "changes", note = "") {
     setBusyId(id); setError("");
     try { await marketingFetch("/api/agent", { method: "POST", body: JSON.stringify({ action: "decide", id, decision, note }) }); await loadInbox(); }
@@ -257,14 +274,16 @@ export function AgentPage() {
               <div className="agent-proposal-actions">
                 {!canDecide ? <span className="agent-note">للعرض فقط — الاعتماد والتنفيذ يحتاجان صلاحية «اعتماد أو رفض اقتراحات المدير».</span> : null}
                 {p.status === "pending" ? <>
-                  <button type="button" className="ok" disabled={busyId === p.id || !canDecide} onClick={() => (p.kind === "platform_suggestion" && p.payload?.platformPlan ? applyFit(p.id) : decide(p.id, "approve"))}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : p.kind === "platform_suggestion" && p.payload?.platformPlan ? "تطبيق على المسودة" : "موافقة"}</button>
+                  <button type="button" className="ok" disabled={busyId === p.id || !canDecide || (!!p.payload?.taskDraft && !canCreateTasks)} onClick={() => (p.payload?.taskDraft ? createFromDraft(p.id, true) : p.kind === "platform_suggestion" && p.payload?.platformPlan ? applyFit(p.id) : decide(p.id, "approve"))}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : p.kind === "platform_suggestion" && p.payload?.platformPlan ? "تطبيق على المسودة" : "موافقة"}</button>
                   {p.target_ref?.startsWith("taskdraft:") ? <>
                     <button type="button" onClick={() => setTab("plan")}>مراجعة المسودة</button>
                     <button type="button" disabled={busyId === p.id || !canDecide} onClick={() => { const note = window.prompt("اكتب التعديل المطلوب على المسودة:") || ""; if (note.trim()) void decide(p.id, "changes", note); }}>طلب تعديل</button>
                   </> : null}
                   <button type="button" className="no" disabled={busyId === p.id || !canDecide} onClick={() => decide(p.id, "reject")}><XCircle size={16} weight="fill" /> رفض</button>
                 </> : null}
-                {p.status === "approved" ? <button type="button" className="ok" disabled={busyId === p.id || !canDecide} onClick={() => decide(p.id, "done")}>تم التنفيذ</button> : null}
+                {p.status === "approved" && p.payload?.taskDraft ? <button type="button" className="ok" disabled={busyId === p.id || !canDecide || !canCreateTasks} onClick={() => createFromDraft(p.id, false)}>استكمال إنشاء التاسكات</button> : null}
+                {createMsg[p.id] ? <div className="agent-note">{createMsg[p.id].text}{createMsg[p.id].problems?.length ? <ul>{createMsg[p.id].problems!.map((m, i) => <li key={i}>{m}</li>)}</ul> : null}</div> : null}
+                {p.status === "approved" && !p.payload?.taskDraft ? <button type="button" className="ok" disabled={busyId === p.id || !canDecide} onClick={() => decide(p.id, "done")}>تم التنفيذ</button> : null}
                 {p.status === "rejected" || p.status === "approved" ? <button type="button" disabled={busyId === p.id || !canDecide} onClick={() => decide(p.id, "reopen")}>إعادة للانتظار</button> : null}
               </div>
             </article>

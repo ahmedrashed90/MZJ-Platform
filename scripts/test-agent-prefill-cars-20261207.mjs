@@ -19,7 +19,7 @@ const tp = read("src/marketing/agent/TaskPlanPreview.tsx");
 assert.match(tp, /openInAssignments/);
 assert.match(tp, /\/marketing\/assignments\?prefill=1/);
 
-const pre = read("src/marketing/agent/draftPrefill.ts");
+const pre = read("shared/assignment-prefill.ts");
 assert.match(pre, /najiDate/);
 assert.doesNotMatch(pre, /setDate|getDate|addDays/, "dates are copied, never adjusted");
 
