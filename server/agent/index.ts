@@ -1,4 +1,5 @@
 import { suggestCars } from "./_agent-cars.js";
+import { applyPlatformFit } from "./_agent-platformfit-run.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { requireAdmin } from "../_auth.js";
 import { agentConfig, modelPrice } from "./_agent-config.js";
@@ -110,6 +111,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
       } catch (error) {
         console.error("Experience guide failed", error instanceof Error ? error.message : error);
         return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تنفيذ التحليل" });
+      }
+    }
+    if (rawBody.action === "platformfit_apply") {
+      try {
+        const result = await applyPlatformFit(String(rawBody.id || ""), user);
+        await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: "platformfit_apply", mode: cfg.mode, input: { id: rawBody.id }, resultSummary: result.note });
+        return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
+      } catch (error) {
+        return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تطبيق المنصات" });
       }
     }
     if (rawBody.action === "suggest_cars") {

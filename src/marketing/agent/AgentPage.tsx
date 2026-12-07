@@ -7,7 +7,7 @@ import { TaskPlanPreview } from "./TaskPlanPreview";
 import "./agent.css";
 
 type Msg = { role: "user" | "assistant"; content: string };
-type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { idea?: Record<string, unknown> } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
+type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { idea?: Record<string, unknown>; platformPlan?: { items?: { code: string; groups: string[]; reason: string }[] } } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
 type Status = { mode: string; configured: boolean; strategyConfigured: boolean; callsToday: number; dailyCallLimit: number; pending: number; spendTodayUsd: number | null; spendMonthUsd: number | null; audit?: { created_at: string; kind: string; tool: string | null; result_summary: string | null; ok: boolean }[] };
 
 const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", idea_suggestion: "اقتراح فكرة", stock_alert: "تنبيه استوك", other: "اقتراح" };
@@ -101,6 +101,17 @@ export function AgentPage() {
   }
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [messages, busy]);
 
+  async function applyFit(id: string) {
+    if (!window.confirm("سيتم حفظ المنصات وأنواع النشر لكل فكرة في المسودة. تاريخ النشر لكل فكرة يبقى كما هو. نكمل؟")) return;
+    setBusyId(id); setError("");
+    try {
+      const r = await marketingFetch<{ ok?: boolean; error?: string; note?: string; failed?: string[] }>("/api/agent", { method: "POST", body: JSON.stringify({ action: "platformfit_apply", id }) });
+      if (r.ok === false) throw new Error(r.error || "تعذر تطبيق المنصات");
+      if (r.failed?.length) setError(`${r.note || ""} ${r.failed.slice(0, 4).join(" · ")}`);
+      await loadInbox();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تطبيق المنصات"); }
+    finally { setBusyId(""); }
+  }
   async function decide(id: string, decision: "approve" | "reject" | "done" | "reopen") {
     setBusyId(id); setError("");
     try { await marketingFetch("/api/agent", { method: "POST", body: JSON.stringify({ action: "decide", id, decision }) }); await loadInbox(); }
@@ -230,10 +241,16 @@ export function AgentPage() {
                   {p.payload?.idea?.captionsByPlatform ? <div><b>كابشن لكل منصة:</b> {Object.keys(p.payload.idea.captionsByPlatform as object).join("، ")}</div> : null}
                 </details>
               ) : null}
+              {p.kind === "platform_suggestion" && p.payload?.platformPlan?.items ? (
+                <details className="agent-idea">
+                  <summary>المنصات المقترحة لكل فكرة ({p.payload.platformPlan.items.length})</summary>
+                  {p.payload.platformPlan.items.map((it) => <div key={it.code}><b>{it.code}:</b> {it.reason}</div>)}
+                </details>
+              ) : null}
               {p.decision_note ? <p className="agent-note">{p.decision_note}</p> : null}
               <div className="agent-proposal-actions">
                 {p.status === "pending" ? <>
-                  <button type="button" className="ok" disabled={busyId === p.id} onClick={() => decide(p.id, "approve")}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : "موافقة"}</button>
+                  <button type="button" className="ok" disabled={busyId === p.id} onClick={() => (p.kind === "platform_suggestion" && p.payload?.platformPlan ? applyFit(p.id) : decide(p.id, "approve"))}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : p.kind === "platform_suggestion" && p.payload?.platformPlan ? "تطبيق على المسودة" : "موافقة"}</button>
                   <button type="button" className="no" disabled={busyId === p.id} onClick={() => decide(p.id, "reject")}><XCircle size={16} weight="fill" /> رفض</button>
                 </> : null}
                 {p.status === "approved" ? <button type="button" className="ok" disabled={busyId === p.id} onClick={() => decide(p.id, "done")}>تم التنفيذ</button> : null}

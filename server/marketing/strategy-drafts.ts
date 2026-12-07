@@ -167,14 +167,14 @@ export async function listOpenStrategyDrafts(sql: Sql) {
 /* ------------------------------------------------------------------ */
 /** All active platforms and publish types (same source as the native composer). */
 type CatalogType = { id: string; name: string; width: number | null; height: number | null; platformId: string; platformName: string; platformCode: string };
-async function postTypeCatalog(sql: Sql): Promise<CatalogType[]> {
+export async function postTypeCatalog(sql: Sql): Promise<CatalogType[]> {
   const rows = await sql<any[]>`select pt.id::text,pt.name,pt.width,pt.height,p.id::text as platform_id,p.name as platform_name,p.code as platform_code
     from marketing.platform_post_types pt join marketing.platforms p on p.id=pt.platform_id
     where pt.is_active=true and p.is_active=true order by p.name,pt.name,pt.id`;
   return rows.map(row => ({ id: row.id, name: row.name, width: row.width ?? null, height: row.height ?? null,
     platformId: row.platform_id, platformName: row.platform_name, platformCode: row.platform_code || '' }));
 }
-function catalogPlatforms(catalog: CatalogType[]) {
+export function catalogPlatforms(catalog: CatalogType[]) {
   const map = new Map<string, { platformId: string; platformName: string; platformCode: string; postTypes: any[] }>();
   // One publish type per kind on each platform («فيديو» / «صورة»): the other stored types (story, reel...) are not offered for new selections.
   const typesByPlatform = new Map<string, CatalogType[]>();

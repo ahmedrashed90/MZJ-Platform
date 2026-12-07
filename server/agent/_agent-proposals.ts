@@ -46,6 +46,9 @@ export async function createProposal(input: Record<string, unknown>) {
   // Idea suggestions carry a structured idea so that approving it can add it to the strategy idea bank.
   const idea = kind === "idea_suggestion" ? sanitizeIdea(input.idea) : null;
   if (idea) assertWriteAllowed({ action: "create_proposal", payload: idea });
+  // Platform suggestions carry the rule-based plan (entry ids, codes and platform groups only: never a date).
+  const platformPlan = kind === "platform_suggestion" && input.platformPlan && typeof input.platformPlan === "object" ? input.platformPlan : null;
+  if (platformPlan) assertWriteAllowed({ action: "create_proposal", payload: platformPlan });
   // Date lock: a suggestion may describe a problem in prose but can never carry a date field/value.
   assertWriteAllowed({ action: "create_proposal", payload: { kind, title, body, target_ref: targetRef } });
   await ensureProposalSchema();
@@ -53,7 +56,7 @@ export async function createProposal(input: Record<string, unknown>) {
   const [{ n }] = await sql<{ n: string }[]>`select count(*)::text as n from marketing.agent_proposals where status='pending'`;
   if (Number(n) >= 50) throw new Error("صندوق الموافقات ممتلئ (50 اقتراح معلّق). على المالك المراجعة أولًا");
   const [row] = await sql<{ id: string }[]>`
-    insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : null}::text::jsonb) returning id`;
+    insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : platformPlan ? JSON.stringify({ platformPlan }) : null}::text::jsonb) returning id`;
   return { id: row.id, status: "pending" as const };
 }
 
@@ -65,12 +68,12 @@ export async function pendingCount() {
 }
 
 /** Older rows were stored as a JSON string inside jsonb; unwrap them so payload.idea is always an object. */
-export function normalizePayload(raw: unknown): { idea?: Record<string, unknown> } | null {
+export function normalizePayload(raw: unknown): { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown> } | null {
   let value: unknown = raw;
   for (let i = 0; i < 2 && typeof value === "string"; i++) {
     try { value = JSON.parse(value); } catch { return null; }
   }
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as { idea?: Record<string, unknown> }) : null;
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown> }) : null;
 }
 
 export async function listProposals(status: string, limit = 60) {
