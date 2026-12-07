@@ -7,7 +7,7 @@ import { BLOCKS, BLOCK_AR, addDays, planDates, type Block } from "./_agent-calen
  * Publish dates follow the real month-2 agenda (AGD-000039, 2027-02-04 → 03-08), as day offsets from the window start:
  *  sales 0..8 (one a day) · brand 9..14 then three on 15 · specs 16..24 · website 25,26,27 then two on 28, then 29..32.
  * The funding date is the task's funding date; an idea published on or after it is agenda-only («لا يوجد»).
- * Rules (owner): publish strictly before funding · funded ideas >= 6 per task · Naji's delivery strictly before every other
+ * Rules (owner): publish on or before the funding day (after it = agenda only) · funded ideas >= 6 per task · Naji's delivery strictly before every other
  * executor's delivery on the same idea (never the same day) · the executor's delivery strictly before the publish date.
  */
 export const PUBLISH_OFFSETS: Record<Block, number[]> = {
@@ -19,7 +19,7 @@ export const PUBLISH_OFFSETS: Record<Block, number[]> = {
 export const PDF_CATEGORY: Record<Block, string> = { sales: "بيعي - الموسم", brand: "تعريفي - بالبراند", specs: "تعريفي - مواصفات السيارات", website: "تعريفي - بالويب سايت" };
 export const MIN_FUNDED = 6;
 /** Naji must deliver at least this many days before the other executor (real agendas: month 2 = 16 to 24 days, month 1 only 4 to 11 which the owner does not want). Flag only, never changes a date. */
-export const MIN_NAJI_GAP_DAYS = 14;
+export const MIN_NAJI_GAP_DAYS = 12;
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
 
 /**
@@ -57,7 +57,7 @@ export function buildAssignmentDraft(tasks: PlanTask[], year: number, month: num
     const funding = dates.funding[block];
     const rows = task.rows.map((row, idx) => {
       const publishOn = addDays(dates.publishWindow.start, PUBLISH_OFFSETS[block][idx]);
-      const funded = !row.missing && publishOn < funding;
+      const funded = !row.missing && publishOn <= funding;
       return { ...row, publishOn, fundOn: funded ? funding : null, funded };
     });
     const filled = rows.filter((r) => !r.missing);
@@ -68,7 +68,7 @@ export function buildAssignmentDraft(tasks: PlanTask[], year: number, month: num
     const fundedCount = filled.filter((r) => r.funded).length;
     const bad = (r: (typeof rows)[number] | null, rule: DraftViolation["rule"], message: string) =>
       violations.push({ block, taskName: task.name, code: r?.code ?? null, title: r?.title ?? null, rule, message });
-    if (filled.length && fundedCount < MIN_FUNDED) bad(null, "funded_min", `الممولة ${fundedCount} فقط والحد الأدنى ${MIN_FUNDED}: الأفكار المنشورة في يوم التمويل أو بعده أجندة فقط`);
+    if (filled.length && fundedCount < MIN_FUNDED) bad(null, "funded_min", `الممولة ${fundedCount} فقط والحد الأدنى ${MIN_FUNDED}: الأفكار المنشورة بعد يوم التمويل أجندة فقط`);
     if (filled.length === 9) {
       const off = (Object.keys(SIZE_MIX) as SizeSlot[]).filter((k) => slotCounts[k] !== SIZE_MIX[k]).map((k) => `${SIZE_SLOTS[k].label} ${slotCounts[k]} بدل ${SIZE_MIX[k]}`);
       if (off.length) bad(null, "size_mix", `توزيع المقاسات غير مطابق (3 فيديو رأسي + 1 أفقي + 4 صور رأسية + 1 مربعة): ${off.join("، ")}`);

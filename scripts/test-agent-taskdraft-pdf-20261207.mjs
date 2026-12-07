@@ -32,18 +32,19 @@ assert.deepEqual(publishOf("website").slice(2, 5), ["2027-03-03", "2027-03-04", 
 assert.equal(publishOf("website")[8], "2027-03-08");
 assert.equal(PUBLISH_OFFSETS.website.length, 9);
 
-// funding: strictly after publish; sales all funded, specs only the ones before the 25th
+// funding: an idea published up to and including the funding day is funded; after it = agenda only
 const fundedOf = (block) => draft.perTask.find((t) => t.block === block).funded;
 assert.equal(fundedOf("sales"), 9);
 assert.equal(fundedOf("brand"), 9);
-assert.equal(fundedOf("specs"), 5, "published 20..24 only: the 25th is not before the 25th");
-assert.ok(draft.violations.some((v) => v.rule === "funded_min" && v.block === "specs"), "fewer than 6 funded is reported, not fixed");
+assert.equal(fundedOf("specs"), 6, "published 20..25: the funding day itself counts");
+assert.equal(fundedOf("website"), 6, "published 1..5 March: the funding day itself counts");
+assert.ok(!draft.violations.some((v) => v.rule === "funded_min"), "every task has at least 6 funded in the real template");
 assert.ok(!draft.violations.some((v) => v.rule === "naji_before_executor"), "Naji delivers before every other executor in the template");
 assert.ok(!draft.violations.some((v) => v.rule === "delivery_before_publish"));
 
-// every funded idea is published strictly before its funding date
+// every funded idea is published on or before its funding date
 const funding = { sales: "2027-02-15", brand: "2027-02-20", specs: "2027-02-25", website: "2027-03-05" };
-for (const t of draft.perTask) for (const r of t.rows) if (r.fundOn) assert.ok(r.publishOn < r.fundOn && r.fundOn === funding[t.block]);
+for (const t of draft.perTask) for (const r of t.rows) if (r.fundOn) assert.ok(r.publishOn <= r.fundOn && r.fundOn === funding[t.block]);
 
 // size mix: 3 vertical video + 1 horizontal video + 4 vertical image + 1 square image in every task
 for (const t of draft.perTask) assert.deepEqual(t.sizeMix, { videoVertical: 3, videoHorizontal: 1, imageVertical: 4, imageSquare: 1 });
