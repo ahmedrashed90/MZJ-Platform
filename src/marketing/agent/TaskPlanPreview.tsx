@@ -6,7 +6,7 @@ type Row = { position: number; code: string | null; title: string | null; kind: 
 type Excluded = { code: string; title: string; reason: string };
 type Task = { block: string; name: string; complete: boolean; shortage: { video: number; image: number }; funding: string; ideasFound: number; rows: Row[]; excluded?: Excluded[] };
 type Needs = { occasions: { key: string; label: string; start: string; end: string; blocks: string[] | null }[]; perBlock: { block: string; name: string; need: { video: number; image: number; total: number }; have: { video: number; image: number; occasion: number }; shortage: { video: number; image: number } }[] };
-type Plan = { ok: boolean; needs: Needs; error?: string; month: string; allComplete: boolean; publishWindow: { start: string; end: string; days: number }; campaignEnd: string; najiStart: string | null; tasks: Task[]; note: string };
+type Plan = { ok: boolean; needs: Needs; error?: string; month: string; allComplete: boolean; publishWindow: { start: string; end: string; days: number }; campaignEnd: string; najiStart: string | null; najiSource: "manual" | "auto" | "none"; najiLastDelivery: string | null; tasks: Task[]; note: string };
 
 const KIND = (k: string) => (k === "video" ? "فيديو" : "صورة");
 
@@ -35,7 +35,7 @@ export function TaskPlanPreview() {
       <div className="agent-proposal-actions">
         <label>السنة <input type="number" min={2026} max={2040} value={year} onChange={(e) => setYear(Number(e.target.value))} /></label>
         <label>شهر الأجندة <input type="number" min={1} max={12} value={month} onChange={(e) => setMonth(Number(e.target.value))} /></label>
-        <label>أول يوم تصوير لناجي (اختياري) <input type="date" value={naji} onChange={(e) => setNaji(e.target.value)} /></label>
+        <label>أول يوم تصوير لناجي (اختياري، وإلا يُحسب من آخر تسليم له) <input type="date" value={naji} onChange={(e) => setNaji(e.target.value)} /></label>
         <button type="button" className="ok" disabled={loading} onClick={() => void load()}><ArrowClockwise size={16} /> {loading ? "جارٍ البناء…" : "ابنِ الجدول"}</button>
       </div>
       {err ? <p className="agent-note bad">{err}</p> : null}
@@ -53,6 +53,7 @@ export function TaskPlanPreview() {
                 <tr key={b.block}><td>{b.name}</td><td>{b.need.total} ({b.need.video} فيديو + {b.need.image} صور)</td><td>{b.have.video} / {b.have.image}</td><td>{b.have.occasion}</td><td>{b.shortage.video + b.shortage.image ? `${b.shortage.video} فيديو و${b.shortage.image} صور` : "—"}</td></tr>))}</tbody>
             </table></div>
           </div>
+          <p className="agent-note">{data.najiSource === "auto" ? `أول يوم تصوير لناجي ${data.najiStart}: اليوم التالي لآخر تسليم فعلي له في التاسكات (${data.najiLastDelivery}). ويمكنك تغييره من الحقل أعلاه.` : data.najiSource === "manual" ? `أول يوم تصوير لناجي ${data.najiStart} (أدخلته أنت).` : "لا يوجد تسليم سابق لناجي في التاسكات، فأدخل أول يوم تصوير له يدويًا."}</p>
           {!data.allComplete ? <p className="agent-note bad">الأفكار المعتمدة غير المستخدمة لا تكفي لإكمال كل التكليفات. السطور الفارغة ناقصها أفكار جديدة.</p> : null}
           {data.tasks.map((task) => (
             <div key={task.block} className="agent-taskplan-block">
@@ -63,7 +64,7 @@ export function TaskPlanPreview() {
                 <tbody>{task.rows.map((r) => (
                   <tr key={r.position} className={r.missing ? "missing" : ""}>
                     <td>{r.position}</td><td>{r.missing ? "— ناقصة —" : `${r.title || ""} (${r.code})`}{r.season ? <small> · مناسبة: {r.season}</small> : null}</td><td>{KIND(r.kind)}</td>
-                    <td>{r.executor}</td><td>{r.executorDelivery}</td><td>{r.missing ? "" : r.najiDate || "بدون تاريخ"}</td>
+                    <td>{r.executor}</td><td>{r.executorDelivery}</td><td>{r.missing ? "" : r.najiDate || (task.block === "brand" || task.block === "website" ? "بدون تصوير" : "بدون تاريخ")}</td>
                   </tr>))}</tbody>
               </table></div>
               {task.excluded?.length ? <details className="agent-note"><summary>{task.excluded.length} فكرة مستبعدة (مناسبتها خارج فترة النشر أو مغطاة أو لتصنيف آخر)</summary><ul>{task.excluded.map((x) => <li key={x.code}>{x.title} ({x.code}): {x.reason}</li>)}</ul></details> : null}

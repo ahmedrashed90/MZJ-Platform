@@ -9,7 +9,10 @@ const tools = read("server/agent/_agent-tools.ts");
 
 // read-only: only the ideas_list read, no database or strategy write
 assert.match(preview, /strategyRead\("ideas_list"/);
-assert.doesNotMatch(preview, /getSql|insert\s+into|update\s+marketing|push_idea|confirm_cars|mark_assignment_pending|link_idea_usage|fetch\(/i);
+// the only database access is one SELECT of Naji's last delivery date (his real work items)
+assert.match(preview, /select max\(i\.due_on\)/);
+assert.equal((preview.match(/getSql\(\)/g) || []).length, 1, "exactly one database read");
+assert.doesNotMatch(preview, /insert\s+into|delete\s+from|\bupdate\s+\w|insert|\s+into|update\s+marketing|push_idea|confirm_cars|mark_assignment_pending|link_idea_usage|fetch\(/i);
 // no Claude call
 assert.doesNotMatch(preview, /_agent-claude|anthropic/i);
 // route is GET-only (inside the GET branch, before the POST handling)

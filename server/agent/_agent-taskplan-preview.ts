@@ -1,6 +1,7 @@
+import { getSql } from "../_db.js";
 import { strategyRead } from "./_agent-strategy-client.js";
 import { buildTaskPlan, type StrategyIdea } from "./_agent-taskplan.js";
-import { planDates } from "./_agent-calendar.js";
+import { addDays, planDates } from "./_agent-calendar.js";
 
 /**
  * Read-only preview of the 4 assignments (4 x 9 ideas) for one agenda month, for the «تجهيز التكليفات» tab.
@@ -10,12 +11,28 @@ import { planDates } from "./_agent-calendar.js";
  */
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Naji's last real delivery date (his work items in the marketing system, read-only); his next photography day is the day after. */
+async function najiNextStart() {
+  const rows = await getSql()<{ last: string | Date | null }[]>`
+    select max(i.due_on) as last
+    from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id join core.users u on u.id=i.assigned_to
+    where t.is_deleted=false and u.full_name like ${"%ناجي%"}`;
+  const last = rows[0]?.last;
+  if (!last) return null;
+  const lastDay = last instanceof Date ? last.toISOString().slice(0, 10) : String(last).slice(0, 10);
+  return ISO.test(lastDay) ? { last: lastDay, start: addDays(lastDay, 1) } : null;
+}
+
 export async function taskPlanPreview(input: { year: number; month: number; najiStart?: string }) {
   const year = Number(input.year), month = Number(input.month);
   if (!Number.isInteger(year) || year < 2026 || year > 2040 || !Number.isInteger(month) || month < 1 || month > 12) {
     return { ok: false as const, error: "اختر سنة وشهرًا صحيحين" };
   }
-  const najiStart = input.najiStart && ISO.test(input.najiStart) ? input.najiStart : undefined;
+  const manualNaji = input.najiStart && ISO.test(input.najiStart) ? input.najiStart : undefined;
+  let auto: Awaited<ReturnType<typeof najiNextStart>> = null;
+  if (!manualNaji) { try { auto = await najiNextStart(); } catch { auto = null; } }
+  const najiStart = manualNaji || auto?.start;
+  const najiSource = manualNaji ? "manual" : auto ? "auto" : "none";
   const res = (await strategyRead("ideas_list", {})) as { ok?: boolean; error?: string; ideas?: StrategyIdea[] };
   if (!res.ok || !res.ideas) return { ok: false as const, error: res.error || "تعذر قراءة الأفكار من الاستراتيجية" };
   const plan = buildTaskPlan(res.ideas, year, month, najiStart);
@@ -33,6 +50,8 @@ export async function taskPlanPreview(input: { year: number; month: number; naji
     publishWindow: dates.publishWindow,
     campaignEnd: dates.campaignEnd,
     najiStart: najiStart || null,
+    najiSource,
+    najiLastDelivery: auto?.last || null,
     needs: plan.needs,
     tasks,
     note: "عرض للمراجعة فقط. لم يُنشأ شيء، ولا تواريخ النشر لكل فكرة تُحسب هنا: أنت تحددها. التواريخ ظاهرة للقراءة ولا يرسلها المدير في أي أداة كتابة.",
