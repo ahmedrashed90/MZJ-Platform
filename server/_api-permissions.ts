@@ -237,7 +237,7 @@ export function resolveApiPermission(route: string, request: VercelRequest): Api
     return req("marketing.platforms.view", "marketing", "platforms", "direct_publish_view");
   }
   // OAuth return URLs and Meta's signed data-deletion callback authenticate inside their handlers.
-  if (route === "tiktok/callback" || route === "tiktok-ads/callback" || route === "snapchat/callback" || route === "youtube/callback" || route === "meta/callback" || route === "meta/data-deletion") return null;
+  if (route === "tiktok/callback" || route === "tiktok-ads/callback" || route === "snapchat/callback" || route === "youtube/callback" || route === "google-ads/callback" || route === "meta/callback" || route === "meta/data-deletion") return null;
   if (route.startsWith("tracking/")) return trackingRequirement(route, request);
   return null;
 }

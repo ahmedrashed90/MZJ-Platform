@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { completeGoogleAdsCallback, disconnectGoogleAds, googleAdsOverview, startGoogleAdsOAuth } from "../_direct-google-ads.js";
 import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsOverview, tiktokAdsCampaignDetails } from "../_direct-tiktok-ads.js";
 import { getSql } from "../_db.js";
 import { getSessionUser, requireUser, type SessionUser } from "../_auth.js";
@@ -27,7 +28,7 @@ import {
   metaPublicProfile, metaAdsCampaignDetails, normalizeMetaPublishInput, refreshMetaPostStatus, selectMetaPage, startMetaOAuth, startMetaPublish,
 } from "../_direct-meta.js";
 
-export const DIRECT_PUBLISH_CONNECT_ACTIONS = new Set(["start_oauth", "disconnect", "meta_select_page", "tiktok_ads_connect", "tiktok_ads_disconnect"]);
+export const DIRECT_PUBLISH_CONNECT_ACTIONS = new Set(["start_oauth", "disconnect", "meta_select_page", "tiktok_ads_connect", "tiktok_ads_disconnect", "google_ads_connect", "google_ads_disconnect"]);
 export const DIRECT_PUBLISH_POST_ACTIONS = new Set(["prepare_media", "cancel_draft", "tiktok_creator_info", "publish", "continue_upload"]);
 
 const PROVIDERS: DirectProvider[] = ["tiktok", "snapchat", "meta", "youtube"];
@@ -139,7 +140,7 @@ async function overview(sql: Sql, provider: DirectProvider) {
 }
 
 async function ads(sql: Sql, request: VercelRequest, provider: DirectProvider, body: Record<string, any>) {
-  if (provider === "youtube") throw new Error("الحملات غير متاحة لليوتيوب في هذه الصفحة");
+  if (provider === "youtube") return googleAdsOverview(sql, request, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
   if (provider === "snapchat") return snapchatAdsOverview(sql, clean(body.adAccountId));
   if (provider === "meta") return metaAdsOverview(sql, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
   return tiktokAdsOverview(sql, request, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
@@ -188,7 +189,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
     // Campaign drill-down is a read-only operation under marketing.platforms.view.
     // Never use publishing permissions or update provider objects for this action.
     if (action === "ads_details") {
-      if (provider === "youtube") return response.status(400).json({ ok: false, error: "الحملات غير متاحة لليوتيوب في هذه الصفحة" });
+      if (provider === "youtube") return response.status(400).json({ ok: false, error: "تفاصيل حملات Google Ads ليست ضمن هذه الشاشة" });
       if (provider === "snapchat") return response.status(400).json({ ok: false, error: "تفاصيل إعلانات سناب شات ليست ضمن هذه الشاشة" });
       const query = {
         accountId: clean(body.adAccountId), campaignId: clean(body.campaignId),
@@ -214,6 +215,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
       case "ads": return response.status(200).json(await ads(sql, request, provider, body));
       case "tiktok_ads_connect": return response.status(200).json(await startTikTokAdsOAuth(sql, user, request));
       case "tiktok_ads_disconnect": return response.status(200).json(await disconnectTikTokAds(sql, user));
+      case "google_ads_connect": return response.status(200).json(await startGoogleAdsOAuth(sql, user, request));
+      case "google_ads_disconnect": return response.status(200).json(await disconnectGoogleAds(sql, user));
       case "preview_url": {
         const post = await loadPost(sql, provider, postId);
         return response.status(200).json({ ok: true, url: createDownloadUrl(post.media_key, 900) });
@@ -227,7 +230,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
   }
 }
 
-// OAuth return URLs: /api/tiktok/callback, /api/snapchat/callback, /api/meta/callback, /api/youtube/callback
+// OAuth return URLs: /api/tiktok/callback, /api/snapchat/callback, /api/meta/callback, /api/youtube/callback, /api/google-ads/callback
 export function directSocialCallback(provider: DirectStoreKey) {
   return async (request: VercelRequest, response: VercelResponse) => {
     response.setHeader("Cache-Control", "no-store");
@@ -244,6 +247,7 @@ export function directSocialCallback(provider: DirectStoreKey) {
       const sql = getSql();
       const result = provider === "tiktok" ? await completeTikTokCallback(sql, user, request)
         : provider === "tiktok_ads" ? await completeTikTokAdsCallback(sql, user, request)
+        : provider === "google_ads" ? await completeGoogleAdsCallback(sql, user, request)
         : provider === "snapchat" ? await completeSnapchatCallback(sql, user, request)
           : provider === "youtube" ? await completeYouTubeCallback(sql, user, request)
             : await completeMetaCallback(sql, user, request);

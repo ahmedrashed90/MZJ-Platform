@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import crypto from "node:crypto";
 
-// Direct TikTok / Snapchat / Meta / YouTube publishing must stay independent from the existing integrations.
+// Direct TikTok / Snapchat / Meta / YouTube publishing (+ read-only Google Ads campaigns) must stay independent from the existing integrations.
 const read = (file) => readFile(new URL(`../${file}`, import.meta.url), "utf8");
 const files = {
   social: await read("server/_direct-social.ts"),
@@ -9,6 +9,8 @@ const files = {
   snapchat: await read("server/_direct-snapchat.ts"),
   meta: await read("server/_direct-meta.ts"),
   youtube: await read("server/_direct-youtube.ts"),
+  googleAds: await read("server/_direct-google-ads.ts"),
+  googleAdsApi: await read("server/_google-ads-api.ts"),
   handler: await read("server/marketing/direct-publish.ts"),
   api: await read("api/index.ts"),
   permissions: await read("server/_api-permissions.ts"),
@@ -28,7 +30,7 @@ expect("TikTok uses dedicated keys", files.tiktok.includes("TIKTOK_DIRECT_CLIENT
 expect("Meta uses dedicated app", files.meta.includes("META_DIRECT_APP_ID") && !/process\.env\.META_APP_ID\b/.test(files.meta));
 expect("Snapchat keys", files.snapchat.includes("SNAPCHAT_CLIENT_ID") && files.snapchat.includes("snapchat-profile-api"));
 expect("legacy TikTok connection untouched", files.legacy.includes('process.env.TIKTOK_CLIENT_KEY') && !files.legacy.includes("direct_social"));
-for (const route of ["marketing/direct-publish", "tiktok/callback", "snapchat/callback", "meta/callback", "youtube/callback", "meta/data-deletion"]) {
+for (const route of ["marketing/direct-publish", "tiktok/callback", "snapchat/callback", "meta/callback", "youtube/callback", "google-ads/callback", "meta/data-deletion"]) {
   expect(`api route ${route}`, files.api.includes(`["${route}"`));
 }
 expect("callbacks are public routes", files.permissions.includes('route === "tiktok/callback"') && files.permissions.includes('route === "meta/data-deletion"'));
@@ -89,9 +91,9 @@ expect("TikTok ads is read-only", !/method:\s*"POST"/.test(files.tiktokAds.repla
 expect("TikTok ads follows paging", files.tiktokAds.includes("page_info") && files.tiktokAds.includes("total_page"));
 expect("TikTok ads lifetime + ranges", files.tiktokAds.includes("query_lifetime") && files.tiktokAds.includes("MAX_RANGE_DAYS"));
 expect("TikTok ads callback route", files.api.includes('["tiktok-ads/callback", directSocialCallback("tiktok_ads")]') && files.permissions.includes('route === "tiktok-ads/callback"'));
-expect("TikTok ads schema v2", files.social.includes("DIRECT_SOCIAL_SCHEMA_VERSION = 3") && files.social.includes("'tiktok_ads'"));
+expect("TikTok ads schema v2", files.social.includes("DIRECT_SOCIAL_SCHEMA_VERSION = 4") && files.social.includes("'tiktok_ads'"));
 expect("Legacy TikTok Ads MCP untouched", !files.legacyTikTokAds.includes("direct_social") && !files.tiktokAds.includes("tiktok_ads_mcp_credentials"));
-expect("Campaigns tab on TikTok", files.page.includes('<CampaignsPanel key={tab} provider={tab} />') && files.page.includes("TikTokAdsConnection"));
+expect("Campaigns tab on TikTok", files.page.includes('<CampaignsPanel key={tab} provider={tab} />') && files.page.includes("function AdsConnection") && files.page.includes("tiktok_ads_connect"));
 
 // YouTube direct publishing (separate Google OAuth client, resumable upload, no campaigns tab).
 expect("YouTube uses dedicated client", files.youtube.includes("YOUTUBE_DIRECT_CLIENT_ID") && files.youtube.includes("YOUTUBE_DIRECT_CLIENT_SECRET") && !/process\.env\.(GOOGLE|YOUTUBE)_CLIENT_ID\b/.test(files.youtube));
@@ -102,9 +104,24 @@ expect("YouTube requires made-for-kids + consent", files.youtube.includes("selfD
 expect("YouTube callback route", files.api.includes('["youtube/callback", directSocialCallback("youtube")]') && files.permissions.includes('route === "youtube/callback"'));
 expect("YouTube schema allows provider", files.social.includes("'tiktok','snapchat','meta','youtube'") && files.social.includes('"youtube"'));
 expect("YouTube wired in handler", ["startYouTubeOAuth", "startYouTubePublish", "continueYouTubeUpload", "refreshYouTubePostStatus", "youtubeOverview", "disconnectYouTube", "completeYouTubeCallback"].every((token) => files.handler.includes(token)));
-expect("YouTube has no campaigns", files.handler.includes("الحملات غير متاحة لليوتيوب") && files.page.includes('if (tab !== "youtube") list.push'));
+expect("YouTube tab shows Google Ads campaigns section", files.page.includes('tab === "youtube" ? "حملات Google Ads"') && files.page.includes('<CampaignsPanel key={tab} provider={tab} />'));
 expect("YouTube tab UI", files.page.includes("<YouTubeComposer") && files.page.includes("<YouTubeInsights") && files.page.includes('youtube: { label: "YouTube"'));
 expect("YouTube does not touch legacy connection", !files.youtube.includes("platform_connections") && !files.legacy.includes("direct_social"));
+
+// Google Ads campaigns (read-only, own OAuth client + developer token, shown under the YouTube tab).
+expect("Google Ads uses its own connection + OAuth client env (no developer token)", files.googleAds.includes("GOOGLE_ADS_DIRECT_CLIENT_ID") && files.googleAds.includes("GOOGLE_ADS_DIRECT_CLIENT_SECRET") && !/developer[-_ ]?token/i.test(files.googleAds.replace(/no developer token[^\n]*/, "")) && !/process\.env\.(GOOGLE|YOUTUBE)_CLIENT_ID\b/.test(files.googleAds) && !files.googleAds.includes("YOUTUBE_DIRECT_CLIENT"));
+expect("Google Ads only the adwords scope", files.googleAds.includes("auth/adwords") && !files.googleAds.includes("youtube.upload") && !files.googleAds.includes("auth/youtube"));
+expect("Google Ads OAuth offline + PKCE", files.googleAds.includes('"access_type", "offline"') && files.googleAds.includes("code_challenge_method"));
+expect("Google Ads is read-only (shared search/discover helpers only)", files.googleAds.includes("googleAdsSearch") && files.googleAds.includes("googleAdsDiscover") && !files.googleAds.includes("googleAdsRequest") && !/:mutate|googleAds:mutate|Service\/mutate|campaigns:mutate/i.test(files.googleAds) && !/method:\s*"(PATCH|PUT|DELETE)"/.test(files.googleAds));
+expect("Google Ads follows paging and excludes removed", files.googleAds.includes("CAMPAIGN_PAGES") && files.googleAds.includes("incomplete") && files.googleAds.includes("campaign.status != 'REMOVED'") && files.googleAds.includes("MAX_RANGE_DAYS"));
+expect("Google Ads expands manager accounts through the shared helper and skips managers", files.googleAds.includes("loginCustomerId") && files.googleAds.includes("!account.manager"));
+expect("Existing Google Ads platform connection untouched", !files.googleAds.includes("platform_connections") && !files.googleAds.includes("_marketing-google-ads") && files.googleAdsApi.includes("googleAdsDiscover") && !files.googleAdsApi.includes("direct_social"));
+expect("Google Ads callback route + permissions", files.api.includes('["google-ads/callback", directSocialCallback("google_ads")]') && files.permissions.includes('route === "google-ads/callback"'));
+expect("Google Ads schema allows provider", (files.social.match(/'tiktok','snapchat','meta','tiktok_ads','youtube','google_ads'/g) || []).length >= 6 && files.social.includes('"google_ads"'));
+expect("Google Ads wired in handler", ["startGoogleAdsOAuth", "completeGoogleAdsCallback", "disconnectGoogleAds", "googleAdsOverview", "google_ads_connect", "google_ads_disconnect"].every((token) => files.handler.includes(token)));
+expect("Google Ads connect needs connections.manage", files.handler.includes('"google_ads_connect", "google_ads_disconnect"]);'));
+expect("Google Ads UI connection + no drill-down", files.page.includes("google_ads_connect") && files.page.includes("google_ads_disconnect") && files.page.includes('provider === "youtube" ? "google_ads" : "tiktok_ads"') && files.page.includes('disabled={provider === "youtube"}'));
+expect("Google Ads does not touch YouTube publishing or legacy", !files.googleAds.includes("platform_connections") && !files.youtube.includes("google_ads") && !files.googleAds.includes("loadPost"));
 
 if (failures.length) {
   console.error("Direct social publish check failed:");

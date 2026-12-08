@@ -1,0 +1,332 @@
+import crypto from "node:crypto";
+import type { VercelRequest } from "@vercel/node";
+import type { SessionUser } from "./_auth.js";
+import { googleAdsCustomerId, googleAdsDiscover, googleAdsSearch } from "./_google-ads-api.js";
+import {
+  addSeconds, clean, clearConnection, consumeOAuthState, createOAuthState, decryptSecret, directProviderConfig,
+  ensureDirectProviderConfigured, fetchJson, loadConnection, markConnectionError, object, parseScopes, recordDirectEvent,
+  saveConnection, tokenNearExpiry, updateConnectionTokens, type Sql,
+} from "./_direct-social.js";
+
+// Read-only Google Ads campaigns for "النشر المباشر" (shown under the YouTube tab).
+// Own OAuth connection (stored in marketing.direct_social_connections as "google_ads") using the OAuth client of the
+// Google Cloud project that holds the Google Ads API access level (no developer token: Google retired it on 2026-09-09):
+//   GOOGLE_ADS_DIRECT_CLIENT_ID / GOOGLE_ADS_DIRECT_CLIENT_SECRET (fall back to GOOGLE_ADS_CLIENT_ID / GOOGLE_ADS_CLIENT_SECRET,
+//   the values the existing «ربط المنصات» Google Ads card already uses), optional GOOGLE_ADS_DIRECT_REDIRECT_URI.
+// The REST helpers of server/_google-ads-api.ts are only imported (never modified); the existing platform connection,
+// its tokens and its campaign-creation code are not used here. Only `googleAds:search` and `listAccessibleCustomers`
+// are called: nothing is created, edited, paused or paid.
+
+const SCOPE_ADWORDS = "https://www.googleapis.com/auth/adwords";
+const MAX_RANGE_DAYS = 365;
+const CAMPAIGN_PAGES = 10;
+
+export const GOOGLE_ADS_PRESETS = ["today", "yesterday", "last_7d", "last_14d", "last_30d", "last_90d", "this_month", "last_month", "this_year", "maximum"];
+
+export function googleAdsClientId() { return clean(process.env.GOOGLE_ADS_DIRECT_CLIENT_ID) || clean(process.env.GOOGLE_ADS_CLIENT_ID); }
+export function googleAdsClientSecret() { return clean(process.env.GOOGLE_ADS_DIRECT_CLIENT_SECRET) || clean(process.env.GOOGLE_ADS_CLIENT_SECRET); }
+function codeChallenge(verifier: string) { return crypto.createHash("sha256").update(verifier).digest("base64url"); }
+
+const OAUTH_ERRORS: Record<string, string> = {
+  invalid_grant: "انتهت صلاحية ربط Google Ads أو تم إلغاؤه من حساب Google. أعد ربط الحساب.",
+  access_denied: "تم إلغاء الربط من Google.",
+};
+
+function oauthMessage(payload: any, status: number) {
+  const body = object(payload);
+  if (typeof body.error === "string") return OAUTH_ERRORS[body.error] || clean(body.error_description) || body.error;
+  return clean(object(body.error).message) || `Google ${status}`;
+}
+
+// The shared REST helper words its errors for the «ربط المنصات» card; say where to reconnect in this page instead.
+function directMessage(error: unknown) {
+  const message = clean((error as any)?.message) || "تعذر القراءة من Google Ads";
+  return /انتهى تفويض|انتهت صلاحية Google Ads OAuth/.test(message) ? "انتهت صلاحية ربط Google Ads في النشر المباشر. أعد الربط." : message;
+}
+
+async function tokenRequest(body: Record<string, string>) {
+  const result = await fetchJson("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: googleAdsClientId(), client_secret: googleAdsClientSecret(), ...body }),
+  });
+  if (!result.ok || result.payload.error || !result.payload.access_token) throw new Error(oauthMessage(result.payload, result.status));
+  return result.payload;
+}
+
+export async function startGoogleAdsOAuth(sql: Sql, user: SessionUser, request: VercelRequest) {
+  const config = ensureDirectProviderConfigured("google_ads", request);
+  const verifier = crypto.randomBytes(48).toString("base64url");
+  const state = await createOAuthState(sql, user, "google_ads", request, verifier);
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.searchParams.set("client_id", googleAdsClientId());
+  url.searchParams.set("redirect_uri", config.redirectUri);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", SCOPE_ADWORDS);
+  url.searchParams.set("access_type", "offline");
+  url.searchParams.set("prompt", "consent");
+  url.searchParams.set("include_granted_scopes", "false");
+  url.searchParams.set("code_challenge", codeChallenge(verifier));
+  url.searchParams.set("code_challenge_method", "S256");
+  url.searchParams.set("state", state);
+  await recordDirectEvent(sql, user, "google_ads", "oauth_started", "success", { redirectUri: config.redirectUri });
+  return { ok: true, authorizationUrl: url.toString() };
+}
+
+export async function completeGoogleAdsCallback(sql: Sql, user: SessionUser, request: VercelRequest) {
+  const query = request.query || {};
+  const { returnOrigin, codeVerifier } = await consumeOAuthState(sql, user, "google_ads", clean(query.state));
+  try {
+    if (clean(query.error)) throw new Error(OAUTH_ERRORS[clean(query.error)] || clean(query.error_description) || "تم إلغاء الربط من Google");
+    const code = clean(query.code);
+    if (!code) throw new Error("لم يتم استلام كود التفويض من Google");
+    const config = ensureDirectProviderConfigured("google_ads", request);
+    const token = await tokenRequest({ code, grant_type: "authorization_code", redirect_uri: config.redirectUri, code_verifier: codeVerifier });
+    const scopes = parseScopes(token.scope);
+    if (!scopes.includes(SCOPE_ADWORDS)) throw new Error("لم يتم منح صلاحية Google Ads. أعد الربط ووافق على الصلاحية في شاشة الموافقة.");
+    const refreshToken = clean(token.refresh_token);
+    if (!refreshToken) throw new Error("Google لم يرجع refresh token. احذف وصول التطبيق من حساب Google ثم أعد الربط.");
+    const accessToken = clean(token.access_token);
+    // Learn which accounts are reachable. A failure here (for example no Google Ads access level yet)
+    // must not lose the authorization itself, so the connection is saved and the reason is shown.
+    let accountCount = 0;
+    let warning = "";
+    try { accountCount = (await googleAdsDiscover(accessToken)).accounts.filter((account) => !account.manager).length; } catch (error) { warning = directMessage(error); }
+    await saveConnection(sql, user, "google_ads", {
+      accountId: "google-ads", accountName: accountCount ? `${accountCount} حساب إعلاني` : "Google Ads",
+      profile: { accountCount }, scopes, accessToken, refreshToken, tokenExpiresAt: addSeconds(token.expires_in), refreshTokenExpiresAt: null,
+    });
+    if (warning) await markConnectionError(sql, "google_ads", warning);
+    await recordDirectEvent(sql, user, "google_ads", "connected", warning ? "warning" : "success", { accountCount, warning });
+    return {
+      returnOrigin, status: "connected" as const, accountName: "Google Ads",
+      message: warning ? `تم ربط Google Ads للقراءة فقط، لكن تعذرت قراءة الحسابات: ${warning}` : `تم ربط Google Ads للقراءة فقط (${accountCount} حساب إعلاني).`,
+    };
+  } catch (error: any) {
+    await recordDirectEvent(sql, user, "google_ads", "connect_failed", "error", { message: clean(error?.message) });
+    return { returnOrigin, status: "error" as const, message: clean(error?.message) || "تعذر ربط Google Ads" };
+  }
+}
+
+async function googleAdsAccess(sql: Sql) {
+  const row = await loadConnection(sql, "google_ads");
+  if (!row?.connected || !row.access_token_encrypted) throw new Error("Google Ads غير مربوط في النشر المباشر");
+  let accessToken = decryptSecret(row.access_token_encrypted);
+  if (tokenNearExpiry(row.token_expires_at)) {
+    const refreshToken = decryptSecret(row.refresh_token_encrypted);
+    if (!refreshToken) { await markConnectionError(sql, "google_ads", "انتهت صلاحية الربط", true); throw new Error("انتهت صلاحية ربط Google Ads. أعد ربط الحساب."); }
+    try {
+      const refreshed = await tokenRequest({ grant_type: "refresh_token", refresh_token: refreshToken });
+      accessToken = clean(refreshed.access_token);
+      await updateConnectionTokens(sql, "google_ads", row.access_token_encrypted, {
+        accessToken, refreshToken, scopes: refreshed.scope ? parseScopes(refreshed.scope) : undefined, tokenExpiresAt: addSeconds(refreshed.expires_in),
+      });
+    } catch (error: any) {
+      const message = clean(error?.message);
+      await markConnectionError(sql, "google_ads", message, /انتهت صلاحية|إلغاء/.test(message));
+      throw new Error(`تعذر تجديد ربط Google Ads: ${message}`);
+    }
+  }
+  return { accessToken, row };
+}
+
+export async function disconnectGoogleAds(sql: Sql, user: SessionUser) {
+  const row = await loadConnection(sql, "google_ads");
+  const encrypted = row?.refresh_token_encrypted || row?.access_token_encrypted;
+  if (encrypted) {
+    try {
+      await fetchJson("https://oauth2.googleapis.com/revoke", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token: decryptSecret(encrypted) }),
+      });
+    } catch { /* local disconnect must still succeed */ }
+  }
+  await clearConnection(sql, "google_ads");
+  await recordDirectEvent(sql, user, "google_ads", "disconnected", "success");
+  return { ok: true };
+}
+
+/* ------------------------------------------------------------------ periods */
+
+function dayInZone(date: Date, timeZone: string) {
+  try { return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date); }
+  catch { return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit" }).format(date); }
+}
+function shiftDay(day: string, delta: number) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + delta);
+  return date.toISOString().slice(0, 10);
+}
+function daysBetween(since: string, until: string) {
+  return Math.round((new Date(`${until}T00:00:00Z`).getTime() - new Date(`${since}T00:00:00Z`).getTime()) / 86400000) + 1;
+}
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export type GoogleAdsQuery = { adAccountId?: string; datePreset?: string; since?: string; until?: string };
+
+export function resolveGoogleAdsPeriod(query: GoogleAdsQuery, timeZone: string, now = new Date()) {
+  const since = clean(query.since);
+  const until = clean(query.until);
+  if (since || until) {
+    if (!ISO_DAY.test(since) || !ISO_DAY.test(until)) throw new Error("حدد تاريخ البداية والنهاية بصيغة صحيحة");
+    if (since > until) throw new Error("تاريخ البداية بعد تاريخ النهاية");
+    if (daysBetween(since, until) > MAX_RANGE_DAYS) throw new Error("أقصى فترة مخصصة هي 365 يومًا. استخدم «كل المدة» للإجمالي.");
+    return { kind: "range" as const, since, until, lifetime: false };
+  }
+  const preset = GOOGLE_ADS_PRESETS.includes(clean(query.datePreset)) ? clean(query.datePreset) : "last_30d";
+  if (preset === "maximum") return { kind: "preset" as const, preset, since: "", until: "", lifetime: true };
+  const today = dayInZone(now, timeZone);
+  const yesterday = shiftDay(today, -1);
+  const lastN = (days: number) => ({ since: shiftDay(yesterday, -(days - 1)), until: yesterday });
+  const range = preset === "today" ? { since: today, until: today }
+    : preset === "yesterday" ? { since: yesterday, until: yesterday }
+      : preset === "last_7d" ? lastN(7)
+        : preset === "last_14d" ? lastN(14)
+          : preset === "last_90d" ? lastN(90)
+            : preset === "this_month" ? { since: `${today.slice(0, 8)}01`, until: today }
+              : preset === "last_month" ? (() => { const end = shiftDay(`${today.slice(0, 8)}01`, -1); return { since: `${end.slice(0, 8)}01`, until: end }; })()
+                : preset === "this_year" ? { since: `${today.slice(0, 4)}-01-01`, until: today }
+                  : lastN(30);
+  return { kind: "preset" as const, preset, ...range, lifetime: false };
+}
+
+/* ------------------------------------------------------------------ accounts */
+
+type GoogleAdsAccount = {
+  id: string; accountId: string; name: string; currency: string; timezone: string; status: string; statusLabel: string; active: boolean; loginId: string;
+};
+
+// Advertiser accounts the connected Google user can read. Manager (MCC) accounts are expanded by the
+// shared discovery helper into their client accounts; managers hold no campaigns of their own, so they are left out.
+async function loadAccounts(accessToken: string) {
+  const { accounts, warnings } = await googleAdsDiscover(accessToken);
+  const list = accounts.filter((account) => !account.manager).map((account): GoogleAdsAccount => ({
+    id: account.id, accountId: googleAdsCustomerId(account.id) || account.id, name: account.name, currency: account.currency,
+    timezone: account.timeZone || "Asia/Riyadh", status: "ENABLED", statusLabel: "نشط", active: true, loginId: account.loginCustomerId,
+  }));
+  return { accounts: list, warnings };
+}
+
+/* ------------------------------------------------------------------ campaigns */
+
+// Normalised to the status words the Meta/TikTok campaign table already uses.
+export function googleCampaignStatus(status: string, servingStatus: string) {
+  const state = clean(status).toUpperCase();
+  const serving = clean(servingStatus).toUpperCase();
+  if (state === "REMOVED") return "DELETED";
+  if (state === "PAUSED") return "PAUSED";
+  if (state === "ENABLED") {
+    if (serving === "ENDED") return "COMPLETED";
+    if (serving === "PENDING") return "NOT_STARTED";
+    if (serving === "SUSPENDED") return "WITH_ISSUES";
+    return "ACTIVE";
+  }
+  return state || "UNKNOWN";
+}
+
+function money(micros: unknown) {
+  const value = Number(micros || 0);
+  return Number.isFinite(value) ? value / 1_000_000 : 0;
+}
+
+function numeric(value: unknown) {
+  const parsed = Number(value || 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function campaignQuery(period: ReturnType<typeof resolveGoogleAdsPeriod>) {
+  const dateFilter = period.lifetime ? "" : ` AND segments.date BETWEEN '${period.since}' AND '${period.until}'`;
+  return "SELECT campaign.id, campaign.name, campaign.status, campaign.serving_status, campaign.advertising_channel_type, campaign.start_date, campaign.end_date, "
+    + "campaign_budget.amount_micros, campaign_budget.period, "
+    + "metrics.impressions, metrics.clicks, metrics.ctr, metrics.cost_micros, metrics.average_cpm, metrics.average_cpc, metrics.conversions, metrics.video_views "
+    + `FROM campaign WHERE campaign.status != 'REMOVED'${dateFilter}`;
+}
+
+export function normalizeGoogleCampaign(row: Record<string, any>, account: Pick<GoogleAdsAccount, "id" | "name" | "currency">) {
+  const campaign = object(row.campaign);
+  const budget = object(row.campaignBudget);
+  const metrics = object(row.metrics);
+  const spend = money(metrics.costMicros);
+  const impressions = numeric(metrics.impressions);
+  const conversions = numeric(metrics.conversions);
+  const budgetAmount = money(budget.amountMicros);
+  const endDate = clean(campaign.endDate);
+  return {
+    id: clean(campaign.id), name: clean(campaign.name), status: googleCampaignStatus(clean(campaign.status), clean(campaign.servingStatus)),
+    objective: clean(campaign.advertisingChannelType),
+    accountId: account.id, accountName: account.name, currency: account.currency,
+    dailyBudget: clean(budget.period) !== "CUSTOM_PERIOD" && budgetAmount > 0 ? budgetAmount : null,
+    lifetimeBudget: clean(budget.period) === "CUSTOM_PERIOD" && budgetAmount > 0 ? budgetAmount : null,
+    startTime: clean(campaign.startDate), stopTime: endDate && !endDate.startsWith("2037") ? endDate : "", updatedTime: "",
+    impressions, reach: 0, frequency: 0, clicks: numeric(metrics.clicks), linkClicks: numeric(metrics.clicks), spend,
+    ctr: numeric(metrics.ctr) * 100, cpm: money(metrics.averageCpm), cpc: money(metrics.averageCpc),
+    leads: 0, messages: 0, videoViews: numeric(metrics.videoViews), engagement: 0, purchases: 0, conversions,
+    resultLabel: "تحويلات", results: conversions, costPerResult: conversions > 0 ? spend / conversions : null,
+    hasDelivery: impressions > 0 || spend > 0,
+  };
+}
+
+async function loadAccountCampaigns(accessToken: string, account: GoogleAdsAccount, query: GoogleAdsQuery) {
+  const period = resolveGoogleAdsPeriod(query, account.timezone);
+  const { rows, incomplete } = await googleAdsSearch(accessToken, account.id, campaignQuery(period), account.loginId, CAMPAIGN_PAGES);
+  return { campaigns: rows.map((row) => normalizeGoogleCampaign(row, account)).filter((item) => item.id), period, incomplete };
+}
+
+async function mapLimited<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>) {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await worker(items[index]);
+    }
+  }));
+  return results;
+}
+
+export async function googleAdsOverview(sql: Sql, request: VercelRequest, query: GoogleAdsQuery = {}) {
+  const config = directProviderConfig("google_ads", request);
+  const row = await loadConnection(sql, "google_ads");
+  const connection = {
+    configured: config.configured, missing: config.missing, redirectUri: config.redirectUri,
+    connected: Boolean(row?.connected && row.access_token_encrypted), accountName: clean(row?.account_name), lastError: clean(row?.last_error),
+  };
+  if (!connection.connected) return { ok: true, connection, accounts: [] as any[], campaigns: [] as any[], accountErrors: [] as any[] };
+  const { accessToken } = await googleAdsAccess(sql);
+  let accounts: GoogleAdsAccount[];
+  const warnings: string[] = [];
+  try {
+    const discovered = await loadAccounts(accessToken);
+    accounts = discovered.accounts;
+    warnings.push(...discovered.warnings);
+  } catch (error) {
+    const message = directMessage(error);
+    if (/أعد الربط/.test(message)) await markConnectionError(sql, "google_ads", message, true);
+    throw new Error(message);
+  }
+  const requested = clean(query.adAccountId) || "all";
+  const scope = requested === "all" ? accounts : accounts.filter((account) => account.id === requested);
+  const accountErrors: Array<{ accountId: string; accountName: string; error: string }> = [];
+  let period: unknown = null;
+  const loaded = await mapLimited(scope, 3, async (account) => {
+    try {
+      const result = await loadAccountCampaigns(accessToken, account, query);
+      period = period || result.period;
+      if (result.incomplete) warnings.push(`حساب ${account.name} فيه حملات أكثر من حد القراءة؛ المعروض جزء منها.`);
+      return { account, campaigns: result.campaigns };
+    } catch (error: any) {
+      accountErrors.push({ accountId: account.id, accountName: account.name, error: directMessage(error) });
+      return null;
+    }
+  });
+  const campaigns = loaded.flatMap((entry) => entry?.campaigns || []);
+  const statusRank = (status: string) => (status === "ACTIVE" ? 0 : status === "PAUSED" ? 2 : status === "DELETED" ? 3 : 1);
+  campaigns.sort((a, b) => statusRank(a.status) - statusRank(b.status) || b.spend - a.spend || a.name.localeCompare(b.name));
+  const counts = new Map<string, number>();
+  for (const entry of loaded) if (entry) counts.set(entry.account.id, entry.campaigns.length);
+  const accountsWithCounts = accounts
+    .map((account) => ({ ...account, campaignCount: counts.has(account.id) ? counts.get(account.id) : null }))
+    .sort((a, b) => Number(b.active) - Number(a.active) || Number(b.campaignCount || 0) - Number(a.campaignCount || 0) || a.name.localeCompare(b.name));
+  return { ok: true, connection, accounts: accountsWithCounts, selectedAccountId: requested === "all" ? "all" : scope[0]?.id || requested, campaigns, accountErrors, warnings, period };
+}

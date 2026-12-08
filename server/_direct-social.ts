@@ -12,7 +12,8 @@ import { decryptPlatformToken, encryptPlatformToken } from "./_platform-connecti
 export type DirectProvider = "tiktok" | "snapchat" | "meta" | "youtube";
 // Storage key for connections/OAuth/events. "tiktok_ads" is the separate TikTok for Business
 // (Marketing API) connection used only for read-only campaigns under the TikTok tab.
-export type DirectStoreKey = DirectProvider | "tiktok_ads";
+// "google_ads" is the separate Google Ads API connection used only for read-only campaigns under the YouTube tab.
+export type DirectStoreKey = DirectProvider | "tiktok_ads" | "google_ads";
 export type Sql = ReturnType<typeof getSql>;
 
 export type DirectConnectionRow = {
@@ -58,7 +59,7 @@ export type DirectPostRow = {
   published_at: string | Date | null;
 };
 
-const DIRECT_SOCIAL_SCHEMA_VERSION = 3;
+const DIRECT_SOCIAL_SCHEMA_VERSION = 4;
 
 const DIRECT_SOCIAL_SCHEMA_SQL = String.raw`begin;
 set local lock_timeout = '5s';
@@ -72,7 +73,7 @@ create table if not exists marketing.direct_social_schema_state (
 );
 
 create table if not exists marketing.direct_social_connections (
-  provider text primary key check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube')),
+  provider text primary key check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube','google_ads')),
   connected boolean not null default false,
   account_id text,
   account_name text,
@@ -92,7 +93,7 @@ create table if not exists marketing.direct_social_connections (
 
 create table if not exists marketing.direct_social_oauth_states (
   state_hash text primary key,
-  provider text not null check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube')),
+  provider text not null check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube','google_ads')),
   user_id uuid not null references core.users(id) on delete cascade,
   return_origin text not null,
   code_verifier_encrypted text,
@@ -129,7 +130,7 @@ create index if not exists direct_social_posts_provider_created_idx on marketing
 
 create table if not exists marketing.direct_social_events (
   id uuid primary key default gen_random_uuid(),
-  provider text not null check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube')),
+  provider text not null check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube','google_ads')),
   action text not null,
   status text not null,
   details jsonb not null default '{}'::jsonb,
@@ -138,18 +139,18 @@ create table if not exists marketing.direct_social_events (
 );
 create index if not exists direct_social_events_created_idx on marketing.direct_social_events(created_at desc);
 
--- v3: allow the TikTok for Business (ads) and YouTube connections on databases created at v1/v2.
+-- v4: allow the TikTok for Business (ads), YouTube and Google Ads (ads) connections on databases created at v1-v3.
 alter table marketing.direct_social_connections drop constraint if exists direct_social_connections_provider_check;
-alter table marketing.direct_social_connections add constraint direct_social_connections_provider_check check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube'));
+alter table marketing.direct_social_connections add constraint direct_social_connections_provider_check check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube','google_ads'));
 alter table marketing.direct_social_oauth_states drop constraint if exists direct_social_oauth_states_provider_check;
-alter table marketing.direct_social_oauth_states add constraint direct_social_oauth_states_provider_check check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube'));
+alter table marketing.direct_social_oauth_states add constraint direct_social_oauth_states_provider_check check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube','google_ads'));
 alter table marketing.direct_social_events drop constraint if exists direct_social_events_provider_check;
-alter table marketing.direct_social_events add constraint direct_social_events_provider_check check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube'));
+alter table marketing.direct_social_events add constraint direct_social_events_provider_check check(provider in ('tiktok','snapchat','meta','tiktok_ads','youtube','google_ads'));
 alter table marketing.direct_social_posts drop constraint if exists direct_social_posts_provider_check;
 alter table marketing.direct_social_posts add constraint direct_social_posts_provider_check check(provider in ('tiktok','snapchat','meta','youtube'));
 
-insert into marketing.direct_social_schema_state(id,version) values(1,3)
-on conflict(id) do update set version=greatest(marketing.direct_social_schema_state.version,3),updated_at=now();
+insert into marketing.direct_social_schema_state(id,version) values(1,4)
+on conflict(id) do update set version=greatest(marketing.direct_social_schema_state.version,4),updated_at=now();
 commit;`;
 
 let schemaReady: Promise<void> | null = null;
@@ -209,7 +210,7 @@ export function providerFrom(value: unknown): DirectProvider {
   if (provider === "tiktok" || provider === "snapchat" || provider === "meta" || provider === "youtube") return provider;
   throw new Error("المنصة المطلوبة غير مدعومة في النشر المباشر");
 }
-export function providerLabel(provider: DirectStoreKey) { return provider === "tiktok" ? "TikTok" : provider === "tiktok_ads" ? "TikTok for Business" : provider === "snapchat" ? "Snapchat" : provider === "youtube" ? "YouTube" : "Meta"; }
+export function providerLabel(provider: DirectStoreKey) { return provider === "tiktok" ? "TikTok" : provider === "tiktok_ads" ? "TikTok for Business" : provider === "google_ads" ? "Google Ads" : provider === "snapchat" ? "Snapchat" : provider === "youtube" ? "YouTube" : "Meta"; }
 
 function safePublicUrl(value: string, label: string) {
   try {
@@ -233,12 +234,12 @@ export function requestOrigin(request: VercelRequest) {
 }
 
 function redirectEnvName(provider: DirectStoreKey) {
-  return provider === "tiktok" ? "TIKTOK_DIRECT_REDIRECT_URI" : provider === "tiktok_ads" ? "TIKTOK_ADS_DIRECT_REDIRECT_URI" : provider === "snapchat" ? "SNAPCHAT_REDIRECT_URI" : provider === "youtube" ? "YOUTUBE_DIRECT_REDIRECT_URI" : "META_DIRECT_REDIRECT_URI";
+  return provider === "tiktok" ? "TIKTOK_DIRECT_REDIRECT_URI" : provider === "tiktok_ads" ? "TIKTOK_ADS_DIRECT_REDIRECT_URI" : provider === "google_ads" ? "GOOGLE_ADS_DIRECT_REDIRECT_URI" : provider === "snapchat" ? "SNAPCHAT_REDIRECT_URI" : provider === "youtube" ? "YOUTUBE_DIRECT_REDIRECT_URI" : "META_DIRECT_REDIRECT_URI";
 }
 
 export function directCallbackUrl(provider: DirectStoreKey, request: VercelRequest) {
   const explicit = clean(process.env[redirectEnvName(provider)]);
-  const path = provider === "tiktok_ads" ? "tiktok-ads" : provider;
+  const path = provider === "tiktok_ads" ? "tiktok-ads" : provider === "google_ads" ? "google-ads" : provider;
   return explicit ? safePublicUrl(explicit, "Redirect URI").toString() : `${requestOrigin(request)}/api/${path}/callback`;
 }
 
@@ -247,6 +248,8 @@ export function directProviderConfig(provider: DirectStoreKey, request: VercelRe
     ? [["TIKTOK_DIRECT_CLIENT_KEY", process.env.TIKTOK_DIRECT_CLIENT_KEY], ["TIKTOK_DIRECT_CLIENT_SECRET", process.env.TIKTOK_DIRECT_CLIENT_SECRET]]
     : provider === "tiktok_ads"
       ? [["TIKTOK_ADS_DIRECT_APP_ID", process.env.TIKTOK_ADS_DIRECT_APP_ID], ["TIKTOK_ADS_DIRECT_SECRET", process.env.TIKTOK_ADS_DIRECT_SECRET]]
+      : provider === "google_ads"
+        ? [["GOOGLE_ADS_DIRECT_CLIENT_ID (أو GOOGLE_ADS_CLIENT_ID)", process.env.GOOGLE_ADS_DIRECT_CLIENT_ID || process.env.GOOGLE_ADS_CLIENT_ID], ["GOOGLE_ADS_DIRECT_CLIENT_SECRET (أو GOOGLE_ADS_CLIENT_SECRET)", process.env.GOOGLE_ADS_DIRECT_CLIENT_SECRET || process.env.GOOGLE_ADS_CLIENT_SECRET]]
       : provider === "snapchat"
         ? [["SNAPCHAT_CLIENT_ID", process.env.SNAPCHAT_CLIENT_ID], ["SNAPCHAT_CLIENT_SECRET", process.env.SNAPCHAT_CLIENT_SECRET]]
         : provider === "youtube"

@@ -161,6 +161,7 @@
 .dp-campaign-table tbody tr:nth-child(even) td:first-child { background: #fcfaf8; }
 .dp-campaign-table tbody tr:hover td:first-child { background: #f8f1eb; }
 .dp-page .dp-campaign-open { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; justify-items: start; align-items: start; gap: 3px; min-width: 0; width: 100%; padding: 3px; border: 0; border-radius: 5px; background: transparent; color: var(--dp-brand); text-align: start; font-size: 12px; font-weight: 700; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+.dp-page .dp-campaign-open:disabled { cursor: default; color: inherit; opacity: 1; }
 .dp-campaign-open b { width: 100%; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.55; }
 .dp-campaign-open .dp-account-name { max-width: 100%; width: 100%; }
 .dp-campaign-open > span { display: inline-flex; align-items: center; gap: 4px; color: var(--dp-brand-hover); font-size: 10.5px; }

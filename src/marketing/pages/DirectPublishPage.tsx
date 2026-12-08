@@ -1035,6 +1035,9 @@ const META_OBJECTIVE_LABELS: Record<string, string> = {
   OUTCOME_TRAFFIC: "زيارات", LINK_CLICKS: "نقرات الرابط", OUTCOME_AWARENESS: "الوعي", REACH: "الوصول", BRAND_AWARENESS: "الوعي بالعلامة",
   VIDEO_VIEWS: "مشاهدات الفيديو", OUTCOME_SALES: "مبيعات", TRAFFIC: "زيارات", ENGAGEMENT: "تفاعل", APP_PROMOTION: "ترويج تطبيق",
   WEB_CONVERSIONS: "تحويلات الموقع", PRODUCT_SALES: "مبيعات المنتجات", RF_REACH: "الوصول والتكرار", APP_INSTALL: "تثبيت تطبيق", CONVERSIONS: "تحويلات", OUTCOME_APP_PROMOTION: "ترويج تطبيق", PAGE_LIKES: "إعجابات الصفحة",
+  // Google Ads advertising channel types.
+  SEARCH: "بحث", DISPLAY: "شبكة العرض", SHOPPING: "تسوق", VIDEO: "فيديو (يوتيوب)", PERFORMANCE_MAX: "Performance Max", DEMAND_GEN: "Demand Gen",
+  MULTI_CHANNEL: "تطبيق (متعدد القنوات)", LOCAL: "محلية", SMART: "ذكية", TRAVEL: "سفر", HOTEL: "فنادق", LOCAL_SERVICES: "خدمات محلية",
 };
 type MetaSort = "spend" | "results" | "impressions" | "reach" | "ctr" | "costPerResult" | "updated" | "name";
 
@@ -1055,34 +1058,48 @@ function csvCell(value: unknown) {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function TikTokAdsConnection({ connection, onChanged }: { connection: any; onChanged: () => void }) {
+const ADS_CONNECTIONS = {
+  tiktok_ads: {
+    popupName: "mzj-direct-tiktok-ads", label: "TikTok for Business", connectAction: "tiktok_ads_connect", disconnectAction: "tiktok_ads_disconnect", apiProvider: "tiktok",
+    intro: <>حملات تيك توك تُقرأ من تطبيق <b>TikTok for Business</b> مستقل عن تطبيق النشر، وبصلاحية قراءة فقط.</>,
+    disconnectNote: "فصل TikTok for Business عن حملات النشر المباشر؟ لن يؤثر على «تقارير الحملات».",
+  },
+  google_ads: {
+    popupName: "mzj-direct-google-ads", label: "Google Ads", connectAction: "google_ads_connect", disconnectAction: "google_ads_disconnect", apiProvider: "youtube",
+    intro: <>حملات جوجل تُقرأ من <b>Google Ads API</b> عبر ربط مستقل عن ربط نشر اليوتيوب، وبصلاحية قراءة فقط: لا يتم إنشاء حملات أو تعديلها أو إيقافها من هنا.</>,
+    disconnectNote: "فصل Google Ads عن حملات النشر المباشر؟ لن يؤثر على ربط نشر اليوتيوب.",
+  },
+} as const;
+
+function AdsConnection({ kind, connection, onChanged }: { kind: keyof typeof ADS_CONNECTIONS; connection: any; onChanged: () => void }) {
+  const ads = ADS_CONNECTIONS[kind];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     function onMessage(event: MessageEvent) {
-      if (event.origin === window.location.origin && event.data?.type === "mzj-direct-social-connection" && event.data?.provider === "tiktok_ads") onChanged();
+      if (event.origin === window.location.origin && event.data?.type === "mzj-direct-social-connection" && event.data?.provider === kind) onChanged();
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [onChanged]);
   async function connect() {
     setBusy(true); setError("");
-    const popup = window.open("about:blank", "mzj-direct-tiktok-ads", "width=760,height=820");
+    const popup = window.open("about:blank", ads.popupName, "width=760,height=820");
     try {
-      const result = await api<{ authorizationUrl: string }>({ action: "tiktok_ads_connect", provider: "tiktok" });
+      const result = await api<{ authorizationUrl: string }>({ action: ads.connectAction, provider: ads.apiProvider });
       if (popup) popup.location.href = result.authorizationUrl; else window.location.href = result.authorizationUrl;
     } catch (failure: any) { popup?.close(); setError(failure?.message || "تعذر بدء الربط"); } finally { setBusy(false); }
   }
   async function disconnect() {
-    if (!window.confirm("فصل TikTok for Business عن حملات النشر المباشر؟ لن يؤثر على «تقارير الحملات».")) return;
+    if (!window.confirm(ads.disconnectNote)) return;
     setBusy(true); setError("");
-    try { await api({ action: "tiktok_ads_disconnect", provider: "tiktok" }); onChanged(); }
+    try { await api({ action: ads.disconnectAction, provider: ads.apiProvider }); onChanged(); }
     catch (failure: any) { setError(failure?.message || "تعذر الفصل"); } finally { setBusy(false); }
   }
   if (connection.connected) {
     return (
       <div className="dp-ads-connection">
-        <div className="dp-ads-connection-info"><span className="dp-connection-state"><CheckCircle size={16} weight="fill" className="dp-ok" /> TikTok for Business</span><span className="dp-account-name" title={connection.accountName}>{connection.accountName}</span><small className="dp-muted">قراءة فقط</small></div>
+        <div className="dp-ads-connection-info"><span className="dp-connection-state"><CheckCircle size={16} weight="fill" className="dp-ok" /> {ads.label}</span><span className="dp-account-name" title={connection.accountName}>{connection.accountName}</span><small className="dp-muted">قراءة فقط</small></div>
         <button type="button" className="secondary compact-button" disabled={busy} onClick={() => void connect()}><LinkSimple size={15} /> إعادة الربط</button>
         <button type="button" className="secondary compact-button" disabled={busy} onClick={() => void disconnect()}><LinkBreak size={15} /> فصل</button>
         {error ? <MarketingAlert>{error}</MarketingAlert> : null}
@@ -1091,7 +1108,7 @@ function TikTokAdsConnection({ connection, onChanged }: { connection: any; onCha
   }
   return (
     <div className="dp-ads-connect">
-      <p>حملات تيك توك تُقرأ من تطبيق <b>TikTok for Business</b> مستقل عن تطبيق النشر، وبصلاحية قراءة فقط.</p>
+      <p>{ads.intro}</p>
       {!connection.configured ? (
         <div className="dp-config-warning">
           <WarningCircle size={18} />
@@ -1103,7 +1120,7 @@ function TikTokAdsConnection({ connection, onChanged }: { connection: any; onCha
       ) : null}
       {connection.lastError ? <p className="dp-error-text">{connection.lastError}</p> : null}
       <button type="button" className="primary compact-button" disabled={busy || !connection.configured} onClick={() => void connect()}>
-        {busy ? <SpinnerGap className="marketing-spin" size={16} /> : <LinkSimple size={16} />} ربط TikTok for Business
+        {busy ? <SpinnerGap className="marketing-spin" size={16} /> : <LinkSimple size={16} />} ربط {ads.label}
       </button>
       {error ? <MarketingAlert>{error}</MarketingAlert> : null}
     </div>
@@ -1338,7 +1355,7 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
   );
 }
 
-function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
+function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" }) {
   const [data, setData] = useState<any>(null);
   const [account, setAccount] = useState("all");
   const [period, setPeriod] = useState("last_30d");
@@ -1452,7 +1469,8 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
     if (selectedCampaign) returnToCampaign.current = `${selectedCampaign.accountId}:${selectedCampaign.id}`;
     setExpandedCampaign(null);
   };
-  const tiktokConnection = provider === "tiktok" ? data?.connection : null;
+  const adsConnection = provider === "tiktok" || provider === "youtube" ? data?.connection : null;
+  const adsConnectionKind = provider === "youtube" ? "google_ads" : "tiktok_ads";
   const reloadAll = () => void load({ account: "all", period, since, until });
   const resetFilters = () => { setStatusFilter("all"); setObjectiveFilter("all"); setDeliveryOnly(false); setSearch(""); setSort("spend"); };
   return (
@@ -1465,8 +1483,8 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
         </div>
       </div>
 
-      {tiktokConnection ? <TikTokAdsConnection connection={tiktokConnection} onChanged={reloadAll} /> : null}
-      {tiktokConnection && !tiktokConnection.connected ? null : (
+      {adsConnection ? <AdsConnection kind={adsConnectionKind} connection={adsConnection} onChanged={reloadAll} /> : null}
+      {adsConnection && !adsConnection.connected ? null : (
       <div className="dp-filters">
         <label className="dp-filter dp-filter-wide"><span>الحساب الإعلاني</span>
           <select value={account} disabled={loading} onChange={(event) => { setAccount(event.target.value); void load({ ...current, account: event.target.value }); }}>
@@ -1512,6 +1530,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
       )}
 
       {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+      {data?.warnings?.length ? <p className="dp-muted">{[...new Set<string>(data.warnings)].join("؛ ")}</p> : null}
       {data?.accountErrors?.length ? <p className="dp-muted">تعذر قراءة: {data.accountErrors.map((item: any) => `${item.accountName} (${item.error})`).join("، ")}</p> : null}
       {loading && !data ? <p className="dp-muted">جاري تحميل الحملات من كل الحسابات…</p> : null}
 
@@ -1521,7 +1540,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
           <div><small>النشطة</small><b>{number(row.active)}</b></div>
           <div><small>الصرف</small><b>{money(row.spend, row.currency)}</b></div>
           <div><small>الظهور</small><b>{number(row.impressions)}</b></div>
-          <div><small>الوصول (مجموع الحملات)</small><b>{number(row.reach)}</b></div>
+          {provider === "youtube" ? null : <div><small>الوصول (مجموع الحملات)</small><b>{number(row.reach)}</b></div>}
           {provider === "meta" ? (
             <>
               <div><small>نقرات الرابط</small><b>{number(row.linkClicks)}</b></div>
@@ -1531,15 +1550,15 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
           ) : (
             <>
               <div><small>النقرات</small><b>{number(row.clicks)}</b></div>
-              <div><small>النتائج</small><b>{number(row.results)}</b></div>
+              <div><small>{provider === "youtube" ? "التحويلات" : "النتائج"}</small><b>{number(row.results)}</b></div>
               <div><small>مشاهدات الفيديو</small><b>{number(row.videoViews)}</b></div>
             </>
           )}
         </div>
       ))}
 
-      {data && !filtered.length && !(tiktokConnection && !tiktokConnection.connected) ? <p className="dp-muted">{campaigns.length ? "لا توجد حملات تطابق الفلاتر." : "لا توجد حملات في الحسابات المختارة."}</p> : null}
-      {selectedCampaign ? (
+      {data && !filtered.length && !(adsConnection && !adsConnection.connected) ? <p className="dp-muted">{campaigns.length ? "لا توجد حملات تطابق الفلاتر." : "لا توجد حملات في الحسابات المختارة."}</p> : null}
+      {selectedCampaign && provider !== "youtube" ? (
         <div className="dp-campaign-detail" ref={detailRef} tabIndex={-1}>
           <DirectCampaignHierarchy key={`${provider}:${selectedCampaign.accountId}:${selectedCampaign.id}`} provider={provider} campaign={selectedCampaign}
             period={appliedPeriod.period} since={appliedPeriod.since} until={appliedPeriod.until} onBack={closeCampaign} />
@@ -1558,16 +1577,17 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" }) {
                 <td className="dp-campaign-name-cell">
                   <button type="button" className="dp-campaign-open"
                     ref={(element) => { const key = `${campaign.accountId}:${campaign.id}`; if (element) campaignButtons.current.set(key, element); else campaignButtons.current.delete(key); }}
+                    disabled={provider === "youtube"}
                     onClick={() => setExpandedCampaign({ accountId: campaign.accountId, id: campaign.id })}>
                     <b dir="auto" title={campaign.name}>{campaign.name}</b><small className="dp-account-name" title={campaign.accountName}>{campaign.accountName}</small>
-                    <span>المجموعات والإعلانات <CaretDown size={12} /></span>
+                    {provider === "youtube" ? null : <span>المجموعات والإعلانات <CaretDown size={12} /></span>}
                   </button>
                 </td>
                 <td><span className={`dp-status dp-meta-${metaStatusGroup(campaign.status)}`}>{META_STATUS_LABELS[campaign.status] || campaign.status}</span></td>
                 <td>{META_OBJECTIVE_LABELS[campaign.objective] || campaign.objective || "—"}</td>
                 <td>{metaBudget(campaign)}</td>
                 <td>{campaign.startTime ? marketingDate(campaign.startTime) : "—"}<small>{campaign.stopTime ? `حتى ${marketingDate(campaign.stopTime)}` : "مستمرة"}</small></td>
-                <td>{number(campaign.impressions)}</td><td>{number(campaign.reach)}</td><td>{campaign.frequency ? campaign.frequency.toFixed(2) : "—"}</td>
+                <td>{number(campaign.impressions)}</td><td>{provider === "youtube" ? "—" : number(campaign.reach)}</td><td>{campaign.frequency ? campaign.frequency.toFixed(2) : "—"}</td>
                 <td>{number(campaign.clicks)}{provider === "meta" ? <small>رابط: {number(campaign.linkClicks)}</small> : null}</td>
                 <td>{campaign.ctr.toFixed(2)}%</td><td>{money(campaign.cpm, campaign.currency)}</td>
                 <td>{number(campaign.results)}<small>{campaign.resultLabel}</small></td>
@@ -1647,12 +1667,12 @@ export function DirectPublishPage() {
 
   const sections = useMemo(() => {
     const list: Array<{ key: "publish" | "results" | "ads"; label: string }> = [{ key: "publish", label: "النشر" }, { key: "results", label: "النتائج" }];
-    if (tab !== "youtube") list.push({ key: "ads", label: "الحملات" });
+    list.push({ key: "ads", label: tab === "youtube" ? "حملات Google Ads" : "الحملات" });
     return list;
   }, [tab]);
 
   return (
-    <MarketingPage title="النشر المباشر" description="ربط ونشر ونتائج تيك توك وسناب شات وفيسبوك/إنستجرام ويوتيوب مباشرة">
+    <MarketingPage title="النشر المباشر" description="ربط ونشر ونتائج تيك توك وسناب شات وفيسبوك/إنستجرام ويوتيوب، وحملات جوجل للقراءة، مباشرة">
       <div className="dp-page" dir="rtl">
         <header className="dp-hero">
           <div>
@@ -1695,7 +1715,7 @@ export function DirectPublishPage() {
                 {section === "results" ? (
                   tab === "tiktok" ? <TikTokInsights /> : tab === "snapchat" ? <SnapchatInsights posts={state.posts} /> : tab === "youtube" ? <YouTubeInsights posts={state.posts} /> : <MetaInsights />
                 ) : null}
-                {section === "ads" && tab !== "youtube" ? (tab === "snapchat" ? <SnapchatAdsPanel /> : <CampaignsPanel key={tab} provider={tab} />) : null}
+                {section === "ads" ? (tab === "snapchat" ? <SnapchatAdsPanel /> : <CampaignsPanel key={tab} provider={tab} />) : null}
               </>
             ) : null}
           </>
