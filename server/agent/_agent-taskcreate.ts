@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { getSql } from "../_db.js";
-import { createNotification, notificationDedupe } from "../_notifications.js";
+import { notifyAgent } from "./_agent-notify.js";
 import { strategyRead } from "./_agent-strategy-client.js";
 import { assignTask, callIntegration } from "../strategy-assignments.js";
 import { ensureProposalSchema, normalizePayload } from "./_agent-proposals.js";
@@ -190,14 +190,11 @@ async function finish(proposalId: string, snapshot: TaskDraftSnapshot): Promise<
   const note = `تم إنشاء ${snapshot.done.length} تاسكات (${snapshot.done.map((d) => d.taskNo).filter(Boolean).join("، ")}) مع الأجندة والحملة`;
   await sql`update marketing.agent_proposals set status='done', decision_note=${note.slice(0, 500)} where id=${proposalId}::uuid and status='approved'`;
   // Best-effort: tell the owner the agenda draft is ready and queue the platform-fit proposal (applied by his click).
-  const audience = String(process.env.MZJ_AGENT_ALERT_USER_IDS || "").split(",").map((v) => v.trim()).filter(Boolean);
-  await createNotification({
-    systemCode: "marketing", eventType: "agent_taskcreate_done", title: `تم إنشاء تاسكات شهر ${snapshot.month} ${snapshot.year}`,
+  await notifyAgent({
+    eventType: "agent_taskcreate_done", title: `تم إنشاء تاسكات شهر ${snapshot.month} ${snapshot.year}`,
     body: "مسودة الأجندة جاهزة. راجع اقتراح المنصات في صندوق الموافقات واضغط «تطبيق على المسودة».",
-    entityType: "agent_taskdraft", entityId: proposalId, actionUrl: "/marketing/agent", severity: "info", actorName: "مدير التسويق الذكي",
-    audienceUserIds: audience, metadata: { year: snapshot.year, month: snapshot.month },
-    dedupeKey: notificationDedupe("agent-taskcreate", proposalId, 1),
-  }).catch((error) => console.warn("Task create notification failed", error instanceof Error ? error.message : error));
+    severity: "info", entityType: "agent_taskdraft", entityId: proposalId, dedupeScope: "agent-taskcreate", dedupeId: proposalId, metadata: { year: snapshot.year, month: snapshot.month },
+  });
   try { const { watchPlatformFit } = await import("./_agent-platformfit-run.js"); await watchPlatformFit(); } catch (error) { console.warn("Platform fit after create failed", error instanceof Error ? error.message : error); }
   return { ok: true, finished: true, done: snapshot.done.length, total: snapshot.tasks.length, note };
 }

@@ -7,4 +7,9 @@ for (const k of ["agent_taskcreate_stopped", "agent_taskcreate_step", "agent_pla
 assert(/agent_tool_failed/.test(cl), "failed tool notifies");
 assert(/agent_ideas_short/.test(w) && /لا توجد أفكار معتمدة/.test(w) && /ينقص/.test(w) && /agent_taskdraft_failed/.test(w), "shortage per task + none approved + preview failure");
 assert(/dedupeScope/.test(n) && /dedupeId/.test(w), "deduped");
+// audiences: marketing users see drafts / approvals / ideas shortage / proposals; operational details stay admin-only
+assert(/audience\s*\|\|\s*"marketing"\)\s*===\s*"marketing"\s*\?\s*\[\]/.test(n), "default audience = every marketing user (no fixed audience)");
+for (const k of ["agent_taskcreate_stopped", "agent_taskcreate_step", "agent_platformfit_applied", "agent_idea_pushed"]) assert(new RegExp(`eventType: "${k}", audience: "admins"`).test(idx), `${k} admin-only`);
+assert(/agent_taskdraft_decided/.test(idx), "draft approve / changes / reject notifies marketing users");
+assert(!/audience: "admins"[^\n]*agent_ideas_short|agent_ideas_short[^\n]*audience: "admins"/.test(w), "ideas shortage is for marketing users");
 console.log("agent notifications OK");

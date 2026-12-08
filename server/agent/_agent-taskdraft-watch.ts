@@ -1,7 +1,6 @@
 import { getSql } from "../_db.js";
 import { createProposal, ensureProposalSchema } from "./_agent-proposals.js";
 import { taskPlanPreview } from "./_agent-taskplan-preview.js";
-import { createNotification, notificationDedupe } from "../_notifications.js";
 import { notifyAgent } from "./_agent-notify.js";
 import { buildSnapshot } from "./_agent-taskcreate.js";
 
@@ -53,7 +52,7 @@ export async function submitTaskDraft(year: number, month: number, onDemand: boo
   if (onDemand && existing.some((row) => row.status === "pending" || row.status === "approved")) return { month: label, created: false, reason: "already-proposed", proposalId: existing[0].id };
   const preview = await taskPlanPreview({ year, month });
   if (!preview.ok) {
-    await notifyAgent({ eventType: "agent_taskdraft_failed", title: `تعذر تجهيز مسودة شهر ${month} ${year}`, body: String(preview.error || "تعذر قراءة الأفكار من الاستراتيجية"), severity: "danger", entityType: "agent_taskdraft", entityId: ref, dedupeScope: "agent-taskdraft-failed", dedupeId: `${ref}:${new Date().toISOString().slice(0, 10)}` });
+    await notifyAgent({ eventType: "agent_taskdraft_failed", audience: "admins", title: `تعذر تجهيز مسودة شهر ${month} ${year}`, body: String(preview.error || "تعذر قراءة الأفكار من الاستراتيجية"), severity: "danger", entityType: "agent_taskdraft", entityId: ref, dedupeScope: "agent-taskdraft-failed", dedupeId: `${ref}:${new Date().toISOString().slice(0, 10)}` });
     return { month: label, created: false, reason: "preview-failed" };
   }
   if (!preview.allComplete) {
@@ -77,15 +76,11 @@ export async function submitTaskDraft(year: number, month: number, onDemand: boo
     title: `مسودة تكليفات شهر ${month} ${year} جاهزة للمراجعة${round > 1 ? ` (المرة ${round})` : ""}`,
     body: `الأفكار المقترحة اكتملت (36 فكرة في 4 تكليفات). افتح تبويب «تجهيز التكليفات» واختر الشهر لمراجعة المنفذين والتواريخ وتصدير PDF لكل تكليف.${issues ? ` فيه ${issues} ملاحظة على القواعد تحتاج نظرتك.` : " ولا توجد ملاحظات على القواعد."} بعد موافقتك ينشئ المدير التاسكات الأربعة والأجندة والحملة بنفس هذه المسودة. لا يُنشأ شيء قبل موافقتك.`,
   });
-  // Bell notification. Recipients: MZJ_AGENT_ALERT_USER_IDS when set, otherwise the system administrators see it (same as the other agent alerts).
-  const audience = String(process.env.MZJ_AGENT_ALERT_USER_IDS || "").split(",").map((v) => v.trim()).filter(Boolean);
-  await createNotification({
-    systemCode: "marketing", eventType: "agent_taskdraft_ready", title: `مسودة تكليفات شهر ${month} ${year} جاهزة لمراجعتك`,
+  await notifyAgent({
+    eventType: "agent_taskdraft_ready", title: `مسودة تكليفات شهر ${month} ${year} جاهزة لمراجعتك`,
     body: issues ? `36 فكرة في 4 تكليفات، وفيها ${issues} ملاحظة على القواعد. اعتمدها أو اطلب تعديلها من صندوق الموافقات.` : "36 فكرة في 4 تكليفات. اعتمدها أو اطلب تعديلها من صندوق الموافقات.",
-    entityType: "agent_taskdraft", entityId: ref, actionUrl: "/marketing/agent", severity: "warning", actorName: "مدير التسويق الذكي",
-    audienceUserIds: audience, metadata: { year, month, issues, round },
-    dedupeKey: notificationDedupe("agent-taskdraft", ref, round),
-  }).catch((error) => console.warn("Task draft notification failed", error instanceof Error ? error.message : error));
+    severity: "warning", entityType: "agent_taskdraft", entityId: ref, dedupeScope: "agent-taskdraft", dedupeId: `${ref}:${round}`, metadata: { year, month, issues, round },
+  });
   return { month: label, created: true, reason: null, proposalId: created.id };
 }
 
