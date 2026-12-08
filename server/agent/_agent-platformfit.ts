@@ -3,14 +3,14 @@ import { publishPlatformGroup } from "../../shared/marketing-publish-kinds.js";
 /**
  * Platform selection for an agenda draft, by the owner's rules (skill «اختيار المنصات وأنواع النشر»). Pure, no Claude, no I/O.
  *  - Facebook, Instagram, TikTok, Snapchat: every idea, one post per platform (video = reel/Spotlight..., image = photo post/story).
- *  - LinkedIn, YouTube, Google: 2 posts a week (up to 3) on the fitting ideas, about a third of the agenda:
+ *  - LinkedIn, YouTube, Google, X: 2 posts a week (up to 3) on the fitting ideas, about a third of the agenda:
  *    LinkedIn = institutional ideas (brand, website, specs) first, any media; Google = video or image; YouTube = Shorts, VIDEO ONLY (owner: no images on YouTube).
  * Publish days are read for ORDER and gap statistics only: nothing here returns or changes a date.
  */
-export type FitGroup = "facebook" | "instagram" | "tiktok" | "snapchat" | "linkedin" | "youtube" | "google";
+export type FitGroup = "facebook" | "instagram" | "tiktok" | "snapchat" | "linkedin" | "youtube" | "google" | "x";
 export const DAILY_GROUPS: FitGroup[] = ["facebook", "instagram", "tiktok", "snapchat"];
-export const EXTRA_GROUPS: FitGroup[] = ["linkedin", "youtube", "google"];
-export const GROUP_LABEL: Record<FitGroup, string> = { facebook: "فيسبوك", instagram: "إنستجرام", tiktok: "تيك توك", snapchat: "سناب شات", linkedin: "لينكد إن", youtube: "يوتيوب", google: "جوجل" };
+export const EXTRA_GROUPS: FitGroup[] = ["linkedin", "youtube", "google", "x"];
+export const GROUP_LABEL: Record<FitGroup, string> = { facebook: "فيسبوك", instagram: "إنستجرام", tiktok: "تيك توك", snapchat: "سناب شات", linkedin: "لينكد إن", youtube: "يوتيوب", google: "جوجل", x: "X (تويتر)" };
 const VIDEO_ONLY = new Set<FitGroup>(["youtube"]);
 
 export type FitIdea = { entryId: string; code: string; title: string; kind: "video" | "image"; category: string; day: string };
@@ -22,10 +22,11 @@ const MS_DAY = 86400000;
 const dayNumber = (iso: string) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / MS_DAY);
 
 /** Which categories each extra platform prefers (first tier), by words in the category name. */
-const PREFERS: Record<"linkedin" | "youtube" | "google", RegExp> = {
+const PREFERS: Record<"linkedin" | "youtube" | "google" | "x", RegExp> = {
   linkedin: /براند|الموقع|ويب|مواصفات/i,
   youtube: /مواصفات|ويب|الموقع|براند/i,
   google: /بيعي|مواصفات/i,
+  x: /بيعي|براند|مواصفات|ويب|الموقع/i,
 };
 
 export function groupOfCode(code: unknown): FitGroup | null {
@@ -76,7 +77,7 @@ export function planPlatforms(ideas: FitIdea[], catalog: FitCatalog) {
   const items: FitItem[] = ordered.map((idea) => {
     const groups = [...chosen.get(idea.entryId)!];
     const extras = groups.filter((g) => EXTRA_GROUPS.includes(g));
-    const why = [`الأربع منصات اليومية (${idea.kind === "video" ? "فيديو" : "صورة"})`, ...extras.map((g) => g === "linkedin" ? "لينكد إن: مؤسسي وثقة" : g === "youtube" ? "يوتيوب Shorts: فيديو تعريفي" : "جوجل")];
+    const why = [`الأربع منصات اليومية (${idea.kind === "video" ? "فيديو" : "صورة"})`, ...extras.map((g) => g === "linkedin" ? "لينكد إن: مؤسسي وثقة" : g === "youtube" ? "يوتيوب Shorts: فيديو تعريفي" : g === "x" ? "X: منشور عام يناسب مقاس الفكرة" : "جوجل")];
     return { entryId: idea.entryId, code: idea.code, groups, reason: why.join(" + ") };
   });
 
