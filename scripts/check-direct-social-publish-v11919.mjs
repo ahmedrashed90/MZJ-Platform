@@ -105,6 +105,7 @@ expect("YouTube callback route", files.api.includes('["youtube/callback", direct
 expect("YouTube schema allows provider", files.social.includes("'tiktok','snapchat','meta','youtube'") && files.social.includes('"youtube"'));
 expect("YouTube wired in handler", ["startYouTubeOAuth", "startYouTubePublish", "continueYouTubeUpload", "refreshYouTubePostStatus", "youtubeOverview", "disconnectYouTube", "completeYouTubeCallback"].every((token) => files.handler.includes(token)));
 expect("YouTube tab shows Google Ads campaigns section", files.page.includes('tab === "youtube" ? "حملات Google Ads"') && files.page.includes('<CampaignsPanel key={tab} provider={tab} />'));
+expect("Google Ads campaigns split conversions by action, best-effort and read-only", files.googleAds.includes("segments.conversion_action_name") && files.googleAds.includes("conversionBreakdown") && files.page.includes("conversionBreakdown"));
 expect("YouTube tab UI", files.page.includes("<YouTubeComposer") && files.page.includes("<YouTubeInsights") && files.page.includes('youtube: { label: "YouTube"'));
 expect("YouTube does not touch legacy connection", !files.youtube.includes("platform_connections") && !files.legacy.includes("direct_social"));
 
@@ -120,7 +121,9 @@ expect("Google Ads callback route + permissions", files.api.includes('["google-a
 expect("Google Ads schema allows provider", (files.social.match(/'tiktok','snapchat','meta','tiktok_ads','youtube','google_ads'/g) || []).length >= 6 && files.social.includes('"google_ads"'));
 expect("Google Ads wired in handler", ["startGoogleAdsOAuth", "completeGoogleAdsCallback", "disconnectGoogleAds", "googleAdsOverview", "google_ads_connect", "google_ads_disconnect"].every((token) => files.handler.includes(token)));
 expect("Google Ads connect needs connections.manage", files.handler.includes('"google_ads_connect", "google_ads_disconnect"]);'));
-expect("Google Ads UI connection + no drill-down", files.page.includes("google_ads_connect") && files.page.includes("google_ads_disconnect") && files.page.includes('provider === "youtube" ? "google_ads" : "tiktok_ads"') && files.page.includes('disabled={provider === "youtube"}'));
+expect("Google Ads UI connection + campaign drill-down", files.page.includes("google_ads_connect") && files.page.includes("google_ads_disconnect") && files.page.includes('provider === "youtube" ? "google_ads" : "tiktok_ads"') && !files.page.includes('disabled={provider === "youtube"}') && files.page.includes('provider: "meta" | "tiktok" | "youtube"'));
+expect("Google Ads ad-group/ad drill-down is read-only and wired", files.googleAds.includes("googleAdsCampaignDetails") && files.googleAds.includes("FROM ad_group_ad") && files.googleAds.includes("FROM ad_group WHERE") && files.handler.includes("googleAdsCampaignDetails(sql, query)"));
+expect("Google Ads hides deactivated-customer warnings only", files.googleAds.includes("has been deactivated") && files.googleAds.includes("CUSTOMER_NOT_ENABLED"));
 expect("Google Ads does not touch YouTube publishing or legacy", !files.googleAds.includes("platform_connections") && !files.youtube.includes("google_ads") && !files.googleAds.includes("loadPost"));
 
 if (failures.length) {

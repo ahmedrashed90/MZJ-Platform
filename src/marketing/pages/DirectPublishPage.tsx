@@ -1016,6 +1016,7 @@ type AdCampaign = {
   impressions: number; reach: number; frequency: number; clicks: number; linkClicks: number; spend: number; ctr: number; cpm: number; cpc: number;
   leads: number; messages: number; videoViews: number; engagement: number; purchases: number; conversions?: number;
   resultLabel: string; results: number; costPerResult: number | null; hasDelivery: boolean;
+  conversionBreakdown?: Array<{ name: string; value: number }>;
 };
 
 const META_PERIODS: Array<{ value: string; label: string }> = [
@@ -1237,7 +1238,7 @@ function CreativeDetails({ ad, currency, selected }: { ad: DirectAdCreative; cur
   );
 }
 function DirectCampaignHierarchy({ provider, campaign, period, since, until, onBack }: {
-  provider: "meta" | "tiktok"; campaign: AdCampaign; period: string; since: string; until: string; onBack: () => void;
+  provider: "meta" | "tiktok" | "youtube"; campaign: AdCampaign; period: string; since: string; until: string; onBack: () => void;
 }) {
   const [details, setDetails] = useState<DirectCampaignDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1558,7 +1559,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
       ))}
 
       {data && !filtered.length && !(adsConnection && !adsConnection.connected) ? <p className="dp-muted">{campaigns.length ? "لا توجد حملات تطابق الفلاتر." : "لا توجد حملات في الحسابات المختارة."}</p> : null}
-      {selectedCampaign && provider !== "youtube" ? (
+      {selectedCampaign ? (
         <div className="dp-campaign-detail" ref={detailRef} tabIndex={-1}>
           <DirectCampaignHierarchy key={`${provider}:${selectedCampaign.accountId}:${selectedCampaign.id}`} provider={provider} campaign={selectedCampaign}
             period={appliedPeriod.period} since={appliedPeriod.since} until={appliedPeriod.until} onBack={closeCampaign} />
@@ -1577,10 +1578,9 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
                 <td className="dp-campaign-name-cell">
                   <button type="button" className="dp-campaign-open"
                     ref={(element) => { const key = `${campaign.accountId}:${campaign.id}`; if (element) campaignButtons.current.set(key, element); else campaignButtons.current.delete(key); }}
-                    disabled={provider === "youtube"}
                     onClick={() => setExpandedCampaign({ accountId: campaign.accountId, id: campaign.id })}>
                     <b dir="auto" title={campaign.name}>{campaign.name}</b><small className="dp-account-name" title={campaign.accountName}>{campaign.accountName}</small>
-                    {provider === "youtube" ? null : <span>المجموعات والإعلانات <CaretDown size={12} /></span>}
+                    <span>المجموعات والإعلانات <CaretDown size={12} /></span>
                   </button>
                 </td>
                 <td><span className={`dp-status dp-meta-${metaStatusGroup(campaign.status)}`}>{META_STATUS_LABELS[campaign.status] || campaign.status}</span></td>
@@ -1590,7 +1590,8 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
                 <td>{number(campaign.impressions)}</td><td>{provider === "youtube" ? "—" : number(campaign.reach)}</td><td>{campaign.frequency ? campaign.frequency.toFixed(2) : "—"}</td>
                 <td>{number(campaign.clicks)}{provider === "meta" ? <small>رابط: {number(campaign.linkClicks)}</small> : null}</td>
                 <td>{campaign.ctr.toFixed(2)}%</td><td>{money(campaign.cpm, campaign.currency)}</td>
-                <td>{number(campaign.results)}<small>{campaign.resultLabel}</small></td>
+                <td>{number(campaign.results)}<small>{campaign.resultLabel}</small>
+                  {(campaign.conversionBreakdown || []).map((item) => <small key={item.name} dir="auto" title={item.name}>{item.name}: {number(item.value)}</small>)}</td>
                 <td>{campaign.costPerResult == null ? "—" : money(campaign.costPerResult, campaign.currency)}</td>
                 <td><b>{money(campaign.spend, campaign.currency)}</b></td>
               </tr>

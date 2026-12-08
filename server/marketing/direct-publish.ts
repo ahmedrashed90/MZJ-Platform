@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { completeGoogleAdsCallback, disconnectGoogleAds, googleAdsOverview, startGoogleAdsOAuth } from "../_direct-google-ads.js";
+import { completeGoogleAdsCallback, disconnectGoogleAds, googleAdsCampaignDetails, googleAdsOverview, startGoogleAdsOAuth } from "../_direct-google-ads.js";
 import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsOverview, tiktokAdsCampaignDetails } from "../_direct-tiktok-ads.js";
 import { getSql } from "../_db.js";
 import { getSessionUser, requireUser, type SessionUser } from "../_auth.js";
@@ -189,15 +189,16 @@ export default async function handler(request: VercelRequest, response: VercelRe
     // Campaign drill-down is a read-only operation under marketing.platforms.view.
     // Never use publishing permissions or update provider objects for this action.
     if (action === "ads_details") {
-      if (provider === "youtube") return response.status(400).json({ ok: false, error: "تفاصيل حملات Google Ads ليست ضمن هذه الشاشة" });
       if (provider === "snapchat") return response.status(400).json({ ok: false, error: "تفاصيل إعلانات سناب شات ليست ضمن هذه الشاشة" });
       const query = {
         accountId: clean(body.adAccountId), campaignId: clean(body.campaignId),
         datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until),
       };
-      const details = provider === "tiktok"
-        ? await tiktokAdsCampaignDetails(sql, request, query)
-        : await metaAdsCampaignDetails(sql, query);
+      const details = provider === "youtube"
+        ? await googleAdsCampaignDetails(sql, query)
+        : provider === "tiktok"
+          ? await tiktokAdsCampaignDetails(sql, request, query)
+          : await metaAdsCampaignDetails(sql, query);
       return response.status(200).json(details);
     }
     switch (action) {

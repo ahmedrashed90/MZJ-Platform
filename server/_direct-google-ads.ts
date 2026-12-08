@@ -250,6 +250,12 @@ function videoViewsQuery(period: ReturnType<typeof resolveGoogleAdsPeriod>) {
   return `SELECT campaign.id, metrics.video_trueview_views FROM campaign WHERE campaign.status != 'REMOVED'${dateFilter}`;
 }
 
+// Conversions split by action (e.g. "YouTube follow-on views" vs "Local actions - Directions"), best-effort like video views.
+function conversionActionsQuery(period: ReturnType<typeof resolveGoogleAdsPeriod>) {
+  const dateFilter = period.lifetime ? "" : ` AND segments.date BETWEEN '${period.since}' AND '${period.until}'`;
+  return `SELECT campaign.id, segments.conversion_action_name, metrics.conversions FROM campaign WHERE campaign.status != 'REMOVED'${dateFilter}`;
+}
+
 export function normalizeGoogleCampaign(row: Record<string, any>, account: Pick<GoogleAdsAccount, "id" | "name" | "currency">) {
   const campaign = object(row.campaign);
   const budget = object(row.campaignBudget);
@@ -271,6 +277,7 @@ export function normalizeGoogleCampaign(row: Record<string, any>, account: Pick<
     leads: 0, messages: 0, videoViews: numeric(metrics.videoTrueviewViews), engagement: 0, purchases: 0, conversions,
     resultLabel: "تحويلات", results: conversions, costPerResult: conversions > 0 ? spend / conversions : null,
     hasDelivery: impressions > 0 || spend > 0,
+    conversionBreakdown: [] as Array<{ name: string; value: number }>,
   };
 }
 
@@ -283,6 +290,23 @@ async function loadAccountCampaigns(accessToken: string, account: GoogleAdsAccou
     const views = new Map(video.rows.map((row) => [clean(object(row.campaign).id), numeric(object(row.metrics).videoTrueviewViews)]));
     for (const campaign of campaigns) campaign.videoViews = views.get(campaign.id) || 0;
   } catch { /* video views stay 0 when the account rejects the metric */ }
+  try {
+    const actions = await googleAdsSearch(accessToken, account.id, conversionActionsQuery(period), account.loginId, CAMPAIGN_PAGES);
+    const byCampaign = new Map<string, Map<string, number>>();
+    for (const row of actions.rows) {
+      const id = clean(object(row.campaign).id);
+      const name = clean(object(row.segments).conversionActionName);
+      const value = numeric(object(row.metrics).conversions);
+      if (!id || !name || value <= 0) continue;
+      const map = byCampaign.get(id) || new Map<string, number>();
+      map.set(name, (map.get(name) || 0) + value);
+      byCampaign.set(id, map);
+    }
+    for (const campaign of campaigns) {
+      campaign.conversionBreakdown = [...(byCampaign.get(campaign.id) || new Map<string, number>())]
+        .map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+    }
+  } catch { /* the breakdown stays empty when the account rejects the segment */ }
   return { campaigns, period, incomplete };
 }
 
@@ -312,7 +336,8 @@ export async function googleAdsOverview(sql: Sql, request: VercelRequest, query:
   try {
     const discovered = await loadAccounts(accessToken);
     accounts = discovered.accounts;
-    warnings.push(...discovered.warnings);
+    // A deactivated / not-yet-enabled customer is a normal state of a Google account list, not an error worth showing.
+    warnings.push(...discovered.warnings.filter((item) => !/not yet enabled|has been deactivated|CUSTOMER_NOT_ENABLED/i.test(item)));
   } catch (error) {
     const message = directMessage(error);
     if (/أعد الربط/.test(message)) await markConnectionError(sql, "google_ads", message, true);
@@ -342,4 +367,82 @@ export async function googleAdsOverview(sql: Sql, request: VercelRequest, query:
     .map((account) => ({ ...account, campaignCount: counts.has(account.id) ? counts.get(account.id) : null }))
     .sort((a, b) => Number(b.active) - Number(a.active) || Number(b.campaignCount || 0) - Number(a.campaignCount || 0) || a.name.localeCompare(b.name));
   return { ok: true, connection, accounts: accountsWithCounts, selectedAccountId: requested === "all" ? "all" : scope[0]?.id || requested, campaigns, accountErrors, warnings, period };
+}
+
+const GOOGLE_AD_TYPE_LABELS: Record<string, string> = {
+  RESPONSIVE_SEARCH_AD: "إعلان بحث متجاوب", EXPANDED_TEXT_AD: "إعلان نصي", RESPONSIVE_DISPLAY_AD: "إعلان عرض متجاوب",
+  VIDEO_AD: "إعلان فيديو", VIDEO_RESPONSIVE_AD: "إعلان فيديو متجاوب", DEMAND_GEN_MULTI_ASSET_AD: "إعلان Demand Gen متعدد الأصول",
+  DEMAND_GEN_VIDEO_RESPONSIVE_AD: "إعلان فيديو Demand Gen", DEMAND_GEN_CAROUSEL_AD: "كاروسيل Demand Gen", DEMAND_GEN_PRODUCT_AD: "إعلان منتج Demand Gen",
+  CALL_AD: "إعلان اتصال", IMAGE_AD: "إعلان صورة",
+};
+
+function groupStatus(status: string) {
+  return status === "ENABLED" ? "ACTIVE" : status === "PAUSED" ? "PAUSED" : status || "UNKNOWN";
+}
+
+// Ad groups and ads of one campaign (read-only), in the same shape the TikTok / Meta drill-down returns.
+export async function googleAdsCampaignDetails(sql: Sql, query: { accountId: string; campaignId: string; datePreset?: string; since?: string; until?: string }) {
+  const accountId = clean(query.accountId);
+  const campaignId = clean(query.campaignId);
+  if (!/^\d{5,32}$/.test(accountId) || !/^\d{5,32}$/.test(campaignId)) throw new Error("معرف الحملة أو الحساب الإعلاني غير صالح");
+  const { accessToken } = await googleAdsAccess(sql);
+  const { accounts } = await loadAccounts(accessToken);
+  const account = accounts.find((item) => item.id === accountId);
+  if (!account) throw new Error("حساب Google Ads غير متاح في هذا الاتصال");
+  const period = resolveGoogleAdsPeriod({ datePreset: query.datePreset, since: query.since, until: query.until } as GoogleAdsQuery, account.timezone);
+  const dateFilter = period.lifetime ? "" : ` AND segments.date BETWEEN '${period.since}' AND '${period.until}'`;
+  const warnings: string[] = [];
+  let incomplete = false;
+  const groups = new Map<string, { groupId: string; groupName: string; status: string; adCount: number }>();
+  try {
+    const read = await googleAdsSearch(accessToken, account.id,
+      `SELECT ad_group.id, ad_group.name, ad_group.status FROM ad_group WHERE campaign.id = ${campaignId} AND ad_group.status != 'REMOVED'`, account.loginId, CAMPAIGN_PAGES);
+    incomplete ||= read.incomplete;
+    for (const row of read.rows) {
+      const group = object(row.adGroup);
+      const id = clean(group.id);
+      if (id) groups.set(id, { groupId: id, groupName: clean(group.name) || id, status: groupStatus(clean(group.status)), adCount: 0 });
+    }
+  } catch { warnings.push("تعذر جلب المجموعات الإعلانية من Google؛ ستظهر المجموعات المرتبطة بالإعلانات فقط."); }
+  const adQuery = (withHeadlines: boolean) => "SELECT ad_group.id, ad_group.name, ad_group_ad.status, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, "
+    + (withHeadlines ? "ad_group_ad.ad.responsive_search_ad.headlines, " : "")
+    + "metrics.impressions, metrics.clicks, metrics.ctr, metrics.cost_micros, metrics.conversions "
+    + `FROM ad_group_ad WHERE campaign.id = ${campaignId} AND ad_group_ad.status != 'REMOVED'${dateFilter}`;
+  let adRows: any[] = [];
+  try {
+    const read = await googleAdsSearch(accessToken, account.id, adQuery(true), account.loginId, CAMPAIGN_PAGES);
+    adRows = read.rows; incomplete ||= read.incomplete;
+  } catch {
+    const read = await googleAdsSearch(accessToken, account.id, adQuery(false), account.loginId, CAMPAIGN_PAGES);
+    adRows = read.rows; incomplete ||= read.incomplete;
+  }
+  const ads = adRows.map((row) => {
+    const group = object(row.adGroup);
+    const wrapper = object(row.adGroupAd);
+    const ad = object(wrapper.ad);
+    const metrics = object(row.metrics);
+    const adId = clean(ad.id);
+    const groupId = clean(group.id);
+    if (!adId) return null;
+    if (groupId && !groups.has(groupId)) groups.set(groupId, { groupId, groupName: clean(group.name) || groupId, status: "", adCount: 0 });
+    const headlines = (Array.isArray(object(ad.responsiveSearchAd).headlines) ? object(ad.responsiveSearchAd).headlines : [])
+      .map((item: any) => clean(object(item).text)).filter(Boolean);
+    const type = clean(ad.type);
+    const spend = money(metrics.costMicros);
+    const conversions = numeric(metrics.conversions);
+    return {
+      adId, name: clean(ad.name) || headlines[0] || GOOGLE_AD_TYPE_LABELS[type] || adId, groupId, groupName: groups.get(groupId)?.groupName || groupId,
+      status: groupStatus(clean(wrapper.status)), creativeId: adId, kind: /VIDEO/.test(type) ? "video" : /IMAGE|DISPLAY|CAROUSEL/.test(type) ? "image" : "unknown",
+      thumbnailUrl: "", mediaUrls: [] as string[], videoUrl: "", adText: headlines.slice(0, 3).join(" | "),
+      destinationUrl: clean(Array.isArray(ad.finalUrls) ? ad.finalUrls[0] : ""),
+      spend, impressions: numeric(metrics.impressions), clicks: numeric(metrics.clicks), ctr: numeric(metrics.ctr) * 100,
+      leads: null, results: conversions, resultLabel: "تحويلات", videoViews: null, interactions: null,
+      costPerResult: conversions > 0 ? spend / conversions : null,
+    };
+  }).filter((item): item is NonNullable<typeof item> => Boolean(item));
+  for (const ad of ads) { const group = groups.get(ad.groupId); if (group) group.adCount += 1; }
+  if (!ads.length) warnings.push("هذه الحملة لا تحتوي على إعلانات ضمن مجموعات إعلانية (مثل Performance Max التي تعمل بمجموعات أصول).");
+  if (incomplete) warnings.push("الحملة تحتوي على صفحات إضافية لم تُحمّل؛ المعروض جزء من الإعلانات.");
+  return { ok: true, platform: "youtube" as const, campaignId, accountId, currency: account.currency, period,
+    groups: [...groups.values()], ads, warnings: [...new Set(warnings)], incomplete };
 }
