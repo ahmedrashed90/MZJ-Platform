@@ -237,10 +237,17 @@ function numeric(value: unknown) {
 
 function campaignQuery(period: ReturnType<typeof resolveGoogleAdsPeriod>) {
   const dateFilter = period.lifetime ? "" : ` AND segments.date BETWEEN '${period.since}' AND '${period.until}'`;
-  return "SELECT campaign.id, campaign.name, campaign.status, campaign.serving_status, campaign.advertising_channel_type, campaign.start_date, campaign.end_date, "
+  return "SELECT campaign.id, campaign.name, campaign.status, campaign.serving_status, campaign.advertising_channel_type, campaign.start_date_time, campaign.end_date_time, "
     + "campaign_budget.amount_micros, campaign_budget.period, "
-    + "metrics.impressions, metrics.clicks, metrics.ctr, metrics.cost_micros, metrics.average_cpm, metrics.average_cpc, metrics.conversions, metrics.video_views "
+    + "metrics.impressions, metrics.clicks, metrics.ctr, metrics.cost_micros, metrics.average_cpm, metrics.average_cpc, metrics.conversions "
     + `FROM campaign WHERE campaign.status != 'REMOVED'${dateFilter}`;
+}
+
+// Video views come from a separate best-effort query (as the existing Google Ads report does), so an
+// account or campaign type that rejects the metric never hides the campaigns themselves.
+function videoViewsQuery(period: ReturnType<typeof resolveGoogleAdsPeriod>) {
+  const dateFilter = period.lifetime ? "" : ` AND segments.date BETWEEN '${period.since}' AND '${period.until}'`;
+  return `SELECT campaign.id, metrics.video_trueview_views FROM campaign WHERE campaign.status != 'REMOVED'${dateFilter}`;
 }
 
 export function normalizeGoogleCampaign(row: Record<string, any>, account: Pick<GoogleAdsAccount, "id" | "name" | "currency">) {
@@ -251,17 +258,17 @@ export function normalizeGoogleCampaign(row: Record<string, any>, account: Pick<
   const impressions = numeric(metrics.impressions);
   const conversions = numeric(metrics.conversions);
   const budgetAmount = money(budget.amountMicros);
-  const endDate = clean(campaign.endDate);
+  const endDate = clean(campaign.endDateTime).slice(0, 10);
   return {
     id: clean(campaign.id), name: clean(campaign.name), status: googleCampaignStatus(clean(campaign.status), clean(campaign.servingStatus)),
     objective: clean(campaign.advertisingChannelType),
     accountId: account.id, accountName: account.name, currency: account.currency,
     dailyBudget: clean(budget.period) !== "CUSTOM_PERIOD" && budgetAmount > 0 ? budgetAmount : null,
     lifetimeBudget: clean(budget.period) === "CUSTOM_PERIOD" && budgetAmount > 0 ? budgetAmount : null,
-    startTime: clean(campaign.startDate), stopTime: endDate && !endDate.startsWith("2037") ? endDate : "", updatedTime: "",
+    startTime: clean(campaign.startDateTime).slice(0, 10), stopTime: endDate && !endDate.startsWith("2037") ? endDate : "", updatedTime: "",
     impressions, reach: 0, frequency: 0, clicks: numeric(metrics.clicks), linkClicks: numeric(metrics.clicks), spend,
     ctr: numeric(metrics.ctr) * 100, cpm: money(metrics.averageCpm), cpc: money(metrics.averageCpc),
-    leads: 0, messages: 0, videoViews: numeric(metrics.videoViews), engagement: 0, purchases: 0, conversions,
+    leads: 0, messages: 0, videoViews: numeric(metrics.videoTrueviewViews), engagement: 0, purchases: 0, conversions,
     resultLabel: "تحويلات", results: conversions, costPerResult: conversions > 0 ? spend / conversions : null,
     hasDelivery: impressions > 0 || spend > 0,
   };
@@ -270,7 +277,13 @@ export function normalizeGoogleCampaign(row: Record<string, any>, account: Pick<
 async function loadAccountCampaigns(accessToken: string, account: GoogleAdsAccount, query: GoogleAdsQuery) {
   const period = resolveGoogleAdsPeriod(query, account.timezone);
   const { rows, incomplete } = await googleAdsSearch(accessToken, account.id, campaignQuery(period), account.loginId, CAMPAIGN_PAGES);
-  return { campaigns: rows.map((row) => normalizeGoogleCampaign(row, account)).filter((item) => item.id), period, incomplete };
+  const campaigns = rows.map((row) => normalizeGoogleCampaign(row, account)).filter((item) => item.id);
+  try {
+    const video = await googleAdsSearch(accessToken, account.id, videoViewsQuery(period), account.loginId, CAMPAIGN_PAGES);
+    const views = new Map(video.rows.map((row) => [clean(object(row.campaign).id), numeric(object(row.metrics).videoTrueviewViews)]));
+    for (const campaign of campaigns) campaign.videoViews = views.get(campaign.id) || 0;
+  } catch { /* video views stay 0 when the account rejects the metric */ }
+  return { campaigns, period, incomplete };
 }
 
 async function mapLimited<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>) {
