@@ -20,6 +20,7 @@ import {
   completeSnapchatCallback, continueSnapchatUpload, disconnectSnapchat, normalizeSnapchatPublishInput, refreshSnapchatPostStatus,
   snapchatAdsOverview, snapchatAdsCampaignDetails, snapchatOverview, startSnapchatOAuth, startSnapchatPublish, SNAPCHAT_IMAGE_TYPES, SNAPCHAT_VIDEO_TYPES,
 } from "../_direct-snapchat.js";
+import { snapchatWindsorAdsOverview, snapchatWindsorCampaignDetails } from "../_direct-snapchat-windsor.js";
 import {
   completeYouTubeCallback, continueYouTubeUpload, disconnectYouTube, normalizeYouTubePublishInput, refreshYouTubePostStatus,
   startYouTubeOAuth, startYouTubePublish, youtubeOverview, YOUTUBE_VIDEO_TYPES,
@@ -142,6 +143,7 @@ async function overview(sql: Sql, provider: DirectProvider) {
 
 async function ads(sql: Sql, request: VercelRequest, provider: DirectProvider, body: Record<string, any>) {
   if (provider === "youtube") return googleAdsOverview(sql, request, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
+  if (provider === "snapchat" && clean(body.source) === "windsor") return snapchatWindsorAdsOverview({ adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
   if (provider === "snapchat") return snapchatAdsOverview(sql, clean(body.adAccountId));
   if (provider === "meta") return metaAdsOverview(sql, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
   return tiktokAdsOverview(sql, request, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
@@ -191,6 +193,14 @@ export default async function handler(request: VercelRequest, response: VercelRe
     // Campaign drill-down is a read-only operation under marketing.platforms.view.
     // Never use publishing permissions or update provider objects for this action.
     if (action === "tracking_bind") return response.status(200).json(await bindTrackingLink(sql,provider,body));
+    if (action === "ads_details" && provider === "snapchat" && clean(body.source) === "windsor") {
+      // Read-only Windsor reporting rows: nothing is synced into the CRM tracking catalog from this interim source.
+      const details = await snapchatWindsorCampaignDetails({
+        accountId: clean(body.adAccountId), campaignId: clean(body.campaignId),
+        datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until),
+      });
+      return response.status(200).json({ ...details, crmTracking: { start: null, rows: [] }, canBindTracking: false });
+    }
     if (action === "ads_details") {
       const query = {
         accountId: clean(body.adAccountId), campaignId: clean(body.campaignId),
