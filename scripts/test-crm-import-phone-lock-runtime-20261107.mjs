@@ -147,6 +147,20 @@ function makeHarness(existingCustomer, previousClosedStatus = null) {
       },
     },
   };
+  // Load the real forward-tracking module too. Legacy fixture payloads have no
+  // forward tracking identity, so it must exit without writing to the new tables.
+  const trackingSource = fs.readFileSync(new URL('../server/_forward-ad-tracking.ts', import.meta.url), 'utf8');
+  const trackingCode = ts.transpileModule(trackingSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    reportDiagnostics: true,
+  });
+  assert.equal((trackingCode.diagnostics || []).filter(d => d.category === ts.DiagnosticCategory.Error).length, 0);
+  const trackingModule = { exports: {} };
+  new Function('require', 'module', 'exports', trackingCode.outputText)((name) => {
+    if (!Object.hasOwn(dependencies, name)) throw new Error(`Unexpected tracking import: ${name}`);
+    return dependencies[name];
+  }, trackingModule, trackingModule.exports);
+  dependencies['./_forward-ad-tracking.js'] = trackingModule.exports;
   const exports = {};
   const module = { exports };
   new Function('require', 'module', 'exports', code.outputText)((name) => {

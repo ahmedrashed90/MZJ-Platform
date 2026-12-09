@@ -249,6 +249,12 @@ console.log('PASS strict TypeScript check of profile and mapper with typed SQL b
  assert.match(handler,/sql\.json\(answerCrmFields\)/);
  assert.match(handler,/sanitizeFormCrmField\(\(f as any\).crmField\)/);
  const schema=fs.readFileSync(path.join(root,'server/_marketing-lead-forms-schema.ts'),'utf8');
- assert.equal((schema.match(/count\(\*\)=6/g)||[]).length,2);assert.match(schema,/add column if not exists answer_crm_fields jsonb/);
+ // Both readiness checks must retain all six profile columns and additionally
+ // require the new tracking column in each form table.
+ const readinessChecks=[...schema.matchAll(/count\(\*\)=(\d+) from information_schema\.columns where table_schema='marketing' and table_name='form_leads'\s+and column_name in \(([^)]+)\)\) and exists\(select 1 from information_schema\.columns where table_schema='marketing' and table_name='form_visits' and column_name='tracking_ref'\)/g)];
+ assert.equal(readinessChecks.length,2);
+ for(const check of readinessChecks){const columns=check[2].split(',').map(v=>v.trim().replace(/^'|'$/g,''));assert.equal(Number(check[1]),7);assert.deepEqual(new Set(columns),new Set(['answer_labels','answer_crm_fields','crm_status','crm_lead_id','crm_error','crm_synced_at','tracking_ref']));}
+ assert.match(schema,/alter table marketing\.form_leads add column if not exists answer_crm_fields jsonb/);
+ for(const table of ['form_visits','form_leads'])assert.ok(schema.includes(`alter table marketing.${table} add column if not exists tracking_ref text;`));
  console.log('PASS published mapping snapshot, runtime schema upgrade, profile before CRM status, no routing changes');
 })().catch(e=>{console.error(e);process.exitCode=1;});
