@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {createLoader}=require('./marketing-workflow-test-support.cjs');
-const {WINDSOR_DIRECT_FIELDS,windsorDirectEnabled,windsorDirectPeriod,windsorDirectOverview,windsorDirectCampaignDetails,buildWindsorSnapshot,buildWindsorDetails,verifiedWindsorHierarchy}=createLoader(path.resolve(__dirname,'..'))('server/_direct-windsor-snapchat.ts');
+const {WINDSOR_DIRECT_FIELDS,windsorDirectEnabled,windsorDirectPeriod,windsorDirectOverview,windsorDirectCatalog90,windsorDirectCampaignDetails,buildWindsorSnapshot,buildWindsorDetails,verifiedWindsorHierarchy}=createLoader(path.resolve(__dirname,'..'))('server/_direct-windsor-snapchat.ts');
 const env=process.env,old={...env},oldFetch=global.fetch;
 const identity={account_id:'snap-account',campaign_id:'snap-campaign',campaign:'Lead generation',ad_squad_id:'snap-group',ad_squad_name:'Group',ad_id:'snap-ad',ad_name:'Ad R2'};
 const second={...identity,ad_id:'other-ad',ad_name:'Ad 2'};
@@ -15,8 +15,8 @@ const media=[{...identity,creative_id:'creative-a',creative_media_url:'https://c
   assert(windsorDirectEnabled());env.WINDSOR_SNAPCHAT_DIRECT_ENABLED='false';assert(!windsorDirectEnabled());env.WINDSOR_SNAPCHAT_DIRECT_ENABLED='true';
   assert(Object.values(WINDSOR_DIRECT_FIELDS).every(f=>f.length<=9));assert.equal(WINDSOR_DIRECT_FIELDS.hierarchy.length,9);
   const period=windsorDirectPeriod({datePreset:'maximum'},new Date('2026-12-09T12:00:00Z'));assert.equal(period.since,'2025-12-10');assert.equal(period.until,'2026-12-09');assert(!period.lifetime);
-  const calls=[];
-  global.fetch=async(url,options)=>{const u=new URL(url),fields=u.searchParams.get('fields').split(',');calls.push(fields);assert(fields.length<=9);assert.equal(u.hostname,'connectors.windsor.ai');assert.equal(u.pathname,'/snapchat');assert(!options?.method||options.method==='GET');
+  const calls=[],ranges=[];
+  global.fetch=async(url,options)=>{const u=new URL(url),fields=u.searchParams.get('fields').split(',');calls.push(fields);ranges.push([u.searchParams.get('date_from'),u.searchParams.get('date_to')]);assert(fields.length<=9);assert.equal(u.hostname,'connectors.windsor.ai');assert.equal(u.pathname,'/snapchat');assert(!options?.method||options.method==='GET');
     let data;if(fields.includes('creative_media_url')){assert(!fields.includes('spend')&&!fields.includes('native_leads'));data=media;}
     else if(fields.includes('ad_squad_status'))data=[{...identity,ad_squad_status:'ACTIVE'}];
     else if(fields.includes('ad_name'))data=[...rows,{...identity,account_id:'another-account',campaign_id:'another-campaign',spend:999,native_leads:99}];
@@ -25,6 +25,7 @@ const media=[{...identity,creative_id:'creative-a',creative_media_url:'https://c
   const query={accountId:identity.account_id,since:'2026-12-01',until:'2026-12-09'};
   const overview=await windsorDirectOverview(query);assert.equal(overview.payload.campaigns.length,1);assert.equal(overview.payload.campaigns[0].leads,7);assert.equal(overview.payload.campaigns[0].costPerResult,50/7);assert.equal(overview.catalog[0].ads.length,2);assert.equal(overview.catalog[0].ads[0].adId,identity.ad_id);assert.equal(overview.catalog[0].ads[0].groupId,identity.ad_squad_id);assert.equal(overview.payload.campaigns[0].reach,null);
   const details=await windsorDirectCampaignDetails({...query,campaignId:identity.campaign_id});assert.equal(details.ads.length,2);assert.equal(details.ads[0].leads,5);assert.equal(details.ads[0].spend,30);assert.equal(details.ads[0].results,5);assert.equal(details.ads[0].kind,'video');assert.equal(details.ads[0].clicks,12);assert.equal(details.groups[0].adCount,2);assert.equal(details.groups[0].status,'ACTIVE');assert.equal(details.campaignMetrics.leads,7);assert.equal(details.period.since,'2026-12-01');assert.equal(calls.length,6);
+  const wide=await windsorDirectCatalog90();assert.equal(calls.length,7);assert.equal(calls[6].length,9);assert.equal((Date.parse(ranges[6][1])-Date.parse(ranges[6][0]))/86400000,89);assert.equal(wide.items.length,2);assert.equal(wide.items[0].ads.length,2);assert(!('spend' in wide.items[0].ads[0]));assert(!('native_leads' in wide.items[0].ads[0]));assert.equal(wide.items[0].campaign.objective,'');
   await assert.rejects(()=>windsorDirectCampaignDetails({...query,campaignId:'foreign-campaign'}),/غير متاحة/);
   const inconsistent=verifiedWindsorHierarchy([...rows,{...identity,ad_squad_id:'wrong-group'}]);assert(!inconsistent.rows.some(r=>r.ad_id===identity.ad_id));assert(inconsistent.omitted>0);
   const warnings=[];const fallback=buildWindsorSnapshot(rows,[],[],warnings);assert.equal(fallback.campaigns[0].leads,7);assert.equal(fallback.campaigns[0].spend,50);assert(warnings.length);assert.equal(fallback.campaigns[0].clicks,null);

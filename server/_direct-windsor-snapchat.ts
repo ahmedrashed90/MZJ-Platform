@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { windsorRows } from './_marketing-windsor-snapchat.js';
 import { validateCampaignReportRange } from '../shared/campaign-report.js';
 import { adMetric, adMediaUrl } from '../shared/campaign-ad-details.js';
+import type { AccountCatalog, CatalogItem } from './_ad-catalog-normalize.js';
 
 type Row = Record<string, unknown>;
 type Query = {accountId?: string; datePreset?: string; since?: string; until?: string; fresh?: boolean};
@@ -135,6 +136,27 @@ export function buildWindsorDetails(hierarchy:Row[], stats:Row[], groupMetadata:
   const groups=[...groupsIndex].map(([k,r])=>{const [,,groupId]=JSON.parse(k) as string[],g=groupInfo.get(k)||{};return {groupId,groupName:str(r.ad_squad_name)||groupId,status:str(g.ad_squad_status),startTime:str(g.ad_squad_start_date),endTime:str(g.ad_squad_end_date),adCount:ads.filter(a=>a.groupId===groupId).length};});
   if(!ads.length)warnings.push('لم يرجع Windsor إعلانات ذات معرفات مؤكدة لهذه الحملة في الفترة.');
   return {groups,ads};
+}
+// Broad discovery uses only the already-tested nine-field hierarchy query. Its
+// reporting metrics are deliberately discarded, and it never builds an overview.
+export async function windsorDirectCatalog90():Promise<AccountCatalog>{
+  const period=windsorDirectPeriod({datePreset:'last_90d'});
+  const verified=verifiedWindsorHierarchy(await read(WINDSOR_DIRECT_FIELDS.hierarchy,period));
+  const items=new Map<string,CatalogItem>();
+  for(const [k,r] of indexWindsorRows(verified.rows,campaignKey,['campaign'])){
+    const [accountId,campaignId]=JSON.parse(k) as string[];
+    items.set(k,{campaign:{accountId,id:campaignId,name:str(r.campaign),objective:''},groups:[],ads:[]});
+  }
+  for(const [k,r] of indexWindsorRows(verified.rows,groupKey,['ad_squad_name'])){
+    const [accountId,campaignId,groupId]=JSON.parse(k) as string[];
+    items.get(key(accountId,campaignId))?.groups.push({campaignId,groupId,groupName:str(r.ad_squad_name)});
+  }
+  for(const [k,r] of indexWindsorRows(verified.rows,adKey,['ad_name'])){
+    const [accountId,campaignId,groupId,adId]=JSON.parse(k) as string[];
+    const item=items.get(key(accountId,campaignId)),group=item?.groups.find(g=>g.groupId===groupId);
+    if(group)item!.ads.push({...group,adId,name:str(r.ad_name)});
+  }
+  return {items:[...items.values()],incomplete:verified.omitted>0};
 }
 export async function windsorDirectOverview(query:Query){
   const period=windsorDirectPeriod(query), data=await snapshot(period,Boolean(query.fresh));

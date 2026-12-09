@@ -83,7 +83,7 @@ export function destinationTrackingRef(value:unknown) {
   try {const url=new URL(text(value));return url.protocol==='https:'&&/^\/forms\/[a-z0-9-]+\/?$/.test(url.pathname)?trackingRef(url.searchParams.get('mzj_ref')):'';}catch{return '';}
 }
 // Catalog contains provider-verified relationships, not inferred from customers or vehicle names.
-export async function syncTrackingCatalog(sql:Sql,providerInput:string,accountInput:string,campaignInput:string,details:any,campaignName='',objective='') {
+export async function syncTrackingCatalog(sql:Sql,providerInput:string,accountInput:string,campaignInput:string,details:any,campaignName='',objective='',discoveryOnly=false) {
   const provider=trackingProvider(providerInput==='youtube'?'google':providerInput);
   if(!provider||!await trackingReady(sql))return;
   const account=trackingId(accountInput,'account',provider),campaign=trackingId(campaignInput,'campaign',provider);
@@ -107,7 +107,8 @@ export async function syncTrackingCatalog(sql:Sql,providerInput:string,accountIn
       creative_id=coalesce(nullif(excluded.creative_id,''),marketing.ad_tracking_catalog.creative_id),
       objective=coalesce(nullif(excluded.objective,''),marketing.ad_tracking_catalog.objective),
       destination_url=coalesce(nullif(excluded.destination_url,''),marketing.ad_tracking_catalog.destination_url),
-      destination_ref=case when excluded.destination_url<>'' then excluded.destination_ref else marketing.ad_tracking_catalog.destination_ref end,refreshed_at=now()`;
+      destination_ref=case when excluded.destination_url<>'' then excluded.destination_ref else marketing.ad_tracking_catalog.destination_ref end,refreshed_at=now()
+      where not ${discoveryOnly}`;
     const destinations=chunk.filter(r=>r.destination_ref).map(r=>({ref:r.destination_ref,provider:r.provider,account_id:r.account_id,campaign_id:r.campaign_id,group_id:r.group_id,ad_id:r.ad_id}));
     if(destinations.length) await sql`insert into marketing.ad_tracking_form_destinations ${sql(destinations,'ref','provider','account_id','campaign_id','group_id','ad_id')} on conflict do nothing`;
   }

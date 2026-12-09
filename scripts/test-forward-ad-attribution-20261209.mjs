@@ -35,4 +35,14 @@ const id='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 await recordForwardAdEvent(sql,'tiktok-snapchat',a.eventId,a.payload,'snapchat_lead',{id,created_at:before},null,false);assert.ok(!queries.some(q=>q.includes('insert into marketing.ad_tracking_events')));
 queries.length=0;await recordForwardAdEvent(sql,'tiktok-snapchat',a.eventId,a.payload,'snapchat_lead',{id,created_at:date},{id,opened_at:date,metadata:{eventKey:a.eventId}},true);assert.ok(queries.some(q=>q.includes('insert into marketing.ad_tracking_events')));assert.ok(!queries.some(q=>/update crm\.|delete from crm\.|insert into crm\./i.test(q)));
 queries.length=0;await recordForwardAdEvent(sql,'tiktok-snapchat',a.eventId,{...a.payload,leadCreatedAt:before},'snapchat_lead',{id,created_at:date},null,false);assert.ok(!queries.some(q=>q.includes('insert into marketing.ad_tracking_events')));
+const catalogQueries=[];
+const catalogSql=(parts,...args)=>{
+  if(!Array.isArray(parts)||!Object.prototype.hasOwnProperty.call(parts,'raw'))return {rows:parts};
+  const q=parts.join('?');catalogQueries.push({q,args});if(q.includes('to_regclass'))return [{ready:true}];if(q.includes('insert into marketing.ad_tracking_catalog'))return [];throw Error(q);
+};
+const catalogDetails={groups:[{groupId:'group-a',groupName:'Group A'}],ads:[{groupId:'group-a',groupName:'Group A',adId:'ad-a',name:'Ad A'}]};
+await track.exports.syncTrackingCatalog(catalogSql,'snapchat','account-a','campaign-a',catalogDetails,'Campaign A','',true);
+let insert=catalogQueries.find(x=>x.q.includes('insert into marketing.ad_tracking_catalog'));assert(insert.q.includes('where not ?'));assert.equal(insert.args.at(-1),true);assert.equal(insert.args[0].rows.length,3);
+catalogQueries.length=0;await track.exports.syncTrackingCatalog(catalogSql,'snapchat','account-a','campaign-a',catalogDetails,'Campaign A');insert=catalogQueries.find(x=>x.q.includes('insert into marketing.ad_tracking_catalog'));assert.equal(insert.args.at(-1),false);
+assert(!catalogQueries.some(x=>/update crm\.|delete from crm\.|insert into crm\.|insert into marketing\.ad_tracking_events/i.test(x.q)));
 console.log('PASS forward-only activation, native IDs as strings, Meta prefixes, Snap hierarchy, TikTok missing IDs, stable event IDs across sheets, no historical writes, valid form refs.');

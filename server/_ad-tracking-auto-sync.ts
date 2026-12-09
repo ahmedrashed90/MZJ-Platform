@@ -1,4 +1,4 @@
-import { withAdSyncDeadline } from './_ad-sync-deadline.js';
+import { adSyncTimeout, withAdSyncDeadline } from './_ad-sync-deadline.js';
 import { createHash } from 'node:crypto';
 import type { VercelRequest } from '@vercel/node';
 import { tryWithDatabaseAdvisoryLock } from './_db.js';
@@ -7,7 +7,7 @@ import { metaAdsOverview, metaCatalogAccounts } from './_direct-meta.js';
 import { tiktokAdsOverview, tiktokCatalogAccounts } from './_direct-tiktok-ads.js';
 import { googleAdsOverview, googleCatalogAccounts } from './_direct-google-ads.js';
 import { snapchatAdsOverview, snapchatCatalogAccounts } from './_direct-snapchat.js';
-import { windsorDirectEnabled, windsorDirectOverview } from './_direct-windsor-snapchat.js';
+import { windsorDirectEnabled, windsorDirectOverview, windsorDirectCatalog90 } from './_direct-windsor-snapchat.js';
 import { syncTrackingCatalog, trackingStart } from './_forward-ad-tracking.js';
 import { rotateCatalogWork, type AccountCatalog } from './_ad-catalog-normalize.js';
 
@@ -17,7 +17,7 @@ type Snapshot=Record<string,any>;
 const canonical=(p:DirectProvider):Provider=>p==='youtube'?'google':p;
 const store=(p:Provider):DirectStoreKey=>p==='google'?'google_ads':p==='tiktok'?'tiktok_ads':p;
 const lockKey=(p:Provider)=>`marketing:ad-tracking-auto-sync:${p}`;
-const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const day=(date=new Date())=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
 const toIso=(v:unknown)=>v instanceof Date?v.toISOString():typeof v==='string'?v:'';
 const defaultPeriod=(q:Query)=>!q.since&&!q.until&&(!q.datePreset||q.datePreset==='last_30d');
 const defaultQuery=(q:Query)=>defaultPeriod(q)&&(!q.adAccountId||q.adAccountId==='all');
@@ -118,6 +118,64 @@ async function recordAttempt(sql:Sql,p:Provider,key:string){
     catalog_at=case when marketing.ad_tracking_sync_state.connection_key=excluded.connection_key then marketing.ad_tracking_sync_state.catalog_at else null end,
     connection_key=excluded.connection_key`;
 }
+type KnownWindsorIdentity={account_id:string;campaign_id:string;group_id:string;ad_id:string};
+/** Wide discovery is additive. Reject conflicting parents across both the wide
+ * response and the already verified catalog; don't replace newer names. */
+export function excludeConflictingWideParents(catalog:AccountCatalog,known:KnownWindsorIdentity[]):AccountCatalog{
+  const groups=new Map<string,Set<string>>(),ads=new Map<string,Set<string>>();
+  const tuple=(...ids:string[])=>JSON.stringify(ids);
+  const add=(map:Map<string,Set<string>>,id:string,parent:string)=>{if(!id)return;const set=map.get(id)||new Set<string>();set.add(parent);map.set(id,set);};
+  const addKnown=(account:string,campaign:string,group:string,ad='')=>{
+    add(groups,group,tuple(account,campaign));add(ads,ad,tuple(account,campaign,group));
+  };
+  for(const row of known)addKnown(row.account_id,row.campaign_id,row.group_id,row.ad_id);
+  for(const item of catalog.items){for(const g of item.groups)addKnown(item.campaign.accountId,item.campaign.id,g.groupId);for(const a of item.ads)addKnown(item.campaign.accountId,item.campaign.id,a.groupId,a.adId);}
+  let incomplete=catalog.incomplete;
+  const items=catalog.items.map(item=>{
+    const safeGroups=item.groups.filter(g=>groups.get(g.groupId)?.size===1);
+    const safeIds=new Set(safeGroups.map(g=>g.groupId));
+    const safeAds=item.ads.filter(a=>safeIds.has(a.groupId)&&ads.get(a.adId)?.size===1);
+    incomplete||=safeGroups.length!==item.groups.length||safeAds.length!==item.ads.length;
+    return {...item,groups:safeGroups,ads:safeAds};
+  });
+  return {items,incomplete};
+}
+const WIDE_RETRY_MS=2*60*60_000;
+export function windsorWideDue(state:any,key:string,now=new Date()){
+  if(!state||state.wide_connection_key!==key)return true;
+  const success=Date.parse(toIso(state.wide_catalog_at));
+  if(state.wide_catalog_status==='success'&&Number.isFinite(success)&&day(new Date(success))===day(now))return false;
+  const attempt=Date.parse(toIso(state.wide_last_attempt_at));
+  return !Number.isFinite(attempt)||now.getTime()-attempt>=WIDE_RETRY_MS;
+}
+async function syncWindsorWideIfDue(sql:Sql,key:string){
+  // Independent status: a failed 90-day lookup does not poison 30-day reports.
+  const [prior]=await sql<any[]>`select wide_connection_key,wide_catalog_at,wide_last_attempt_at,wide_catalog_status from marketing.ad_tracking_sync_state where provider='snapchat' and connection_key=${key}`;
+  if(!prior||!windsorWideDue(prior,key))return {status:'skipped'};
+  await sql`update marketing.ad_tracking_sync_state set
+    wide_catalog_at=case when wide_connection_key=${key} then wide_catalog_at else null end,
+    wide_last_attempt_at=now(),wide_catalog_status='running',wide_connection_key=${key}
+    where provider='snapchat' and connection_key=${key}`;
+  const counts={campaigns:0,groups:0,ads:0};
+  let status='success';
+  try{
+    const broad=await windsorDirectCatalog90();
+    if(key!==await connectionKey(sql,'snapchat'))throw new Error('connection changed');
+    const known=await sql<KnownWindsorIdentity[]>`select account_id,campaign_id,group_id,ad_id from marketing.ad_tracking_catalog where provider='snapchat' and group_id<>''`;
+    const safe=excludeConflictingWideParents(broad,known);
+    for(const item of safe.items){
+      adSyncTimeout(1); // respect the shared scheduled execution budget
+      await syncTrackingCatalog(sql,'snapchat',item.campaign.accountId,item.campaign.id,item,item.campaign.name,item.campaign.objective,true);
+      counts.campaigns++;counts.groups+=item.groups.length;counts.ads+=item.ads.length;
+    }
+    if(safe.incomplete||(!counts.ads&&known.some(r=>Boolean(r.ad_id))))status='partial';
+  }catch{status='partial';}
+  await sql`update marketing.ad_tracking_sync_state set
+    wide_catalog_at=case when ${status}='success' then now() else wide_catalog_at end,
+    wide_catalog_status=${status},wide_campaign_count=${counts.campaigns},wide_group_count=${counts.groups},wide_ad_count=${counts.ads}
+    where provider='snapchat' and connection_key=${key} and wide_connection_key=${key}`;
+  return {status,...counts};
+}
 export async function runAdTrackingSync(sql:Sql,request:VercelRequest,p:Provider){
   if(process.env.AD_TRACKING_AUTO_SYNC_ENABLED==='false')return {ok:true,provider:p,skipped:'disabled'};
   if(!await autoSyncReady(sql)||!await trackingStart(sql))return {ok:false,provider:p,skipped:'schema_or_activation_missing'};
@@ -128,6 +186,7 @@ export async function runAdTrackingSync(sql:Sql,request:VercelRequest,p:Provider
     await recordAttempt(sql,p,key);
     const start=Date.now(),expectedDay=day(),counts={campaigns:0,groups:0,ads:0};
     let errors=0,incomplete=false,overviewSaved=false;
+    let wide:Awaited<ReturnType<typeof syncWindsorWideIfDue>>|undefined;
     // Stop starting new accounts well before the existing 120s Vercel function limit.
     const canStart=()=>Date.now()-start<65_000;
     const consume=async(catalog:AccountCatalog)=>{
@@ -164,7 +223,12 @@ export async function runAdTrackingSync(sql:Sql,request:VercelRequest,p:Provider
     await sql`update marketing.ad_tracking_sync_state set catalog_at=case when ${status}='success' then now() else catalog_at end,
       catalog_status=${status},campaign_count=${counts.campaigns},group_count=${counts.groups},ad_count=${counts.ads},error_count=${errors}
       where provider=${p} and connection_key=${key}`;
-    return {ok:errors===0&&!incomplete,provider:p,status,...counts,errors,incomplete,overviewSaved,elapsedMs:Date.now()-start};
+    // Finish and persist the ordinary cycle first. On the first eligible cycle
+    // each Riyadh day, run broad identity discovery using the same provider lock.
+    if(p==='snapchat'&&windsorDirectEnabled()&&canStart()){
+      try{wide=await syncWindsorWideIfDue(sql,key);}catch{wide={status:'unavailable'};}
+    }
+    return {ok:errors===0&&!incomplete,provider:p,status,...counts,errors,incomplete,overviewSaved,...(wide?{wide}:{}),elapsedMs:Date.now()-start};
   }));
   return lock.acquired?lock.result:{ok:true,provider:p,skipped:'in_progress'};
 }
