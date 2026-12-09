@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { catalogHierarchy, rotateCatalogWork, catalogId, type AccountCatalog } from "./_ad-catalog-normalize.js";
 import type { VercelRequest } from "@vercel/node";
 import type { SessionUser } from "./_auth.js";
 import { googleAdsCustomerId, googleAdsDiscover, googleAdsSearch } from "./_google-ads-api.js";
@@ -448,4 +449,28 @@ export async function googleAdsCampaignDetails(sql: Sql, query: { accountId: str
   if (incomplete) warnings.push("الحملة تحتوي على صفحات إضافية لم تُحمّل؛ المعروض جزء من الإعلانات.");
   return { ok: true, platform: "youtube" as const, campaignId, accountId, campaignName:clean(parent.name), objective:clean(parent.advertisingChannelType), currency: account.currency, period,
     groups: [...groups.values()], ads, warnings: [...new Set(warnings)], incomplete };
+}
+
+/** Google account-wide identity queries intentionally exclude date filters and metrics. */
+export async function googleCatalogAccounts(sql:Sql,consume:(catalog:AccountCatalog)=>Promise<void>,canStart:()=>boolean){
+  const {accessToken}=await googleAdsAccess(sql),{accounts,warnings}=await loadAccounts(accessToken);
+  let errors=0,incomplete=warnings.some(w=>!/not yet enabled|has been deactivated|CUSTOMER_NOT_ENABLED/i.test(w));
+  for(const account of rotateCatalogWork(accounts,a=>a.id)){
+    if(!canStart()){incomplete=true;break;}
+    const accountId=account.id;
+    try{
+      const read=(q:string)=>googleAdsSearch(accessToken,accountId,q,account.loginId,CAMPAIGN_PAGES);
+      const [campaigns,groups,ads]=await Promise.all([
+        read("SELECT campaign.id, campaign.name, campaign.advertising_channel_type FROM campaign WHERE campaign.status != 'REMOVED'"),
+        read("SELECT campaign.id, ad_group.id, ad_group.name FROM ad_group WHERE ad_group.status != 'REMOVED'"),
+        read("SELECT campaign.id, ad_group.id, ad_group.name, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines FROM ad_group_ad WHERE ad_group_ad.status != 'REMOVED'")
+          .catch(()=>read("SELECT campaign.id, ad_group.id, ad_group.name, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.final_urls FROM ad_group_ad WHERE ad_group_ad.status != 'REMOVED'"))
+      ]);
+      const catalog=catalogHierarchy(campaigns.rows.map(r=>{const c=object(r.campaign);return {accountId,id:catalogId(c.id),name:clean(c.name),objective:clean(c.advertisingChannelType)};}),
+        groups.rows.map(r=>({campaignId:catalogId(object(r.campaign).id),groupId:catalogId(object(r.adGroup).id),groupName:clean(object(r.adGroup).name)})),
+        ads.rows.map(r=>{const a=object(object(r.adGroupAd).ad);const headlines=object(a.responsiveSearchAd).headlines;return {campaignId:catalogId(object(r.campaign).id),groupId:catalogId(object(r.adGroup).id),groupName:clean(object(r.adGroup).name),adId:catalogId(a.id),name:clean(a.name)||clean(Array.isArray(headlines)?object(headlines[0]).text:''),creativeId:catalogId(a.id),destinationUrl:clean(Array.isArray(a.finalUrls)?a.finalUrls[0]:'')};}));
+      catalog.incomplete||=campaigns.incomplete||groups.incomplete||ads.incomplete;await consume(catalog);incomplete||=catalog.incomplete;
+    }catch{errors++;}
+  }
+  return {errors,incomplete};
 }

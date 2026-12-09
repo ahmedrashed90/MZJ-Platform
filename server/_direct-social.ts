@@ -1,3 +1,4 @@
+import { adSyncTimeout } from './_ad-sync-deadline.js';
 import crypto from "node:crypto";
 import type { VercelRequest } from "@vercel/node";
 import type { SessionUser } from "./_auth.js";
@@ -419,7 +420,7 @@ export async function updatePost(sql: Sql, id: string, patch: {
 
 export async function fetchJson(url: string, init?: RequestInit & { timeoutMs?: number }) {
   const { timeoutMs = 20000, ...rest } = init || {};
-  const response = await fetch(url, { ...rest, signal: AbortSignal.timeout(timeoutMs) });
+  const response = await fetch(url, { ...rest, signal: AbortSignal.timeout(adSyncTimeout(timeoutMs)) });
   const text = await response.text();
   let payload: any = {};
   try { payload = text ? JSON.parse(text) : {}; } catch { payload = { raw: text.slice(0, 300) }; }

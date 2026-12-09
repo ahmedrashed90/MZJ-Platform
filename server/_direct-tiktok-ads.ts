@@ -1,3 +1,4 @@
+import { catalogHierarchy, rotateCatalogWork, catalogId, type AccountCatalog } from "./_ad-catalog-normalize.js";
 import type { VercelRequest } from "@vercel/node";
 import type { SessionUser } from "./_auth.js";
 import {
@@ -476,4 +477,25 @@ export async function tiktokAdsCampaignDetails(sql: Sql, request: VercelRequest,
   if (incomplete) warnings.push("الحملة تحتوي على صفحات إضافية لم تُحمّل؛ المعروض جزء من الإعلانات أو الإحصائيات.");
   return { ok: true, platform: "tiktok" as const, campaignId, accountId, campaignName:clean(campaign.campaign_name), objective, currency: account.currency,
     period, groups: [...groups.values()], ads, warnings: [...new Set(warnings)], incomplete };
+}
+
+/** Authorized advertiser hierarchy, independent of delivery dates and metrics. */
+export async function tiktokCatalogAccounts(sql:Sql,consume:(catalog:AccountCatalog)=>Promise<void>,canStart:()=>boolean){
+  const row=await loadConnection(sql,'tiktok_ads');if(!row?.connected||!row.access_token_encrypted)throw new Error('TikTok ads disconnected');
+  const token=decryptSecret(row.access_token_encrypted),accounts=await listAuthorizedAdvertisers(token);
+  let errors=0,incomplete=false;
+  for(const account of rotateCatalogWork(accounts,a=>a.id)){
+    if(!canStart()){incomplete=true;break;}
+    const accountId=account.id;if(!/^\d{5,32}$/.test(accountId))continue;
+    try{
+      const params={advertiser_id:accountId};
+      const [campaigns,groups,ads]=await Promise.all([
+        directTikTokPages('/campaign/get/',token,params,100,10),directTikTokPages('/adgroup/get/',token,params,100,10),directTikTokPages('/ad/get/',token,params,100,10)]);
+      const catalog=catalogHierarchy(campaigns.rows.map(c=>({accountId,id:catalogId(c.campaign_id),name:clean(c.campaign_name),objective:clean(c.objective_type||c.objective)})),
+        groups.rows.map(g=>({campaignId:catalogId(g.campaign_id),groupId:catalogId(g.adgroup_id),groupName:clean(g.adgroup_name)})),
+        ads.rows.map(a=>({campaignId:catalogId(a.campaign_id),groupId:catalogId(a.adgroup_id),groupName:'',adId:catalogId(a.ad_id),name:clean(a.ad_name),creativeId:catalogId(a.video_id||array(a.image_ids)[0]||a.tiktok_item_id),destinationUrl:directMediaUrl(a.landing_page_url||a.website_url)})));
+      catalog.incomplete||=campaigns.incomplete||groups.incomplete||ads.incomplete;await consume(catalog);incomplete||=catalog.incomplete;
+    }catch{errors++;}
+  }
+  return {errors,incomplete};
 }

@@ -1,3 +1,4 @@
+import { adSyncTimeout } from './_ad-sync-deadline.js';
 /** Google Ads REST access. No developer-token header is required after the 2026 sunset. */
 const BASE = 'https://googleads.googleapis.com/v26';
 const clean = (value: unknown) => String(value ?? '').trim();
@@ -35,7 +36,7 @@ export async function googleAdsRequest(accessToken: string, endpoint: string, op
   const response = await fetch(`${BASE}${endpoint}`, {
     method: options.method || 'GET', headers,
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-    signal: AbortSignal.timeout(22_000),
+    signal: AbortSignal.timeout(adSyncTimeout(22_000)),
   });
   const payload: any = await response.json().catch(() => ({}));
   if (!response.ok || payload?.error) {

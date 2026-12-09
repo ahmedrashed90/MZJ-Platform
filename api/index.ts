@@ -44,6 +44,7 @@ import crmContactsHandler from "../server/crm/contacts.js";
 import crmMergeContactsHandler from "../server/crm/merge-contacts.js";
 import crmSalesHandler from "../server/crm/sales.js";
 import internalAutomationJobHandler from "../server/internal/automation-job.js";
+import { adTrackingCron } from "../server/internal/ad-tracking-sync.js";
 import internalAttendanceTickHandler from "../server/internal/attendance-tick.js";
 import internalMetaEngagementSyncHandler from "../server/internal/meta-engagement-sync.js";
 import internalMarketingPublishTickHandler from "../server/internal/marketing-publish-tick.js";
@@ -147,6 +148,10 @@ const routes = new Map<string, ApiHandler>([
   ["integrations/lead-sources", leadSourcesIntegrationHandler],
   ["internal/automation-job", internalAutomationJobHandler],
   ["internal/attendance-tick", internalAttendanceTickHandler],
+  ["internal/ad-tracking-sync/meta", adTrackingCron("meta")],
+  ["internal/ad-tracking-sync/tiktok", adTrackingCron("tiktok")],
+  ["internal/ad-tracking-sync/google", adTrackingCron("google")],
+  ["internal/ad-tracking-sync/snapchat", adTrackingCron("snapchat")],
   ["internal/meta-engagement-sync", internalMetaEngagementSyncHandler],
   ["internal/marketing-publish-tick", internalMarketingPublishTickHandler],
   ["internal/marketing-sms-tick",internalMarketingSmsTickHandler],

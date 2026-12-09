@@ -11,6 +11,7 @@ const files = {
   youtube: await read("server/_direct-youtube.ts"),
   googleAds: await read("server/_direct-google-ads.ts"),
   googleAdsApi: await read("server/_google-ads-api.ts"),
+  autoSync: await read("server/_ad-tracking-auto-sync.ts"),
   handler: await read("server/marketing/direct-publish.ts"),
   api: await read("api/index.ts"),
   permissions: await read("server/_api-permissions.ts"),
@@ -119,7 +120,7 @@ expect("Google Ads expands manager accounts through the shared helper and skips 
 expect("Existing Google Ads platform connection untouched", !files.googleAds.includes("platform_connections") && !files.googleAds.includes("_marketing-google-ads") && files.googleAdsApi.includes("googleAdsDiscover") && !files.googleAdsApi.includes("direct_social"));
 expect("Google Ads callback route + permissions", files.api.includes('["google-ads/callback", directSocialCallback("google_ads")]') && files.permissions.includes('route === "google-ads/callback"'));
 expect("Google Ads schema allows provider", (files.social.match(/'tiktok','snapchat','meta','tiktok_ads','youtube','google_ads'/g) || []).length >= 6 && files.social.includes('"google_ads"'));
-expect("Google Ads wired in handler", ["startGoogleAdsOAuth", "completeGoogleAdsCallback", "disconnectGoogleAds", "googleAdsOverview", "google_ads_connect", "google_ads_disconnect"].every((token) => files.handler.includes(token)));
+expect("Google Ads wired in handler", ["startGoogleAdsOAuth", "completeGoogleAdsCallback", "disconnectGoogleAds", "google_ads_connect", "google_ads_disconnect", "adCampaignOverview"].every((token) => files.handler.includes(token)) && files.autoSync.includes("googleAdsOverview(sql,request,opts)"));
 expect("Google Ads connect needs connections.manage", files.handler.includes('"google_ads_connect", "google_ads_disconnect"]);'));
 expect("Google Ads UI connection + campaign drill-down", files.page.includes("google_ads_connect") && files.page.includes("google_ads_disconnect") && files.page.includes('provider === "youtube" ? "google_ads" : "tiktok_ads"') && !files.page.includes('disabled={provider === "youtube"}') && files.page.includes('provider: "meta" | "tiktok" | "youtube"'));
 expect("Google Ads ad-group/ad drill-down is read-only and wired", files.googleAds.includes("googleAdsCampaignDetails") && files.googleAds.includes("FROM ad_group_ad") && files.googleAds.includes("FROM ad_group WHERE") && files.handler.includes("googleAdsCampaignDetails(sql, query)"));

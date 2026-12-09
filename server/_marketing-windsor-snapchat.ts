@@ -1,3 +1,4 @@
+import { adSyncTimeout } from './_ad-sync-deadline.js';
 /** Snapchat Ads -> Windsor.ai read-only campaign totals.
  * Windsor supplies DAILY rows. This adapter returns exactly one row per
  * account/campaign for the selected inclusive range, never one row per date.
@@ -108,7 +109,7 @@ export async function windsorRows(key: string, from: string, to: string, fields:
     if (interval) url.searchParams.set('refresh_interval', interval);
   }
   let response: Response;
-  try { response = await fetch(url, { headers: { Accept: 'application/json' }, cache: fresh ? 'no-store' : 'default', redirect: 'manual', signal: AbortSignal.timeout(22_000) }); }
+  try { response = await fetch(url, { headers: { Accept: 'application/json' }, cache: fresh ? 'no-store' : 'default', redirect: 'manual', signal: AbortSignal.timeout(adSyncTimeout(22_000)) }); }
   catch { throw new Error('تعذر الوصول لخدمة Windsor.ai أو انتهت المهلة'); }
   // Never include the upstream URL, query, headers or full error body: API key is in the URL.
   if (!response.ok) throw new Error(`Windsor.ai HTTP ${response.status} - تحقق من صلاحية مفتاح API والاشتراك`);

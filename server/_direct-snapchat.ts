@@ -1,3 +1,4 @@
+import { catalogHierarchy, rotateCatalogWork, type AccountCatalog } from "./_ad-catalog-normalize.js";
 import crypto from "node:crypto";
 import type { VercelRequest } from "@vercel/node";
 import type { SessionUser } from "./_auth.js";
@@ -451,7 +452,7 @@ export async function disconnectSnapchat(sql: Sql, user: SessionUser) {
 /** Native Snapchat campaign hierarchy, strictly GET and scoped to the selected account.
  * Lifetime metrics match the existing Snapchat campaign list. Missing stats remain null.
  */
-export async function snapchatAdsCampaignDetails(sql:Sql, query:{accountId:string;campaignId:string}) {
+export async function snapchatAdsCampaignDetails(sql:Sql, query:{accountId:string;campaignId:string;identityOnly?:boolean}) {
   const accountId=clean(query.accountId),campaignId=clean(query.campaignId);
   if(!/^[a-zA-Z0-9-]{8,80}$/.test(accountId)||!/^[a-zA-Z0-9-]{8,80}$/.test(campaignId))throw new Error('معرف حملة سناب غير صالح');
   const {accessToken}=await snapAccess(sql), organizationId=await adsOrganizationId(accessToken);
@@ -490,7 +491,8 @@ export async function snapchatAdsCampaignDetails(sql:Sql, query:{accountId:strin
       const adId=clean(ad.id),groupId=clean(ad.ad_squad_id),group=groupById.get(groupId);
       if(group)group.adCount++;else {incomplete=true;return null;}
       let stats:Record<string,any>={};
-      if(i+index<40){try{const payload=await snapGet(ADS_API,`/v1/ads/${encodeURIComponent(adId)}/stats`,accessToken,{granularity:'TOTAL',fields:'impressions,swipes,spend,video_views'});stats=object(object(object(array(payload?.total_stats)[0]).total_stat).stats);}catch{incomplete=true;}}
+      if(query.identityOnly){/* scheduled identity-only read */}
+      else if(i+index<40){try{const payload=await snapGet(ADS_API,`/v1/ads/${encodeURIComponent(adId)}/stats`,accessToken,{granularity:'TOTAL',fields:'impressions,swipes,spend,video_views'});stats=object(object(object(array(payload?.total_stats)[0]).total_stat).stats);}catch{incomplete=true;}}
       else incomplete=true;
       const spend=metric(stats,'spend'),impressions=metric(stats,'impressions'),clicks=metric(stats,'swipes');
       return {adId,name:clean(ad.name)||adId,groupId,groupName:group.groupName,status:clean(ad.status),creativeId:clean(ad.creative_id),kind:'unknown',thumbnailUrl:'',mediaUrls:[],videoUrl:'',createdAt:clean(ad.created_at),updatedAt:clean(ad.updated_at),spend:spend===null?null:spend/1_000_000,impressions,clicks,reach:null,leads:null,results:null,resultLabel:'النتائج',videoViews:metric(stats,'video_views'),interactions:null,ctr:impressions&&clicks!==null?100*clicks/impressions:null,costPerResult:null};
@@ -499,4 +501,36 @@ export async function snapchatAdsCampaignDetails(sql:Sql, query:{accountId:strin
   if(incomplete)warnings.push('بعض مؤشرات أو تفاصيل سناب غير متاحة؛ القيم المفقودة ليست صفرًا.');
   warnings.push('معاينة الكرييتيف ورابط الوجهة غير متاحين في هذا المسار؛ استخدم الربط اليدوي الموثق عند الحاجة.');
   return {ok:true,platform:'snapchat',accountId,campaignId,currency:clean(account.currency),campaignName:clean(parent.name),objective:clean(parent.objective),period:{kind:'preset',preset:'maximum',lifetime:true},groups,ads:ads.filter(Boolean),warnings,incomplete};
+}
+
+/** Native Snapchat fallback when Windsor is not configured. No stats reads. */
+export async function snapchatCatalogAccounts(sql:Sql,consume:(catalog:AccountCatalog)=>Promise<void>,canStart:()=>boolean){
+  const {accessToken}=await snapAccess(sql),organizationId=await adsOrganizationId(accessToken);
+  const payload=await snapGet(ADS_API,`/v1/organizations/${encodeURIComponent(organizationId)}/adaccounts`,accessToken);
+  const accounts=array(payload?.adaccounts).map(item=>object(item?.adaccount));
+  let errors=0,incomplete=Boolean(payload?.paging?.next_link||payload?.next_link);
+  for(const account of rotateCatalogWork(accounts,a=>clean(a.id))){
+    if(!canStart()){incomplete=true;break;}
+    const accountId=clean(account.id);if(!accountId)continue;
+    let next=`/v1/adaccounts/${encodeURIComponent(accountId)}/campaigns`;
+    const campaigns:any[]=[];
+    try{
+      for(let page=0;page<5&&next;page++){
+        const result=await snapGet(ADS_API,next,accessToken);
+        campaigns.push(...array(result?.campaigns).map(item=>object(item?.campaign)));
+        const link=clean(result?.paging?.next_link||result?.next_link);next='';
+        if(link){const url=new URL(link,ADS_API);if(url.origin!==ADS_API){incomplete=true;break;}next=url.href;}
+      }
+      if(next)incomplete=true;
+      for(const campaign of rotateCatalogWork(campaigns,c=>clean(c.id))){
+        if(!canStart()){incomplete=true;break;}
+        const campaignId=clean(campaign.id);if(!campaignId)continue;
+        try{const details=await snapchatAdsCampaignDetails(sql,{accountId,campaignId,identityOnly:true});
+          const catalog=catalogHierarchy([{accountId,id:campaignId,name:details.campaignName,objective:details.objective}],details.groups.map(g=>({...g,campaignId})),details.ads.map(a=>({...a,campaignId})));
+          catalog.incomplete||=details.incomplete;await consume(catalog);incomplete||=catalog.incomplete;
+        }catch{errors++;}
+      }
+    }catch{errors++;}
+  }
+  return {errors,incomplete};
 }

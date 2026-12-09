@@ -1527,6 +1527,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
         </div>
       </div>
 
+      {data?.autoSync ? <p className="dp-muted">{data.autoSync.source === "cache" ? "بيانات الحملات المحفوظة" : "بيانات الحملات"}{data.autoSync.overviewAt ? ` · آخر قراءة: ${new Date(data.autoSync.overviewAt).toLocaleString("ar-SA",{timeZone:"Asia/Riyadh",calendar:"gregory"})}` : ""}{data.autoSync.catalogAt ? ` · آخر مزامنة مكتملة للمعرفات: ${new Date(data.autoSync.catalogAt).toLocaleString("ar-SA",{timeZone:"Asia/Riyadh",calendar:"gregory"})}` : ""}{data.autoSync.status === "partial" ? " · المزامنة جزئية" : data.autoSync.status === "running" ? " · جارٍ التحديث" : ""}</p> : null}
       {windsor ? <p className="dp-muted">{data?.source === "windsor" ? "حملات Snapchat عبر Windsor.ai — قراءة فقط. الليدات هي تسجيلات النموذج الأصلي في سناب؛ نتائج CRM منفصلة في تفاصيل الحملة." : "قراءة حملات Snapchat عبر Windsor.ai"}</p> : null}
       {adsConnection ? <AdsConnection kind={adsConnectionKind} connection={adsConnection} onChanged={reloadAll} /> : null}
       {adsConnection && !adsConnection.connected ? null : (

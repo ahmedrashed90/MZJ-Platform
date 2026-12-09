@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { catalogHierarchy, rotateCatalogWork, catalogId, type AccountCatalog } from "./_ad-catalog-normalize.js";
 import type { VercelRequest } from "@vercel/node";
 import type { SessionUser } from "./_auth.js";
 import { createDownloadUrl, headMediaObject } from "./_media-storage.js";
@@ -769,4 +770,29 @@ export async function metaAdsCampaignDetails(sql: Sql, query: DirectMetaCampaign
   if (incomplete) warnings.push("هناك صفحات إضافية من إعلانات أو مجموعات Meta لم تُحمّل؛ البيانات المعروضة جزئية.");
   return { ok: true, platform: "meta" as const, accountId, campaignId, campaignName:clean(parent.name), objective:clean(parent.objective), currency: clean(account.currency), period: time.period,
     groups: [...groupMap.values()], ads, warnings, incomplete };
+}
+
+/** Scheduled account-level identity discovery; no insights or video previews. */
+export async function metaCatalogAccounts(sql:Sql, consume:(catalog:AccountCatalog)=>Promise<void>, canStart:()=>boolean) {
+  const {userToken}=await metaAccess(sql);if(!userToken)throw new Error('Meta ads_read unavailable');
+  const accounts=await graphDetailsPages('/me/adaccounts',userToken,{fields:'id'},8);
+  let errors=0,incomplete=accounts.incomplete;
+  for(const account of rotateCatalogWork(accounts.rows,a=>catalogId(a.id))){
+    if(!canStart()){incomplete=true;break;}
+    const accountId=catalogId(account.id);if(!/^act_\d{5,32}$/.test(accountId))continue;
+    try{
+      const [campaigns,groups,ads]=await Promise.all([
+        graphDetailsPages(`/${accountId}/campaigns`,userToken,{fields:'id,name,objective'}),
+        graphDetailsPages(`/${accountId}/adsets`,userToken,{fields:'id,name,campaign_id'}),
+        graphDetailsPages(`/${accountId}/ads`,userToken,{fields:'id,name,campaign_id,adset_id,creative{id,object_story_spec}'})
+          .catch(()=>graphDetailsPages(`/${accountId}/ads`,userToken,{fields:'id,name,campaign_id,adset_id,creative{id}'})),
+      ]);
+      const catalog=catalogHierarchy(campaigns.rows.map(c=>({accountId,id:catalogId(c.id),name:clean(c.name),objective:clean(c.objective)})),
+        groups.rows.map(g=>({campaignId:catalogId(g.campaign_id),groupId:catalogId(g.id),groupName:clean(g.name)})),
+        ads.rows.map(a=>{const creative=object(a.creative),story=object(creative.object_story_spec),link=object(story.link_data),video=object(story.video_data);return {campaignId:catalogId(a.campaign_id),groupId:catalogId(a.adset_id),groupName:'',adId:catalogId(a.id),name:clean(a.name),creativeId:catalogId(creative.id),destinationUrl:directMetaMedia(link.link||object(video.call_to_action).value?.link)};}));
+      catalog.incomplete||=campaigns.incomplete||groups.incomplete||ads.incomplete;
+      await consume(catalog);incomplete||=catalog.incomplete;
+    }catch{errors++;}
+  }
+  return {errors,incomplete};
 }

@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { completeGoogleAdsCallback, disconnectGoogleAds, googleAdsCampaignDetails, googleAdsOverview, startGoogleAdsOAuth } from "../_direct-google-ads.js";
-import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsOverview, tiktokAdsCampaignDetails } from "../_direct-tiktok-ads.js";
+import { completeGoogleAdsCallback, disconnectGoogleAds, googleAdsCampaignDetails, startGoogleAdsOAuth } from "../_direct-google-ads.js";
+import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsCampaignDetails } from "../_direct-tiktok-ads.js";
 import { getSql } from "../_db.js";
-import { windsorDirectEnabled, windsorDirectOverview, windsorDirectCampaignDetails } from "../_direct-windsor-snapchat.js";
+import { windsorDirectEnabled, windsorDirectCampaignDetails } from "../_direct-windsor-snapchat.js";
+import { adCampaignOverview } from "../_ad-tracking-auto-sync.js";
 import { bindTrackingLink, campaignTrackingRows, syncTrackingCatalog, trackingPeriod } from "../_forward-ad-tracking.js";
 import { getSessionUser, requireUser, type SessionUser } from "../_auth.js";
 import { hasPermission } from "../../shared/system-access.js";
@@ -19,14 +20,14 @@ import {
 } from "../_direct-tiktok.js";
 import {
   completeSnapchatCallback, continueSnapchatUpload, disconnectSnapchat, normalizeSnapchatPublishInput, refreshSnapchatPostStatus,
-  snapchatAdsOverview, snapchatAdsCampaignDetails, snapchatOverview, startSnapchatOAuth, startSnapchatPublish, SNAPCHAT_IMAGE_TYPES, SNAPCHAT_VIDEO_TYPES,
+  snapchatAdsCampaignDetails, snapchatOverview, startSnapchatOAuth, startSnapchatPublish, SNAPCHAT_IMAGE_TYPES, SNAPCHAT_VIDEO_TYPES,
 } from "../_direct-snapchat.js";
 import {
   completeYouTubeCallback, continueYouTubeUpload, disconnectYouTube, normalizeYouTubePublishInput, refreshYouTubePostStatus,
   startYouTubeOAuth, startYouTubePublish, youtubeOverview, YOUTUBE_VIDEO_TYPES,
 } from "../_direct-youtube.js";
 import {
-  completeMetaCallback, disconnectMeta, handleMetaDataDeletion, META_IMAGE_TYPES, META_VIDEO_TYPES, metaAdsOverview, metaOverview,
+  completeMetaCallback, disconnectMeta, handleMetaDataDeletion, META_IMAGE_TYPES, META_VIDEO_TYPES, metaOverview,
   metaPublicProfile, metaAdsCampaignDetails, normalizeMetaPublishInput, refreshMetaPostStatus, selectMetaPage, startMetaOAuth, startMetaPublish,
 } from "../_direct-meta.js";
 
@@ -142,22 +143,6 @@ async function overview(sql: Sql, provider: DirectProvider) {
   return metaOverview(sql);
 }
 
-async function ads(sql: Sql, request: VercelRequest, provider: DirectProvider, body: Record<string, any>) {
-  if (provider === "youtube") return googleAdsOverview(sql, request, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
-  if (provider === "snapchat") {
-    if (!windsorDirectEnabled()) return snapchatAdsOverview(sql, clean(body.adAccountId));
-    const result = await windsorDirectOverview({accountId:clean(body.adAccountId),datePreset:clean(body.datePreset),since:clean(body.since),until:clean(body.until),fresh:body.forceRefresh===true});
-    // Cache verified provider identities, never re-import a customer or modify an event.
-    // Refresh all returned campaigns in the selected period, not only the opened campaign.
-    try {
-      for (let i=0;i<result.catalog.length;i+=5) await Promise.all(result.catalog.slice(i,i+5).map(item=>
-        syncTrackingCatalog(sql,'snapchat',item.campaign.accountId,item.campaign.id,item,item.campaign.name,item.campaign.objective)));
-    } catch { result.payload.warnings.push('تعذر تحديث مرجع التتبع الإعلاني؛ أعد التحديث أو افتح تفاصيل الحملة.'); }
-    return result.payload;
-  }
-  if (provider === "meta") return metaAdsOverview(sql, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
-  return tiktokAdsOverview(sql, request, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
-}
 
 async function disconnect(sql: Sql, user: SessionUser, provider: DirectProvider) {
   if (provider === "tiktok") return disconnectTikTok(sql, user);
@@ -237,7 +222,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       case "refresh_status": return response.status(200).json(await refreshStatus(sql, provider, postId));
       case "refresh_pending": return response.status(200).json(await refreshPending(sql, provider));
       case "overview": return response.status(200).json(await overview(sql, provider));
-      case "ads": return response.status(200).json(await ads(sql, request, provider, body));
+      case "ads": return response.status(200).json(await adCampaignOverview(sql, request, provider, body));
       case "tiktok_ads_connect": return response.status(200).json(await startTikTokAdsOAuth(sql, user, request));
       case "tiktok_ads_disconnect": return response.status(200).json(await disconnectTikTokAds(sql, user));
       case "google_ads_connect": return response.status(200).json(await startGoogleAdsOAuth(sql, user, request));

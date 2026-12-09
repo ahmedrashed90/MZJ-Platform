@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { AsyncLocalStorage } from 'node:async_hooks';
 const read = path => fs.readFileSync(path, 'utf8');
 const googleApi = read('server/_google-ads-api.ts');
 const reporting = read('server/_marketing-google-ads.ts');
@@ -76,7 +77,8 @@ async function fakeFetch(url,init={}) {
   if(u.pathname.endsWith('googleAds:mutate'))return {ok:true,json:async()=>({mutateOperationResponses:[{}, {campaignResult:{resourceName:`customers/${customerId}/campaigns/${campaignId}`}}]})};
   throw new Error(`Unexpected remote URL ${u.pathname}`);
 }
-const api = loadModule(compile(googleApi, '_google-ads-api.ts'), () => {throw Error('No dependencies');}, fakeFetch);
+const deadline = loadModule(compile(read('server/_ad-sync-deadline.ts'), '_ad-sync-deadline.ts'), name => { if(name==='node:async_hooks')return {AsyncLocalStorage};throw Error('Unexpected dependency '+name); }, fakeFetch);
+const api = loadModule(compile(googleApi, '_google-ads-api.ts'), name => {if(name==='./_ad-sync-deadline.js')return deadline;throw Error('Unexpected dependency '+name);}, fakeFetch);
 const disabledAccount = {...adAccount,id:inactiveId,name:'Inactive account'};
 let selectedAccounts = [adAccount];
 const connectMock = {getGoogleAdsAccessToken:async()=>({accessToken:'fake-local-token',accounts:selectedAccounts,selectedAccountIds:selectedAccounts.map(account=>account.id)})};
