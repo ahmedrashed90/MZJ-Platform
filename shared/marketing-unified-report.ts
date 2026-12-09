@@ -116,7 +116,7 @@ export function buildUnifiedReport(base:ReportBase, metrics:ReportMetricResult[]
 }
 
 export type ReportMerge = { id:string; name:string; primaryKey:string; memberKeys:string[] };
-export type ReportSelection = { id:string; name:string; kind:'plan'|'merged'|'campaign'; from?:string; to?:string; detail:string };
+export type ReportSelection = { id:string; name:string; kind:'merged'|'campaign'; from?:string; to?:string; detail:string; provider?:string };
 /** Advertising provider, not placement: Meta and Google must not be counted twice. */
 export function validateReportMerge(primaryKey:string, memberKeys:string[], catalog:Array<{key:string;platform:string;campaignName:string}>, occupied:ReadonlySet<string>){
   if(!Array.isArray(memberKeys)||memberKeys.length<2||memberKeys.length>4||!memberKeys.includes(primaryKey)||new Set(memberKeys).size!==memberKeys.length)throw new Error('اختر حملة أساسية وحملة إضافية على الأقل، بدون تكرار.');
@@ -126,4 +126,38 @@ export function validateReportMerge(primaryKey:string, memberKeys:string[], cata
   if(new Set(providers).size!==providers.length)throw new Error('مسموح بحملة واحدة فقط من كل منصة إعلانية.');
   if(memberKeys.some(k=>occupied.has(k)))throw new Error('إحدى الحملات مدمجة بالفعل في تقرير آخر.');
   return {name:selected.find(c=>c!.key===primaryKey)!.campaignName,memberKeys,primaryKey};
+}
+
+/** Reporting eligibility only: campaign start as returned by Direct Publish, never the last sync date or title. */
+export const REPORT_CAMPAIGN_START='2026-11-01';
+export const REPORT_PROVIDERS=['meta','tiktok','snapchat','google'] as const;
+export const REPORT_PROVIDER_NAMES:Record<string,string>={meta:'ميتا (فيسبوك وإنستجرام)',tiktok:'تيك توك',snapchat:'سناب شات',google:'جوجل (Google Ads / YouTube)'};
+export function reportStartDay(value:unknown):string {
+  const s=typeof value==='string'?value:'';
+  return /^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s?s:'';
+}
+export function eligibleReportCampaigns<T extends {startDate?:string;campaignName:string}>(rows:T[]):T[]{
+  return rows.filter(c=>reportStartDay(c.startDate)>=REPORT_CAMPAIGN_START).sort((a,b)=>b.startDate!.localeCompare(a.startDate!)||a.campaignName.localeCompare(b.campaignName));
+}
+export function automaticReportPeriod(rows:Array<{startDate?:string}>,today:string){
+  const starts=rows.map(r=>reportStartDay(r.startDate));
+  if(!rows.length||starts.some(d=>!d||d<REPORT_CAMPAIGN_START)||!reportStartDay(today))throw new Error('تاريخ بداية إحدى الحملات غير موثق أو قبل نوفمبر 2026.');
+  const from=starts.sort()[0];
+  if(from>today)throw new Error('الحملة لم تبدأ بعد.');
+  return {from,to:today};
+}
+/** Non-overlapping inclusive windows for providers that limit a custom range to 365 days. */
+export function reportDateWindows(from:string,to:string){
+  const windows:Array<{from:string;to:string}>=[];
+  const end=Date.parse(to),day=86400000;
+  for(let start=Date.parse(from);start<=end;start+=365*day){windows.push({from:new Date(start).toISOString().slice(0,10),to:new Date(Math.min(end,start+364*day)).toISOString().slice(0,10)});}
+  return windows;
+}
+export function combineReportMetricWindows(parts:ReportMetricResult[]):ReportMetricResult{
+  if(parts.length===1)return parts[0];
+  const entries=new Map<string,ReportMetricRow>();
+  for(const part of parts)for(const r of part.rows)entries.set(reportKey(r.platform,r.groupId,r.adId),r);
+  const rows=[...entries].map(([k,r])=>({...r,...sumMetrics(parts.map(p=>p.rows.find(x=>reportKey(x.platform,x.groupId,x.adId)===k)||emptyMetrics()))}));
+  const incomplete=parts.some(p=>p.incomplete)||rows.some(r=>r.spend===null||r.interactions===null);
+  return {key:parts[0]?.key||'',total:sumMetrics(parts.map(p=>p.total)),rows,incomplete,warnings:[...new Set(parts.flatMap(p=>p.warnings)),...(incomplete?['بعض تفاصيل الفترات غير متاحة؛ لم تُقدّر القيم الناقصة.']:[])]};
 }

@@ -1,5 +1,5 @@
-/** Marketing > Reports. Read-only: approved internal plan -> verified Direct
- * Publish identities -> paid metrics + current CRM request status. No backfill. */
+/** Marketing > Reports. Verified Direct Publish campaigns only; product links
+ * enrich the report, never act as selectable campaigns. No CRM backfill. */
 import type {VercelRequest,VercelResponse} from '@vercel/node';
 import {getSql} from '../_db.js';
 import {requireUser} from '../_auth.js';
@@ -8,8 +8,7 @@ import {marketingStrategyCampaignCreativeLinksReady,marketingStrategyCampaignAdG
 import {trackingId,trackingProvider,trackingStart} from '../_forward-ad-tracking.js';
 import {projectPublishCatalog,listPublishCatalog} from '../_publish-campaign-catalog.js';
 import {listReportMerges,reportMergesReady,saveReportMerge,deleteReportMerge} from '../_marketing-report-merges.js';
-import {validateCampaignReportRange} from '../../shared/campaign-report.js';
-import {aggregateReportCustomers,emptyMetrics,reportKey,reportPlatform,type ReportBase,type ReportPlan,type ReportProduct,type ReportCampaign,type ReportMetricResult,type RawReportCustomer,type ReportSelection} from '../../shared/marketing-unified-report.js';
+import {aggregateReportCustomers,automaticReportPeriod,eligibleReportCampaigns,reportStartDay,reportDateWindows,combineReportMetricWindows,emptyMetrics,reportKey,reportPlatform,REPORT_PROVIDER_NAMES,type ReportBase,type ReportPlan,type ReportProduct,type ReportCampaign,type ReportMetricResult,type RawReportCustomer,type ReportSelection} from '../../shared/marketing-unified-report.js';
 import {metaUnifiedReportMetrics} from '../_direct-meta.js';
 import {tiktokUnifiedReportMetrics} from '../_direct-tiktok-ads.js';
 import {googleUnifiedReportMetrics} from '../_direct-google-ads.js';
@@ -18,53 +17,26 @@ import {withAdSyncDeadline} from '../_ad-sync-deadline.js';
 
 type Sql=ReturnType<typeof getSql>;
 const str=(v:unknown)=>typeof v==='string'?v.trim():'';
-const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const saudiDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-async function plans(sql:Sql,id=''):Promise<ReportPlan[]>{
-  const rows=await sql<{id:string;name:string;planNo:string;from:string;to:string;products:number}[]>`
-    select p.id::text,p.name,p.plan_no as "planNo",
-      coalesce(nullif(c.payload->>'fundingFrom',''),min(l.scheduled_on)::text,'') as "from",
-      coalesce(nullif(c.payload->>'fundingTo',''),'') as "to",count(distinct l.product_id)::int as products
-    from marketing.work_plans p left join marketing.campaigns c on c.id=p.id
-    left join marketing.work_plan_items l on l.plan_id=p.id and not l.is_deleted
-    where p.kind='campaign' and not p.is_deleted and p.review_status in ('publishing','published')
-      and (${id}='' or p.id::text=${id})
-    group by p.id,p.name,p.plan_no,p.created_at,c.payload order by p.created_at desc`;
-  return rows.map(r=>({...r,products:Number(r.products)}));
-}
-function planPeriod(plan:ReportPlan){
-  const today=saudiDay(),from=plan.from,to=plan.to&&plan.to<today?plan.to:today;
-  if(!from)throw new Error('لا توجد بداية تمويل مسجلة للحملة؛ راجع إعداداتها أولًا.');
-  if(from>today)throw new Error('فترة تمويل هذه الحملة لم تبدأ بعد.');
-  // TikTok and Google custom ranges are bounded to 365 inclusive days.
-  const period=validateCampaignReportRange(from,to);
-  if((Date.parse(to)-Date.parse(from))/86400000>=365)throw new Error('فترة الحملة تتجاوز 365 يومًا؛ يلزم تقسيم الفترة قبل عرض التقرير.');
-  return period;
-}
 type Line={lineId:string;productId:string;name:string;platformCode:string;platformName:string;provider:string;accountId:string;campaignId:string;groupId:string;adId:string};
 type Catalog={provider:string;account_id:string;campaign_id:string;campaign_name:string;group_id:string;group_name:string;ad_id:string;ad_name:string;creative_id:string;objective:string;group_conflict:boolean;ad_conflict:boolean};
 async function reportOptions(sql:Sql){
-  const [approved,catalog,merges,mergeReady]=await Promise.all([plans(sql),listPublishCatalog(sql,''),listReportMerges(sql),reportMergesReady(sql)]);
+  const [all,merges,mergeReady]=await Promise.all([listPublishCatalog(sql,''),listReportMerges(sql),reportMergesReady(sql)]);
+  const catalog=eligibleReportCampaigns(all.rows),byKey=new Map(catalog.map(c=>[c.key,c]));
+  const eligibleMerges=merges.filter(g=>g.memberKeys.every(k=>byKey.has(k))&&byKey.has(g.primaryKey));
   const occupied=new Set(merges.flatMap(g=>g.memberKeys));
-  const selections:ReportSelection[]=[...merges.map(g=>({id:'merge:'+g.id,name:g.name,kind:'merged' as const,detail:`${g.memberKeys.length} منصات إعلانية`})),
-    ...approved.map(p=>({id:'plan:'+p.id,name:p.name,kind:'plan' as const,from:p.from,to:p.to,detail:p.planNo})),
-    ...catalog.rows.filter(c=>!occupied.has(c.key)).map(c=>({id:'ad:'+c.key,name:c.campaignName,kind:'campaign' as const,detail:c.platformName+' · '+c.accountName}))];
-  return {ok:true as const,selections,catalog:catalog.rows,merges,mergeReady};
+  const selections:ReportSelection[]=[...eligibleMerges.map(g=>({id:'merge:'+g.id,name:g.name,kind:'merged' as const,detail:`${g.memberKeys.length} منصات إعلانية`})),
+    ...catalog.filter(c=>!occupied.has(c.key)).map(c=>({id:'ad:'+c.key,name:c.campaignName,kind:'campaign' as const,detail:REPORT_PROVIDER_NAMES[c.platform]||c.platformName,provider:c.platform}))];
+  return {ok:true as const,selections,catalog,merges,mergeReady,undatedCount:all.rows.filter(c=>!reportStartDay(c.startDate)).length,hiddenMerges:merges.filter(g=>!eligibleMerges.some(m=>m.id===g.id))};
 }
-function requestedPeriod(from:string,to:string){
-  const range=validateCampaignReportRange(from,to);if(to>saudiDay()||(Date.parse(to)-Date.parse(from))/86400000>=365)throw new Error('حدد فترة لا تتجاوز 365 يومًا ولا تنتهي في المستقبل.');return range;
-}
-async function reportStructure(sql:Sql,target:string,fromInput='',toInput=''){
-  const planId=target.startsWith('plan:')?target.slice(5):'';
-  let plan:ReportPlan,selectedKeys:string[]=[];
-  if(planId){if(!uuid.test(planId))throw new Error('اختر حملة تسويقية معتمدة.');const [p]=await plans(sql,planId);if(!p)throw new Error('الحملة غير موجودة أو غير معتمدة.');plan=p;}
-  else{
-    const options=await reportOptions(sql),selection=options.selections.find(s=>s.id===target&&s.kind!=='plan');
-    if(!selection)throw new Error('الحملة غير موجودة أو تم دمجها؛ حدّث قائمة التقارير.');
-    selectedKeys=selection.kind==='merged'?options.merges.find(g=>'merge:'+g.id===target)!.memberKeys:[target.slice(3)];
-    plan={id:target,name:selection.name,planNo:'',from:fromInput,to:toInput,products:0};
-  }
-  const {from,to}=fromInput||toInput?requestedPeriod(fromInput,toInput):planPeriod(plan);
+async function reportStructure(sql:Sql,target:string){
+  const options=await reportOptions(sql),selection=options.selections.find(s=>s.id===target);
+  if(!selection)throw new Error('اختر حملة إعلانية متاحة من نوفمبر 2026 أو أحدث.');
+  const selectedKeys=selection.kind==='merged'?options.merges.find(g=>'merge:'+g.id===target)!.memberKeys:[target.slice(3)];
+  const chosen=options.catalog.filter(c=>selectedKeys.includes(c.key));
+  if(chosen.length!==selectedKeys.length)throw new Error('إحدى الحملات غير متاحة في مرجع التقارير.');
+  const {from,to}=automaticReportPeriod(chosen,saudiDay());
+  const plan:ReportPlan={id:target,name:selection.name,planNo:'',from,to,products:0};
   if(!await marketingStrategyCampaignAdGroupLinksReady(sql)||!await marketingStrategyCampaignCreativeLinksReady(sql))throw new Error('ربط المجموعات والإعلانات غير مهيأ في التسويق.');
   const lines=await sql<Line[]>`select l.id::text as "lineId",l.product_id::text as "productId",coalesce(w.idea_name,'') as name,
     coalesce(pf.code,'') as "platformCode",coalesce(pf.name,'') as "platformName",coalesce(a.platform,'') as provider,
@@ -73,17 +45,17 @@ async function reportStructure(sql:Sql,target:string,fromInput='',toInput=''){
     left join marketing.platform_post_types pt on pt.id=l.post_type_id left join marketing.platforms pf on pf.id=pt.platform_id
     left join marketing.strategy_campaign_links a on a.line_id=l.id
     join marketing.work_plans p on p.id=l.plan_id and not p.is_deleted and p.kind='campaign' and p.review_status in ('publishing','published')
-    where not l.is_deleted and (${planId}='' or l.plan_id::text=${planId}) and (${planId}<>'' or regexp_replace(a.campaign_id,'^c:','','i')=any(${selectedKeys.map(k=>(JSON.parse(k) as string[])[2])}::text[])) order by l.id`;
+    where not l.is_deleted and regexp_replace(a.campaign_id,'^c:','','i')=any(${selectedKeys.map(k=>(JSON.parse(k) as string[])[2])}::text[]) order by l.id`;
   const linked=new Map<string,{provider:string;accountId:string;campaignId:string}>();
   const normalizedAll=lines.map(l=>{
     const provider=trackingProvider(l.provider),accountId=trackingId(l.accountId,'account',provider),campaignId=trackingId(l.campaignId,'campaign',provider),groupId=trackingId(l.groupId,'group',provider),adId=trackingId(l.adId,'ad',provider),platform=reportPlatform(l.platformCode,l.platformName);
     const key=provider&&accountId&&campaignId?reportKey(provider,accountId,campaignId):'';
     const allowed=provider==='meta'?['facebook','instagram','meta'].includes(platform):provider==='google'?['google','youtube'].includes(platform):provider===platform;
-    if(key&&allowed&&(planId||selectedKeys.includes(key)))linked.set(key,{provider,accountId,campaignId});
+    if(key&&allowed&&selectedKeys.includes(key))linked.set(key,{provider,accountId,campaignId});
     return {...l,platform,provider,accountId,campaignId,groupId,adId,key:allowed?key:''};
   });
-  const normalized=planId?normalizedAll:normalizedAll.filter(l=>selectedKeys.includes(l.key));
-  if(!planId)for(const key of selectedKeys){const [provider,accountId,campaignId]=JSON.parse(key) as string[];linked.set(key,{provider,accountId,campaignId});}
+  const normalized=normalizedAll.filter(l=>selectedKeys.includes(l.key));
+  for(const key of selectedKeys){const [provider,accountId,campaignId]=JSON.parse(key) as string[];linked.set(key,{provider,accountId,campaignId});}
   const candidates=[...linked.values()];
   const catalog=candidates.length?await sql<Catalog[]>`select c.provider,c.account_id,c.campaign_id,c.campaign_name,c.group_id,c.group_name,c.ad_id,c.ad_name,c.creative_id,c.objective,
     (c.group_id<>'' and exists(select 1 from marketing.ad_tracking_catalog x where x.provider=c.provider and x.group_id=c.group_id and (x.account_id,x.campaign_id)<>(c.account_id,c.campaign_id))) as group_conflict,
@@ -110,17 +82,11 @@ async function reportStructure(sql:Sql,target:string,fromInput='',toInput=''){
   if([...assignments.values()].some(ids=>ids.size>1))warnings.push('بعض الإعلانات مرتبطة بأكثر من منتج؛ يُعرض مصروف الإعلان مرة واحدة مع أسماء المنتجات دون تقسيم تقديري.');
   if(products.some(p=>!p.key))warnings.push('بعض منشورات الحملة ليست مرتبطة بحملة موثقة؛ لا تُنسب إليها مبالغ أو عملاء بالتخمين.');
   if(products.some(p=>p.key&&!p.adId))warnings.push('بعض المنتجات مرتبطة بحملة أو مجموعة فقط؛ لا تُنسب إليها أرقام إعلان حتى يكتمل الربط.');
-  // Same provider campaign can legitimately be linked from more than one plan.
-  // Report full campaign spend once within the selected plan, disclose overlap.
-  if(planId&&candidates.length){const [overlap]=await sql<{found:boolean}[]>`select exists(select 1 from marketing.strategy_campaign_links a join marketing.work_plan_items l on l.id=a.line_id and not l.is_deleted join marketing.work_plans p on p.id=l.plan_id and not p.is_deleted
-    join jsonb_to_recordset(${sql.json(candidates)}::jsonb) as k(provider text,"accountId" text,"campaignId" text) on a.platform=k.provider and regexp_replace(a.account_id,'^act_','','i')=k."accountId" and a.campaign_id=k."campaignId"
-    where l.plan_id::text<>${planId} and p.kind='campaign' and p.review_status in ('publishing','published')) as found`;
-    if(overlap?.found)warnings.push('بعض الحملات الإعلانية مرتبطة بخطط تسويقية أخرى أيضًا؛ هذا التقرير يعرض إجمالي الحملة الفعلية، فلا تجمع تقارير الخطط المتداخلة.');}
-  if(!planId)plan.products=new Set(products.map(p=>p.productId)).size;
+  plan.products=new Set(products.map(p=>p.productId)).size;
   return {plan,from,to,campaigns,products,warnings};
 }
-async function reportBase(sql:Sql,target:string,from:string,to:string):Promise<ReportBase>{
-  const structure=await reportStructure(sql,target,from,to),start=await trackingStart(sql);
+async function reportBase(sql:Sql,target:string):Promise<ReportBase>{
+  const structure=await reportStructure(sql,target),start=await trackingStart(sql);
   const keys=structure.campaigns.map(c=>({provider:c.provider,accountId:c.accountId,campaignId:c.campaignId}));
   const raw=start&&keys.length?await sql<{leadId:string;requestId:string|null;occurredAt:string;eventKey:string;provider:string;accountId:string;campaignId:string;groupId:string;adId:string;sourceCode:string;status:string|null}[]>`
     select e.lead_id::text as "leadId",e.request_id::text as "requestId",e.occurred_at::text as "occurredAt",e.event_key as "eventKey",e.provider,
@@ -144,14 +110,19 @@ async function reportBase(sql:Sql,target:string,from:string,to:string):Promise<R
 }
 async function campaignMetrics(sql:Sql,c:ReportCampaign,from:string,to:string):Promise<ReportMetricResult>{
   try{
-    const data=await withAdSyncDeadline(85_000,async()=>{
-      if(c.provider==='meta')return metaUnifiedReportMetrics(sql,c.accountId,c.campaignId,from,to);
-      if(c.provider==='tiktok')return tiktokUnifiedReportMetrics(sql,c.accountId,c.campaignId,from,to,c.identities);
-      if(c.provider==='google')return googleUnifiedReportMetrics(sql,c.accountId,c.campaignId,from,to);
-      if(c.provider==='snapchat'&&windsorDirectEnabled())return windsorUnifiedReportMetrics(c.accountId,c.campaignId,from,to);
-      throw new Error('لا تتوفر إحصائيات للفترة من اتصال سناب الحالي');
+    return await withAdSyncDeadline(85_000,async()=>{
+      const parts:ReportMetricResult[]=[];
+      for(const range of reportDateWindows(from,to)){
+        let data:Omit<ReportMetricResult,'key'>;
+        if(c.provider==='meta')data=await metaUnifiedReportMetrics(sql,c.accountId,c.campaignId,range.from,range.to);
+        else if(c.provider==='tiktok')data=await tiktokUnifiedReportMetrics(sql,c.accountId,c.campaignId,range.from,range.to,c.identities);
+        else if(c.provider==='google')data=await googleUnifiedReportMetrics(sql,c.accountId,c.campaignId,range.from,range.to);
+        else if(c.provider==='snapchat'&&windsorDirectEnabled())data=await windsorUnifiedReportMetrics(c.accountId,c.campaignId,range.from,range.to);
+        else throw new Error('لا تتوفر إحصائيات من اتصال سناب الحالي');
+        parts.push({key:c.key,...data,warnings:data.warnings.map(w=>`${c.name}: ${w}`)});
+      }
+      return combineReportMetricWindows(parts);
     });
-    return {key:c.key,...data,warnings:data.warnings.map(w=>`${c.name}: ${w}`)};
   }catch{return {key:c.key,total:emptyMetrics(),rows:[],incomplete:true,warnings:[`تعذر جلب إحصائيات «${c.name}» من النشر المباشر للفترة؛ لم تُحسب كصفر.`]};}
 }
 export default async function handler(req:VercelRequest,res:VercelResponse){
@@ -170,14 +141,14 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
         return res.status(400).json({ok:false,error:'عملية الدمج غير صالحة'});
       }catch(e){const message=e instanceof Error?e.message:'';return res.status(400).json({ok:false,error:/[\u0600-\u06ff]/.test(message)?message:'تعذر حفظ الدمج؛ تحقق من عدم تكرار الحملة أو نفّذ تهيئة الجداول.'});}
     }
-    const mode=str(req.query.mode)||'options',target=str(req.query.target),from=str(req.query.from),to=str(req.query.to);
+    const mode=str(req.query.mode)||'options',target=str(req.query.target);
     if(mode==='options')return res.status(200).json(await reportOptions(sql));
-    if(mode==='report')return res.status(200).json(await reportBase(sql,target,from,to));
+    if(mode==='report')return res.status(200).json(await reportBase(sql,target));
     if(mode==='metrics'){
-      const s=await reportStructure(sql,target,from,to),c=s.campaigns.find(c=>c.key===str(req.query.key));
-      if(!c)return res.status(400).json({ok:false,error:'الحملة ليست مرتبطة بالخطة المحددة'});
+      const s=await reportStructure(sql,target),c=s.campaigns.find(c=>c.key===str(req.query.key));
+      if(!c)return res.status(400).json({ok:false,error:'الحملة ليست ضمن التقرير المحدد'});
       return res.status(200).json({ok:true,...await campaignMetrics(sql,c,s.from,s.to)});
     }
     return res.status(400).json({ok:false,error:'نوع التقرير غير صالح'});
-  }catch(e){console.error('Unified marketing report read failed',e instanceof Error?e.message:'unknown');const message=e instanceof Error?e.message:'';return res.status(400).json({ok:false,error:/[\u0600-\u06ff]/.test(message)?message:'تعذر عرض التقرير. تحقق من اعتماد الحملة وفترة التمويل واكتمال إعدادات الربط.'});}
+  }catch(e){console.error('Unified marketing report read failed',e instanceof Error?e.message:'unknown');const message=e instanceof Error?e.message:'';return res.status(400).json({ok:false,error:/[\u0600-\u06ff]/.test(message)?message:'تعذر عرض التقرير. تحقق من بيانات الحملة واكتمال المزامنة الإعلانية.'});}
 }

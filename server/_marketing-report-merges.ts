@@ -1,6 +1,6 @@
 import type {getSql} from './_db.js';
 import {listPublishCatalog} from './_publish-campaign-catalog.js';
-import {reportKey,validateReportMerge,type ReportMerge} from '../shared/marketing-unified-report.js';
+import {eligibleReportCampaigns,reportKey,validateReportMerge,type ReportMerge} from '../shared/marketing-unified-report.js';
 type Sql=ReturnType<typeof getSql>;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function reportMergesReady(sql:Sql){const [r]=await sql<{ready:boolean}[]>`select to_regclass('marketing.report_campaign_merges') is not null and to_regclass('marketing.report_campaign_merge_members') is not null as ready`;return Boolean(r?.ready);}
@@ -20,7 +20,7 @@ export async function saveReportMerge(sql:Sql,input:{id:string;primaryKey:string
     if(input.id&&!groups.some(g=>g.id===input.id))throw new Error('الدمج غير موجود');
     const occupied=new Set(groups.filter(g=>g.id!==input.id).flatMap(g=>g.memberKeys));
     const {rows}=await listPublishCatalog(tx,'');
-    const verified=validateReportMerge(input.primaryKey,input.memberKeys,rows,occupied);
+    const verified=validateReportMerge(input.primaryKey,input.memberKeys,eligibleReportCampaigns(rows),occupied);
     let id=input.id;
     if(id){await tx`update marketing.report_campaign_merges set name=${verified.name},updated_at=now() where id=${id}::uuid`;await tx`delete from marketing.report_campaign_merge_members where merge_id=${id}::uuid`;}
     else{const [created]=await tx<{id:string}[]>`insert into marketing.report_campaign_merges(name,created_by) values(${verified.name},${userId}::uuid) returning id::text`;id=created.id;}
