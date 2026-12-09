@@ -58,7 +58,7 @@ assert.match(route,/if\(adIds\.some\(id=>!choices\.has\(id\)\)\)/,'verify ad own
 assert.match(route,/const adIds: string\[\]/,'user-provided ad ids must be string[] before reaching typed Postgres bindings');
 assert.match(route,/!canEdit\(user\)/,'validate edit permission');
 assert.match(route,/replaceExisting!==true/,'explicit confirmation to replace existing links');
-for(const file of ['shared/campaign-ad-details.ts','server/campaign-ad-links.ts','server/_campaign-ad-choices.ts','server/_marketing-campaign-report.ts','server/_marketing-tiktok-ads.ts','server/campaign-insights.ts','api/index.ts','src/marketing/reporting/CampaignMultiPicker.tsx','src/marketing/reporting/CampaignAdsDetailsPanel.tsx','src/marketing/pages/MarketingCampaignReportsPage.tsx','src/marketing/workflow/StrategyDrafts.tsx']){
+for(const file of ['shared/campaign-ad-details.ts','server/campaign-ad-links.ts','server/_campaign-ad-choices.ts','server/_marketing-campaign-report.ts','server/_marketing-tiktok-ads.ts','server/campaign-insights.ts','api/index.ts','src/marketing/reporting/CampaignMultiPicker.tsx','src/marketing/reporting/CampaignAdsDetailsPanel.tsx','src/marketing/reports/MarketingReportsPage.tsx','src/marketing/workflow/StrategyDrafts.tsx']){
   const result=ts.transpileModule(load(file),{fileName:file,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}});
   const errors=(result.diagnostics||[]).filter(item=>item.category===ts.DiagnosticCategory.Error);
   assert.equal(errors.length,0,`${file}: ${errors.map(x=>ts.flattenDiagnosticMessageText(x.messageText,' ')).join(';')}`);

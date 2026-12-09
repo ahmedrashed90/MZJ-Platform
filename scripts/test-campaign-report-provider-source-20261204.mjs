@@ -78,5 +78,5 @@ assert.ok(!queries.some(q=>/^\s*update |^\s*delete |^\s*insert /i.test(q)),'Repo
 assert.ok(queries.some(q=>q.includes('crm.lead_events e')&&q.includes('integrations.inbound_events i')));
 assert.ok(!queries.some(q=>q.includes('registered_at')),'No customer registration date filter');
 assert.match(fs.readFileSync('src/crm/components/CrmCampaignPerformance.tsx','utf8'),/crm-table reports/,'Use existing CRM report table style');
-assert.match(fs.readFileSync('src/marketing/pages/MarketingCampaignReportsPage.tsx','utf8'),/postCreatives/);
+assert.match(fs.readFileSync('src/marketing/reports/ReportContent.tsx','utf8'),/section\.ads/);assert.match(fs.readFileSync('server/marketing/unified-reports.ts','utf8'),/marketing\.strategy_campaign_links/);
 console.log('PASS live-style campaign-insights: Snapchat 68, Meta duplicated sheets 86, rep scope, archived Oct, original sales, no SQL writes');

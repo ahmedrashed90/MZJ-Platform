@@ -139,11 +139,12 @@ const sql=async (strings,...values)=>{
     assert(snapCalls.length===2,'media retrieved separately from additive paid metrics');
     console.log('PASS Snapchat Windsor: one campaign/account, daily ad aggregation, distinct media query, foreign account excluded');
 
-    const page=fs.readFileSync(path.join(root,'src/marketing/pages/MarketingCampaignReportsPage.tsx'),'utf8');
+    const page=fs.readFileSync(path.join(root,'src/marketing/reports/ReportContent.tsx'),'utf8');
     const insider=fs.readFileSync(path.join(root,'src/marketing/components/CampaignReportPage.tsx'),'utf8');
     const api=fs.readFileSync(path.join(root,'server/campaign-insights.ts'),'utf8');
-    assert(page.includes('CampaignAdsDetailsPanel'));
-    assert(page.includes('عرض المجموعات والإعلانات'));
+    assert(page.includes('section.groups'));
+    assert(page.includes('section.ads'));
+    assert(!page.includes('CampaignAdsDetailsPanel'));
     assert(!insider.includes('CampaignAdsDetailsPanel'));
     assert(api.includes("mode === 'ad_details'")&&api.includes("view !== 'marketing'"));
     assert(!api.includes('insert into marketing.campaign_ad_details'));

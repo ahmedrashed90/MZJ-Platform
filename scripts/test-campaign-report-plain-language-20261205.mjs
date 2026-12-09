@@ -11,7 +11,7 @@ for(const file of [
   'server/campaign-insights.ts',
   'src/marketing/reporting/campaignInsightsTypes.ts',
   'src/marketing/reporting/campaignInsightsPdf.ts',
-  'src/marketing/pages/MarketingCampaignReportsPage.tsx',
+  'src/marketing/reports/MarketingReportsPage.tsx',
   'src/crm/components/CrmCampaignPerformance.tsx',
 ]) {
   const output = compile(file,file.endsWith('tsx'));
@@ -48,7 +48,7 @@ assert.deepEqual([s.unqualified,s.qualified,s.postponed,s.completed,s.newCustome
 const types=source('src/marketing/reporting/campaignInsightsTypes.ts');
 assert.match(types,/meta:'إعلانات ميتا'/);
 assert.doesNotMatch(types,/ميتا \(غير محدد\)/);
-for(const view of ['src/crm/components/CrmCampaignPerformance.tsx','src/marketing/pages/MarketingCampaignReportsPage.tsx']) {
+for(const view of ['src/crm/components/CrmCampaignPerformance.tsx']) {
   const code=source(view);
   assert.doesNotMatch(code,/report\.warnings\.map|report\.warnings\|\|\[\]/);
   assert.doesNotMatch(code,/ربط العملاء من أحداث الاستيراد الأصلية|بعض الحملات من سجلات CRM|وجود عميل بعد نوفمبر/);
@@ -59,12 +59,14 @@ const pdf=source('src/marketing/reporting/campaignInsightsPdf.ts');
 assert.doesNotMatch(pdf,/report\.warnings\.map|\$\{warnings\}/);
 assert.match(pdf,/displayPlatform\|\|row\.platform/);
 assert.match(pdf,/تم الانتهاء/);
-const marketing=source('src/marketing/pages/MarketingCampaignReportsPage.tsx');
-assert.match(marketing,/report\.plans\.length>0\?<section/);
-assert.match(marketing,/report\.products\.length>0\?<section/);
-assert.match(marketing,/عملاء المنصة بدون حملة موثقة/);
-assert.doesNotMatch(marketing,/<p className="ci-muted">رقم الحملة/);
-console.log('PASS clear Meta labels, verified Facebook/Instagram subtypes, separate statuses, no report notices (UI + PDF), no empty product/plan cards');
+const marketing=source('src/marketing/reports/ReportContent.tsx');
+assert.match(marketing,/report\.sections\.map/);
+assert.match(marketing,/section\.ads/);
+assert.match(marketing,/section\.groups/);
+assert.match(marketing,/قيمة الحملة الفعلية/);
+assert.match(marketing,/عدد العملاء - تم البيع/);
+assert.doesNotMatch(marketing,/kind="campaign"|className="ci-muted"/);
+console.log('PASS legacy CRM language and new standalone report labels and details');
 // Exercise the real PDF HTML generator (without opening a browser or printing).
 let printed='';
 const pdfModule={exports:{}};
