@@ -33,7 +33,7 @@ const mig='database/migrations/20261210_marketing_report_merges.sql';
  assert.equal((await saveReportMerge(db,{id:'',primaryKey:meta,memberKeys:[meta,snap]},userId)).id,mergeId);db.assertDone();
  const conflict=scriptedSql([ready,lock,ready,{...list,rows:[{id:mergeId,name:'Other',provider:'snapchat',account_id:'acc2',campaign_id:'c2',is_primary:true}]}]);
  await assert.rejects(saveReportMerge(conflict,{id:'',primaryKey:meta,memberKeys:[meta,snap]},userId),/مدمجة/);conflict.assertDone();
- const edit=scriptedSql([ready,lock,ready,{...list,rows:[{id:mergeId,name:'Main',provider:'meta',account_id:'acc1',campaign_id:'c1',is_primary:true}]},{match:'update marketing.report_campaign_merges'},{match:'delete from marketing.report_campaign_merge_members'},{match:'insert into marketing.report_campaign_merge_members'},{match:'insert into marketing.report_campaign_merge_members'}]);
+ const edit=scriptedSql([ready,lock,ready,{...list,rows:[{id:mergeId,name:'Main',provider:'meta',account_id:'acc1',campaign_id:'c1',is_primary:true}]},{match:'update marketing.report_campaign_merges'},{match:'update marketing.report_campaign_merge_members set is_primary=false'},{match:'delete from marketing.report_campaign_merge_members m',check:v=>assert.equal(v[0],mergeId)},{match:'insert into marketing.report_campaign_merge_members'},{match:'insert into marketing.report_campaign_merge_members'}]);
  await saveReportMerge(edit,{id:mergeId,primaryKey:tt,memberKeys:[tt,meta]},userId);edit.assertDone();
  const del=scriptedSql([ready,lock,{match:'delete from marketing.report_campaign_merges',rows:[{id:mergeId}]}]);await deleteReportMerge(del,mergeId);del.assertDone();
  const identities=[{groupId:'g1',adId:'',name:'Group 1'},{groupId:'g1',adId:'a1',name:'Ad 1'}];

@@ -13,6 +13,7 @@ import {metaUnifiedReportMetrics} from '../_direct-meta.js';
 import {tiktokUnifiedReportMetrics} from '../_direct-tiktok-ads.js';
 import {googleUnifiedReportMetrics} from '../_direct-google-ads.js';
 import {windsorDirectEnabled,windsorUnifiedReportMetrics} from '../_direct-windsor-snapchat.js';
+import {reportCrmLinksReady,reportCrmLinkOptions,saveReportCrmLinks,readLegacyReportCustomers} from '../_marketing-report-crm-links.js';
 import {withAdSyncDeadline} from '../_ad-sync-deadline.js';
 
 type Sql=ReturnType<typeof getSql>;
@@ -21,13 +22,13 @@ const saudiDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:
 type Line={lineId:string;productId:string;name:string;platformCode:string;platformName:string;provider:string;accountId:string;campaignId:string;groupId:string;adId:string};
 type Catalog={provider:string;account_id:string;campaign_id:string;campaign_name:string;group_id:string;group_name:string;ad_id:string;ad_name:string;creative_id:string;objective:string;group_conflict:boolean;ad_conflict:boolean};
 async function reportOptions(sql:Sql){
-  const [all,merges,mergeReady]=await Promise.all([listPublishCatalog(sql,''),listReportMerges(sql),reportMergesReady(sql)]);
+  const [all,merges,mergeReady,crmLinksReady]=await Promise.all([listPublishCatalog(sql,''),listReportMerges(sql),reportMergesReady(sql),reportCrmLinksReady(sql)]);
   const catalog=eligibleReportCampaigns(all.rows),byKey=new Map(catalog.map(c=>[c.key,c]));
   const eligibleMerges=merges.filter(g=>g.memberKeys.every(k=>byKey.has(k))&&byKey.has(g.primaryKey));
   const occupied=new Set(merges.flatMap(g=>g.memberKeys));
   const selections:ReportSelection[]=[...eligibleMerges.map(g=>({id:'merge:'+g.id,name:g.name,kind:'merged' as const,detail:`${g.memberKeys.length} منصات إعلانية`})),
     ...catalog.filter(c=>!occupied.has(c.key)).map(c=>({id:'ad:'+c.key,name:c.campaignName,kind:'campaign' as const,detail:REPORT_PROVIDER_NAMES[c.platform]||c.platformName,provider:c.platform}))];
-  return {ok:true as const,selections,catalog,merges,mergeReady,undatedCount:all.rows.filter(c=>!reportStartDay(c.startDate)).length,hiddenMerges:merges.filter(g=>!eligibleMerges.some(m=>m.id===g.id))};
+  return {ok:true as const,selections,catalog,merges,mergeReady,crmLinksReady,undatedCount:all.rows.filter(c=>!reportStartDay(c.startDate)).length,hiddenMerges:merges.filter(g=>!eligibleMerges.some(m=>m.id===g.id))};
 }
 async function reportStructure(sql:Sql,target:string){
   const options=await reportOptions(sql),selection=options.selections.find(s=>s.id===target);
@@ -90,10 +91,9 @@ async function reportBase(sql:Sql,target:string):Promise<ReportBase>{
   const keys=structure.campaigns.map(c=>({provider:c.provider,accountId:c.accountId,campaignId:c.campaignId}));
   const raw=start&&keys.length?await sql<{leadId:string;requestId:string|null;occurredAt:string;eventKey:string;provider:string;accountId:string;campaignId:string;groupId:string;adId:string;sourceCode:string;status:string|null}[]>`
     select e.lead_id::text as "leadId",e.request_id::text as "requestId",e.occurred_at::text as "occurredAt",e.event_key as "eventKey",e.provider,
-      e.verified_account_id as "accountId",e.verified_campaign_id as "campaignId",e.verified_group_id as "groupId",e.verified_ad_id as "adId",e.source_code as "sourceCode",r.status_label as status
+      e.verified_account_id as "accountId",e.verified_campaign_id as "campaignId",e.verified_group_id as "groupId",e.verified_ad_id as "adId",e.source_code as "sourceCode",l.status_label as status
     from marketing.ad_tracking_resolved e join crm.leads l on l.id=e.lead_id and not l.is_deleted
     join jsonb_to_recordset(${sql.json(keys)}::jsonb) as k(provider text,"accountId" text,"campaignId" text) on (e.provider,e.verified_account_id,e.verified_campaign_id)=(k.provider,k."accountId",k."campaignId")
-    left join crm.service_requests r on r.id=e.request_id and r.lead_id=e.lead_id
     where e.match_count=1 and e.occurred_at>=${start}::timestamptz and (e.occurred_at at time zone 'Asia/Riyadh')::date between ${structure.from}::date and ${structure.to}::date`:[];
   const byKey=new Map(structure.campaigns.map(c=>[c.key,c]));
   const customers:RawReportCustomer[]=raw.flatMap(r=>{
@@ -104,8 +104,14 @@ async function reportBase(sql:Sql,target:string):Promise<ReportBase>{
     return [{leadId:r.leadId,requestId:r.requestId||'',occurredAt:r.occurredAt,eventKey:r.eventKey,key,platform,groupId,adId,status:r.status}];
   });
   if(!start)structure.warnings.push('التتبع الجديد غير مفعّل؛ لا يمكن إسناد العملاء إلى الإعلانات.');
-  if(start&&structure.from<=start.slice(0,10))structure.warnings.push('أرقام CRM تبدأ من تاريخ تفعيل التتبع الجديد فقط؛ المصروف يغطي فترة التقرير كاملة، وبالتالي تكلفة الليد والجودة تعكسان العملاء الموثقين فقط.');
-  structure.warnings.push('حالة العميل محسوبة من طلب الخدمة المرتبط بالتتبع؛ الطلب غير الموثق أو الحالة الأخرى لا يُعد بيعًا أو تأهيلًا.');
+  if(start&&target.startsWith('merge:')){
+    const legacy=await readLegacyReportCustomers(sql,target.slice(6),start,structure.campaigns);
+    customers.push(...legacy.customers);
+    if(!legacy.ready)structure.warnings.push('ربط حملات CRM القديمة غير مهيأ؛ نفّذ SQL الخاص بربط التقارير.');
+    else if(!legacy.links&&structure.from<=start.slice(0,10))structure.warnings.push('لم يتم اختيار أسماء حملات CRM القديمة لهذا الدمج. استخدم زر ربط الحملات بـ CRM لإضافة العملاء السابقين.');
+    else if(legacy.links)structure.warnings.push(`تمت قراءة ${legacy.links} روابط أسماء ومصادر قديمة من CRM؛ لا تُنسب إلى مجموعة أو إعلان دون تتبع موثق.`);
+  }else if(start&&structure.from<=start.slice(0,10))structure.warnings.push('هذا التقرير يعتمد على التتبع الجديد؛ يمكن ربط أسماء CRM القديمة داخل حملة مدمجة.');
+  structure.warnings.push('حالات العملاء من حقل الحالة الحالي في قاعدة بيانات CRM. الحالات الأخرى تدخل في الإجمالي فقط.');
   return {ok:true,...structure,trackingStart:start,crm:aggregateReportCustomers(customers)};
 }
 async function campaignMetrics(sql:Sql,c:ReportCampaign,from:string,to:string):Promise<ReportMetricResult>{
@@ -138,12 +144,24 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
       try{
         if(body.action==='save_merge')return res.status(200).json(await saveReportMerge(sql,{id:str(body.id),primaryKey:str(body.primaryKey),memberKeys:Array.isArray(body.memberKeys)?body.memberKeys.map(str):[]},user.id));
         if(body.action==='delete_merge')return res.status(200).json(await deleteReportMerge(sql,str(body.id)));
+        if(body.action==='save_crm_links'){
+          const target=str(body.target);if(!target.startsWith('merge:')||!Array.isArray(body.links))throw new Error('اختر حملة مدمجة وروابط CRM صالحة.');
+          await reportStructure(sql,target);
+          const links=body.links.map((r:Record<string,unknown>)=>({campaignKey:str(r?.campaignKey),sourceKey:str(r?.sourceKey),campaignName:typeof r?.campaignName==='string'?r.campaignName:''}));
+          return res.status(200).json(await saveReportCrmLinks(sql,target.slice(6),links,user.id));
+        }
         return res.status(400).json({ok:false,error:'عملية الدمج غير صالحة'});
       }catch(e){const message=e instanceof Error?e.message:'';return res.status(400).json({ok:false,error:/[\u0600-\u06ff]/.test(message)?message:'تعذر حفظ الدمج؛ تحقق من عدم تكرار الحملة أو نفّذ تهيئة الجداول.'});}
     }
     const mode=str(req.query.mode)||'options',target=str(req.query.target);
     if(mode==='options')return res.status(200).json(await reportOptions(sql));
     if(mode==='report')return res.status(200).json(await reportBase(sql,target));
+    if(mode==='crm_links'){
+      if(!hasPermission(user,'marketing.campaign.edit')&&!hasPermission(user,'platform.superadmin'))return res.status(403).json({ok:false,error:'لا توجد صلاحية لربط الحملات'});
+      if(!target.startsWith('merge:'))throw new Error('اختر حملة مدمجة أولًا.');
+      const s=await reportStructure(sql,target);
+      return res.status(200).json(await reportCrmLinkOptions(sql,target.slice(6),s.campaigns));
+    }
     if(mode==='metrics'){
       const s=await reportStructure(sql,target),c=s.campaigns.find(c=>c.key===str(req.query.key));
       if(!c)return res.status(400).json({ok:false,error:'الحملة ليست ضمن التقرير المحدد'});

@@ -25,11 +25,12 @@ function Summary({ value }: { value: ReportSummary }) {
 
 function NameCell({ row, kind }: { row: ReportDetail; kind: 'group' | 'ad' }) {
   const product = row.productNames.join('، ');
-  const long = row.name.length > 76 || product.length > 76;
+  const limit = kind === 'ad' ? 36 : 76;
+  const long = row.name.length > limit || product.length > limit;
   return <div className="mr-name">
-    {kind === 'ad' && product && <strong className="mr-product mr-compact" title={product} dir="auto">{compact(product)}</strong>}
-    {long ? <details className="mr-full-name"><summary title={row.name}><span className="mr-compact" dir="auto">{compact(row.name)}</span><span className="mr-name-action">عرض الاسم</span></summary><div className="mr-name-expanded"><p dir="auto">{row.name}</p>{kind === 'ad' && product && <p dir="auto">{product}</p>}</div></details> : <span className="mr-compact" dir="auto" title={row.name}>{row.name}</span>}
-    {kind === 'ad' && <small className="mr-group-name mr-compact" title={row.groupName} dir="auto">{compact(row.groupName, 60)}</small>}
+    {kind === 'ad' && product && <strong className="mr-product mr-compact" title={product} dir="auto">{compact(product, limit)}</strong>}
+    {long ? <details className="mr-full-name"><summary title={row.name}><span className="mr-compact" dir="auto">{compact(row.name, limit)}</span><span className="mr-name-action">عرض الاسم</span></summary><div className="mr-name-expanded"><p dir="auto">{row.name}</p>{kind === 'ad' && product && <p dir="auto">{product}</p>}</div></details> : <span className="mr-compact" dir="auto" title={row.name}>{row.name}</span>}
+    {kind === 'ad' && <small className="mr-group-name mr-compact" title={row.groupName} dir="auto">{compact(row.groupName, 36)}</small>}
     {kind === 'ad' && !product && !row.name.includes('بدون إعلان') && <small>لا يوجد منتج مرتبط</small>}
   </div>;
 }
@@ -59,7 +60,7 @@ export function ReportContent({ base, metrics, loading }: { base: ReportBase; me
       <header className="mr-total-header"><div><small>تقرير الحملة</small><h2 dir="auto">{base.plan.name}</h2></div><div className="mr-quality"><span>نسبة جودة الحملة</span><strong>{quality === null ? '—' : `${number(quality, 1)}%`}</strong><small>{qualityLevel(quality)}</small></div></header>
       <div className="mr-total-body"><h3>الإجمالي</h3><Summary value={report.total}/><p className="mr-formula">نسبة جودة الحملة = تم البيع ÷ إجمالي عدد العملاء × 100 · جيد: 30% فأكثر · متوسط: 20% إلى أقل من 30% · ضعيف: 10% إلى أقل من 20%</p></div>
     </section>
-    {report.sections.map(section => <section className="mr-platform" key={section.platform}>
+    {report.sections.map(section => <section className="mr-platform" data-platform={section.platform} key={section.platform}>
       <header className="mr-platform-header"><h2>{reportPlatformLabels[section.platform] || section.platform}</h2><div className="mr-original-names">{section.campaigns.map(c => <span key={c.key} dir="auto" title={c.name}>{c.name}</span>)}</div></header>
       <div className="mr-platform-body"><h3>تقرير المنصة</h3><Summary value={section.summary}/><DetailTable rows={section.groups} kind="group"/><DetailTable rows={section.ads} kind="ad"/>
         {section.unlinked.length > 0 && <details className="mr-note"><summary>منتجات غير مرتبطة بإعلان ({section.unlinked.length})</summary><p>{section.unlinked.join('، ')}</p></details>}
@@ -67,7 +68,7 @@ export function ReportContent({ base, metrics, loading }: { base: ReportBase; me
     </section>)}
     <details className="mr-note mr-coverage" open={!loading && report.missingMetrics > 0}>
       <summary>مصادر البيانات واكتمال التقرير{!loading && report.missingMetrics > 0 ? ` · ${report.missingMetrics} حملة ببيانات ناقصة` : ''}</summary>
-      <p>الفترة المحسوبة تلقائيًا: {base.from} — {base.to}. أرقام CRM من التتبع الجديد{base.trackingStart ? ` بدءًا من ${new Date(base.trackingStart).toLocaleString('ar-SA-u-nu-latn', { timeZone: 'Asia/Riyadh' })}` : ''}. متوسط تكلفة الليد = قيمة الصرف الفعلية ÷ عدد عملاء CRM الموثقين. الحالات الأخرى تدخل في إجمالي العملاء ولا تدخل في الحالات الثلاث المعروضة. علامة — تعني بيانات غير متاحة. التفاعل حسب مقياس كل منصة.</p>
+      <p>الفترة المحسوبة تلقائيًا: {base.from} — {base.to}. أرقام العملاء وحالاتهم من قاعدة بيانات CRM: التتبع الجديد بالمعرفات والربط اليدوي للأسماء القديمة في الحملات المدمجة (من نوفمبر 2026 وحتى تفعيل التتبع). متوسط تكلفة الليد = قيمة الصرف الفعلية ÷ إجمالي عدد العملاء المحسوبين. الحالات الأخرى تدخل في إجمالي العملاء ولا تدخل في الحالات الثلاث المعروضة. علامة — تعني بيانات غير متاحة. التفاعل حسب مقياس كل منصة.</p>
       {report.warnings.map(warning => <p key={warning}>{warning}</p>)}
     </details>
   </div>;
@@ -79,7 +80,8 @@ export function printMarketingReport(node: HTMLElement, title: string) {
   const doc = popup.document;
   doc.documentElement.lang = 'ar'; doc.documentElement.dir = 'rtl'; doc.title = title;
   const style = doc.createElement('style');
-  style.textContent = '@page{size:A3 landscape;margin:10mm}body{font:12px Arial,sans-serif;color:#4a211c}h2,h3,h4,p{margin:6px 0}.mr-total,.mr-platform{margin-bottom:16px}.mr-total-header,.mr-platform-header{background:#f3e8dc;padding:10px;display:flex;justify-content:space-between;gap:12px}.mr-quality{display:grid;text-align:center}.mr-quality strong{font-size:22px}.mr-summary{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}.mr-stat{border:1px solid #d9c8bc;padding:7px;break-inside:avoid}.mr-stat span,.mr-stat strong,.mr-stat small,.mr-name small,.mr-product{display:block}.mr-stat span,.mr-stat small{font-size:10px}.mr-stat strong{font-size:14px;margin-top:5px}.mr-sold-number,.mr-sold strong{color:#235d42}.mr-detail{margin-top:12px}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px}.mr-name-col{width:28%}th,td{padding:6px;border:1px solid #dfd0c4;text-align:center;overflow-wrap:anywhere}th{background:#f3e8dc}th:first-child,td:first-child{text-align:right}thead{display:table-header-group}tr{break-inside:avoid}.mr-full-name summary{display:none}.mr-name-expanded p{font-size:9px}.mr-note{font-size:10px}.mr-original-names span{display:block}.mr-formula{font-size:10px;color:#775e53}';
+  style.textContent = '@page{size:A3 landscape;margin:10mm}body{font:12px Arial,sans-serif;color:#4a211c}h2,h3,h4,p{margin:6px 0}.mr-total,.mr-platform{margin-bottom:16px}.mr-total-header,.mr-platform-header{background:#f3e8dc;padding:10px;display:flex;justify-content:space-between;gap:12px}.mr-quality{display:grid;text-align:center}.mr-quality strong{font-size:22px}.mr-summary{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}.mr-stat{border:1px solid #d9c8bc;padding:7px;break-inside:avoid}.mr-stat span,.mr-stat strong,.mr-stat small,.mr-name small,.mr-product{display:block}.mr-stat span,.mr-stat small{font-size:10px}.mr-stat strong{font-size:14px;margin-top:5px}.mr-sold-number,.mr-sold strong{color:#235d42}.mr-detail{margin-top:12px}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px}.mr-name-col{width:28%}th,td{padding:6px;border-bottom:1px solid #bfae9f;text-align:center;overflow-wrap:anywhere}th{background:#f3e8dc}th:first-child,td:first-child{text-align:right}thead{display:table-header-group}tr{break-inside:avoid}.mr-full-name summary{display:none}.mr-name-expanded p{font-size:9px}.mr-note{font-size:10px}.mr-original-names span{display:block}.mr-formula{font-size:10px;color:#775e53}';
+  style.textContent += '.mr-platform-header, .mr-table th{background:var(--mr-platform-tint,#f3e8dc);color:var(--mr-platform-ink,#4a211c)}.mr-platform-header{border-top:3px solid var(--mr-platform-ink,#4a211c)}[data-platform=facebook]{--mr-platform-ink:#1455a3;--mr-platform-tint:#e9f1fc}[data-platform=instagram]{--mr-platform-ink:#a32967;--mr-platform-tint:#f9eaf2}[data-platform=meta]{--mr-platform-ink:#1a5599;--mr-platform-tint:#e7f0fa}[data-platform=tiktok]{--mr-platform-ink:#176d6d;--mr-platform-tint:#e4f4f3}[data-platform=snapchat]{--mr-platform-ink:#746000;--mr-platform-tint:#fff5cc}[data-platform=google],[data-platform=google_mixed]{--mr-platform-ink:#286444;--mr-platform-tint:#e8f4eb}[data-platform=youtube]{--mr-platform-ink:#a52626;--mr-platform-tint:#fce8e8}';
   doc.head.append(style);
   const copy = doc.importNode(node, true);
   copy.querySelectorAll('details').forEach(d => d.open = true);

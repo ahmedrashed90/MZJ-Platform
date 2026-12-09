@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowClockwise, ChartBar, FilePdf, GitMerge } from '@phosphor-icons/react';
+import { ArrowClockwise, ChartBar, FilePdf, GitMerge, LinkSimple } from '@phosphor-icons/react';
 import { useAuth } from '../../auth/AuthContext';
 import { hasPermission } from '../../systemAccess';
 import { marketingFetch, marketingQuery } from '../api';
 import { emptyMetrics, REPORT_PROVIDERS, type ReportBase, type ReportMerge, type ReportMetricResult, type ReportSelection } from '../../../shared/marketing-unified-report';
 import type { PublishCatalogCampaign } from '../../../shared/publish-campaign-catalog';
 import { CampaignMergeDialog, providerNames, REPORTS_API, campaignOptionName } from './CampaignMergeDialog';
+import { ReportCrmLinksDialog } from './ReportCrmLinksDialog';
 import { ReportContent, printMarketingReport } from './ReportContent';
 import './marketingReports.css';
 
-type ReportOptions = { selections: ReportSelection[]; catalog: PublishCatalogCampaign[]; merges: ReportMerge[]; mergeReady: boolean; undatedCount: number; hiddenMerges: ReportMerge[] };
+type ReportOptions = { selections: ReportSelection[]; catalog: PublishCatalogCampaign[]; merges: ReportMerge[]; mergeReady: boolean; crmLinksReady: boolean; undatedCount: number; hiddenMerges: ReportMerge[] };
 
 export function MarketingReportsPage() {
   const { user } = useAuth();
@@ -24,6 +25,7 @@ export function MarketingReportsPage() {
   const [error, setError] = useState('');
   const [progress, setProgress] = useState('');
   const [editor, setEditor] = useState<{ merge: ReportMerge | null } | null>(null);
+  const [crmEditor,setCrmEditor]=useState(false);
   const generation = useRef(0);
   const optionGeneration = useRef(0);
   const printRef = useRef<HTMLDivElement>(null);
@@ -77,6 +79,7 @@ export function MarketingReportsPage() {
     <header className="mr-page-header"><h1><ChartBar size={25}/> التقارير</h1><div className="mr-actions">
       {canMerge && <button type="button" disabled={!options?.mergeReady || loading || optionsLoading} onClick={() => setEditor({ merge: null })}><GitMerge size={17}/> دمج الحملات</button>}
       {canMerge && selectedMerge && <button type="button" disabled={loading || optionsLoading} onClick={() => setEditor({ merge: selectedMerge })}>تعديل / فك الدمج</button>}
+      {canMerge && <button type="button" disabled={!selectedMerge || !options?.crmLinksReady || loading || optionsLoading} title={!selectedMerge ? 'اختر حملة مدمجة أولًا' : !options?.crmLinksReady ? 'نفّذ تهيئة ربط CRM' : undefined} onClick={() => setCrmEditor(true)}><LinkSimple size={17}/> ربط الحملات بـ CRM</button>}
       <button type="button" disabled={!base || loading} onClick={() => { try { if (printRef.current) printMarketingReport(printRef.current, base?.plan.name || 'التقرير'); } catch (e) { setError(e instanceof Error ? e.message : 'تعذر تصدير التقرير'); } }}><FilePdf size={17}/> تصدير PDF</button>
     </div></header>
     <section className="mr-filters">
@@ -89,7 +92,8 @@ export function MarketingReportsPage() {
     {progress && <p role="status" className="mr-progress">{progress}</p>}
     {!optionsLoading && options && !options.selections.length && <p className="mr-empty">لا توجد حملات متاحة من نوفمبر 2026 فصاعدًا.</p>}
     {base ? <div ref={printRef}><ReportContent base={base} metrics={metrics} loading={loading}/></div> : !loading && options?.selections.length ? <div className="mr-empty">اختر الحملة ثم اضغط عرض التقرير.</div> : null}
-    {options && (options.undatedCount > 0 || !options.mergeReady || (canMerge && options.hiddenMerges.length > 0)) && <details className="mr-note"><summary>ملاحظات قائمة الحملات</summary>{options.undatedCount > 0 && <p>{options.undatedCount} حملة بدون تاريخ بداية موثق لم تظهر في القائمة.</p>}{!options.mergeReady && <p>تهيئة دمج الحملات غير مكتملة؛ نفّذ SQL الخاص بالمرحلة الثانية.</p>}{canMerge && options.hiddenMerges.map((m, i) => <button type="button" disabled={loading} key={m.id} onClick={() => setEditor({ merge: m })}>إدارة دمج سابق: {m.name || i + 1}</button>)}</details>}
+    {options && (options.undatedCount > 0 || !options.mergeReady || !options.crmLinksReady || (canMerge && options.hiddenMerges.length > 0)) && <details className="mr-note"><summary>ملاحظات قائمة الحملات</summary>{options.undatedCount > 0 && <p>{options.undatedCount} حملة بدون تاريخ بداية موثق لم تظهر في القائمة.</p>}{!options.mergeReady && <p>تهيئة دمج الحملات غير مكتملة؛ نفّذ SQL الخاص بالمرحلة الثانية.</p>}{!options.crmLinksReady && <p>تهيئة ربط الحملات بـ CRM غير مكتملة؛ نفّذ SQL الخاص بربط التقارير.</p>}{canMerge && options.hiddenMerges.map((m, i) => <button type="button" disabled={loading} key={m.id} onClick={() => setEditor({ merge: m })}>إدارة دمج سابق: {m.name || i + 1}</button>)}</details>}
+    {crmEditor && selectedMerge && options && <ReportCrmLinksDialog key={selectedMerge.id} merge={selectedMerge} catalog={options.catalog} onClose={()=>setCrmEditor(false)} onSaved={()=>{setCrmEditor(false);void showReport();}}/>}
     {editor && options && <CampaignMergeDialog catalog={options.catalog} merges={options.merges} existing={editor.merge} onClose={() => setEditor(null)} onSaved={id => { setEditor(null); select(''); void refreshOptions(id); }}/>}
   </main>;
 }

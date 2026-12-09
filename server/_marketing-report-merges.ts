@@ -22,9 +22,12 @@ export async function saveReportMerge(sql:Sql,input:{id:string;primaryKey:string
     const {rows}=await listPublishCatalog(tx,'');
     const verified=validateReportMerge(input.primaryKey,input.memberKeys,eligibleReportCampaigns(rows),occupied);
     let id=input.id;
-    if(id){await tx`update marketing.report_campaign_merges set name=${verified.name},updated_at=now() where id=${id}::uuid`;await tx`delete from marketing.report_campaign_merge_members where merge_id=${id}::uuid`;}
+    if(id){await tx`update marketing.report_campaign_merges set name=${verified.name},updated_at=now() where id=${id}::uuid`;// Keep identical members so report-only CRM links survive edits. Removed members cascade only their own links.
+      await tx`update marketing.report_campaign_merge_members set is_primary=false where merge_id=${id}::uuid`;
+      const kept=verified.memberKeys.map(k=>{const [provider,account_id,campaign_id]=JSON.parse(k) as string[];return {provider,account_id,campaign_id};});
+      await tx`delete from marketing.report_campaign_merge_members m where m.merge_id=${id}::uuid and not exists(select 1 from jsonb_to_recordset(${tx.json(kept)}::jsonb) as k(provider text,account_id text,campaign_id text) where (m.provider,m.account_id,m.campaign_id)=(k.provider,k.account_id,k.campaign_id))`;}
     else{const [created]=await tx<{id:string}[]>`insert into marketing.report_campaign_merges(name,created_by) values(${verified.name},${userId}::uuid) returning id::text`;id=created.id;}
-    for(const key of verified.memberKeys){const row=rows.find(r=>r.key===key)!;await tx`insert into marketing.report_campaign_merge_members(merge_id,provider,account_id,campaign_id,is_primary) values(${id}::uuid,${row.platform},${row.accountId},${row.campaignId},${key===verified.primaryKey})`;}
+    for(const key of verified.memberKeys){const row=rows.find(r=>r.key===key)!;await tx`insert into marketing.report_campaign_merge_members(merge_id,provider,account_id,campaign_id,is_primary) values(${id}::uuid,${row.platform},${row.accountId},${row.campaignId},${key===verified.primaryKey}) on conflict(merge_id,provider) do update set is_primary=excluded.is_primary`;}
     return {ok:true,id};
   });
 }

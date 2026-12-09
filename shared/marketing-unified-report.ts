@@ -1,4 +1,4 @@
-/** Report data contract. Only verified ad IDs are used; no names as join keys. */
+/** Report data contract. Verified ad IDs plus explicitly approved report-only CRM aliases. */
 export type ReportMetrics = { spend: number|null; interactions: number|null };
 export type ReportStat = { customers:number; unqualified:number; qualified:number; sold:number; other:number };
 export type ReportMetricRow = ReportMetrics & { platform:string; groupId:string; adId:string; name:string };
@@ -38,15 +38,15 @@ export function sumMetrics(rows:ReportMetrics[]):ReportMetrics {
   return {spend:sum('spend'),interactions:sum('interactions')};
 }
 export function reportSummary(metrics:ReportMetrics,stat:ReportStat,products:number):ReportSummary {
-  return {...metrics,...stat,products,cpl:metrics.spend!==null&&stat.customers>0?metrics.spend/stat.customers:null,quality:stat.customers>0?100*stat.sold/stat.customers:null};
+  return {spend:metrics.spend,interactions:metrics.interactions,...stat,products,cpl:metrics.spend!==null&&stat.customers>0?metrics.spend/stat.customers:null,quality:stat.customers>0?100*stat.sold/stat.customers:null};
 }
 export function qualityLevel(v:number|null){return v===null?'غير متاح':v>=30?'جيد':v>=20?'متوسط':v>=10?'ضعيف':'أقل من 10%';}
-export type RawReportCustomer = { leadId:string; requestId:string; occurredAt:string; eventKey:string; key:string; platform:string; groupId:string; adId:string; status:string|null };
-/** One customer per selected plan. Prioritize the acquisition with a linked request;
+export type RawReportCustomer = { leadId:string; requestId:string; occurredAt:string; eventKey:string; key:string; platform:string; groupId:string; adId:string; status:string|null; legacy?:boolean };
+/** One customer per selected report. Prefer verified attribution over report-only aliases, then the acquisition with a linked request;
  * among those pick the earliest event, never duplicate a sale across campaigns. */
 export function aggregateReportCustomers(rows:RawReportCustomer[]):ReportCrmRow[]{
   const selected=new Map<string,RawReportCustomer>();
-  const sorted=[...rows].sort((a,b)=>Number(Boolean(b.requestId))-Number(Boolean(a.requestId))||Date.parse(a.occurredAt)-Date.parse(b.occurredAt)||a.eventKey.localeCompare(b.eventKey));
+  const sorted=[...rows].sort((a,b)=>Number(Boolean(a.legacy))-Number(Boolean(b.legacy))||Number(Boolean(b.requestId))-Number(Boolean(a.requestId))||Date.parse(a.occurredAt)-Date.parse(b.occurredAt)||a.eventKey.localeCompare(b.eventKey));
   for(const r of sorted)if(r.leadId&&!selected.has(r.leadId))selected.set(r.leadId,r);
   const buckets=new Map<string,ReportCrmRow>();
   for(const r of selected.values()){
