@@ -959,13 +959,14 @@ function MetaInsights() {
 
 /* ---------------------------------------------------------------- Ads: Snapchat */
 
-function SnapchatAdsPanel() {
+function SnapchatAdsPanel({ directConnected = true }: { directConnected?: boolean }) {
   const provider = "snapchat" as const;
   const [data, setData] = useState<any>(null);
   const [account, setAccount] = useState("");
-  const [source, setSource] = useState<"direct" | "windsor">(() => {
+  const [storedSource, setSource] = useState<"direct" | "windsor">(() => {
     try { return window.localStorage.getItem("mzj-direct-snapchat-ads-source") === "direct" ? "direct" : "windsor"; } catch { return "windsor"; }
   });
+  const source: "direct" | "windsor" = directConnected ? storedSource : "windsor";
   const [preset, setPreset] = useState("last_30d");
   const [expandedCampaign,setExpandedCampaign]=useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -993,7 +994,7 @@ function SnapchatAdsPanel() {
         <h3><Megaphone size={18} /> الحملات الإعلانية <small className="dp-readonly">قراءة فقط</small></h3>
         <div className="dp-inline-controls">
           <div className="dp-source-switch" role="group" aria-label="طريقة الربط">
-            <button type="button" className={source === "direct" ? "active" : ""} aria-pressed={source === "direct"} onClick={() => chooseSource("direct")} disabled={loading}>مباشر من Snapchat</button>
+            <button type="button" className={source === "direct" ? "active" : ""} aria-pressed={source === "direct"} onClick={() => chooseSource("direct")} disabled={loading || !directConnected} title={directConnected ? undefined : "غير مربوط بعد: بانتظار موافقة Snap"}>مباشر من Snapchat{directConnected ? "" : " (بانتظار Snap)"}</button>
             <button type="button" className={source === "windsor" ? "active" : ""} aria-pressed={source === "windsor"} onClick={() => chooseSource("windsor")} disabled={loading}>عبر Windsor.ai</button>
           </div>
           {data?.accounts?.length ? (
@@ -1704,7 +1705,7 @@ export function DirectPublishPage() {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [load]);
-  useEffect(() => { setSection("publish"); }, [tab]);
+  useEffect(() => { setSection(tab === "snapchat" && !status?.providers?.snapchat?.connection.connected ? "ads" : "publish"); }, [tab, status?.providers?.snapchat?.connection.connected]);
 
   const state = status?.providers?.[tab];
   const connected = Boolean(state?.connection.connected);
@@ -1767,10 +1768,11 @@ export function DirectPublishPage() {
             <ConnectionCard provider={tab} state={state} canManage={canManage} onConnect={() => void connect()} onDisconnect={() => void disconnect()} busy={busy}>
               {tab === "meta" ? <MetaPageSelector state={state} canManage={canManage} onChanged={() => void load()} /> : null}
             </ConnectionCard>
-            {connected ? (
+            {connected || tab === "snapchat" ? (
               <>
+                {!connected ? <p className="dp-muted">الربط المباشر بسناب غير مفعّل بعد؛ النشر والنتائج تتطلبه. الحملات متاحة للقراءة عبر Windsor.ai.</p> : null}
                 <div className="dp-sections">
-                  {sections.map((item) => <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-pressed={section === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}
+                  {sections.filter((item) => connected || item.key === "ads").map((item) => <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-pressed={section === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}
                 </div>
                 {section === "publish" ? (
                   <>
@@ -1784,7 +1786,7 @@ export function DirectPublishPage() {
                 {section === "results" ? (
                   tab === "tiktok" ? <TikTokInsights /> : tab === "snapchat" ? <SnapchatInsights posts={state.posts} /> : tab === "youtube" ? <YouTubeInsights posts={state.posts} /> : <MetaInsights />
                 ) : null}
-                {section === "ads" ? (tab === "snapchat" ? <SnapchatAdsPanel /> : <CampaignsPanel key={tab} provider={tab} />) : null}
+                {section === "ads" ? (tab === "snapchat" ? <SnapchatAdsPanel directConnected={connected} /> : <CampaignsPanel key={tab} provider={tab} />) : null}
               </>
             ) : null}
           </>

@@ -20,7 +20,9 @@
 - في هذا الخيار لا يُكتب شيء في كتالوج تتبّع CRM، ولا يظهر ربط الفورم.
 
 ## الإعداد
-لا حاجة لأي متغير جديد: يستخدم `WINDSOR_SNAPCHAT_API_KEY` الموجود في Vercel. لو لم يكن مضبوطًا تظهر رسالة «اضبط WINDSOR_SNAPCHAT_API_KEY».
+يحتاج متغير `WINDSOR_SNAPCHAT_API_KEY` في Vercel (مفتاح API من حسابك في Windsor.ai)، واختياريًا `WINDSOR_SNAPCHAT_CURRENCY=SAR`. بدونه تظهر رسالة «اضبط WINDSOR_SNAPCHAT_API_KEY». بعد الإضافة أعد النشر (Redeploy).
+
+ملاحظة: تبويب سناب يعرض «الحملات» عبر Windsor حتى لو الربط المباشر غير مفعّل؛ النشر والنتائج تظهر فقط بعد الربط المباشر.
 
 ## ما لم يُلمس
 - `server/_marketing-windsor-snapchat.ts` (تكامل Windsor الحالي) و`server/_direct-snapchat.ts` (الربط المباشر) كما هما بدون أي تعديل.
