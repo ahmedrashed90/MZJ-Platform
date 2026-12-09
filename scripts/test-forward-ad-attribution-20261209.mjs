@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+const workerPath='workers/MZJ-Three-Platform-CRM-Sheets-Worker-V16-Forward-Attribution-FULL.js';
+const worker=fs.readFileSync(workerPath,'utf8');
+const w=await import('data:text/javascript;base64,'+Buffer.from(worker+'\nexport {parseTsv,normalizeLead,dynIdentity,provenLeadDate,freshTrackedRow,forwardStart};').toString('base64'));
+const start=new Date(Date.now()-3600000).toISOString();
+const date=new Date(Date.now()-60000).toISOString();
+const before=new Date(Date.now()-7200000).toISOString();
+const snap='sheet_aaaaaaaaaaaaaaaaaaaaaaaa',snap2='sheet_bbbbbbbbbbbbbbbbbbbbbbbb',meta='sheet_cccccccccccccccccccccccc',tt='sheet_dddddddddddddddddddddddd';
+const env={MZJ_ATTRIBUTION_START_AT:start};
+function configure(id,code){const key='DYN_'+id.toUpperCase();Object.assign(env,{[key+'_SOURCE_CODE']:code,[key+'_HEADER_ROW']:'1',[key+'_NAME_COLUMN']:'A',[key+'_PHONE_COLUMN']:'B',[key+'_META_PLATFORM_MODE']:'auto'});}
+configure(snap,'snapchat_lead');configure(snap2,'snapchat_lead');configure(meta,'meta_lead');configure(tt,'tiktok_lead');
+function sheet(headers,values,url='https://docs.google.com/sheets/test'){return {...w.parseTsv(headers.join('\t')+'\n'+values.join('\t'),1),url};}
+const sample=sheet(['name','phone','adAccountId','campaignId','campaignName','adSquadId','adSquadName','adId','adName','formId','formName','leadId','createTime'],['Test Person','0500000000','acc-001','camp-001','Campaign','grp-001','Group','ad-001','Ad','form-001','Form','lead-001',date]);
+const a=await w.normalizeLead(env,sample,sample.rows[0],snap);
+assert.equal(a.ok,true);assert.equal(a.payload.adGroupId,'grp-001');assert.equal(a.payload.adId,'ad-001');assert.equal(a.payload.campaignId,'camp-001');assert.equal(a.payload.adAccountId,'acc-001');assert.equal(a.payload.externalLeadId,'lead-001');assert.equal(a.payload.carName,'');
+const b=await w.normalizeLead(env,{...sample,url:'https://docs.google.com/other'}, {...sample.rows[0],absoluteIndex:77},snap2);assert.equal(b.eventId,a.eventId);
+const original=await w.normalizeLead({},sample,sample.rows[0],snap);assert.ok(!original.ok || !original.eventId.startsWith('mzj_forward_'));
+const old=sheet(sample.headers,[...sample.rows[0].cells.slice(0,-1),before]);const skipped=await w.normalizeLead(env,old,old.rows[0],snap);assert.equal(skipped.reason,'before_tracking_start');assert.equal(skipped.terminal,true);
+const ambiguous=sheet(sample.headers,[...sample.rows[0].cells.slice(0,-1),'12/9/2026']);const blocked=await w.normalizeLead(env,ambiguous,ambiguous.rows[0],snap);assert.equal(blocked.reason,'unverified_lead_date');assert.equal(blocked.terminal,false);
+const m=sheet(['name','phone','campaign_id','campaign_name','adset_id','adset_name','ad_id','id','created_time','platform'],['Test Person','0500000000','c:1234567890123456789','Campaign','as:2345678901234567890','Group','ag:3456789012345678901','l:4567890123456789012',date,'ig']);
+const ma=await w.normalizeLead(env,m,m.rows[0],meta);assert.equal(ma.ok,true);assert.equal(ma.payload.sourceCode,'instagram_lead');assert.equal(ma.payload.campaignId,'1234567890123456789');assert.equal(ma.payload.adGroupId,'2345678901234567890');assert.equal(ma.payload.adId,'3456789012345678901');assert.equal(ma.payload.externalLeadId,'4567890123456789012');assert.equal(ma.payload.carName,'');
+const t=sheet(['name','phone','TikTok Lead ID','Lead creation time'],['Test Person','0500000000','12345678901234567890',String(Math.floor(Date.parse(date)/1000))+'.0']);
+const ta=await w.normalizeLead(env,t,t.rows[0],tt);assert.equal(ta.ok,true);assert.equal(ta.payload.externalLeadId,'12345678901234567890');assert.equal(ta.payload.adId,'');assert.equal(ta.payload.campaignId,'');
+const track={exports:{}};
+const compiled=ts.transpileModule(fs.readFileSync('server/_forward-ad-tracking.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+vm.runInNewContext(compiled,{exports:track.exports,module:track,require:()=>({}),URL,Date,Intl,console,Map,Set});
+const {readTrackingIdentity,recordForwardAdEvent,destinationTrackingRef,trackingId}=track.exports;
+assert.equal(trackingId('1.234e+18','ad','meta'),'');assert.equal(trackingId(123456,'ad','meta'),'');assert.equal(readTrackingIdentity(ta.payload,'tiktok_lead','tiktok-snapchat').adId,'');
+const ref='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';assert.equal(destinationTrackingRef('https://example.test/forms/lead?mzj_ref='+ref),ref);assert.equal(destinationTrackingRef('https://example.test/other?mzj_ref='+ref),'');
+const queries=[];const sql=async(parts,...args)=>{const q=parts.join('?');queries.push(q);if(q.includes('to_regclass'))return [{ready:true}];if(q.includes('activated_at'))return [{start}];if(q.includes('integrations.inbound_events'))return [{received:true}];if(q.includes('insert into marketing.ad_tracking_events'))return [];throw Error(q);};
+const id='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+await recordForwardAdEvent(sql,'tiktok-snapchat',a.eventId,a.payload,'snapchat_lead',{id,created_at:before},null,false);assert.ok(!queries.some(q=>q.includes('insert into marketing.ad_tracking_events')));
+queries.length=0;await recordForwardAdEvent(sql,'tiktok-snapchat',a.eventId,a.payload,'snapchat_lead',{id,created_at:date},{id,opened_at:date,metadata:{eventKey:a.eventId}},true);assert.ok(queries.some(q=>q.includes('insert into marketing.ad_tracking_events')));assert.ok(!queries.some(q=>/update crm\.|delete from crm\.|insert into crm\./i.test(q)));
+queries.length=0;await recordForwardAdEvent(sql,'tiktok-snapchat',a.eventId,{...a.payload,leadCreatedAt:before},'snapchat_lead',{id,created_at:date},null,false);assert.ok(!queries.some(q=>q.includes('insert into marketing.ad_tracking_events')));
+console.log('PASS forward-only activation, native IDs as strings, Meta prefixes, Snap hierarchy, TikTok missing IDs, stable event IDs across sheets, no historical writes, valid form refs.');
