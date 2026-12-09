@@ -389,6 +389,9 @@ export async function googleAdsCampaignDetails(sql: Sql, query: { accountId: str
   const { accounts } = await loadAccounts(accessToken);
   const account = accounts.find((item) => item.id === accountId);
   if (!account) throw new Error("حساب Google Ads غير متاح في هذا الاتصال");
+  const parentRead=await googleAdsSearch(accessToken,account.id,`SELECT campaign.id, campaign.name, campaign.advertising_channel_type FROM campaign WHERE campaign.id = ${campaignId}`,account.loginId,1);
+  const parent=object(parentRead.rows.find(row=>clean(object(row.campaign).id)===campaignId)?.campaign);
+  if(clean(parent.id)!==campaignId)throw new Error("الحملة لا تتبع الحساب الإعلاني المحدد");
   const period = resolveGoogleAdsPeriod({ datePreset: query.datePreset, since: query.since, until: query.until } as GoogleAdsQuery, account.timezone);
   const dateFilter = period.lifetime ? "" : ` AND segments.date BETWEEN '${period.since}' AND '${period.until}'`;
   const warnings: string[] = [];
@@ -443,6 +446,6 @@ export async function googleAdsCampaignDetails(sql: Sql, query: { accountId: str
   for (const ad of ads) { const group = groups.get(ad.groupId); if (group) group.adCount += 1; }
   if (!ads.length) warnings.push("هذه الحملة لا تحتوي على إعلانات ضمن مجموعات إعلانية (مثل Performance Max التي تعمل بمجموعات أصول).");
   if (incomplete) warnings.push("الحملة تحتوي على صفحات إضافية لم تُحمّل؛ المعروض جزء من الإعلانات.");
-  return { ok: true, platform: "youtube" as const, campaignId, accountId, currency: account.currency, period,
+  return { ok: true, platform: "youtube" as const, campaignId, accountId, campaignName:clean(parent.name), objective:clean(parent.advertisingChannelType), currency: account.currency, period,
     groups: [...groups.values()], ads, warnings: [...new Set(warnings)], incomplete };
 }

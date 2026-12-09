@@ -447,3 +447,56 @@ export async function disconnectSnapchat(sql: Sql, user: SessionUser) {
   await recordDirectEvent(sql, user, "snapchat", "disconnected", "success");
   return { ok: true };
 }
+
+/** Native Snapchat campaign hierarchy, strictly GET and scoped to the selected account.
+ * Lifetime metrics match the existing Snapchat campaign list. Missing stats remain null.
+ */
+export async function snapchatAdsCampaignDetails(sql:Sql, query:{accountId:string;campaignId:string}) {
+  const accountId=clean(query.accountId),campaignId=clean(query.campaignId);
+  if(!/^[a-zA-Z0-9-]{8,80}$/.test(accountId)||!/^[a-zA-Z0-9-]{8,80}$/.test(campaignId))throw new Error('معرف حملة سناب غير صالح');
+  const {accessToken}=await snapAccess(sql), organizationId=await adsOrganizationId(accessToken);
+  const accountPayload=await snapGet(ADS_API,`/v1/organizations/${encodeURIComponent(organizationId)}/adaccounts`,accessToken);
+  const account=array(accountPayload?.adaccounts).map(item=>object(item?.adaccount)).find(item=>clean(item.id)===accountId);
+  if(!account)throw new Error('الحساب الإعلاني غير مصرح به');
+  const parentPayload=await snapGet(ADS_API,`/v1/campaigns/${encodeURIComponent(campaignId)}`,accessToken);
+  const parent=object(object(array(parentPayload?.campaigns)[0]).campaign);
+  if(clean(parent.id)!==campaignId||clean(parent.ad_account_id)!==accountId)throw new Error('الحملة لا تتبع الحساب الإعلاني المحدد');
+  let incomplete=false;const warnings:string[]=[];
+  async function pages(path:string,key:string,entity:string){
+    const result:any[]=[];let next=path;
+    for(let page=0;page<5&&next;page++){
+      const payload=await snapGet(ADS_API,next,accessToken);
+      result.push(...array(payload?.[key]).map(item=>object(item?.[entity])).filter(item=>clean(item.id)));
+      const link=clean(payload?.paging?.next_link||payload?.next_link);
+      if(!link){next='';break;}
+      try{const url=new URL(link,ADS_API);if(url.origin!==ADS_API)throw new Error('invalid paging origin');next=url.href;}catch{incomplete=true;next='';}
+    }
+    if(next){incomplete=true;warnings.push('لم يتم تحميل جميع صفحات سناب شات.');}return result;
+  }
+  const squads=await pages(`/v1/campaigns/${encodeURIComponent(campaignId)}/adsquads`,'adsquads','adsquad');
+  const adRows:any[]=[];
+  for(let i=0;i<squads.length;i+=5){
+    const batch=await Promise.allSettled(squads.slice(i,i+5).map(g=>pages(`/v1/adsquads/${encodeURIComponent(clean(g.id))}/ads`,'ads','ad')));
+    for(const r of batch){if(r.status==='fulfilled')adRows.push(...r.value);else incomplete=true;}
+  }
+  const groups=squads.map(g=>({groupId:clean(g.id),groupName:clean(g.name)||clean(g.id),status:clean(g.status),adCount:0}));
+  const groupById=new Map(groups.map(g=>[g.groupId,g]));
+  const metric=(stats:any,k:string)=>stats[k]===null||stats[k]===undefined||stats[k]===''||!Number.isFinite(Number(stats[k]))?null:Number(stats[k]);
+  const ads:any[]=[];
+  // Bounded individual stats reads; keep identity for every returned ad even if reporting is incomplete.
+  for(let i=0;i<adRows.length;i+=5){
+    const batch=adRows.slice(i,i+5);
+    ads.push(...await Promise.all(batch.map(async(ad,index)=>{
+      const adId=clean(ad.id),groupId=clean(ad.ad_squad_id),group=groupById.get(groupId);
+      if(group)group.adCount++;else {incomplete=true;return null;}
+      let stats:Record<string,any>={};
+      if(i+index<40){try{const payload=await snapGet(ADS_API,`/v1/ads/${encodeURIComponent(adId)}/stats`,accessToken,{granularity:'TOTAL',fields:'impressions,swipes,spend,video_views'});stats=object(object(object(array(payload?.total_stats)[0]).total_stat).stats);}catch{incomplete=true;}}
+      else incomplete=true;
+      const spend=metric(stats,'spend'),impressions=metric(stats,'impressions'),clicks=metric(stats,'swipes');
+      return {adId,name:clean(ad.name)||adId,groupId,groupName:group.groupName,status:clean(ad.status),creativeId:clean(ad.creative_id),kind:'unknown',thumbnailUrl:'',mediaUrls:[],videoUrl:'',createdAt:clean(ad.created_at),updatedAt:clean(ad.updated_at),spend:spend===null?null:spend/1_000_000,impressions,clicks,reach:null,leads:null,results:null,resultLabel:'النتائج',videoViews:metric(stats,'video_views'),interactions:null,ctr:impressions&&clicks!==null?100*clicks/impressions:null,costPerResult:null};
+    })));
+  }
+  if(incomplete)warnings.push('بعض مؤشرات أو تفاصيل سناب غير متاحة؛ القيم المفقودة ليست صفرًا.');
+  warnings.push('معاينة الكرييتيف ورابط الوجهة غير متاحين في هذا المسار؛ استخدم الربط اليدوي الموثق عند الحاجة.');
+  return {ok:true,platform:'snapchat',accountId,campaignId,currency:clean(account.currency),campaignName:clean(parent.name),objective:clean(parent.objective),period:{kind:'preset',preset:'maximum',lifetime:true},groups,ads:ads.filter(Boolean),warnings,incomplete};
+}

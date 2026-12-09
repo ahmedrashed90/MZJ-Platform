@@ -59,6 +59,17 @@ export default async function handler(request: VercelRequest, response: VercelRe
     await ensureCrmSchema();
     const sql = getSql();
     try {
+      if (payload.trackingVersion === 'forward-v1' && payload.provider === 'tsv_sheet') {
+        const [prior]=await sql<any[]>`select id::text,status from integrations.inbound_events where source=${source} and event_key=${eventKey} and status='processed'`;
+        if(prior)return response.status(202).json({ok:true,source,eventKey,event:prior,result:{createdLead:false,duplicate:true}});
+        // Internal form sheet copies with an exact MZJ submission ID are export-only.
+        const formId=String(payload.externalLeadId||'');
+        if(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(formId)) {
+          const [ready]=await sql<{ready:boolean}[]>`select to_regclass('marketing.form_leads') is not null as ready`;
+          if(ready?.ready){const [copy]=await sql<{id:string}[]>`select id::text from marketing.form_leads where id=${formId}::uuid and phone=${String(payload.phoneNormalized||payload.phone||'')}`;
+          if(copy)return response.status(202).json({ok:true,source,eventKey,result:{createdLead:false,duplicate:true,formExportCopy:true}});}
+        }
+      }
       const [event] = await sql<any[]>`
         insert into integrations.inbound_events(source,event_key,event_type,payload)
         values (${source},${eventKey},${eventType},${sql.json(payload)})

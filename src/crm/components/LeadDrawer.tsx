@@ -241,6 +241,8 @@ export function LeadDrawer({ lead, meta, onClose, onSaved, onRead, mode = "works
   const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
   const [salesHistory, setSalesHistory] = useState<CrmSaleTransaction[]>([]);
   const [salesLoading, setSalesLoading] = useState(false);
+  const [adTracking,setAdTracking]=useState<Array<Record<string,string>>>([]);
+  useEffect(()=>{let active=true;setAdTracking([]);if(lead?.id)void crmFetch<{rows:Array<Record<string,string>>}>(`/api/crm/leads?view=ad_tracking&id=${encodeURIComponent(lead.id)}`).then(r=>{if(active)setAdTracking(r.rows||[]);}).catch(()=>undefined);return()=>{active=false;};},[lead?.id]);
   const messagesListRef = useRef<HTMLDivElement | null>(null);
   const followUpDateRef = useRef<HTMLInputElement | null>(null);
 
@@ -1013,6 +1015,7 @@ export function LeadDrawer({ lead, meta, onClose, onSaved, onRead, mode = "works
               <div className="crm-customer-summary-main"><span className="crm-customer-summary-avatar"><UserCircle size={30} weight="duotone" /></span><div><small>العميل</small><strong>{activeForm.values.customer_name || lead.customer_name || "عميل"}</strong><span><Phone size={13} /> {activeForm.values.phone || lead.phone || lead.phone_normalized || "بدون رقم جوال"}</span></div></div>
               <div className="crm-customer-summary-meta"><span><b>الحالة الحالية</b>{activeForm.values.status_label || "غير محدد"}</span><span><b>المسؤول</b>{lead.assigned_name || "غير موزع"}</span></div>
             </section>
+            {adTracking.length>0?<section className="crm-customer-details-summary" aria-label="المصدر الإعلاني"><div style={{width:'100%'}}><h4>المصدر الإعلاني — التتبع الجديد</h4>{adTracking.map((r,i)=><details key={`${r.occurred_at}:${i}`} open={i===0}><summary>{r.provider} · {r.verified_campaign_name||r.verified_campaign_id||'بانتظار المطابقة'} · {formatDate(r.occurred_at)}</summary><p>الحملة: {r.verified_campaign_name||'—'} <small dir="ltr">{r.verified_campaign_id}</small></p><p>المجموعة: {r.verified_group_name||'—'} <small dir="ltr">{r.verified_group_id}</small></p><p>الإعلان: {r.verified_ad_name||'—'} <small dir="ltr">{r.verified_ad_id}</small></p><p>الاستقبال: {r.intake==='mzj_form'?'فورم المنصات':'الشيت'} · {({ad:'مطابق للإعلان',group:'مطابق للمجموعة',campaign:'مطابق للحملة',ambiguous:'تعارض يحتاج مراجعة',unresolved:'غير مطابق'} as Record<string,string>)[r.attribution_status]||'غير مطابق'}</p></details>)}</div></section>:null}
             <div className="crm-customer-details-form-shell">
             {!showConversation ? (
               <section className="crm-database-edit-routing" aria-label="تعديل بيانات توزيع العميل">

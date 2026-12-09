@@ -17,7 +17,7 @@ const trim = (value: unknown, limit = 200) => String(value ?? '').trim().slice(0
 
 type FormLeadToSync = {
   id: string; form_id: string; name: string; phone: string;
-  source: string; campaign: string; medium: string; ad_id: string;
+  source: string; campaign: string; medium: string; ad_id: string; tracking_ref?: string | null;
   answers: Record<string, string>; answer_labels: Record<string, string>; answer_crm_fields?: Record<string,unknown>;
   crm_status: string; crm_lead_id: string | null; created_at: string;
 };
@@ -42,7 +42,7 @@ export async function syncMarketingFormLeadToCrm(formLeadId: string, reviewExist
   const sql = getSql();
   await ensureCrmSchema();
   const [initial] = await sql<FormLeadToSync[]>`
-    select id::text,form_id::text,name,phone,source,campaign,medium,ad_id,
+    select id::text,form_id::text,name,phone,source,campaign,medium,ad_id,tracking_ref,
       answers,answer_labels,answer_crm_fields,crm_status,crm_lead_id::text,created_at
     from marketing.form_leads where id=${formLeadId}::uuid limit 1
   `;
@@ -52,7 +52,7 @@ export async function syncMarketingFormLeadToCrm(formLeadId: string, reviewExist
 
   return withDatabaseAdvisoryLock(`mzj:marketing-form-crm:${phone}`, async () => {
     const [row] = await sql<FormLeadToSync[]>`
-      select id::text,form_id::text,name,phone,source,campaign,medium,ad_id,
+      select id::text,form_id::text,name,phone,source,campaign,medium,ad_id,tracking_ref,
         answers,answer_labels,answer_crm_fields,crm_status,crm_lead_id::text,created_at
       from marketing.form_leads where id=${formLeadId}::uuid limit 1
     `;
@@ -137,7 +137,7 @@ export async function syncMarketingFormLeadToCrm(formLeadId: string, reviewExist
         sourceCode, customerName: row.name, phone: row.phone,
         campaignName: row.campaign, carName, serviceKey,
         purchasePreference,
-        createdAt: row.created_at, raw,
+        createdAt: row.created_at, trackingOccurredAt: new Date(row.created_at).toISOString(), trackingRef: row.tracking_ref || "", raw,
         preferredContactChannel: 'whatsapp',
       };
       // The established CRM import processor records its completion in this table.

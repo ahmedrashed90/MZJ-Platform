@@ -3,6 +3,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { completeGoogleAdsCallback, disconnectGoogleAds, googleAdsCampaignDetails, googleAdsOverview, startGoogleAdsOAuth } from "../_direct-google-ads.js";
 import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsOverview, tiktokAdsCampaignDetails } from "../_direct-tiktok-ads.js";
 import { getSql } from "../_db.js";
+import { bindTrackingLink, campaignTrackingRows, syncTrackingCatalog, trackingPeriod } from "../_forward-ad-tracking.js";
 import { getSessionUser, requireUser, type SessionUser } from "../_auth.js";
 import { hasPermission } from "../../shared/system-access.js";
 import { ensureAccessControlSchema } from "../_access-control-schema.js";
@@ -17,7 +18,7 @@ import {
 } from "../_direct-tiktok.js";
 import {
   completeSnapchatCallback, continueSnapchatUpload, disconnectSnapchat, normalizeSnapchatPublishInput, refreshSnapchatPostStatus,
-  snapchatAdsOverview, snapchatOverview, startSnapchatOAuth, startSnapchatPublish, SNAPCHAT_IMAGE_TYPES, SNAPCHAT_VIDEO_TYPES,
+  snapchatAdsOverview, snapchatAdsCampaignDetails, snapchatOverview, startSnapchatOAuth, startSnapchatPublish, SNAPCHAT_IMAGE_TYPES, SNAPCHAT_VIDEO_TYPES,
 } from "../_direct-snapchat.js";
 import {
   completeYouTubeCallback, continueYouTubeUpload, disconnectYouTube, normalizeYouTubePublishInput, refreshYouTubePostStatus,
@@ -162,6 +163,7 @@ async function startOAuth(sql: Sql, user: SessionUser, provider: DirectProvider,
 
 export function requiredDirectPublishPermission(method: string, action: string) {
   if (method === "GET") return "marketing.platforms.view";
+  if (action === "tracking_bind") return "marketing.lead_forms.edit";
   if (DIRECT_PUBLISH_CONNECT_ACTIONS.has(action)) return "marketing.connections.manage";
   if (DIRECT_PUBLISH_POST_ACTIONS.has(action)) return "marketing.publish.now";
   return "marketing.platforms.view";
@@ -188,18 +190,27 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const postId = clean(body.postId);
     // Campaign drill-down is a read-only operation under marketing.platforms.view.
     // Never use publishing permissions or update provider objects for this action.
+    if (action === "tracking_bind") return response.status(200).json(await bindTrackingLink(sql,provider,body));
     if (action === "ads_details") {
-      if (provider === "snapchat") return response.status(400).json({ ok: false, error: "تفاصيل إعلانات سناب شات ليست ضمن هذه الشاشة" });
       const query = {
         accountId: clean(body.adAccountId), campaignId: clean(body.campaignId),
         datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until),
       };
-      const details = provider === "youtube"
+      const details = provider === "snapchat"
+        ? await snapchatAdsCampaignDetails(sql,query)
+        : provider === "youtube"
         ? await googleAdsCampaignDetails(sql, query)
         : provider === "tiktok"
           ? await tiktokAdsCampaignDetails(sql, request, query)
           : await metaAdsCampaignDetails(sql, query);
-      return response.status(200).json(details);
+      // Provider APIs remain read-only; the verified hierarchy is cached locally for attribution.
+      let crmTracking:any={start:null,rows:[]};
+      try {
+        await syncTrackingCatalog(sql,provider,query.accountId,query.campaignId,details,clean(details.campaignName),clean(details.objective));
+        const range=trackingPeriod(provider==='snapchat'?'maximum':query.datePreset,query.since,query.until,details.period);
+        crmTracking=await campaignTrackingRows(sql,provider,query.accountId,query.campaignId,range.from,range.to);
+      } catch(error:any){crmTracking={start:null,rows:[],error:clean(error?.message)||'تعذر قراءة نتائج CRM'};}
+      return response.status(200).json({...details,crmTracking,canBindTracking:hasPermission(user,'marketing.lead_forms.edit')});
     }
     switch (action) {
       case "start_oauth": return response.status(200).json(await startOAuth(sql, user, provider, request));

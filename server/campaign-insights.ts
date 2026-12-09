@@ -9,6 +9,7 @@ import { hasPermission } from '../shared/system-access.js';
 import { campaignReportPlatformCode, validateCampaignReportRange, type CampaignReportRow } from '../shared/campaign-report.js';
 import { consolidatedCampaignReport } from './_marketing-campaign-report.js';
 import { campaignIdKey, campaignSourceProvider, extractCampaignEvidence, resolveEvidenceCampaign, uniqueCustomerRows, uniqueCampaignCustomerRows, partitionCampaignEvidenceForReport, type CampaignEvidence, type Attribution } from './_campaign-attribution-evidence.js';
+import { trackingStart } from './_forward-ad-tracking.js';
 import type { CampaignAdDetailsPayload } from '../shared/campaign-ad-details.js';
 
 type Sql = ReturnType<typeof getSql>;
@@ -114,44 +115,17 @@ function campaignAfterCutoff(row: CampaignReportRow): boolean {
 // These ARE NOT fabricated paid-ad metrics, and cannot replace an ADS API row.
 // They allow Oct campaigns with verified Nov customers to remain selectable.
 async function importedCampaignCatalog(sql: Sql): Promise<Array<{provider:string;accountId:string;campaignId:string;campaignName:string}>> {
-  const raw = await sql<Row[]>`
-    select distinct
-      coalesce(nullif(i.payload->>'sourceCode',''),nullif(i.payload->>'source_code',''),'') as source,
-      coalesce(nullif(i.payload->>'campaignId',''),nullif(i.payload->>'campaign_id',''),
-        nullif(i.payload->'raw'->>'campaignId',''),nullif(i.payload->'raw'->>'campaign_id',''),
-        nullif(i.payload->'rawSheetRow'->>'campaignId',''),nullif(i.payload->'rawSheetRow'->>'campaign_id','')) as "campaignId",
-      coalesce(nullif(i.payload->>'originalCampaignName',''),nullif(i.payload->'raw'->>'campaignName',''),
-        nullif(i.payload->'raw'->>'campaign_name',''),nullif(i.payload->>'sheetCampaignName',''),
-        nullif(i.payload->>'sheet_campaign_name','')) as "campaignName",
-      coalesce(nullif(i.payload->>'adAccountId',''),nullif(i.payload->'raw'->>'adAccountId',''),
-        nullif(i.payload->>'accountId',''),nullif(i.payload->'raw'->>'account_id',''),'') as "accountId"
-    from crm.lead_events e join integrations.inbound_events i
-      on i.event_key=e.details->>'eventId' and i.source=e.details->>'routeSource'
-    where e.event_type='lead_import_received' and e.created_at >= ${PILOT_START}::date
-  `;
-  const map=new Map<string,{provider:string;accountId:string;campaignId:string;campaignName:string}>();
-  const [manualTable]=await sql<{available:boolean}[]>`
-    select to_regclass('marketing.campaign_lead_evidence') is not null as available`;
-  if (manualTable?.available) {
-    const verified=await sql<Row[]>`
-      select distinct provider, account_id as "accountId",campaign_id as "campaignId",
-        campaign_name as "campaignName"
-      from marketing.campaign_lead_evidence`;
-    for (const r of verified) raw.push({...r,source:r.provider==='meta'?'meta_lead':`${r.provider}_lead`});
-  }
-  for (const row of raw) {
-    const provider=sourceProvider(row.source), campaignId=campaignIdKey(row.campaignId);
-    if (!provider || !campaignId) continue;
-    const accountId=String(row.accountId||'').trim();
-    const key=`${provider}:${accountId.replace(/^act_/i,'')}:${campaignId}`;
-    if (!map.has(key)) map.set(key,{provider,accountId,campaignId,campaignName:String(row.campaignName||campaignId).trim()});
-  }
-  return [...map.values()];
+  // The catalogue is independent of historical CRM records.
+  if(!await trackingStart(sql)) return [];
+  return sql<{provider:string;accountId:string;campaignId:string;campaignName:string}[]>`
+    select provider,account_id as "accountId",campaign_id as "campaignId",
+      coalesce(nullif(campaign_name,''),campaign_id) as "campaignName"
+    from marketing.ad_tracking_catalog where group_id='' and ad_id=''`;
+
 }
 
 function mergeCampaignCatalog(providerRows: CampaignReportRow[], imported: Awaited<ReturnType<typeof importedCampaignCatalog>>) {
-  const history=new Set(imported.map(x=>`${x.provider}:${x.campaignId}`));
-  const rows=providerRows.filter(row=>campaignAfterCutoff(row)||history.has(`${row.platform}:${campaignIdKey(row.campaignId)}`));
+  const rows=[...providerRows];
   // The advertising provider is authoritative for account names, costs and metrics.
   for (const item of imported) {
     const matches=rows.filter(row=>row.platform===item.provider && campaignIdKey(row.campaignId)===item.campaignId);
@@ -160,7 +134,7 @@ function mergeCampaignCatalog(providerRows: CampaignReportRow[], imported: Await
     const accountId=item.accountId || 'crm-import-unverified-account';
     const key=`${item.provider}:${accountId}:${item.campaignId}`;
     if (rows.some(row=>row.key===key)) continue;
-    rows.push({key,platform:item.provider,platformName:item.provider==='meta'?'Meta':item.provider==='snapchat'?'Snapchat':'TikTok',
+    rows.push({key,platform:item.provider,platformName:item.provider==='meta'?'Meta':item.provider==='snapchat'?'Snapchat':item.provider==='google'?'Google Ads':'TikTok',
       accountId,accountName:item.accountId || '—',
       currency:'SAR',sourceCurrency:'SAR',exchangeRate:1,campaignId:item.campaignId,campaignName:item.campaignName,
       status:'crm_import_only',createdAt:'',spend:null,clicks:null,leads:null,costPerLead:null,
@@ -174,65 +148,28 @@ function mergeCampaignCatalog(providerRows: CampaignReportRow[], imported: Await
  * and NEVER a campaign-name lookup from crm.leads.car_name/campaign_name.
  */
 async function attributedCrmLeads(sql: Sql, providers: string[], user: SessionUser, view: string): Promise<CampaignLeadRow[]> {
-  if (!providers.length) return [];
+  const start=await trackingStart(sql);
+  if (!providers.length || !start) return [];
   const scopeFilter = view==='crm' ? crmLeadScopeSql(sql,userScope(user)) : sql`true`;
-  const codes=providers.flatMap(provider=>provider==='meta' ? ['meta_lead','facebook_lead','instagram_lead']
-    : provider==='snapchat' ? ['snapchat_lead'] : provider==='tiktok' ? ['tiktok_lead'] : []);
-  if (!codes.length) return [];
   const rows=await sql<CampaignLeadDatabaseRow[]>`
-    select l.id::text as id,l.assigned_to::text as agent,
-      coalesce(sr.status_label,l.status_label) as status,
-      i.payload as "eventPayload", i.event_key as "eventKey",
-      coalesce(nullif(i.payload->>'sourceCode',''),nullif(i.payload->>'source_code',''),nullif(e.details->>'sourceCode','')) as source,
-      exists(select 1 from crm.sales_transactions st where st.lead_id=l.id and st.is_cancelled=false) as sold,
-      (select st.assigned_to::text from crm.sales_transactions st where st.lead_id=l.id and st.is_cancelled=false
-         order by st.sale_at desc,st.id desc limit 1) as "soldAgent"
-    from crm.lead_events e
-    join integrations.inbound_events i on i.event_key=e.details->>'eventId' and i.source=e.details->>'routeSource'
-    join crm.leads l on l.id=e.lead_id
-    left join lateral (
-      select r.status_label from crm.service_requests r where r.lead_id=l.id
-      order by r.opened_at desc,r.id desc limit 1
-    ) sr on true
-    where e.event_type='lead_import_received' and l.is_deleted=false and ${scopeFilter}
-      and coalesce(nullif(i.payload->>'sourceCode',''),nullif(i.payload->>'source_code',''),
-        nullif(e.details->>'sourceCode',''))=any(${codes}::text[])
-  `;
-  const [manualTable]=await sql<{available:boolean}[]>`
-    select to_regclass('marketing.campaign_lead_evidence') is not null as available`;
-  if (manualTable?.available) {
-    // Only explicitly reviewed links, never a guessed phone/date/car association.
-    const checked=await sql<CampaignLeadDatabaseRow[]>`
-      select l.id::text as id,l.assigned_to::text as agent,
-        coalesce(sr.status_label,l.status_label) as status,
-        jsonb_build_object(
-          'sourceCode',case m.provider when 'meta' then 'meta_lead'
-            when 'snapchat' then 'snapchat_lead' else 'tiktok_lead' end,
-          'campaignId',m.campaign_id,'originalCampaignName',m.campaign_name,
-          'adAccountId',m.account_id,'adId',m.ad_id,
-          'externalLeadId',m.external_lead_id,'occurredAt',m.original_occurred_at
-        ) as "eventPayload",
-        m.id::text as "eventKey",
-        case m.provider when 'meta' then 'meta_lead' when 'snapchat' then 'snapchat_lead'
-          else 'tiktok_lead' end as source,
-        exists(select 1 from crm.sales_transactions st where st.lead_id=l.id
-          and st.is_cancelled=false) as sold,
-        (select st.assigned_to::text from crm.sales_transactions st where st.lead_id=l.id
-          and st.is_cancelled=false order by st.sale_at desc,st.id desc limit 1) as "soldAgent"
-      from marketing.campaign_lead_evidence m join crm.leads l on l.id=m.lead_id
-      left join lateral (
-        select r.status_label from crm.service_requests r where r.lead_id=l.id
-        order by r.opened_at desc,r.id desc limit 1
-      ) sr on true
-      where l.is_deleted=false and ${scopeFilter} and m.provider=any(${providers}::text[])
-    `;
-    rows.push(...checked);
-  }
+    select l.id::text as id, r.assigned_to::text as agent, r.status_label as status,
+      jsonb_build_object('sourceCode',case when e.provider='meta' and e.source_code in ('facebook_lead','instagram_lead') then e.source_code else e.provider||'_lead' end,
+        'campaignId',e.verified_campaign_id,'adAccountId',e.verified_account_id,
+        'adId',e.verified_ad_id,'adSetId',e.verified_group_id,
+        'externalLeadId',e.external_lead_id,'occurredAt',e.occurred_at) as "eventPayload",
+      e.event_key as "eventKey",case when e.provider='meta' and e.source_code in ('facebook_lead','instagram_lead') then e.source_code else e.provider||'_lead' end as source,
+      coalesce(r.status_label='تم البيع',false) as sold, r.assigned_to::text as "soldAgent"
+    from marketing.ad_tracking_resolved e join crm.leads l on l.id=e.lead_id
+    left join crm.service_requests r on r.id=e.request_id and r.lead_id=e.lead_id
+    where l.is_deleted=false and ${scopeFilter} and e.provider=any(${providers}::text[])
+      and e.occurred_at>=${start}::timestamptz
+    order by coalesce(r.status_label='تم البيع',false) desc,(r.id is not null) desc,e.occurred_at desc`;
   return rows.map(row=>({
     ...row,
     evidence:extractCampaignEvidence({...row.eventPayload,sourceCode:row.source},String(row.id||''),String(row.eventKey||'')),
-    metaPlatform:String(row.eventPayload?.metaPlatform||row.eventPayload?.meta_platform||'')
+    metaPlatform:String(row.eventPayload?.metaPlatform||'')
   }));
+
 }
 
 const rollup = (rows: CampaignLeadRow[], agentId = '') => {
@@ -321,6 +258,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // campaign selectable without pretending a rolling ads window is lifetime spend.
     const providerFrom=periodStart > '2026-10-01' ? periodStart : '2026-10-01';
     const {from,to} = validateCampaignReportRange(providerFrom,today);
+    const forwardStart=await trackingStart(sql);
     // On-demand drill-down ONLY in the standalone Marketing Campaign Reports page.
     // Return BEFORE consolidated report/CRM/planning reads. Other views are unchanged.
     if (mode === 'ad_groups') {
@@ -569,14 +507,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return {platform,...(covered.length ? rollup(covered, agentId) : {leads:null,qualified:null,unqualified:null,newCustomers:null,postponed:null,completed:null,sold:null,quality:null})};
     });
     result.quality = result.crm?.quality ?? null;
-    result.costPerLead = result.spend !== null && result.crm?.leads ? result.spend / result.crm.leads : null;
+    // Historical provider spend cannot be divided by post-activation CRM counts.
+    result.trackingStart=forwardStart;
+    result.costPerLead=null;
+    result.warnings.push(forwardStart?`تتبع CRM الجديد يبدأ من ${forwardStart} فقط. المصروف الإعلاني للفترة ${from} إلى ${to} منفصل عن نتائج CRM؛ تكلفة العميل غير معروضة حتى تتطابق الفترات. البيع يعني حالة الطلب الجديد المرتبط، وليس إجمالي معاملات البيع التاريخية.`:'التتبع الجديد غير مفعّل؛ لا تُستخدم ارتباطات CRM التاريخية.');
 
-    if (providerFrom > '2026-10-01') result.warnings.push(`بيانات الإنفاق والتفاعل من منصات الإعلان تغطي الفترة ${providerFrom} إلى ${today} فقط؛ أما أعداد عملاء CRM فلا تُقيّد بتواريخ التسجيل.`);
-    if (catalogRows.some(row=>!row.createdAt)) result.warnings.push('بعض الحملات من سجلات CRM أو منصات لا تقدم تاريخ الإنشاء. وجود عميل بعد نوفمبر لا يثبت أن الحملة أُنشئت في نوفمبر.');
-    if (partial) result.warnings.push('أرقام الإنفاق متاحة فقط من منصة الإعلان حين تعيد بيانات كاملة؛ حملات CRM التاريخية قد لا تحتوي مصروفًا، والقيم غير المتاحة ليست صفرًا.');
+    
+    if (catalogRows.some(row=>!row.createdAt)) result.warnings.push('بعض الحملات من سجلات CRM أو منصات لا تقدم تاريخ الإنشاء. لا يُستنتج تاريخ إنشاء الحملة من تسجيل العميل.');
+    if (partial) result.warnings.push('أرقام الإنفاق متاحة فقط من منصة الإعلان حين تعيد بيانات كاملة؛ الحملات المحفوظة في المرجع قد لا تحتوي مصروفًا، والقيم غير المتاحة ليست صفرًا.');
     if (!plans.length) result.warnings.push('تم اختيار حملات إعلانية حقيقية من تفاعل النشر، لكن لا توجد خطة نشر داخلية مرتبطة بها؛ تفاصيل منتجات التسويق غير متاحة دون معرّف ربط موثّق.');
-    if (!matched.length) result.warnings.push('لم نجد ليدات مرتبطة بدقة بالحملات المحددة. راجع جدول «عملاء المنصات غير المنسوبين» لمعرفة العملاء التاريخيين المسجلين بالمصدر فقط.');
-    else result.warnings.push(`ربط العملاء من أحداث الاستيراد الأصلية: ${matchedById} ارتباطًا برقم الحملة، و${matchedByName} باسم Meta الدقيق. الحالات الحالية والمبيعات من المصدر المعتمد بدون فلتر تاريخ العميل.`);
+    if (!matched.length) result.warnings.push('لم نجد ليدات مرتبطة بدقة بالحملات المحددة. راجع جدول «عملاء المنصات غير المنسوبين» لمعرفة التسجيلات الجديدة المسجلة بالمصدر فقط.');
+    else result.warnings.push(`ربط التسجيلات الجديدة: ${matchedById} عميلًا مرتبطًا بالحملة بمعرّف موثق. الحالات من الطلب المرتبط فقط.`);
     if ((result.sourceOnly?.leads||0)>0) result.warnings.push(`يوجد ${result.sourceOnly.leads} عميلًا من مصادر المنصات المختارة بدون هوية حملة يمكن التحقق منها؛ يظهرون بشكل منفصل ولا يُضافون إلى نسبة جودة حملة بعينها.`);
     if (view === 'marketing' && products.size) result.warnings.push('تفاصيل المنتجات تعرض الميزانية وتاريخ التمويل المعروفين. المصروف والتفاعل والعملاء على مستوى المنتج غير منسوبين حتى يتوفر ربط إعلان/منتج موثوق؛ لا يتم توزيع أرقام الحملة تقديريًا.');
     if (chosenRows.some(row=>(allCampaignIds.get(`${row.platform}:${campaignIdKey(row.campaignId)}`)||0)>1)) result.warnings.push('يوجد رقم حملة مكرر بين حسابات أو منصات؛ لا تُنسب له ليدات CRM دون هوية حساب موثقة.');

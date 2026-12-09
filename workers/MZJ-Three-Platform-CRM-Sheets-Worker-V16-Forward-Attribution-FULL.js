@@ -1,3 +1,11 @@
+/* MZJ V16 FORWARD ONLY - complete worker based on V15.1, compatible with V15.0.1 KV.
+ * Keep existing bindings, variables, registry, seen keys and cron configuration.
+ * Set MZJ_ATTRIBUTION_START_AT to the UTC timestamp returned by activation SQL.
+ * Pause scheduled imports during deployment; enable only after timestamp is configured.
+ * No historical advertising rows are sent after activation. Missing trustworthy dates are skipped in dynamic imports and visible in results. Check preview before re-enabling.
+ * Do NOT reset KV or use restart endpoints. New leads with native IDs use a stable cross-sheet event key.
+ * TikTok lead ID and timestamp alone cannot prove ad attribution. No fabricated IDs.
+ */
 /*
  * V15 OPERATOR QUICK GUIDE (THIS IS THE COMPLETE WORKER, NOT A PATCH)
  *
@@ -244,7 +252,7 @@
  * ============================================================================
  */
 
-const VERSION = "mzj-three-platforms-multi-external-sheet-urls-v15.1.0-campaign-evidence";
+const VERSION = "mzj-multisheet-v16-forward-ad-attribution";
 const SERVICE = "mzj-multisheet-admin-import";
 const WORKER_CODE = "mzj_multisheet_import";
 const DEFAULT_PLATFORM_INBOUND_URL =
@@ -273,6 +281,7 @@ const SOURCE_CONFIGS = {
   },
 };
 
+const TRACKING_FIELDS = ["ACCOUNT_ID","CAMPAIGN_ID","AD_SET_ID","AD_GROUP_NAME","AD_ID","AD_NAME","CREATIVE_ID","FORM_ID","FORM_NAME","EXTERNAL_LEAD_ID","DATE"];
 const FIELD_HEADERS = {
   NAME: [
     "customerName", "Customer Name", "Full Name", "fullName", "full_name",
@@ -306,10 +315,12 @@ const FIELD_HEADERS = {
   ACCOUNT_ID: ["adAccountId", "ad_account_id", "accountId", "account_id", "advertiser_id"],
   AD_ID: ["adId", "ad_id", "Ad ID", "ad id"],
   AD_NAME: ["adName", "ad_name", "Ad Name"],
-  AD_SET_ID: ["adSquadId", "adSquadID", "adset_id", "adSetId", "ad_group_id"],
+  AD_SET_ID: ["adSquadId", "adSquadID", "ad_squad_id", "adset_id", "adSetId", "ad_set_id", "ad_group_id", "adgroup_id", "Ad Group ID"],
+  AD_GROUP_NAME: ["adSquadName", "ad_squad_name", "adset_name", "adSetName", "ad_set_name", "ad_group_name", "adgroup_name", "Ad Group Name"],
+  CREATIVE_ID: ["creative_id", "creativeId", "Creative ID"],
   FORM_ID: ["formId", "form_id", "Form ID"],
   FORM_NAME: ["formName", "form_name", "Form Name"],
-  EXTERNAL_LEAD_ID: ["leadId", "lead_id", "lead id", "TikTok Lead ID", "id", "Lead ID"],
+  EXTERNAL_LEAD_ID: ["leadId", "lead_id", "lead id", "TikTok Lead ID", "id", "Lead ID", "external_lead_id"],
   DATE: [
     "timestamp", "Timestamp", "createdAt", "created_at", "Created At",
     "التاريخ", "تاريخ التسجيل", "وقت الإرسال", "Submitted At", "submitted_at",
@@ -748,7 +759,7 @@ function readLeadField(env, sheet, row, sourceKey, fieldName) {
 
 function validateFieldMapping(env, sheet, sourceKey) {
   const prefix = configFor(sourceKey).variablePrefix;
-  for (const fieldName of ["NAME", "FIRST_NAME", "LAST_NAME", "PHONE", "CAR", "CAMPAIGN", "DATE"]) {
+  for (const fieldName of ["NAME", "FIRST_NAME", "LAST_NAME", "PHONE", "CAR", "CAMPAIGN", ...TRACKING_FIELDS]) {
     const reference = mappedColumn(env, sourceKey, fieldName);
     const variableName = fieldName === "CAR"
       ? `${prefix}_V6_CAR_COLUMN (or prior car mapping)`
@@ -792,6 +803,28 @@ async function fetchSheet(env, sourceKey) {
   return { ...sheet, url, sourceKey };
 }
 
+function providerForCode(code) {
+  return /^(meta|facebook|instagram)_lead$/.test(code) ? "meta" : code === "snapchat_lead" ? "snapchat" : code === "tiktok_lead" ? "tiktok" : /^(google|google_ads|youtube)_lead$/.test(code) ? "google" : "";
+}
+function providerId(value, kind, provider) {
+  const v=clean(value);
+  if(!v || /^\d+(?:\.\d+)?e[+-]?\d+$/i.test(v) || /\s/.test(v)) return "";
+  if(provider!=="meta")return v;
+  const prefixes={account:/^act_/i,campaign:/^c:/i,group:/^as:/i,ad:/^ag:/i,form:/^f:/i,lead:/^l:/i};
+  return v.replace(prefixes[kind] || /$^/, "");
+}
+function provenLeadDate(value) {
+  const v=clean(value);let n=NaN;
+  if(/^\d{10}(?:\.0+)?$/.test(v)) n=Number(v)*1000;
+  else if(/^\d{13}(?:\.0+)?$/.test(v)) n=Number(v);
+  else if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(v)) n=Date.parse(v);
+  return Number.isFinite(n)&&n<=Date.now()+300000&&n>=Date.UTC(2000,0,1)?new Date(n).toISOString():"";
+}
+function forwardStart(env) {return provenLeadDate(env?.MZJ_ATTRIBUTION_START_AT);}
+function freshTrackedRow(env,sheet,row,sourceKey) {
+  const start=forwardStart(env), date=provenLeadDate(readLeadField(env,sheet,row,sourceKey,"DATE"));
+  return !!(start&&date&&Date.parse(date)>=Date.parse(start));
+}
 function rowOccurredAt(env, sheet, row, sourceKey) {
   const dateString = readLeadField(env, sheet, row, sourceKey, "DATE");
   if (!dateString) return nowIso();
@@ -845,14 +878,22 @@ async function normalizeLead(env, sheet, row, sourceKey, testLead = false) {
   const campaign = campaignForLead(env, sheet, row, sourceKey, source);
   // These exact provider identities are separate from customer preferences.
   // No inference from vehicle/model, campaign label, or sheet name.
-  const campaignId = readLeadField(env,sheet,row,sourceKey,"CAMPAIGN_ID").replace(/^c:/i,"");
-  const adAccountId = readLeadField(env,sheet,row,sourceKey,"ACCOUNT_ID");
-  const adId = readLeadField(env,sheet,row,sourceKey,"AD_ID");
+  const provider=providerForCode(source.code);
+  const native=(kind,field)=>providerId(readLeadField(env,sheet,row,sourceKey,field),kind,provider);
+  const campaignId = native("campaign","CAMPAIGN_ID");
+  const adAccountId = native("account","ACCOUNT_ID");
+  const adId = native("ad","AD_ID");
   const adName = readLeadField(env,sheet,row,sourceKey,"AD_NAME");
-  const adSetId = readLeadField(env,sheet,row,sourceKey,"AD_SET_ID");
-  const formId = readLeadField(env,sheet,row,sourceKey,"FORM_ID");
+  const adSetId = native("group","AD_SET_ID");
+  const adGroupName = readLeadField(env,sheet,row,sourceKey,"AD_GROUP_NAME");
+  const creativeId = native("creative","CREATIVE_ID");
+  const formId = native("form","FORM_ID");
   const formName = readLeadField(env,sheet,row,sourceKey,"FORM_NAME");
-  const externalLeadId = readLeadField(env,sheet,row,sourceKey,"EXTERNAL_LEAD_ID");
+  const externalLeadId = native("lead","EXTERNAL_LEAD_ID");
+  const provenDate=provenLeadDate(readLeadField(env,sheet,row,sourceKey,"DATE"));
+  const start=forwardStart(env);
+  if(provider&&!start&&!testLead) return {ok:false,terminal:false,reason:"tracking_start_not_configured",message:"حدد MZJ_ATTRIBUTION_START_AT من ملف التفعيل قبل تشغيل الاستيراد الإعلاني"};
+  if(provider&&start&&!testLead&&(!provenDate||Date.parse(provenDate)<Date.parse(start))) return {ok:false,terminal:Boolean(provenDate),reason:provenDate?"before_tracking_start":"unverified_lead_date",message:"صف خارج نطاق التتبع الجديد أو بدون تاريخ موثوق؛ لم يرسل إلى CRM"};
 
   if (!customerName) {
     return { ok: false, terminal: false, reason: "missing_customer_name",
@@ -865,7 +906,9 @@ async function normalizeLead(env, sheet, row, sourceKey, testLead = false) {
 
   const rowHash = await sha256Hex(JSON.stringify(row.cells));
   const sourceHash = (await sha256Hex(sheet.url)).slice(0, 12);
-  const eventId = `${sourceKey}_sheet_${sourceHash}_${row.absoluteIndex}_${phoneNormalized}_${rowHash.slice(0, 16)}`;
+  const eventId = provider&&externalLeadId&&freshTrackedRow(env,sheet,row,sourceKey)
+    ? `mzj_forward_${provider}_${await sha256Hex(externalLeadId)}`
+    : `${sourceKey}_sheet_${sourceHash}_${row.absoluteIndex}_${phoneNormalized}_${rowHash.slice(0, 16)}`;
   const occurredAt = rowOccurredAt(env, sheet, row, sourceKey);
   const receivedAt = nowIso();
   const initialStatus = first(env?.LEAD_INITIAL_STATUS, "عميل جديد");
@@ -963,7 +1006,8 @@ async function normalizeLead(env, sheet, row, sourceKey, testLead = false) {
     adAccountId, ad_account_id: adAccountId,
     adId, ad_id: adId,
     adName, ad_name: adName,
-    adSetId, ad_set_id: adSetId,
+    adSetId, ad_set_id: adSetId, adGroupId: adSetId, ad_group_id: adSetId,
+    adGroupName, ad_group_name: adGroupName, creativeId, creative_id: creativeId,
     formId, form_id: formId,
     formName, form_name: formName,
     externalLeadId, external_lead_id: externalLeadId,
@@ -972,8 +1016,9 @@ async function normalizeLead(env, sheet, row, sourceKey, testLead = false) {
     // and must set the lead branch from the assigned rep's actual branch.
     // We intentionally do NOT send branchId, finance_sales, or online.
 
-    leadCreatedAt: occurredAt,
-    lead_created_at: occurredAt,
+    trackingVersion: "forward-v1",
+    leadCreatedAt: provenDate,
+    lead_created_at: provenDate,
     occurredAt,
     occurred_at: occurredAt,
     timestamp: occurredAt,
@@ -1935,6 +1980,11 @@ function dynUrl(value) {
   }
   return result.toString();
 }
+function trackingColumnMap(value) {
+  if(!value)return {};
+  if(typeof value!=="object"||Array.isArray(value))throw new Error("Tracking column mapping must be an object");
+  return Object.fromEntries(TRACKING_FIELDS.filter(k=>clean(value[k])).map(k=>[k,dynColumn(value[k])]));
+}
 function dynColumn(value) {
   const t = clean(value).toUpperCase();
   if (!/^[A-Z]{1,3}$/.test(t)) throw new Error("Column must be a letter, like J or K");
@@ -2018,6 +2068,7 @@ function dynOverlay(env, sheet, source) {
     [`${prefix}_HEADER_ROW`]: String(sheet.hasHeader ? 1 : 0),
     [`${prefix}_NAME_COLUMN`]: sheet.nameColumn,
     [`${prefix}_PHONE_COLUMN`]: sheet.phoneColumn,
+    ...Object.fromEntries(TRACKING_FIELDS.filter(k=>sheet.trackingColumns?.[k]).map(k=>[`${prefix}_${k}_COLUMN`,sheet.trackingColumns[k]])),
     // OpenSouq's published TSV has the vehicle name in column D.
     // Other sources keep their existing header-based vehicle detection.
     ...(sheet.carColumn ? { [`${prefix}_V6_CAR_COLUMN`]: sheet.carColumn } : sheet.sourceCode === "opensouq" ? { [`${prefix}_V6_CAR_COLUMN`]: "D" } : {}),
@@ -2052,7 +2103,11 @@ async function dynIdentity(sheet, row, venv, id, identityScheme = "") {
     ? readLeadField(venv,sheet,row,id,"EXTERNAL_LEAD_ID") : "";
   const stableCampaignId = identityScheme === "external-lead-id-v2"
     ? readLeadField(venv,sheet,row,id,"CAMPAIGN_ID") : "";
-  const identity = stablePlatformId ? `provider-id:${stablePlatformId}`
+  const provider=providerForCode(rowSourceDefinition(venv,sheet,row,id).code);
+  const fresh=freshTrackedRow(venv,sheet,row,id)&&provider;
+  const forwardId=providerId(readLeadField(venv,sheet,row,id,"EXTERNAL_LEAD_ID"),"lead",provider);
+  const identity = fresh ? (forwardId?`forward:${provider}:${forwardId}`:`forward:${provider}:${readLeadField(venv,sheet,row,id,"DATE")}|${readLeadField(venv,sheet,row,id,"AD_ID")}|${name}|${phone}`)
+    : stablePlatformId ? `provider-id:${stablePlatformId}`
     : externalId ? `id:${externalId}`
     : stableCampaignId ? `campaign:${stableCampaignId}|name:${name}|phone:${phone}`
     : `name:${name}|phone:${phone}`;
@@ -2071,6 +2126,13 @@ async function dynImport(env, item, { limit = DYN_BATCH_LIMIT, preview = false, 
     added: 0, updated: 0, accepted: 0, alreadySeen: 0, invalid: 0, failed: 0,
     processed: 0, errors: [], sample: [], at: nowIso() };
   for (const row of sheet.rows) {
+    const sourceDef=rowSourceDefinition(venv,sheet,row,item.id);
+    const nativeProvider=providerForCode(sourceDef.code);
+    if(!preview&&!baseline&&nativeProvider&&forwardStart(venv)&&!freshTrackedRow(venv,sheet,row,item.id)) {
+      // New version must not replay historic rows. Do not change old seen keys.
+      const date=provenLeadDate(readLeadField(venv,sheet,row,item.id,"DATE"));
+      result.invalid++; if(result.errors.length<10)result.errors.push({row:row.googleSheetRow,reason:date?"before_tracking_start":"unverified_lead_date"});continue;
+    }
     const fingerprint = await dynIdentity(sheet, row, venv, item.id, item.identityScheme);
     if (!fingerprint) {
       result.invalid++;
@@ -2097,6 +2159,7 @@ async function dynImport(env, item, { limit = DYN_BATCH_LIMIT, preview = false, 
         campaignName: campaign.campaignName, sheetCampaignName: campaign.sheetCampaignName,
         campaignId: readLeadField(venv,sheet,row,item.id,"CAMPAIGN_ID"),
         adId: readLeadField(venv,sheet,row,item.id,"AD_ID"),
+        adName: readLeadField(venv,sheet,row,item.id,"AD_NAME"), adGroupId: readLeadField(venv,sheet,row,item.id,"AD_SET_ID"), adGroupName: readLeadField(venv,sheet,row,item.id,"AD_GROUP_NAME"), formId: readLeadField(venv,sheet,row,item.id,"FORM_ID"), formName: readLeadField(venv,sheet,row,item.id,"FORM_NAME"), leadCreatedAt: provenLeadDate(readLeadField(venv,sheet,row,item.id,"DATE")),
         adAccountId: readLeadField(venv,sheet,row,item.id,"ACCOUNT_ID"),
         externalLeadId: readLeadField(venv,sheet,row,item.id,"EXTERNAL_LEAD_ID"),
         metaPlatform: campaign.metaPlatform, alreadySeen: seen });
@@ -2200,7 +2263,7 @@ document.querySelector('#syncPendingSources').onclick=async()=>{try{show(await c
 document.querySelector('#sourceForm').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget;const obj=Object.fromEntries(new FormData(form).entries());try{show(await call(sourceApi,{method:'POST',body:JSON.stringify(obj)}));form.reset();await loadSources();}catch(err){show({error:err.message});}};
 function updateMetaPlatformField(){const isMeta=document.querySelector('#sourceSelect').value==='meta_lead';document.querySelector('#metaPlatformField').hidden=!isMeta;document.querySelector('[name="platformColumn"]').disabled=!isMeta;document.querySelector('[name="metaPlatformMode"]').disabled=!isMeta;}
 document.querySelector('#sourceSelect').addEventListener('change',updateMetaPlatformField);
-async function load(){const host=document.querySelector('#list');host.className='empty';host.textContent='جارٍ التحميل...';try{const data=await call(base);document.querySelector('#totalCount').textContent=data.sheets.length;document.querySelector('#activeCount').textContent=data.sheets.filter(s=>s.enabled).length;document.querySelector('#scheduleCount').textContent=data.scheduledEnabled?'مفعّل':'متوقف';host.replaceChildren();if(!data.sheets.length){host.textContent='لم تتم إضافة أوراق بعد';return;}host.className='';for(const s of data.sheets){const item=el('div');item.className='entry';const top=el('div');top.className='entry-top';top.append(el('h3',s.name+' — '+s.sourceName));const chip=el('span',s.enabled?'مفعلة':'متوقفة');chip.className='chip'+(s.enabled?'':' off');top.append(chip);item.append(top);item.append(el('p','عمود الاسم: '+s.nameColumn+'  |  عمود الجوال: '+s.phoneColumn+'  |  عمود السيارة: '+(s.carColumn||'تلقائي')+'  |  عمود الحملة: '+(s.campaignColumn||'تلقائي') +(s.sourceCode==='meta_lead'?'  |  ميتا: '+(s.metaPlatformMode||'auto')+'  |  عمود Platform: '+(s.platformColumn||'تلقائي') : '')));item.append(el('p','آخر استيراد: '+(s.lastRun?.at||'لم يتم بعد')+'  |  رقم الربط المستقل: '+s.id));const link=el('a','فتح رابط الشيت');link.href=s.url;link.target='_blank';link.rel='noopener noreferrer';item.append(link);const urlView=el('p',s.url);urlView.style.cssText='direction:ltr;text-align:left;word-break:break-all;font-size:11px';item.append(urlView);const actions=el('div');actions.className='actions';for(const [label,action,klass] of [['معاينة','preview','secondary'],['إضافة رابط مختلف لنفس المنصة','addlink','secondary'],['تعديل','edit','secondary'],['استيراد 5','run',''],[s.enabled?'إيقاف':'تشغيل','toggle','secondary'],['حذف الورقة','delete','danger']]){const b=el('button',label);b.className=klass;b.onclick=async()=>{if(action==='addlink'){const f=document.querySelector('#new');f.reset();f.querySelector('[name="sourceCode"]').value=s.sourceCode;f.querySelector('[name="nameColumn"]').value=s.nameColumn||'A';f.querySelector('[name="phoneColumn"]').value=s.phoneColumn||'B';f.querySelector('[name="carColumn"]').value=s.carColumn||'';f.querySelector('[name="campaignColumn"]').value=s.campaignColumn||'';f.querySelector('[name="platformColumn"]').value=s.platformColumn||'';f.querySelector('[name="metaPlatformMode"]').value=s.metaPlatformMode||'auto';f.querySelector('[name="hasHeader"]').checked=!!s.hasHeader;updateMetaPlatformField();f.scrollIntoView({behavior:'smooth',block:'center'});f.querySelector('[name="url"]').focus();return;}if(action==='edit'){const carColumn=prompt('عمود اسم السيارة (مثال F). فارغ = تلقائي:',s.carColumn||'');if(carColumn===null)return;const campaignColumn=prompt('عمود اسم الحملة (مثال G). فارغ = تلقائي:',s.campaignColumn||'');if(campaignColumn===null)return;let platformColumn=s.platformColumn||'';let metaPlatformMode=s.metaPlatformMode||'auto';if(s.sourceCode==='meta_lead'){platformColumn=prompt('عمود Platform لميتا (مثال L). فارغ = اكتشاف تلقائي:',platformColumn);if(platformColumn===null)return;metaPlatformMode=prompt('نوع منصة ميتا: auto أو fb أو ig',metaPlatformMode);if(metaPlatformMode===null)return;}try{show(await call(base+'/'+encodeURIComponent(s.id)+'/edit',{method:'POST',body:JSON.stringify({carColumn,campaignColumn,...(s.sourceCode==='meta_lead'?{platformColumn,metaPlatformMode}:{})})}));await load();}catch(e){show({error:e.message})}return;}if(action==='run' &&!confirm('هل تريد استيراد حتى 5 عملاء من '+s.name+' إلى CRM؟'))return;if(action==='toggle'&&!s.enabled&&s.discoveryPending&&!confirm('تحذير: تشغيل الورقة المكتشفة سيبدأ استيراد الصفوف القديمة غير المسجلة في KV أيضًا. هل راجعت العملاء القدامى وتأكدت من سلامة التفعيل؟'))return;if(action==='delete'&&!confirm('حذف إعداد الورقة فقط؟ لن يتم حذف عملاء CRM'))return;try{const r=await call(base+'/'+encodeURIComponent(s.id)+'/'+action,{method:'POST',body:JSON.stringify({})});show(r);await load();}catch(e){show({error:e.message});}};actions.append(b);}item.append(actions);host.append(item);}}catch(e){host.textContent=e.message;}}
+async function load(){const host=document.querySelector('#list');host.className='empty';host.textContent='جارٍ التحميل...';try{const data=await call(base);document.querySelector('#totalCount').textContent=data.sheets.length;document.querySelector('#activeCount').textContent=data.sheets.filter(s=>s.enabled).length;document.querySelector('#scheduleCount').textContent=data.scheduledEnabled?'مفعّل':'متوقف';host.replaceChildren();if(!data.sheets.length){host.textContent='لم تتم إضافة أوراق بعد';return;}host.className='';for(const s of data.sheets){const item=el('div');item.className='entry';const top=el('div');top.className='entry-top';top.append(el('h3',s.name+' — '+s.sourceName));const chip=el('span',s.enabled?'مفعلة':'متوقفة');chip.className='chip'+(s.enabled?'':' off');top.append(chip);item.append(top);item.append(el('p','عمود الاسم: '+s.nameColumn+'  |  عمود الجوال: '+s.phoneColumn+'  |  عمود السيارة: '+(s.carColumn||'تلقائي')+'  |  عمود الحملة: '+(s.campaignColumn||'تلقائي') +(s.sourceCode==='meta_lead'?'  |  ميتا: '+(s.metaPlatformMode||'auto')+'  |  عمود Platform: '+(s.platformColumn||'تلقائي') : '')));item.append(el('p','آخر استيراد: '+(s.lastRun?.at||'لم يتم بعد')+'  |  رقم الربط المستقل: '+s.id));const link=el('a','فتح رابط الشيت');link.href=s.url;link.target='_blank';link.rel='noopener noreferrer';item.append(link);const urlView=el('p',s.url);urlView.style.cssText='direction:ltr;text-align:left;word-break:break-all;font-size:11px';item.append(urlView);const actions=el('div');actions.className='actions';for(const [label,action,klass] of [['معاينة','preview','secondary'],['إضافة رابط مختلف لنفس المنصة','addlink','secondary'],['تعديل','edit','secondary'],['أعمدة التتبع','tracking','secondary'],['استيراد 5','run',''],[s.enabled?'إيقاف':'تشغيل','toggle','secondary'],['حذف الورقة','delete','danger']]){const b=el('button',label);b.className=klass;b.onclick=async()=>{if(action==='addlink'){const f=document.querySelector('#new');f.reset();f.querySelector('[name="sourceCode"]').value=s.sourceCode;f.querySelector('[name="nameColumn"]').value=s.nameColumn||'A';f.querySelector('[name="phoneColumn"]').value=s.phoneColumn||'B';f.querySelector('[name="carColumn"]').value=s.carColumn||'';f.querySelector('[name="campaignColumn"]').value=s.campaignColumn||'';f.querySelector('[name="platformColumn"]').value=s.platformColumn||'';f.querySelector('[name="metaPlatformMode"]').value=s.metaPlatformMode||'auto';f.querySelector('[name="hasHeader"]').checked=!!s.hasHeader;updateMetaPlatformField();f.scrollIntoView({behavior:'smooth',block:'center'});f.querySelector('[name="url"]').focus();return;}if(action==='tracking'){const input=prompt('أعمدة التتبع (JSON): ACCOUNT_ID, CAMPAIGN_ID, AD_SET_ID, AD_GROUP_NAME, AD_ID, AD_NAME, CREATIVE_ID, FORM_ID, FORM_NAME, EXTERNAL_LEAD_ID, DATE. مثال: {\"AD_ID\":\"F\"}. اترك {} للاكتشاف التلقائي.',JSON.stringify(s.trackingColumns||{}));if(input===null)return;try{const trackingColumns=JSON.parse(input);show(await call(base+'/'+encodeURIComponent(s.id)+'/edit',{method:'POST',body:JSON.stringify({trackingColumns})}));await load();}catch(e){show({error:e.message});}return;}if(action==='edit'){const carColumn=prompt('عمود اسم السيارة (مثال F). فارغ = تلقائي:',s.carColumn||'');if(carColumn===null)return;const campaignColumn=prompt('عمود اسم الحملة (مثال G). فارغ = تلقائي:',s.campaignColumn||'');if(campaignColumn===null)return;let platformColumn=s.platformColumn||'';let metaPlatformMode=s.metaPlatformMode||'auto';if(s.sourceCode==='meta_lead'){platformColumn=prompt('عمود Platform لميتا (مثال L). فارغ = اكتشاف تلقائي:',platformColumn);if(platformColumn===null)return;metaPlatformMode=prompt('نوع منصة ميتا: auto أو fb أو ig',metaPlatformMode);if(metaPlatformMode===null)return;}try{show(await call(base+'/'+encodeURIComponent(s.id)+'/edit',{method:'POST',body:JSON.stringify({carColumn,campaignColumn,...(s.sourceCode==='meta_lead'?{platformColumn,metaPlatformMode}:{})})}));await load();}catch(e){show({error:e.message})}return;}if(action==='run' &&!confirm('هل تريد استيراد حتى 5 عملاء من '+s.name+' إلى CRM؟'))return;if(action==='toggle'&&!s.enabled&&s.discoveryPending&&!confirm('تحذير: تشغيل الورقة المكتشفة سيبدأ استيراد الصفوف القديمة غير المسجلة في KV أيضًا. هل راجعت العملاء القدامى وتأكدت من سلامة التفعيل؟'))return;if(action==='delete'&&!confirm('حذف إعداد الورقة فقط؟ لن يتم حذف عملاء CRM'))return;try{const r=await call(base+'/'+encodeURIComponent(s.id)+'/'+action,{method:'POST',body:JSON.stringify({})});show(r);await load();}catch(e){show({error:e.message});}};actions.append(b);}item.append(actions);host.append(item);}}catch(e){host.textContent=e.message;}}
 document.querySelector('#new').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget;const fields=new FormData(form);const obj=Object.fromEntries(fields.entries());obj.hasHeader=fields.has('hasHeader');obj.enabled=fields.has('enabled');try{const r=await call(base,{method:'POST',body:JSON.stringify(obj)});show(r);const selectedSource=obj.sourceCode;form.reset();form.querySelector('[name="sourceCode"]').value=selectedSource;updateMetaPlatformField();await load();}catch(err){show({error:err.message});}};
 loadSources();load();
 </script></body></html>`;
@@ -2281,7 +2344,7 @@ async function dynAdmin(request, env, url) {
     const item = {id:"sheet_"+crypto.randomUUID().replace(/-/g,"").slice(0,24),
       name,url:urlValue,sourceCode,nameColumn:dynColumn(body.nameColumn),
       phoneColumn:dynColumn(body.phoneColumn),carColumn:clean(body.carColumn)?dynColumn(body.carColumn):"",
-      campaignColumn:clean(body.campaignColumn)?dynColumn(body.campaignColumn):"",
+      campaignColumn:clean(body.campaignColumn)?dynColumn(body.campaignColumn):"", trackingColumns:trackingColumnMap(body.trackingColumns),
       platformColumn:sourceCode==="meta_lead" && clean(body.platformColumn)?dynColumn(body.platformColumn):"",
       metaPlatformMode:sourceCode==="meta_lead" ? dynMetaPlatformMode(body.metaPlatformMode) : "",
       hasHeader:Boolean(body.hasHeader),
@@ -2301,9 +2364,10 @@ async function dynAdmin(request, env, url) {
   const item=registry[index];
   if (action==="edit") {
     const body=await request.json().catch(()=>null);
-    if (!body || !["carColumn","campaignColumn","platformColumn","metaPlatformMode"].some(key=>typeof body[key]==="string"))
+    if (!body || (!body.trackingColumns && !["carColumn","campaignColumn","platformColumn","metaPlatformMode"].some(key=>typeof body[key]==="string")))
       return json({ok:false,error:"At least one column mapping is required"},400);
     const candidate={...item};
+    if(body.trackingColumns)candidate.trackingColumns=trackingColumnMap(body.trackingColumns);
     if (typeof body.carColumn==="string") candidate.carColumn=clean(body.carColumn)?dynColumn(body.carColumn):"";
     if (typeof body.campaignColumn==="string") candidate.campaignColumn=clean(body.campaignColumn)?dynColumn(body.campaignColumn):"";
     if (item.sourceCode==="meta_lead" && typeof body.platformColumn==="string")
@@ -2314,7 +2378,7 @@ async function dynAdmin(request, env, url) {
     registry[index]=candidate;
     await dynSaveRegistry(env,registry);
     return json({ok:true,id,carColumn:candidate.carColumn||"auto",
-      campaignColumn:candidate.campaignColumn||"auto",
+      campaignColumn:candidate.campaignColumn||"auto", trackingColumns:candidate.trackingColumns||{},
       ...(item.sourceCode==="meta_lead"?{platformColumn:candidate.platformColumn||"auto",metaPlatformMode:candidate.metaPlatformMode||"auto"}:{}),
       kvSeenUntouched:true});
   }

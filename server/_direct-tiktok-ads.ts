@@ -474,6 +474,6 @@ export async function tiktokAdsCampaignDetails(sql: Sql, request: VercelRequest,
     if (group) group.adCount += 1;
   }
   if (incomplete) warnings.push("الحملة تحتوي على صفحات إضافية لم تُحمّل؛ المعروض جزء من الإعلانات أو الإحصائيات.");
-  return { ok: true, platform: "tiktok" as const, campaignId, accountId, currency: account.currency,
+  return { ok: true, platform: "tiktok" as const, campaignId, accountId, campaignName:clean(campaign.campaign_name), objective, currency: account.currency,
     period, groups: [...groups.values()], ads, warnings: [...new Set(warnings)], incomplete };
 }

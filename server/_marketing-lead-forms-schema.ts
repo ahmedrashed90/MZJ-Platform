@@ -48,6 +48,7 @@ create table if not exists marketing.form_visits (
   created_at timestamptz not null default now(),
   unique(form_id,visitor_key)
 );
+alter table marketing.form_visits add column if not exists tracking_ref text;
 create index if not exists marketing_form_visits_created_idx on marketing.form_visits(form_id,created_at desc);
 create table if not exists marketing.form_step_events (
   id uuid primary key default gen_random_uuid(),
@@ -81,6 +82,7 @@ create table if not exists marketing.form_leads (
   created_at timestamptz not null default now(),
   unique(form_id,submission_key)
 );
+alter table marketing.form_leads add column if not exists tracking_ref text;
 alter table marketing.form_leads add column if not exists answer_labels jsonb not null default '{}'::jsonb;
 alter table marketing.form_leads add column if not exists answer_crm_fields jsonb not null default '{}'::jsonb;
 alter table marketing.form_leads add column if not exists crm_status text not null default 'not_requested';
@@ -97,13 +99,13 @@ export function ensureMarketingLeadFormsSchema() {
   if (!ready) ready = (async () => {
     const sql = getSql();
     const [check] = await sql<{ ok: boolean }[]>`select to_regclass('marketing.lead_forms') is not null and to_regclass('marketing.form_visits') is not null and to_regclass('marketing.form_leads') is not null and to_regclass('marketing.form_step_events') is not null and to_regclass('marketing.form_design_templates') is not null and to_regclass('marketing.form_pixel_settings') is not null
-      and (select count(*)=6 from information_schema.columns where table_schema='marketing' and table_name='form_leads'
-        and column_name in ('answer_labels','answer_crm_fields','crm_status','crm_lead_id','crm_error','crm_synced_at')) as ok`;
+      and (select count(*)=7 from information_schema.columns where table_schema='marketing' and table_name='form_leads'
+        and column_name in ('answer_labels','answer_crm_fields','crm_status','crm_lead_id','crm_error','crm_synced_at','tracking_ref')) and exists(select 1 from information_schema.columns where table_schema='marketing' and table_name='form_visits' and column_name='tracking_ref') as ok`;
     if (check?.ok) return;
     await withDatabaseAdvisoryLock('mzj:marketing-lead-forms:20261025', async () => {
       const [again] = await sql<{ ok: boolean }[]>`select to_regclass('marketing.form_step_events') is not null and to_regclass('marketing.form_design_templates') is not null and to_regclass('marketing.form_pixel_settings') is not null
-      and (select count(*)=6 from information_schema.columns where table_schema='marketing' and table_name='form_leads'
-        and column_name in ('answer_labels','answer_crm_fields','crm_status','crm_lead_id','crm_error','crm_synced_at')) as ok`;
+      and (select count(*)=7 from information_schema.columns where table_schema='marketing' and table_name='form_leads'
+        and column_name in ('answer_labels','answer_crm_fields','crm_status','crm_lead_id','crm_error','crm_synced_at','tracking_ref')) and exists(select 1 from information_schema.columns where table_schema='marketing' and table_name='form_visits' and column_name='tracking_ref') as ok`;
       if (again?.ok) return;
       await runSqlScript(FORM_SCHEMA_SQL);
     });

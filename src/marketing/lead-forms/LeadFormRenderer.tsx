@@ -13,7 +13,7 @@ function uuid() { return typeof crypto!=='undefined' && crypto.randomUUID ? cryp
 function getVisitor(slug: string, tracking: ReturnType<typeof formLeadAttribution>) {
   // Same browser tab can test multiple campaign links for the same form. A
   // visit's UTM is immutable on the server, so keep a distinct visit per link.
-  const scope = JSON.stringify([tracking.source.toLowerCase(), tracking.campaign, tracking.medium, tracking.adId]);
+  const scope = JSON.stringify([tracking.source.toLowerCase(), tracking.campaign, tracking.medium, tracking.adId, tracking.trackingRef]);
   try {
     const key = `mzj-form-visitor-${slug}`;
     const record = JSON.parse(sessionStorage.getItem(key) || 'null') as { id?: string; scope?: string } | null;

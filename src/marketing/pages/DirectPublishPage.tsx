@@ -963,11 +963,12 @@ function SnapchatAdsPanel() {
   const provider = "snapchat" as const;
   const [data, setData] = useState<any>(null);
   const [account, setAccount] = useState("");
-  const [preset, setPreset] = useState("last_30d");
+  const [preset] = useState("last_30d");
+  const [expandedCampaign,setExpandedCampaign]=useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const load = useCallback(async (adAccountId = "", datePreset = "last_30d") => {
-    setLoading(true); setError("");
+    setLoading(true); setError("");setExpandedCampaign(null);
     try {
       const result = await api<any>({ action: "ads", provider, adAccountId, datePreset });
       setData(result);
@@ -992,12 +993,12 @@ function SnapchatAdsPanel() {
       </div>
       {error ? <MarketingAlert>{error}</MarketingAlert> : null}
       {data && !data.campaigns?.length ? <p className="dp-muted">لا توجد حملات في هذا الحساب الإعلاني.</p> : null}
-      {data?.campaigns?.length ? (
+      {expandedCampaign ? <DirectCampaignHierarchy key={`${account}:${expandedCampaign.id}`} provider="snapchat" campaign={{...expandedCampaign,accountId:account,accountName:data?.accounts?.find((a:any)=>a.id===account)?.name||account,currency,clicks:expandedCampaign.swipes,reach:null,leads:null,results:null,spend:expandedCampaign.statsError?null:expandedCampaign.spend,impressions:expandedCampaign.statsError?null:expandedCampaign.impressions,videoViews:expandedCampaign.statsError?null:expandedCampaign.videoViews} as AdCampaign} period="maximum" since="" until="" onBack={()=>setExpandedCampaign(null)}/> : data?.campaigns?.length ? (
         <div className="dp-table-wrap" tabIndex={0} aria-label="جدول حملات سناب شات"><table className="dp-table dp-snap-campaign-table">
           <thead><tr><th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الظهور</th><th>السوايب</th><th>مشاهدات الفيديو</th><th>الصرف</th></tr></thead>
           <tbody>{data.campaigns.map((campaign: any) => (
             <tr key={campaign.id}>
-              <td className="dp-text-cell"><b dir="auto">{campaign.name}</b></td><td><DeliveryBadge status={String(campaign.status || "")} /></td><td>{campaign.objective || "—"}</td><td>{number(campaign.impressions)}</td>
+              <td className="dp-text-cell"><button type="button" className="secondary compact-button" dir="auto" onClick={()=>setExpandedCampaign(campaign)}>{campaign.name}</button></td><td><DeliveryBadge status={String(campaign.status || "")} /></td><td>{campaign.objective || "—"}</td><td>{number(campaign.impressions)}</td>
               <td>{number(campaign.swipes)}</td><td>{number(campaign.videoViews)}</td>
               <td>{money(campaign.spend, currency)}{campaign.statsError ? <small className="dp-error-text">{campaign.statsError}</small> : null}</td>
             </tr>
@@ -1145,6 +1146,8 @@ type DirectAdCreative = {
 type DirectCampaignDetails = {
   ok: true; campaignId: string; accountId: string; currency: string;
   groups: DirectAdGroup[]; ads: DirectAdCreative[]; warnings: string[]; incomplete: boolean;
+  crmTracking?: {start:string|null;error?:string;rows:Array<{groupId:string;adId:string;registrations:number;customers:number;sold:number;qualified:number;unqualified:number;quality:number|null}>};
+  canBindTracking?: boolean;
 };
 
 const DIRECT_CREATIVE_KINDS: Record<string, string> = {
@@ -1238,7 +1241,7 @@ function CreativeDetails({ ad, currency, selected }: { ad: DirectAdCreative; cur
   );
 }
 function DirectCampaignHierarchy({ provider, campaign, period, since, until, onBack }: {
-  provider: "meta" | "tiktok" | "youtube"; campaign: AdCampaign; period: string; since: string; until: string; onBack: () => void;
+  provider: Provider; campaign: AdCampaign; period: string; since: string; until: string; onBack: () => void;
 }) {
   const [details, setDetails] = useState<DirectCampaignDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1253,16 +1256,14 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
     setError("");
     setDetails(null);
     const request: Record<string, unknown> = {
-      action: "ads_details", provider, adAccountId: campaign.accountId, campaignId: campaign.id,
+      action: "ads_details", provider, adAccountId: campaign.accountId, campaignId: campaign.id, campaignName:campaign.name, objective:campaign.objective,
     };
     if (period === "custom") { request.since = since; request.until = until; }
     else request.datePreset = period;
     void api<DirectCampaignDetails>(request).then((payload) => {
       if (!current) return;
       setDetails(payload);
-      const visible = visibleCreativeAds(payload.ads);
-      const counts = creativeCountsByGroup(visible);
-      setSelectedGroup(payload.groups.find((group) => counts.has(group.groupId))?.groupId || payload.groups[0]?.groupId || "");
+      setSelectedGroup("");
       setExpandedAd(null);
     }).catch((failure: any) => { if (current) setError(failure?.message || "تعذر قراءة تفاصيل الإعلانات");
     }).finally(() => { if (current) setLoading(false); });
@@ -1271,11 +1272,30 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
 
   const groups = details?.groups || [];
   const ads = details?.ads || [];
-  const visibleAds = useMemo(() => visibleCreativeAds(details?.ads || []), [details]);
+  const visibleAds = useMemo(() => {
+    const all=details?.ads||[];const active=new Set(visibleCreativeAds(all).map(ad=>ad.adId));
+    return all.filter(ad=>active.has(ad.adId)||details?.crmTracking?.rows.some(r=>r.adId===ad.adId&&r.registrations>0));
+  },[details]);
   const groupCounts = useMemo(() => creativeCountsByGroup(visibleAds), [visibleAds]);
   const groupAds = selectedGroup ? visibleAds.filter((ad) => ad.groupId === selectedGroup) : visibleAds;
   const hiddenCount = ads.length - visibleAds.length;
   const selected = groups.find((group) => group.groupId === selectedGroup);
+  const selectedAd=ads.find(ad=>ad.adId===expandedAd);
+  const crmRow=details?.crmTracking?.rows.find(r=>r.adId===(selectedAd?.adId||'')&&r.groupId===(selectedAd?.groupId||selectedGroup||''));
+  const scopeLabel=selectedAd?selectedAd.name:selected?selected.groupName:campaign.name;
+  const scopeAds=selectedGroup?ads.filter(ad=>ad.groupId===selectedGroup):ads;
+  const aggregate=(key:keyof DirectAdCreative):number|null=>scopeAds.length&&!details?.incomplete&&scopeAds.every(ad=>typeof ad[key]==='number')?scopeAds.reduce((sum,ad)=>sum+Number(ad[key]),0):null;
+  const metric=(key:keyof DirectAdCreative):number|null=>selectedAd?typeof selectedAd[key]==='number'?Number(selectedAd[key]):null:selectedGroup?aggregate(key):typeof (campaign as any)[key]==='number'?Number((campaign as any)[key]):null;
+  const displayMetric=(v:number|null)=>v===null?'—':number(v);
+  const currency=details?.currency||campaign.currency;
+  const nonLeadObjective=/ENGAGEMENT|AWARENESS|VIDEO_VIEWS|REACH|APP_INSTALL|APP_PROMOTION/i.test(campaign.objective||'');
+  const [bindError,setBindError]=useState('');
+  const [binding,setBinding]=useState(false);
+  async function bindForm(ad:DirectAdCreative){
+    const input=window.prompt('ألصق رابط فورم MZJ الخاص بهذا الإعلان أو معرف mzj_ref');if(!input)return;
+    let ref=input.trim();try{ref=new URL(ref).searchParams.get('mzj_ref')||'';}catch{/* UUID input */}
+    if(!ref)return;setBinding(true);setBindError('');try{await api({action:'tracking_bind',provider,adAccountId:campaign.accountId,campaignId:campaign.id,groupId:ad.groupId,adId:ad.adId,ref});setReloadKey(k=>k+1);}catch(e:any){setBindError(e?.message||'تعذر ربط الفورم');}finally{setBinding(false);}
+  }
   const periodLabel = period === "custom" ? `${since} — ${until}` : META_PERIODS.find((item) => item.value === period)?.label || period;
   return (
     <div className="dp-drilldown" dir="rtl">
@@ -1289,6 +1309,21 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
           {loading ? <SpinnerGap size={16} className="marketing-spin" /> : <ArrowClockwise size={16} />} تحديث التفاصيل
         </button>
       </div>
+      <div className="dp-drill-section-title"><h5>نتائج {selectedAd?'الإعلان':selected?'المجموعة الإعلانية':'الحملة'} المحددة</h5><small dir="auto">{scopeLabel}</small></div>
+      <div className="dp-kpis">
+        <div><small>الصرف</small><b>{directAdMoney(metric('spend'),currency)}</b></div>
+        <div><small>الظهور</small><b>{displayMetric(metric('impressions'))}</b></div>
+        <div><small>الوصول</small><b>{selectedGroup&&!selectedAd?'—':displayMetric(metric('reach'))}</b></div>
+        <div><small>النقرات</small><b>{displayMetric(metric('clicks'))}</b></div>
+        <div><small>ليدات المنصة</small><b>{displayMetric(metric('leads'))}</b></div>
+        <div><small>النتائج</small><b>{displayMetric(metric('results'))}</b></div>
+        <div><small>مشاهدات الفيديو</small><b>{displayMetric(metric('videoViews'))}</b></div>
+        <div><small>نوع الحملة / الهدف</small><b style={{fontSize:'14px'}}>{META_OBJECTIVE_LABELS[campaign.objective]||campaign.objective||'غير محدد'}</b></div>
+      </div>
+      {selectedGroup&&!selectedAd?<p className="dp-muted">مجموع المؤشرات القابلة للجمع من الإعلانات المتاحة في المجموعة، ولا يتم جمع الوصول الفريد. البيانات الناقصة تعرض —.</p>:null}
+      {details?.crmTracking?.error?<p className="dp-error-text">{details.crmTracking.error}</p>:null}
+      {details?.crmTracking?.start?<div className="dp-forward-crm"><h5>نتائج CRM — التتبع الجديد فقط</h5><p className="dp-muted">من {new Date(details.crmTracking.start).toLocaleString('ar-SA-u-ca-gregory',{timeZone:'Asia/Riyadh'})}، حسب الفترة المعروضة. المبيعات تُحسب من حالة الطلب المرتبط فقط؛ لا تشمل مبيعات أو عملاء تاريخيين.</p>{nonLeadObjective&&!crmRow?.registrations?<p className="dp-muted">حملة تفاعل / انتشار؛ لا يشترط وجود ليدات.</p>:<div className="dp-kpis">{[['التسجيلات المرتبطة',crmRow?.registrations||0],['عملاء CRM الفريدون',crmRow?.customers||0],['مؤهل',crmRow?.qualified||0],['غير مؤهل',crmRow?.unqualified||0],['عملاء بطلب تم البيع',crmRow?.sold||0],['نسبة الجودة',crmRow?.quality==null?'—':`${crmRow.quality.toFixed(1)}%`]].map(([label,value])=><div key={String(label)}><small>{label}</small><b>{typeof value==='number'?number(value):value}</b></div>)}</div>}</div>:details&&!details.crmTracking?.error?<p className="dp-muted">التتبع الجديد لم يتم تفعيله بعد.</p>:null}
+      {bindError?<p className="dp-error-text">{bindError}</p>:null}
       {loading ? <div className="dp-drill-pending" role="status"><SpinnerGap size={18} className="marketing-spin" /> جاري قراءة المجموعات والإعلانات والكرييتيفات من المنصة…</div> : null}
       {error ? <div className="dp-drill-error" role="alert"><span>{error}</span><button type="button" className="secondary compact-button" onClick={() => setReloadKey((key) => key + 1)}>إعادة المحاولة</button></div> : null}
       {details ? (
@@ -1344,7 +1379,7 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
                       </span>
                       <span className="dp-drill-toggle">{expanded ? "إغلاق التفاصيل" : "فتح التفاصيل"}<CaretDown size={14} className={expanded ? "is-open" : ""} /></span>
                     </button>
-                    {expanded ? <CreativeDetails ad={ad} currency={details.currency || campaign.currency} selected={selected} /> : null}
+                    {expanded ? <><CreativeDetails ad={ad} currency={details.currency || campaign.currency} selected={selected} />{details.canBindTracking?<button type="button" className="secondary compact-button dp-bind-form" disabled={binding} onClick={()=>void bindForm(ad)}><LinkSimple size={16}/> ربط رابط فورم MZJ بهذا الإعلان</button>:null}</> : null}
                   </article>
                 );
               })}
@@ -1535,7 +1570,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
       {data?.accountErrors?.length ? <p className="dp-muted">تعذر قراءة: {data.accountErrors.map((item: any) => `${item.accountName} (${item.error})`).join("، ")}</p> : null}
       {loading && !data ? <p className="dp-muted">جاري تحميل الحملات من كل الحسابات…</p> : null}
 
-      {summary.map((row) => (
+      {!selectedCampaign && summary.map((row) => (
         <div key={row.currency} className="dp-kpis">
           <div><small>الحملات المعروضة{summary.length > 1 ? ` (${row.currency})` : ""}</small><b>{number(row.campaigns)}</b></div>
           <div><small>النشطة</small><b>{number(row.active)}</b></div>

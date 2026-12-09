@@ -48,6 +48,7 @@ const mocks = {
     },
     logSecurityEvent:async event=>audit.push(event),
   },
+  '../_forward-ad-tracking.js':{}, // not called by the cleanup/design actions
   '../_marketing-lead-forms-schema.js':{ensureMarketingLeadFormsSchema:async()=>{}},
   './lead-forms-crm.js':{syncMarketingFormLeadToCrm:()=>{throw new Error('Never touch CRM');}},
   '../../shared/lead-forms.js':{},

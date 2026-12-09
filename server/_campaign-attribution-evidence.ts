@@ -36,6 +36,7 @@ export function campaignSourceProvider(source: unknown): string {
   if (['meta_lead','facebook_lead','instagram_lead','ميتا_ليد','فيسبوك_ليد','انستجرام_ليد','إنستجرام_ليد'].includes(v)) return 'meta';
   if (['snapchat_lead','سناب_شات_ليد'].includes(v)) return 'snapchat';
   if (['tiktok_lead','تيك_توك_ليد'].includes(v)) return 'tiktok';
+  if (['google_lead','google_ads_lead','youtube_lead'].includes(v)) return 'google';
   return '';
 }
 export function extractCampaignEvidence(payload: Record<string, any>, leadId = '', eventKey = ''): CampaignEvidence {

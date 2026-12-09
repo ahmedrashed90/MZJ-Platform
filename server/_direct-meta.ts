@@ -640,7 +640,7 @@ export async function metaAdsCampaignDetails(sql: Sql, query: DirectMetaCampaign
   const accounts = await graphAll("/me/adaccounts", userToken, { fields: "id,name,currency" });
   const account = accounts.find((item) => clean(item.id) === accountId);
   if (!account) throw new Error("حساب Meta الإعلاني غير مصرح به في الاتصال الحالي");
-  const parent = await graph("GET", `/${campaignId}`, userToken, { fields: "id,account_id,objective" });
+  const parent = await graph("GET", `/${campaignId}`, userToken, { fields: "id,account_id,name,objective" });
   if (clean(parent.id) !== campaignId || `act_${clean(parent.account_id).replace(/^act_/, "")}` !== accountId) {
     throw new Error("الحملة لا تتبع حساب Meta الإعلاني المحدد");
   }
@@ -767,6 +767,6 @@ export async function metaAdsCampaignDetails(sql: Sql, query: DirectMetaCampaign
     if (group) group.adCount += 1;
   }
   if (incomplete) warnings.push("هناك صفحات إضافية من إعلانات أو مجموعات Meta لم تُحمّل؛ البيانات المعروضة جزئية.");
-  return { ok: true, platform: "meta" as const, accountId, campaignId, currency: clean(account.currency), period: time.period,
+  return { ok: true, platform: "meta" as const, accountId, campaignId, campaignName:clean(parent.name), objective:clean(parent.objective), currency: clean(account.currency), period: time.period,
     groups: [...groupMap.values()], ads, warnings, incomplete };
 }

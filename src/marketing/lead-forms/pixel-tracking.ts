@@ -110,6 +110,7 @@ export function formLeadAttribution(search: string, referrer: string) {
     campaign: String(query.get('utm_campaign') || '').slice(0, 160),
     medium: String(query.get('utm_medium') || '').slice(0, 120),
     adId: String(query.get('ad_id') || query.get('utm_content') || '').slice(0, 140),
+    trackingRef: String(query.get('mzj_ref') || '').slice(0, 45),
   };
 }
 

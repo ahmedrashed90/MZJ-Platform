@@ -5,6 +5,7 @@ import { getSql, withDatabaseAdvisoryLock } from '../_db.js';
 import { requireUser, requestIp } from '../_auth.js';
 import { hasPermission, logSecurityEvent, requirePermissionForUser } from '../_access-control.js';
 import { ensureMarketingLeadFormsSchema } from '../_marketing-lead-forms-schema.js';
+import { trackingProvider, trackingRef, trackingReady } from "../_forward-ad-tracking.js";
 import { syncMarketingFormLeadToCrm } from './lead-forms-crm.js';
 import { DEFAULT_FORM_CONFIG, DEFAULT_SHEET_COLUMNS, FORM_FIELD_TYPES, FORM_TEMPLATES, AVAILABLE_SHEET_COLUMNS, type FormConfig, type FormField, type SheetColumnMapping } from '../../shared/lead-forms.js';
 import { isVisibleField, acceptsFieldAnswer, validateFormAnswer, answerLimit, multiAnswers } from '../../shared/lead-form-rules.js';
@@ -173,7 +174,7 @@ function publicConfig(row: any) {
 function metadata(req: VercelRequest, data: Record<string,any>) {
   return {
     source: sourceName(data.source), campaign: clean(data.campaign,160),
-    medium: clean(data.medium,120), adId: clean(data.adId,140),
+    medium: clean(data.medium,120), adId: clean(data.adId,140), trackingRef: trackingRef(data.trackingRef),
   };
 }
 function ipHash(req: VercelRequest) {
@@ -324,9 +325,15 @@ async function handlePublic(req: VercelRequest,res: VercelResponse,action: strin
   if (!uuidPattern.test(visitor)) return fail(res,400,'معرف الجلسة غير صالح');
   const visitorKey = createHash('sha256').update(`${form.id}:${visitor}`).digest('hex');
   const meta = metadata(req,params);
+  if(meta.trackingRef) {
+    if(await trackingReady(sql)) {
+      const [link]=await sql<{provider:string}[]>`select provider from marketing.ad_tracking_form_links where ref::text=${meta.trackingRef} and form_id=${form.id}::uuid`;
+      if(!link || trackingProvider(meta.source)!==link.provider) meta.trackingRef='';
+    } else meta.trackingRef='';
+  }
   if (action==='view') {
-    await sql`insert into marketing.form_visits(form_id,visitor_key,source,campaign,medium,ad_id)
-      values(${form.id}::uuid,${visitorKey},${meta.source},${meta.campaign},${meta.medium},${meta.adId}) on conflict do nothing`;
+    await sql`insert into marketing.form_visits(form_id,visitor_key,source,campaign,medium,ad_id,tracking_ref)
+      values(${form.id}::uuid,${visitorKey},${meta.source},${meta.campaign},${meta.medium},${meta.adId},${meta.trackingRef||null}) on conflict do nothing`;
     return res.json({ok:true});
   }
   if (action==='step') {
@@ -377,11 +384,11 @@ async function handlePublic(req: VercelRequest,res: VercelResponse,action: strin
     return fail(res,429,'طلبات كثيرة من نفس الاتصال. جرّب بعد قليل');
   }
   // The stored view/campaign is authoritative when present; avoid arbitrary changing of UTM on submission.
-  const [visit] = await sql<any[]>`select source,campaign,medium,ad_id from marketing.form_visits where form_id=${form.id}::uuid and visitor_key=${visitorKey}`;
-  const info = visit || { source:meta.source,campaign:meta.campaign,medium:meta.medium,ad_id:meta.adId };
+  const [visit] = await sql<any[]>`select source,campaign,medium,ad_id,tracking_ref from marketing.form_visits where form_id=${form.id}::uuid and visitor_key=${visitorKey}`;
+  const info = visit || { source:meta.source,campaign:meta.campaign,medium:meta.medium,ad_id:meta.adId,tracking_ref:meta.trackingRef };
   const [lead] = await sql<{id:string;sheet_status:string;created:boolean}[]>`
-    insert into marketing.form_leads(form_id,submission_key,name,phone,answers,answer_labels,answer_crm_fields,source,campaign,medium,ad_id,sheet_status,crm_status,ip_hash)
-    values(${form.id}::uuid,${key},${name},${phone},${sql.json(answers)},${sql.json(answerLabels)},${sql.json(answerCrmFields)},${info.source},${info.campaign},${info.medium},${info.ad_id},${form.sheet_id?'pending':'not_configured'},'pending',${hash})
+    insert into marketing.form_leads(form_id,submission_key,name,phone,answers,answer_labels,answer_crm_fields,source,campaign,medium,ad_id,tracking_ref,sheet_status,crm_status,ip_hash)
+    values(${form.id}::uuid,${key},${name},${phone},${sql.json(answers)},${sql.json(answerLabels)},${sql.json(answerCrmFields)},${info.source},${info.campaign},${info.medium},${info.ad_id},${info.tracking_ref||null},${form.sheet_id?'pending':'not_configured'},'pending',${hash})
     on conflict(form_id,submission_key) do update set submission_key=excluded.submission_key
     returning id::text,sheet_status,(xmax=0) as created`;
   // Public submission succeeds as soon as the form lead is stored; CRM errors are
@@ -405,7 +412,7 @@ export default async function leadFormsHandler(req:VercelRequest,res:VercelRespo
     if (!user) return;
     const permission = ({
       list:'marketing.lead_forms.view', get:'marketing.lead_forms.view', stats:'marketing.lead_forms.reports.view', leads:'marketing.lead_forms.leads.view',
-      retry_crm:'marketing.lead_forms.edit',
+      retry_crm:'marketing.lead_forms.edit', tracking_link_create:'marketing.lead_forms.edit',
       data_summary:'marketing.lead_forms.leads.delete', delete_lead:'marketing.lead_forms.leads.delete', clear_data:'marketing.lead_forms.leads.delete',
       create:'marketing.lead_forms.create', save:'marketing.lead_forms.edit', duplicate:'marketing.lead_forms.create', publish:'marketing.lead_forms.publish', pause:'marketing.lead_forms.publish', archive:'marketing.lead_forms.publish',
       sheets:'marketing.lead_forms.sheets.manage', retry_sheet:'marketing.lead_forms.sheets.manage', sheet_status:'marketing.lead_forms.sheets.manage',
@@ -419,6 +426,15 @@ export default async function leadFormsHandler(req:VercelRequest,res:VercelRespo
     await ensureMarketingLeadFormsSchema();
     const sql=getSql();
     res.setHeader('Cache-Control','no-store');
+    if (action==='tracking_link_create' && req.method==='POST') {
+      if(!await trackingReady(sql))return fail(res,503,'نفذ ترحيل قاعدة بيانات التتبع أولًا');
+      const id=clean(params.id,45),provider=trackingProvider(params.platform);
+      if(!uuidPattern.test(id)||!provider)return fail(res,400,'اختر فورم ومنصة صحيحة');
+      const [link]=await sql<{ref:string}[]>`insert into marketing.ad_tracking_form_links(form_id,form_slug,provider,label,created_by)
+        select id,slug,${provider},${clean(params.label,160)},${user.id}::uuid from marketing.lead_forms where id=${id}::uuid and status='published' returning ref::text`;
+      if(!link)return fail(res,404,'الفورم غير منشور');
+      return res.json({ok:true,ref:link.ref});
+    }
     if (action==='design_templates' && req.method==='GET') {
       const rows=await sql<any[]>`select id::text,name,template,config,created_by::text,created_at,updated_at from marketing.form_design_templates order by updated_at desc limit 100`;
       return res.json({ok:true,templates:rows});
@@ -530,7 +546,7 @@ export default async function leadFormsHandler(req:VercelRequest,res:VercelRespo
     if (action==='leads' && req.method==='GET') {
       const id=clean(params.id,45),search=clean(params.search,90);
       if (id&&!uuidPattern.test(id)) return fail(res,400,'معرف فورم غير صالح');
-      const rows=await sql<any[]>`select l.id::text,l.form_id::text,f.title form_title,l.name,l.phone,l.answers,l.answer_labels,l.source,l.campaign,l.medium,l.ad_id,
+      const rows=await sql<any[]>`select l.id::text,l.form_id::text,f.title form_title,l.name,l.phone,l.answers,l.answer_labels,l.source,l.campaign,l.medium,l.ad_id,l.tracking_ref,
           l.sheet_status,l.sheet_error,l.crm_status,l.crm_lead_id::text,l.crm_error,l.created_at
         from marketing.form_leads l join marketing.lead_forms f on f.id=l.form_id
         where (${id}='' or l.form_id::text=${id}) and (${search}='' or l.name ilike ${'%'+search+'%'} or l.phone ilike ${'%'+search+'%'})

@@ -86,5 +86,5 @@ export function PublicLeadFormPage() {
   }
 
   if(!form) return <div className="mlf-public mlf-public-loading" dir="rtl"><div className="mlf-public-card"><img src="/logo.png" alt="MZJ"/><h2>{error||'جاري تحميل الفورم...'}</h2>{error&&<p>يمكنك التواصل مع الشركة إذا استمرت المشكلة.</p>}</div></div>;
-  return <LeadFormRenderer form={form} onLeadStored={onStored} renderTrackingPreferences={renderTrackingPreferences}/>;
+  return <LeadFormRenderer key={`${slug}:${location.search}`} form={form} onLeadStored={onStored} renderTrackingPreferences={renderTrackingPreferences}/>;
 }

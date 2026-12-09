@@ -73,6 +73,7 @@ const mocks={
       res.status(403).json({ok:false,error:'FORBIDDEN'});return false;
     },
   },
+  '../_forward-ad-tracking.js':{}, // not called by the cleanup/design actions
   '../_marketing-lead-forms-schema.js':{ensureMarketingLeadFormsSchema:async()=>{}},
   './lead-forms-crm.js':{syncMarketingFormLeadToCrm:async()=>{throw new Error('CRM must remain untouched');}},
   '../../shared/lead-forms.js':{},

@@ -1,4 +1,5 @@
 import { appendCrmSourceHistory as sourceHistory, clean, normalizePhone, resolveSourceName } from "./_crm-utils.js";
+import { recordForwardAdEvent } from "./_forward-ad-tracking.js";
 import { resolveSheetImportCampaign } from "./_crm-import-campaign.js";
 import { getSql, withDatabaseAdvisoryLock } from "./_db.js";
 import { publishBackgroundEvent } from "./_crm-background-jobs.js";
@@ -450,6 +451,13 @@ async function processLeadImportEventForPhone(
 
   let backgroundError = "";
   try {
+    await recordForwardAdEvent(sql, routeSource, eventId, payload, sourceCode, lead, request, createdLead);
+  } catch (error: any) {
+    // CRM acceptance is not rolled back or replayed on a tracking-only error.
+    backgroundError = `ad_tracking: ${error?.message || String(error)}`;
+    console.error("Forward ad tracking failed", { eventId, error: backgroundError });
+  }
+  try {
     await publishBackgroundEvent({
       eventKey: `${sourceCode}:${eventId}:lead-import`,
       eventType: "lead.imported",
@@ -462,7 +470,7 @@ async function processLeadImportEventForPhone(
       actor: null,
     });
   } catch (error: any) {
-    backgroundError = error?.message || String(error);
+    backgroundError = [backgroundError, error?.message || String(error)].filter(Boolean).join("; ");
     console.error("Lead import persisted; background side effect failed", { routeSource, eventId, leadId: lead.id, error: backgroundError });
   }
 

@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { audit, branchForDepartment, calculateCreditLimit, calculateLeadCompletion, chooseAssignment, chooseCallCenterAssignment, clean, departmentCodeFromKey, departmentKey, isCrmManager, normalizePhone, parseBody, positiveInt, requireCrmUser, resolveSourceName, sourceLabel, userScope, crmLeadScopeSql, currentCrmLeadBranchSql } from "../_crm-utils.js";
+import { leadTrackingDetails } from "../_forward-ad-tracking.js";
 import { getSql, withDatabaseAdvisoryLock } from "../_db.js";
 import { getCustomerFieldDefinitions, missingRequiredCustomerFields, sanitizeCustomFieldValues } from "../_crm-customer-fields.js";
 import { attachLeadToContactAndOpenRequest, closeCurrentServiceRequest, recordOwnershipEvent, syncLeadConversationContext } from "../_crm-lifecycle.js";
@@ -819,6 +820,10 @@ export default async function handler(request: VercelRequest, response: VercelRe
   const user = await requireCrmUser(request, response);
   if (!user) return;
   response.setHeader("Cache-Control", "no-store");
+  if (request.method === "GET" && request.query.view === "ad_tracking") {
+    try {return response.status(200).json({ok:true,rows:await leadTrackingDetails(getSql(),user,clean(request.query.id))});}
+    catch {return response.status(503).json({ok:false,error:"تعذر قراءة المصدر الإعلاني"});}
+  }
   if (request.method === "GET") return list(request, response, user);
   if (request.method === "POST") return create(request, response, user);
   if (request.method === "PATCH" || request.method === "PUT") return update(request, response, user);
