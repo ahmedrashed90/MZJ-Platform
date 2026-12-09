@@ -112,7 +112,7 @@ export const PAGE_CATALOG: CatalogPage[] = [
   { system: "marketing", code: "agent", name: "مدير التسويق الذكي", route: "/marketing/agent", sortOrder: 12 },
   { system: "marketing", code: "assignments", name: "إنشاء التكليفات", route: "/marketing/assignments", sortOrder: 14 },
   { system: "marketing", code: "ideas", name: "الأفكار", route: "/marketing/ideas", sortOrder: 16 },
-  { system: "marketing", code: "campaign_reports", name: "تقارير الحملات", route: "/marketing/campaign-reports", sortOrder: 85 },
+  { system: "marketing", code: "campaign_reports", name: "التقارير", route: "/marketing/reports", sortOrder: 85 },
   { system: "marketing", code: "direct_publish", name: "النشر المباشر", route: "/marketing/direct-publish", sortOrder: 65 },
   { system: "marketing", code: "ratings", name: "تقييمات المنفذين", route: "/marketing/ratings", sortOrder: 95 },
 

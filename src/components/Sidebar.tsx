@@ -89,7 +89,7 @@ const mobileSystems = [
       ["/marketing/engagement", "تفاعل النشر", "marketing.engagement.view"],
       ["/marketing/direct-publish", "النشر المباشر", "marketing.direct_publish.view"],
       ["/marketing/ratings", "تقييمات المنفذين", "marketing.ratings.view"],
-      ["/marketing/campaign-reports", "تقارير الحملات", "marketing.campaign_reports.view"],
+      ["/marketing/reports", "التقارير", "marketing.campaign_reports.view"],
       ["/marketing/stock", "الاستوك", "marketing.stock.view"],
       ["/marketing/subscriptions", "الاشتراكات", "marketing.subscriptions.view"],
       ["/marketing/lead-forms", "فورم المنصات", "marketing.lead_forms.view"],

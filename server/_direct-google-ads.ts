@@ -474,3 +474,29 @@ export async function googleCatalogAccounts(sql:Sql,consume:(catalog:AccountCata
   }
   return {errors,incomplete};
 }
+
+/** Report-level Google Ads statistics (including campaign totals for PMax).
+ * Google interactions are not social post engagement; do not substitute clicks. */
+export async function googleUnifiedReportMetrics(sql:Sql,accountId:string,campaignId:string,from:string,to:string){
+  const {adMetric,adMoneySar}=await import('../shared/campaign-ad-details.js');
+  if(!/^\d{5,32}$/.test(accountId)||!/^\d{5,32}$/.test(campaignId))throw new Error('معرف Google Ads غير صالح');
+  const {accessToken}=await googleAdsAccess(sql),{accounts}=await loadAccounts(accessToken),account=accounts.find(a=>a.id===accountId);
+  if(!account)throw new Error('الحساب غير مصرح به');
+  const period=resolveGoogleAdsPeriod({since:from,until:to},account.timezone);
+  const where=` WHERE campaign.id = ${campaignId} AND segments.date BETWEEN '${period.since}' AND '${period.until}'`;
+  const queries=['SELECT campaign.id, metrics.cost_micros FROM campaign','SELECT campaign.id, ad_group.id, ad_group.name, metrics.cost_micros FROM ad_group','SELECT campaign.id, ad_group.id, ad_group.name, ad_group_ad.ad.id, ad_group_ad.ad.name, metrics.cost_micros FROM ad_group_ad'];
+  const reads=await Promise.allSettled(queries.map(async q=>{try{return await googleAdsSearch(accessToken,accountId,q.replace('metrics.cost_micros','metrics.cost_micros, metrics.engagements')+where,account.loginId,CAMPAIGN_PAGES);}catch{return googleAdsSearch(accessToken,accountId,q+where,account.loginId,CAMPAIGN_PAGES);}}));
+  const rows:import('../shared/marketing-unified-report.js').ReportMetricRow[]=[];let incomplete=false;const warnings:string[]=[];
+  let total:{spend:number|null;interactions:number|null}={spend:null,interactions:null};
+  for(let i=0;i<reads.length;i++){
+    const read=reads[i];if(read.status!=='fulfilled'||read.value.incomplete){incomplete=true;continue;}
+    const buckets=new Map<string,import('../shared/marketing-unified-report.js').ReportMetricRow[]>();
+    for(const r of read.value.rows){if(clean(object(r.campaign).id)!==campaignId)continue;const g=object(r.adGroup),a=object(object(r.adGroupAd).ad),groupId=i?clean(g.id):'',adId=i===2?clean(a.id):'';if(i&&!groupId||i===2&&!adId)continue;
+      const native=adMetric(object(r.metrics).costMicros);const item={platform:'',groupId,adId,name:clean(a.name||g.name),spend:adMoneySar(native===null?null:native/1_000_000,account.currency),interactions:adMetric(object(r.metrics).engagements)};
+      const k=JSON.stringify([groupId,adId]),list=buckets.get(k)||[];list.push(item);buckets.set(k,list);
+    }
+    for(const list of buckets.values()){const item=list.length===1?list[0]:{...list[0],spend:null,interactions:null};if(list.length>1)incomplete=true;if(i===0)total=item;else rows.push(item);}
+  }
+  if(incomplete)warnings.push('Google Ads: بعض المستويات غير متاحة (مثل Performance Max).');
+  return {total:{spend:total.spend,interactions:total.interactions},rows,warnings,incomplete};
+}

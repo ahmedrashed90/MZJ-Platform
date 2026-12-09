@@ -623,7 +623,7 @@ insert into core.system_pages(system_code,code,name_ar,route,sort_order,is_activ
 ('marketing','agent','مدير التسويق الذكي','/marketing/agent',12,true),
 ('marketing','assignments','إنشاء التكليفات','/marketing/assignments',14,true),
 ('marketing','ideas','الأفكار','/marketing/ideas',16,true),
-('marketing','campaign_reports','تقارير الحملات','/marketing/campaign-reports',85,true),
+('marketing','campaign_reports','التقارير','/marketing/reports',85,true),
 ('marketing','direct_publish','النشر المباشر','/marketing/direct-publish',65,true),
 ('marketing','ratings','تقييمات المنفذين','/marketing/ratings',95,true),
 ('core','owners_community','MZJ Club Community','/owners-community',60,true),

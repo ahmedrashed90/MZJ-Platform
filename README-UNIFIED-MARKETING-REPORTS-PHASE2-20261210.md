@@ -1,0 +1,18 @@
+# Phase 2 — Marketing reports and campaign merging
+
+Base: Phase 1 Direct Catalog. The former campaign-reports screen is replaced by Marketing > Reports (`/marketing/reports`); the old URL redirects. Existing APIs used by CRM and publishing/engagement workflows remain available.
+
+## Install
+1. Run `database/migrations/20261210_marketing_report_merges.sql` once on Neon. It creates only two report grouping tables and a unique index. No customer, service request, sales, tracking-event, plan, or external ad records are modified.
+2. Upload the complete source. Verify the Vercel build before using it. No worker, cron, or new environment variable is needed.
+
+## Review
+- Select an approved marketing plan, an individual Direct Publish campaign, or a saved merged report; choose the period (approved plans default to funding dates, ad-only reports default to the last 30 days).
+- Campaign totals appear once across platforms; details contain platform, original campaign, ad group, and ad/product. Product names are attached by verified plan line/ad identity. One ad with multiple product links is reported once; no arbitrary splitting of spend.
+- Actual spend is SAR (USD x 3.75, unknown currencies not converted). The number of CRM customers counts unique lead IDs from verified forward-only tracking events within the report period. A linked acquisition request takes precedence, then earliest event; its live status supplies the CRM bucket. Other/unlinked request statuses are separate. CPL = spend / CRM customers; quality = sold / CRM customers x 100. CRM tracking before activation is not reconstructed. Product count is distinct product IDs across the report, not number of posts. Existing synthetic leads already stored as normal records may count unless separately marked by the existing system; no records were modified.
+- Facebook/Instagram use actual Meta placement breakdown. Google Ads search/video reporting follows campaign type; ambiguous mixed networks are combined, never estimated. PMax conventional ad details remain unavailable. Windsor and other unavailable interaction fields show —, not zero; totals are not silently calculated from incomplete data. Interaction definitions differ by provider. A report's selected campaign metrics are requested live from Direct Publish adapters; the existing catalog sync continues unchanged.
+- Merge: choose the main original campaign and one campaign from each other provider. Meta (Facebook/Instagram) and Google Ads (Google/YouTube) are single providers for deduplication. A campaign cannot be in two merges. Merged members are hidden from the unmerged-ad picker; plans remain independently available for plan reporting. Merge name is the selected primary campaign name. Edit or undo via the dedicated button. Both view and campaign-edit permissions are required for merge writes. Transactions and unique constraints protect against concurrent duplicate members. No provider writes.
+- PDF opens the browser print dialog with the actual report.
+
+## Verification
+New mocked integration/pure calculation test passed, including create/edit/delete merge, duplicate provider/membership checks, CRM deduplication, exact IDs, group/ad and platform breakdown, unknown metrics and TS syntax. Shared calculation module passed strict TypeScript check. Existing targeted checks passed: phase 1 catalog, scheduled sync, Windsor direct, forward attribution, CRM filters, marketing permissions, API imports, and existing campaign report (37 internal checks). Full dependency installation, whole-project TypeScript/Vite build, live advertising APIs, actual Neon migration and UI browser test have not been run here. Existing tests were not disabled. Verify these on preview/production before relying on the report.

@@ -1,0 +1,34 @@
+import type {getSql} from './_db.js';
+import {listPublishCatalog} from './_publish-campaign-catalog.js';
+import {reportKey,validateReportMerge,type ReportMerge} from '../shared/marketing-unified-report.js';
+type Sql=ReturnType<typeof getSql>;
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export async function reportMergesReady(sql:Sql){const [r]=await sql<{ready:boolean}[]>`select to_regclass('marketing.report_campaign_merges') is not null and to_regclass('marketing.report_campaign_merge_members') is not null as ready`;return Boolean(r?.ready);}
+export async function listReportMerges(sql:Sql):Promise<ReportMerge[]>{
+  if(!await reportMergesReady(sql))return [];
+  const rows=await sql<{id:string;name:string;provider:string;account_id:string;campaign_id:string;is_primary:boolean}[]>`select g.id::text,g.name,m.provider,m.account_id,m.campaign_id,m.is_primary from marketing.report_campaign_merges g join marketing.report_campaign_merge_members m on m.merge_id=g.id order by g.updated_at desc,m.is_primary desc,m.provider`;
+  const map=new Map<string,ReportMerge>();for(const r of rows){const k=reportKey(r.provider,r.account_id,r.campaign_id);let g=map.get(r.id);if(!g){g={id:r.id,name:r.name,primaryKey:'',memberKeys:[]};map.set(r.id,g);}g.memberKeys.push(k);if(r.is_primary)g.primaryKey=k;}
+  return [...map.values()];
+}
+export async function saveReportMerge(sql:Sql,input:{id:string;primaryKey:string;memberKeys:string[]},userId:string){
+  if(input.id&&!uuid.test(input.id))throw new Error('معرف الدمج غير صالح');
+  if(!await reportMergesReady(sql))throw new Error('نفّذ تهيئة جداول دمج التقارير أولًا.');
+  return sql.begin(async transaction=>{
+    const tx=transaction as unknown as Sql;
+    await tx`lock table marketing.report_campaign_merges,marketing.report_campaign_merge_members in share row exclusive mode`;
+    const groups=await listReportMerges(tx);
+    if(input.id&&!groups.some(g=>g.id===input.id))throw new Error('الدمج غير موجود');
+    const occupied=new Set(groups.filter(g=>g.id!==input.id).flatMap(g=>g.memberKeys));
+    const {rows}=await listPublishCatalog(tx,'');
+    const verified=validateReportMerge(input.primaryKey,input.memberKeys,rows,occupied);
+    let id=input.id;
+    if(id){await tx`update marketing.report_campaign_merges set name=${verified.name},updated_at=now() where id=${id}::uuid`;await tx`delete from marketing.report_campaign_merge_members where merge_id=${id}::uuid`;}
+    else{const [created]=await tx<{id:string}[]>`insert into marketing.report_campaign_merges(name,created_by) values(${verified.name},${userId}::uuid) returning id::text`;id=created.id;}
+    for(const key of verified.memberKeys){const row=rows.find(r=>r.key===key)!;await tx`insert into marketing.report_campaign_merge_members(merge_id,provider,account_id,campaign_id,is_primary) values(${id}::uuid,${row.platform},${row.accountId},${row.campaignId},${key===verified.primaryKey})`;}
+    return {ok:true,id};
+  });
+}
+export async function deleteReportMerge(sql:Sql,id:string){
+  if(!uuid.test(id)||!await reportMergesReady(sql))throw new Error('معرف الدمج غير صالح');
+  return sql.begin(async transaction=>{const tx=transaction as unknown as Sql;await tx`lock table marketing.report_campaign_merges,marketing.report_campaign_merge_members in share row exclusive mode`;const rows=await tx`delete from marketing.report_campaign_merges where id=${id}::uuid returning id`;if(!rows.length)throw new Error('الدمج غير موجود');return {ok:true};});
+}

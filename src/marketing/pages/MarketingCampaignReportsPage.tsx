@@ -1,90 +1,47 @@
-import { useEffect, useState } from 'react';
-import { ChartBar, FilePdf, ArrowClockwise } from '@phosphor-icons/react';
-import { marketingFetch } from '../api';
-import { PlanReport } from '../workflow/PlanReport';
-import { printCampaignInsightsPdf } from '../reporting/campaignInsightsPdf';
-import { CampaignAdsDetailsPanel } from '../reporting/CampaignAdsDetailsPanel';
-import { CampaignMultiPicker } from '../reporting/CampaignMultiPicker';
-import { countText, moneyText, percentText, qualityLabel, platformText, type CampaignOption, type CampaignInsightReport } from '../reporting/campaignInsightsTypes';
-import '../reporting/campaignInsights.css';
+import {useEffect,useRef,useState} from 'react';
+import {ChartBar,FilePdf,ArrowClockwise,GitMerge,X} from '@phosphor-icons/react';
+import {marketingFetch,marketingQuery} from '../api';
+import {useAuth} from '../../auth/AuthContext';
+import {hasPermission} from '../../systemAccess';
+import {buildUnifiedReport,emptyMetrics,qualityLevel,reportPlatformLabels,validateReportMerge,type ReportBase,type ReportDetail,type ReportMerge,type ReportMetricResult,type ReportSelection,type ReportSummary} from '../../../shared/marketing-unified-report';
+import type {PublishCatalogCampaign} from '../../../shared/publish-campaign-catalog';
+import './unifiedMarketingReports.css';
 
-export function MarketingCampaignReportsPage() {
-  const [options,setOptions] = useState<CampaignOption[]>([]);
-  const [selected,setSelected] = useState<string[]>([]);
-  const [kind,setKind] = useState<'initial'|'final'>('final');
-  const [report,setReport] = useState<CampaignInsightReport|null>(null);
-  const [planModal,setPlanModal] = useState('');
-  const [detailCampaignId,setDetailCampaignId] = useState('');
-  const [loading,setLoading] = useState(false);
-  const [error,setError] = useState('');
-  const [optionsError,setOptionsError] = useState('');
-  const [optionsLoading,setOptionsLoading] = useState(true);
-  useEffect(()=>{
-    let active=true;
-    const qs=new URLSearchParams({view:'marketing',mode:'options'});
-    setOptionsError('');
-    setOptionsLoading(true);
-    void marketingFetch<{campaigns:CampaignOption[]}>(`/api/campaign-insights?${qs}`)
-      .then(payload=>{if(active){setOptions(payload.campaigns)}})
-      .catch(err=>{if(active)setOptionsError(String(err?.message||err))})
-      .finally(()=>{if(active)setOptionsLoading(false)});
-    return ()=>{active=false};
-  },[]);
-  async function load(which: 'initial'|'final'=kind) {
-    setKind(which);setError('');setReport(null);setDetailCampaignId('');
-    if(!selected.length){setError('اختر حملة واحدة على الأقل');return}
-    setLoading(true);
-    try {
-      const query=new URLSearchParams({view:'marketing',mode:which,keys:selected.join(',')});
-      const data=await marketingFetch<CampaignInsightReport>(`/api/campaign-insights?${query}`);
-      setReport(data);
-      // Individual ads and remote media are deliberately on demand: opening
-      // the report never triggers another heavy media API read.
-    } catch(err){setError(err instanceof Error?err.message:'تعذر تحميل التقرير')}
-    finally{setLoading(false)}
-  }
-  return <div className="mzj-ci" dir="rtl">
-    <header className="ci-head"><h1><ChartBar size={26} weight="duotone"/> تقارير الحملات</h1></header>
-    <section className="ci-panel ci-filters">
-      <CampaignMultiPicker options={options} selected={selected} onChange={setSelected} loading={optionsLoading}/>
-      <button type="button" className="primary" disabled={loading} onClick={()=>void load()}><ArrowClockwise size={17}/> {loading?'جاري التحميل':'عرض التقرير'}</button>
-      <button type="button" disabled={!report||loading} onClick={()=>{if(report)try{printCampaignInsightsPdf(report,kind)}catch(err){setError(err instanceof Error?err.message:'تعذر التصدير')}}}><FilePdf size={17}/> تصدير PDF</button>
-    </section>
-    <nav className="ci-tabs" aria-label="نوع التقرير"><button className={kind==='initial'?'active':''} onClick={()=>void load('initial')} disabled={loading}>التقرير الأولي</button><button className={kind==='final'?'active':''} onClick={()=>void load('final')} disabled={loading}>التقرير النهائي</button></nav>
-    {optionsError?<div className="ci-error">{optionsError}</div>:null}
-    {error?<div className="ci-error">{error}</div>:null}
-    {loading?<div className="ci-panel">جاري قراءة بيانات الحملات...</div>:null}
-    {report?<>
-      <section className="ci-kpis" aria-label="ملخص الحملة">
-        {(kind==='initial'?[
-          ['الميزانية المخططة',moneyText(report.plannedBudget)],['عدد المنتجات',countText(report.plans.length?report.products.length:null)],['الحملات المختارة',countText(report.campaigns?.length)],
-        ]:[
-          ['قيمة الحملة الفعلية',moneyText(report.spend)],['الميزانية المخططة',moneyText(report.plannedBudget)],
-          ['عدد المنتجات',countText(report.plans.length?report.products.length:null)],['إجمالي العملاء',countText(report.crm?.leads)],
-          ['متوسط تكلفة الليد',moneyText(report.costPerLead)],['التفاعل',countText(report.interactions)],
-          ['غير مؤهل',countText(report.crm?.unqualified)],['مؤجل',countText(report.crm?.postponed)],['عميل جديد',countText(report.crm?.newCustomers)],['مؤهل',countText(report.crm?.qualified)],
-          ['تم الانتهاء',countText(report.crm?.completed)],['تم البيع',countText(report.crm?.sold)],['نسبة جودة الحملة',percentText(report.quality)],
-        ]).map(([title,value])=><article className="ci-kpi" key={title}><span>{title}</span><strong>{value}</strong>{title==='نسبة جودة الحملة'?<small>{qualityLabel(report.quality)}</small>:null}</article>)}
-      </section>
-      <section className="ci-panel"><h2>الحملات الإعلانية من تفاعل النشر</h2><div className="ci-table-wrap"><table><thead><tr><th>المنصة</th><th>الحساب</th><th>الحملة</th><th>المجموعات والإعلانات</th></tr></thead><tbody>{(report.campaigns||[]).map(c=><tr key={c.id}><td>{c.planNo}</td><td>{c.accountName||c.accountId||'—'}</td><td>{c.name}</td><td><button type="button" aria-expanded={detailCampaignId===c.id} onClick={()=>setDetailCampaignId(current=>current===c.id?'':c.id)}>{detailCampaignId===c.id?'إخفاء المجموعات والإعلانات':'عرض المجموعات والإعلانات'}</button></td></tr>)}</tbody></table></div>
-        {detailCampaignId?(report.campaigns||[]).filter(c=>c.id===detailCampaignId).map(c=><CampaignAdsDetailsPanel key={`${c.id}-${kind}`} campaign={c} from={report.from} to={report.to}/>):null}
-      </section>
-      {report.plans.length>0?<section className="ci-panel"><h2>خطط التسويق المرتبطة بالحملات المختارة</h2><div className="ci-table-wrap"><table><thead><tr><th>رقم الحملة</th><th>الاسم</th><th>عدد المنتجات</th><th>الميزانية المخططة</th><th>من</th><th>إلى</th><th>التقرير الأساسي</th></tr></thead><tbody>{report.plans.map(p=><tr key={p.id}><td>{p.planNo}</td><td>{p.name}</td><td>{countText(p.productCount)}</td><td>{moneyText(p.plannedBudget)}</td><td>{p.from||'—'}</td><td>{p.to||'—'}</td><td><button onClick={()=>setPlanModal(p.id)}>فتح التقرير الأولي</button></td></tr>)}</tbody></table></div></section>:null}
-      {kind==='final' && (report.crmByCampaign||[]).length>0 ? <section className="ci-panel"><h2>نتائج عملاء CRM لكل حملة مختارة</h2><div className="ci-table-wrap"><table><thead><tr><th>الحملة</th><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم الانتهاء</th><th>تم البيع</th><th>الجودة</th></tr></thead><tbody>{(report.crmByCampaign||[]).map(row=><tr key={row.key}><td>{row.name}</td><td>{platformText(row.displayPlatform||row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.completed)}</td><td>{countText(row.sold)}</td><td>{percentText(row.quality)}</td></tr>)}</tbody></table></div></section>:null}
-      {kind==='final'?<section className="ci-panel"><h2>نتائج العملاء حسب المنصة</h2><div className="ci-table-wrap"><table><thead><tr><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم الانتهاء</th><th>تم البيع</th><th>الجودة</th></tr></thead><tbody>{(report.byPlatform||[]).map(r=><tr key={r.platform}><td>{platformText(r.platform)}</td><td>{countText(r.leads)}</td><td>{countText(r.unqualified)}</td><td>{countText(r.postponed)}</td><td>{countText(r.newCustomers)}</td><td>{countText(r.qualified)}</td><td>{countText(r.completed)}</td><td>{countText(r.sold)}</td><td>{percentText(r.quality)}</td></tr>)}</tbody></table></div></section>:null}
-      {kind==='final' && (report.creatives||[]).length>0 ? <section className="ci-panel"><h2>المحتوى / الكرييتيف — تفاصيل الإعلانات</h2><div className="ci-table-wrap"><table><thead><tr><th>الحملة</th><th>المنصة</th><th>المحتوى / الكرييتيف</th><th>المصروف</th><th>الليدات الإعلانية</th><th>التفاعل الإعلاني</th></tr></thead><tbody>{(report.creatives||[]).map(c=><tr key={`${c.campaignKey}-${c.adId}`}><td>{c.campaignName}</td><td>{platformText(c.platform)}</td><td>{c.name}</td><td>{moneyText(c.spend)}</td><td>{countText(c.leads)}</td><td>{countText(c.interactions)}</td></tr>)}</tbody></table></div></section>:null}
-      {kind==='final' && (report.postCreatives||[]).length>0 ? <section className="ci-panel"><h2>تفاعل المحتوى / الكرييتيف المنشور</h2><div className="ci-table-wrap"><table><thead><tr><th>المنتج / المطلوب</th><th>المنصة</th><th>المحتوى / الكرييتيف</th><th>تاريخ النشر</th><th>لايك</th><th>كومنت</th><th>مشاركة</th><th>إجمالي التفاعل</th></tr></thead><tbody>{(report.postCreatives||[]).map(p=><tr key={p.postId}><td>{report.products.find(x=>x.planId===p.planId&&x.productId===p.productId)?.name||'—'}</td><td>{platformText(p.platform)}</td><td>{p.creativeName}</td><td>{p.publishedAt||'—'}</td><td>{countText(p.likes)}</td><td>{countText(p.comments)}</td><td>{countText(p.shares)}</td><td>{countText(p.interactions)}</td></tr>)}</tbody></table></div></section>:null}
-      {report.products.length>0?<section className="ci-panel"><h2>تفاصيل الحملة حسب المنتج</h2><div className="ci-table-wrap"><table><thead><tr><th>الحملة</th><th>المنتج</th><th>تاريخ التمويل</th><th>الميزانية</th>{kind==='final'?<><th>تفاعل المنشورات</th><th>المصروف الفعلي</th><th>عدد العملاء</th><th>تكلفة الليد</th><th>التفاعل</th><th>غير مؤهل</th><th>مؤهل</th><th>تم البيع</th></>:null}</tr></thead><tbody>{report.products.map(p=><tr key={`${p.planId}-${p.productId}`}><td>{report.plans.find(v=>v.id===p.planId)?.name||'—'}</td><td>{p.name}</td><td>{p.fundingOn||'غير مسجل'}</td><td>{moneyText(p.plannedBudget)}</td>{kind==='final'?<><td>{countText(p.postInteractions)}</td><td>{moneyText(p.spend)}</td><td>{countText(p.leads)}</td><td>{moneyText(p.costPerLead)}</td><td>{countText(p.interactions)}</td><td>{countText(p.unqualified)}</td><td>{countText(p.qualified)}</td><td>{countText(p.sold)}</td></>:null}</tr>)}</tbody></table></div></section>:null}
-      {kind==='final' && (report.spend!==null || report.crm?.leads!=null)?<section className="ci-panel">
-        <h2>نتائج الحملة غير المنسوبة للمنتجات</h2>
-        <div className="ci-kpis" style={{marginTop:12}}>
-          <div className="ci-kpi"><span>المصروف غير المنسوب</span><strong>{moneyText(report.spend)}</strong></div>
-          <div className="ci-kpi"><span>العملاء غير المنسوبين لمنتج</span><strong>{countText(report.crm?.leads)}</strong></div>
-          <div className="ci-kpi"><span>التفاعل غير المنسوب</span><strong>{countText(report.interactions)}</strong></div>
-        </div>
-      </section>:null}
-      {kind==='final' && (report.sourceOnlyByPlatform||[]).length>0 ? <section className="ci-panel"><h2>عملاء المنصة بدون حملة موثقة</h2><div className="ci-table-wrap"><table><thead><tr><th>المنصة</th><th>العملاء</th><th>غير مؤهل</th><th>مؤجل</th><th>عميل جديد</th><th>مؤهل</th><th>تم الانتهاء</th><th>تم البيع</th><th>جودة العملاء</th></tr></thead><tbody>{(report.sourceOnlyByPlatform||[]).map(row=><tr key={row.platform}><td>{platformText(row.platform)}</td><td>{countText(row.leads)}</td><td>{countText(row.unqualified)}</td><td>{countText(row.postponed)}</td><td>{countText(row.newCustomers)}</td><td>{countText(row.qualified)}</td><td>{countText(row.completed)}</td><td>{countText(row.sold)}</td><td>{percentText(row.quality)}</td></tr>)}</tbody></table></div></section>:null}
-    </>:null}
-    {planModal?<PlanReport id={planModal} onClose={()=>setPlanModal('')}/>:null}
-  </div>;
+type Options={selections:ReportSelection[];catalog:PublishCatalogCampaign[];merges:ReportMerge[];mergeReady:boolean};
+const endpoint='/api/marketing/unified-reports';
+const dateKey=(d:Date)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+const initialDates=()=>{const now=new Date(),start=new Date(now.getTime()-29*86400000);return {from:dateKey(start),to:dateKey(now)};};
+const fmt=(n:number|null,d=0)=>n===null?'—':n.toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d});
+const money=(n:number|null)=>n===null?'—':`${fmt(n,2)} ر.س`;
+const statCells=(v:ReportSummary)=>[money(v.spend),fmt(v.products),fmt(v.customers),money(v.cpl),fmt(v.interactions),fmt(v.unqualified),fmt(v.qualified),fmt(v.sold),fmt(v.other),v.quality===null?'—':`${fmt(v.quality,1)}%`];
+const headings=['الصرف الفعلي','المنتجات','العملاء','تكلفة الليد','التفاعل','غير مؤهل','مؤهل','تم البيع','حالات أخرى','الجودة'];
+function Summary({value}:{value:ReportSummary}){return <div className="umr-kpis">{headings.map((name,i)=><article key={name}><span>{name}</span><strong>{statCells(value)[i]}</strong>{i===9?<small>{qualityLevel(value.quality)}</small>:null}</article>)}</div>}
+function Details({rows,kind}:{rows:ReportDetail[];kind:'campaign'|'group'|'ad'}){return <div className="umr-table-wrap"><table><thead><tr><th>{kind==='ad'?'الإعلان / المنتج':kind==='group'?'المجموعة الإعلانية':'الحملة الإعلانية'}</th>{headings.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.length?rows.map(r=><tr key={r.key}><td><strong>{r.name}</strong>{kind!=='campaign'?<small>{r.campaignName}{r.groupName?' · '+r.groupName:''}</small>:null}{kind==='ad'?<small>{r.productNames.length?r.productNames.join('، '):'لا يوجد منتج مرتبط'}</small>:null}</td>{statCells(r).map((v,i)=><td key={i}>{v}</td>)}</tr>):<tr><td colSpan={11}>لا توجد تفاصيل موثقة لهذا المستوى.</td></tr>}</tbody></table></div>}
+function printReport(node:HTMLElement,title:string){const w=window.open('','_blank');if(!w)throw new Error('اسمح بفتح النوافذ المنبثقة لتصدير التقرير.');const doc=w.document;doc.documentElement.lang='ar';doc.documentElement.dir='rtl';doc.title=title;const style=doc.createElement('style');style.textContent='@page{size:A3 landscape;margin:10mm}body{font:12px Arial,sans-serif;color:#4a211c}h1,h2,h3{margin:12px 0} .umr-kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}article{border:1px solid #d8c7bb;padding:8px;border-radius:5px;break-inside:avoid}article span,article small,td small{display:block;color:#735b51;font-size:10px}article strong{display:block;font-size:17px;margin:4px 0}table{width:100%;border-collapse:collapse;font-size:10px;margin:8px 0}th,td{border:1px solid #dfd0c4;padding:5px;text-align:right;overflow-wrap:anywhere}th{background:#f3e8dc}thead{display:table-header-group}tr{break-inside:avoid}.umr-warnings{border:1px solid #d8c7bb;padding:8px}';doc.head.append(style);doc.body.append(doc.importNode(node,true));w.focus();w.print();}
+function MergeEditor({options,existing,onClose,onSaved}:{options:Options;existing:ReportMerge|null;onClose:()=>void;onSaved:(id:string)=>void}){
+ const [primary,setPrimary]=useState(existing?.primaryKey||'');const [members,setMembers]=useState(existing?.memberKeys||[]);const [search,setSearch]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState('');
+ const occupied=new Set(options.merges.filter(m=>m.id!==existing?.id).flatMap(m=>m.memberKeys));const available=options.catalog.filter(c=>!occupied.has(c.key));const primaryRow=available.find(c=>c.key===primary);const chosen=available.filter(c=>members.includes(c.key));
+ function changePrimary(k:string){setPrimary(k);const p=available.find(c=>c.key===k);setMembers(old=>[k,...old.filter(x=>x!==k&&available.find(c=>c.key===x)?.platform!==p?.platform)].filter(Boolean));}
+ function toggle(k:string){setMembers(old=>old.includes(k)?old.filter(x=>x!==k):[...old,k]);}
+ async function save(){setError('');setBusy(true);try{validateReportMerge(primary,members,available,occupied);const r=await marketingFetch<{id:string}>(endpoint,{method:'POST',body:JSON.stringify({action:'save_merge',id:existing?.id||'',primaryKey:primary,memberKeys:members})});onSaved('merge:'+r.id);}catch(e){setError(e instanceof Error?e.message:'تعذر الحفظ');}finally{setBusy(false)}}
+ async function remove(){if(!existing||!window.confirm('فك الدمج؟ ستظهر الحملات الأصلية منفصلة من جديد دون تغيير بياناتها.'))return;setBusy(true);setError('');try{await marketingFetch(endpoint,{method:'POST',body:JSON.stringify({action:'delete_merge',id:existing.id})});onSaved('');}catch(e){setError(e instanceof Error?e.message:'تعذر فك الدمج');}finally{setBusy(false)}}
+ return <div className="umr-overlay" onClick={busy?undefined:onClose}><section className="umr-modal" role="dialog" aria-modal="true" aria-label="دمج الحملات" onClick={e=>e.stopPropagation()}><header><h2>{existing?'تعديل دمج الحملات':'دمج الحملات'}</h2><button type="button" disabled={busy} onClick={onClose} aria-label="إغلاق"><X size={20}/></button></header><p>اختر الحملة الأساسية التي سيظهر اسمها، ثم حملة واحدة من كل منصة إعلانية أخرى. لا تتغير أسماء الحملات الأصلية.</p><label>الحملة الأساسية<select value={primary} disabled={busy} onChange={e=>changePrimary(e.target.value)}><option value="">اختر الحملة الأساسية</option>{available.map(c=><option key={c.key} value={c.key}>{c.campaignName} · {c.platformName} · {c.accountName}</option>)}</select></label>{primaryRow?<><p className="umr-note">اسم التقرير الموحد: <strong>{primaryRow.campaignName}</strong> · {chosen.length} منصات</p><div className="umr-chosen">{chosen.map(c=><span key={c.key}>{c.platformName}: {c.campaignName}{c.key===primary?' (أساسية)':''}</span>)}</div><label>ابحث عن الحملات الأخرى<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="اسم الحملة أو الحساب"/></label><div className="umr-merge-list">{available.filter(c=>c.platform!==primaryRow.platform&&`${c.campaignName} ${c.accountName} ${c.platformName}`.toLowerCase().includes(search.toLowerCase())).map(c=>{const checked=members.includes(c.key);const disabled=busy||(!checked&&chosen.some(x=>x.platform===c.platform));return <label key={c.key} className={disabled?'disabled':''}><input type="checkbox" checked={checked} disabled={disabled} onChange={()=>toggle(c.key)}/><span><strong>{c.campaignName}</strong><small>{c.platformName} · {c.accountName} · {c.campaignId}</small></span></label>})}</div></>:null}{error?<div role="alert" className="umr-error">{error}</div>:null}<footer>{existing?<button type="button" disabled={busy} onClick={()=>void remove()}>فك الدمج</button>:null}<button type="button" disabled={busy} onClick={onClose}>إلغاء</button><button type="button" className="primary" disabled={busy||members.length<2} onClick={()=>void save()}>{busy?'جاري الحفظ...':'حفظ الدمج'}</button></footer></section></div>
+}
+export function MarketingCampaignReportsPage(){
+ const {user}=useAuth();const canMerge=hasPermission(user,'marketing.campaign.edit')||hasPermission(user,'platform.superadmin');
+ const [options,setOptions]=useState<Options|null>(null);const [target,setTarget]=useState('');const [dates,setDates]=useState(initialDates);const [search,setSearch]=useState('');const [base,setBase]=useState<ReportBase|null>(null);const [metrics,setMetrics]=useState<ReportMetricResult[]>([]);const [loading,setLoading]=useState(false);const [progress,setProgress]=useState('');const [error,setError]=useState('');const [editor,setEditor]=useState<{merge:ReportMerge|null}|null>(null);const generation=useRef(0);const printRef=useRef<HTMLDivElement>(null);
+ async function refreshOptions(next?:string){try{const data=await marketingFetch<Options>(endpoint+'?mode=options');setOptions(data);if(next!==undefined){setTarget(next);setBase(null);setMetrics([]);setSearch('');}}catch(e){setError(e instanceof Error?e.message:'تعذر تحميل الحملات');}}
+ useEffect(()=>{void refreshOptions();return()=>{generation.current++}},[]);
+ const selection=options?.selections.find(s=>s.id===target);const selectedMerge=options?.merges.find(m=>'merge:'+m.id===target);
+ function changeTarget(id:string){generation.current++;setTarget(id);setBase(null);setMetrics([]);setLoading(false);setError('');const s=options?.selections.find(v=>v.id===id);const today=dateKey(new Date());setDates(s?.kind==='plan'&&s.from?{from:s.from,to:s.to&&s.to<today?s.to:today}:initialDates());}
+ async function load(){const run=++generation.current;setError('');setBase(null);setMetrics([]);setLoading(true);setProgress('جاري قراءة الحملة وحالات العملاء...');try{const params={target,...dates};const b=await marketingFetch<ReportBase>(endpoint+marketingQuery({...params,mode:'report'}));if(run!==generation.current)return;setBase(b);let done=0;setProgress(`جاري جلب مؤشرات المنصات (0/${b.campaigns.length})`);
+ // Bound concurrent reads to avoid provider rate spikes; each request is independent.
+ for(let i=0;i<b.campaigns.length;i+=3){const batch=await Promise.all(b.campaigns.slice(i,i+3).map(async c=>{try{return await marketingFetch<ReportMetricResult>(endpoint+marketingQuery({...params,mode:'metrics',key:c.key}));}catch{return {key:c.key,total:emptyMetrics(),rows:[],incomplete:true,warnings:[`تعذر جلب بيانات ${c.name}.`]};}}));if(run!==generation.current)return;done+=batch.length;setMetrics(old=>[...old,...batch]);setProgress(`جاري جلب مؤشرات المنصات (${done}/${b.campaigns.length})`);}
+ }catch(e){if(run===generation.current)setError(e instanceof Error?e.message:'تعذر عرض التقرير');}finally{if(run===generation.current){setLoading(false);setProgress('');}}}
+ const report=base?buildUnifiedReport(base,metrics):null;
+ return <main className="umr" dir="rtl"><header className="umr-head"><div><h1><ChartBar size={27}/> التقارير</h1><p>أداء الحملة من النشر المباشر ونتائج العملاء من CRM</p></div><div className="umr-actions">{canMerge?<button type="button" disabled={!options?.mergeReady||loading} onClick={()=>setEditor({merge:null})}><GitMerge size={18}/> دمج الحملات</button>:null}{canMerge&&selectedMerge?<button type="button" disabled={loading} onClick={()=>setEditor({merge:selectedMerge})}>تعديل / فك الدمج</button>:null}<button type="button" disabled={!report||loading} onClick={()=>{try{if(printRef.current)printReport(printRef.current,base?.plan.name||'التقرير')}catch(e){setError(e instanceof Error?e.message:'تعذر التصدير')}}}><FilePdf size={18}/> تصدير PDF</button></div></header>
+ <section className="umr-filter"><label>بحث<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="اسم الحملة أو المنصة"/></label><label>الحملة<select value={target} disabled={!options} onChange={e=>changeTarget(e.target.value)}><option value="">اختر الحملة</option>{(['merged','plan','campaign'] as const).map(kind=><optgroup key={kind} label={kind==='merged'?'الحملات الموحدة':kind==='plan'?'الخطط التسويقية المعتمدة (عرض مستقل)':'الحملات الإعلانية غير المدمجة'}>{options?.selections.filter(s=>s.kind===kind&&(s.id===target||`${s.name} ${s.detail}`.toLowerCase().includes(search.toLowerCase()))).map(s=><option key={s.id} value={s.id}>{s.name} · {s.detail}</option>)}</optgroup>)}</select></label><label>من<input type="date" value={dates.from} max={dateKey(new Date())} onChange={e=>setDates(d=>({...d,from:e.target.value}))}/></label><label>إلى<input type="date" value={dates.to} max={dateKey(new Date())} onChange={e=>setDates(d=>({...d,to:e.target.value}))}/></label><button className="primary" disabled={!selection||loading||!dates.from||!dates.to} onClick={()=>void load()}><ArrowClockwise size={17}/> {loading?'جاري التحميل':'عرض التقرير'}</button></section>
+ {options&&!options.mergeReady?<p className="umr-note">تهيئة دمج الحملات غير مكتملة؛ نفّذ ملف SQL الخاص بالمرحلة الثانية.</p>:null}{error?<div role="alert" className="umr-error">{error}</div>:null}{progress?<p role="status" className="umr-note">{progress}</p>:null}
+ {report&&base?<div ref={printRef} className="umr-report"><section className="umr-overview"><h2>{base.plan.name}</h2><p>{base.from} — {base.to} · {base.campaigns.length} حملات إعلانية · ريال سعودي</p><h3>الإجمالي لجميع المنصات</h3><Summary value={report.total}/><p className="umr-note">الجودة = تم البيع ÷ إجمالي العملاء × 100. تكلفة الليد = الصرف الفعلي ÷ عملاء CRM. التفاعل وفق مقياس المنصة المتاح. عدد المنتجات يحسب المنتج الفريد مرة واحدة في الإجمالي ولو نُشر على عدة منصات. الحالات الأخرى تشمل الحالات غير المصنفة ضمن الثلاث الأساسية.</p></section>{report.warnings.length||report.missingMetrics?<aside className="umr-warnings"><strong>اكتمال البيانات</strong>{report.missingMetrics?<p>توجد {report.missingMetrics} حملات بإحصائيات غير مكتملة. علامة — تعني أن البيانات غير متاحة، وليست صفرًا.</p>:null}{report.warnings.map(w=><p key={w}>{w}</p>)}</aside>:null}{report.sections.map(s=><section className="umr-platform" key={s.platform}><header><h2>{reportPlatformLabels[s.platform]||s.platform}</h2><p>تقرير المنصة</p></header><Summary value={s.summary}/><h3>الحملات الإعلانية</h3><Details rows={s.campaigns} kind="campaign"/><h3>المجموعات الإعلانية</h3><Details rows={s.groups} kind="group"/><h3>الإعلانات والمنتجات</h3><Details rows={s.ads} kind="ad"/>{s.unlinked.length?<p className="umr-note">منتجات بدون إعلان موثق: {s.unlinked.join('، ')}</p>:null}</section>)}</div>:!loading?<section className="umr-empty">اختر حملة أو حملة موحدة ثم اضغط عرض التقرير.</section>:null}
+ {editor&&options?<MergeEditor options={options} existing={editor.merge} onClose={()=>setEditor(null)} onSaved={id=>{setEditor(null);generation.current++;setLoading(false);setDates(initialDates());void refreshOptions(id)}}/>:null}</main>
 }

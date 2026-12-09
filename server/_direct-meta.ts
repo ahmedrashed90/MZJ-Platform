@@ -796,3 +796,41 @@ export async function metaCatalogAccounts(sql:Sql, consume:(catalog:AccountCatal
   }
   return {errors,incomplete};
 }
+
+/** Paid metrics for the unified report: one total plus actual publisher-platform
+ * splits at each level. No media fetching, no publishing, no allocation by name. */
+export async function metaUnifiedReportMetrics(sql:Sql, accountId:string,campaignId:string,from:string,to:string){
+  const {adMetric,adMoneySar}=await import('../shared/campaign-ad-details.js');
+  accountId=`act_${accountId.replace(/^act_/,'')}`;
+  if(!/^act_\d{5,32}$/.test(accountId)||!/^\d{5,32}$/.test(campaignId))throw new Error('معرف Meta غير صالح');
+  const {userToken}=await metaAccess(sql);if(!userToken)throw new Error('Meta غير متصل');
+  const accounts=await graphAll('/me/adaccounts',userToken,{fields:'id,currency'});
+  const account=accounts.find(a=>clean(a.id)===accountId);if(!account)throw new Error('الحساب غير مصرح به');
+  const parent=await graph('GET',`/${campaignId}`,userToken,{fields:'id,account_id'});
+  if(clean(parent.id)!==campaignId||`act_${clean(parent.account_id).replace(/^act_/,'')}`!==accountId)throw new Error('الحملة لا تتبع الحساب');
+  const query={time_range:{since:from,until:to}};
+  const levels=['campaign','adset','ad'] as const;
+  const reads=await Promise.allSettled([graphDetailsPages(`/${campaignId}/insights`,userToken,{...query,level:'campaign',fields:'campaign_id,spend,actions'}),...levels.map(level=>graphDetailsPages(`/${campaignId}/insights`,userToken,{...query,level,breakdowns:'publisher_platform',fields:level==='campaign'?'campaign_id,spend,actions':level==='adset'?'campaign_id,adset_id,adset_name,spend,actions':'campaign_id,adset_id,adset_name,ad_id,ad_name,spend,actions'}))]);
+  const metrics=(row:Record<string,any>)=>({spend:adMoneySar(row.spend,account.currency),interactions:Array.isArray(row.actions)?adMetric(insightMetrics(row).engagement):null});
+  let incomplete=false;const warnings:string[]=[];
+  const totalRead=reads[0];let total:{spend:number|null;interactions:number|null}={spend:null,interactions:null};
+  if(totalRead.status==='fulfilled'&&!totalRead.value.incomplete){const r=totalRead.value.rows.filter(x=>clean(x.campaign_id)===campaignId);if(r.length===1)total=metrics(r[0]);else if(!r.length)total={spend:0,interactions:0};else incomplete=true;}else incomplete=true;
+  const rows:import('../shared/marketing-unified-report.js').ReportMetricRow[]=[];
+  for(let i=0;i<levels.length;i++){
+    const read=reads[i+1];if(read.status!=='fulfilled'||read.value.incomplete){incomplete=true;continue;}
+    const buckets=new Map<string,Array<import('../shared/marketing-unified-report.js').ReportMetricRow & {raw:string}>>();
+    for(const r of read.value.rows){if(clean(r.campaign_id)!==campaignId)continue;const raw=clean(r.publisher_platform);if(!raw){incomplete=true;continue;}
+      const platform=raw==='facebook'?'facebook':raw==='instagram'?'instagram':'meta';
+      const groupId=i?clean(r.adset_id):'',adId=i===2?clean(r.ad_id):'';if(i&&!groupId||i===2&&!adId){incomplete=true;continue;}
+      const item={platform,groupId,adId,name:clean(r.ad_name||r.adset_name),raw,...metrics(r)};
+      const k=JSON.stringify([platform,groupId,adId]);const prior=buckets.get(k)||[];prior.push(item);buckets.set(k,prior);
+    }
+    // For other placements the disjoint publisher_platform values can be added,
+    // but duplicate rows for the same original placement are not assumed valid.
+    for(const list of buckets.values()){
+      if(new Set(list.map(r=>r.raw)).size!==list.length){incomplete=true;rows.push({...list[0],spend:null,interactions:null});}else rows.push({...list[0],spend:list.every(r=>r.spend!==null)?list.reduce((n,r)=>n+r.spend!,0):null,interactions:list.every(r=>r.interactions!==null)?list.reduce((n,r)=>n+r.interactions!,0):null});
+    }
+  }
+  if(incomplete)warnings.push('Meta: بعض تفاصيل توزيع Facebook/Instagram غير مكتملة؛ إجمالي الحملة مستقل ولا يُكرر.');
+  return {total,rows,warnings,incomplete};
+}

@@ -499,3 +499,37 @@ export async function tiktokCatalogAccounts(sql:Sql,consume:(catalog:AccountCata
   }
   return {errors,incomplete};
 }
+
+/** Read the campaign, ad group and ad metric reports directly from TikTok Ads. */
+export async function tiktokUnifiedReportMetrics(sql:Sql, accountId:string,campaignId:string,from:string,to:string,identities:import('../shared/marketing-unified-report.js').ReportIdentity[]){
+  const {adMoneySar}=await import('../shared/campaign-ad-details.js');
+  if(!/^\d{5,32}$/.test(accountId)||!/^\d{5,32}$/.test(campaignId))throw new Error('معرف TikTok غير صالح');
+  const connection=await loadConnection(sql,'tiktok_ads');if(!connection?.connected||!connection.access_token_encrypted)throw new Error('TikTok غير متصل');
+  const token=decryptSecret(connection.access_token_encrypted),granted=await listAuthorizedAdvertisers(token);
+  if(!granted.some(a=>a.id===accountId))throw new Error('الحساب غير مصرح به');
+  const [account]=await loadAdvertisers(token,granted.filter(a=>a.id===accountId));
+  const parent=await ttGet('/campaign/get/',token,{advertiser_id:accountId,filtering:{campaign_ids:[campaignId]},page:1,page_size:100});
+  if(!array(parent.list).some(r=>clean(r.campaign_id)===campaignId))throw new Error('الحملة لا تتبع الحساب');
+  const period=resolvePeriod({since:from,until:to},account.timezone);
+  const groupNames=new Map(identities.filter(r=>!r.adId&&r.groupId).map(r=>[r.groupId,r.name]));
+  const adsById=new Map(identities.filter(r=>r.adId).map(r=>[r.adId,r]));
+  const levels=[['AUCTION_CAMPAIGN','campaign_id'],['AUCTION_ADGROUP','adgroup_id'],['AUCTION_AD','ad_id']] as const;
+  const reads=await Promise.allSettled(levels.map(async([level,dim])=>{
+    const query={advertiser_id:accountId,report_type:'BASIC',data_level:level,dimensions:[dim],start_date:period.since,end_date:period.until};
+    try{return await directTikTokPages('/report/integrated/get/',token,{...query,metrics:['spend','likes','comments','shares']},1000,8);}catch{return directTikTokPages('/report/integrated/get/',token,{...query,metrics:['spend']},1000,8);}
+  }));
+  const rows:import('../shared/marketing-unified-report.js').ReportMetricRow[]=[];let incomplete=false;
+  let total:{spend:number|null;interactions:number|null}={spend:null,interactions:null};
+  const warnings:string[]=[];
+  for(let i=0;i<levels.length;i++){
+    const read=reads[i];if(read.status!=='fulfilled'||read.value.incomplete){incomplete=true;continue;}
+    const byId=new Map<string,Record<string,any>[]>();
+    for(const r of read.value.rows){const id=clean(object(r.dimensions)[levels[i][1]]);if(!id)continue;const old=byId.get(id)||[];old.push(object(r.metrics));byId.set(id,old);}
+    const metric=(id:string)=>{const matches=byId.get(id)||[];if(matches.length!==1)return {spend:null,interactions:null};const r=matches[0],a=optionalMetric(r.likes),b=optionalMetric(r.comments),c=optionalMetric(r.shares);return {spend:adMoneySar(r.spend,account.currency),interactions:a!==null&&b!==null&&c!==null?a+b+c:null};};
+    if(i===0){total=metric(campaignId);continue;}
+    if(i===1)for(const [groupId,name] of groupNames)rows.push({platform:'',groupId,adId:'',name,...metric(groupId)});
+    if(i===2)for(const [adId,a] of adsById)rows.push({platform:'',groupId:a.groupId,adId,name:a.name,...metric(adId)});
+  }
+  if(incomplete)warnings.push('TikTok: بعض مستويات الإحصائيات لم تكتمل؛ لا يتم تحويل البيانات المفقودة إلى صفر.');
+  return {total,rows,warnings,incomplete};
+}

@@ -140,7 +140,8 @@ function PlatformRoutes() {
             <Route path="publish-prep" element={<PermissionGuard permission="marketing.publish_prep.view"><PublishPrepPage /></PermissionGuard>} />
             <Route path="engagement" element={<PermissionGuard permission="marketing.engagement.view"><EngagementPage /></PermissionGuard>} />
             <Route path="direct-publish" element={<PermissionGuard permission="marketing.direct_publish.view"><DirectPublishPage /></PermissionGuard>} />
-            <Route path="campaign-reports" element={<PermissionGuard permission="marketing.campaign_reports.view"><MarketingCampaignReportsPage /></PermissionGuard>} />
+            <Route path="reports" element={<PermissionGuard permission="marketing.campaign_reports.view"><MarketingCampaignReportsPage /></PermissionGuard>} />
+            <Route path="campaign-reports" element={<Navigate to="/marketing/reports" replace />} />
             <Route path="assignments" element={<PermissionGuard permission="marketing.assignments.view"><AssignmentsPage /></PermissionGuard>} />
             <Route path="ideas" element={<PermissionGuard permission="marketing.ideas.view"><IdeasPage /></PermissionGuard>} />
             <Route path="agent" element={<PermissionGuard permission="marketing.agent.view"><AgentPage /></PermissionGuard>} />

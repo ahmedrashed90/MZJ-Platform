@@ -174,6 +174,7 @@ function trackingRequirement(route: string, request: VercelRequest): ApiPermissi
 }
 
 export function resolveApiPermission(route: string, request: VercelRequest): ApiPermissionRequirement | null {
+  if (route === "marketing/unified-reports") return req(request.method === "GET" ? "marketing.campaign_reports.view" : "marketing.campaign.edit", "marketing", "campaign_reports", request.method === "GET" ? "view" : "merge");
   if (route === "campaign-insights") return clean(request.query.view) === "crm"
     ? req("crm.reports.view", "crm", "reports", "campaign_insights")
     : req("marketing.dashboard.view", "marketing", "campaign_reports", "campaign_insights");
