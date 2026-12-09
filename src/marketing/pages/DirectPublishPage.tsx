@@ -69,6 +69,7 @@ type ProviderState = {
   missing: string[];
   redirectUri: string;
   connection: Connection;
+  windsorAdsConfigured?: boolean;
   meta?: { pageId: string; pageName: string; igId: string; igUsername: string; pages: Array<{ id: string; name: string; igUsername: string }> };
   posts: DirectPost[];
 };
@@ -141,7 +142,7 @@ function number(value: unknown) {
 }
 function money(value: unknown, currency = "") {
   const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return "—";
+  if (value === null || value === undefined || !Number.isFinite(parsed)) return "—";
   return `${parsed.toLocaleString("en-US", { maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ""}`;
 }
 function bytes(value: number) {
@@ -256,7 +257,7 @@ function ConnectionCard({ provider, state, canManage, onConnect, onDisconnect, b
           <h3>{PROVIDER_META[provider].label}</h3>
           {connection.connected ? (
             <p><span className="dp-connection-state"><CheckCircle size={15} weight="fill" className="dp-ok" /> مرتبط</span><span className="dp-account-name" title={connection.accountName || connection.username}>{connection.accountName || connection.username}</span>{connection.username ? <span className="dp-muted dp-account-name" title={connection.username}>@{connection.username}</span> : null}<small className="dp-muted">منذ {marketingDate(connection.connectedAtIso)}</small></p>
-          ) : <p className="dp-muted">غير مربوط بعد</p>}
+          ) : <p className="dp-muted">{provider === "snapchat" && state.windsorAdsConfigured ? "النشر الرسمي غير مربوط — الحملات متاحة عبر Windsor.ai" : "غير مربوط بعد"}</p>}
           {connection.lastError ? <p className="dp-error-text"><WarningCircle size={15} /> {connection.lastError}</p> : null}
         </div>
         <div className="dp-connection-actions">
@@ -277,7 +278,7 @@ function ConnectionCard({ provider, state, canManage, onConnect, onDisconnect, b
         <div className="dp-config-warning">
           <WarningCircle size={18} />
           <div>
-            <b>إعداد المنصة غير مكتمل في Vercel:</b> {state.missing.join("، ")}
+            <b>{provider === "snapchat" && state.windsorAdsConfigured ? "إعداد النشر الرسمي غير مكتمل (لا يمنع قراءة الحملات):" : "إعداد المنصة غير مكتمل في Vercel:"}</b> {state.missing.join("، ")}
             {state.redirectUri ? <div>رابط الرجوع (Redirect URI): <code>{state.redirectUri}</code></div> : null}
           </div>
         </div>
@@ -959,74 +960,41 @@ function MetaInsights() {
 
 /* ---------------------------------------------------------------- Ads: Snapchat */
 
-function SnapchatAdsPanel({ directConnected = true }: { directConnected?: boolean }) {
+function SnapchatAdsPanel() {
   const provider = "snapchat" as const;
   const [data, setData] = useState<any>(null);
   const [account, setAccount] = useState("");
-  const [storedSource, setSource] = useState<"direct" | "windsor">(() => {
-    try { return window.localStorage.getItem("mzj-direct-snapchat-ads-source") === "direct" ? "direct" : "windsor"; } catch { return "windsor"; }
-  });
-  const source: "direct" | "windsor" = directConnected ? storedSource : "windsor";
-  const [preset, setPreset] = useState("last_30d");
+  const [preset] = useState("last_30d");
   const [expandedCampaign,setExpandedCampaign]=useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const load = useCallback(async (adAccountId = "", datePreset = "last_30d", from: "direct" | "windsor" = source) => {
+  const load = useCallback(async (adAccountId = "", datePreset = "last_30d") => {
     setLoading(true); setError("");setExpandedCampaign(null);
     try {
-      const result = await api<any>(from === "windsor"
-        ? { action: "ads", provider, source: "windsor", adAccountId, datePreset }
-        : { action: "ads", provider, adAccountId, datePreset });
+      const result = await api<any>({ action: "ads", provider, adAccountId, datePreset });
       setData(result);
       setAccount(result.selectedAccountId || "");
-    } catch (failure: any) { setData(null); setError(failure?.message || "تعذر تحميل الحملات"); } finally { setLoading(false); }
-  }, [provider, source]);
-  useEffect(() => { void load("", preset, source); }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
-  function chooseSource(next: "direct" | "windsor") {
-    if (next === source) return;
-    try { window.localStorage.setItem("mzj-direct-snapchat-ads-source", next); } catch { /* per-viewer convenience only */ }
-    setData(null); setAccount(""); setSource(next);
-  }
+    } catch (failure: any) { setError(failure?.message || "تعذر تحميل الحملات"); } finally { setLoading(false); }
+  }, [provider]);
+  useEffect(() => { void load(); }, [load]);
   const currency = data?.currency || "";
   return (
     <section className="dp-card dp-campaigns">
       <div className="dp-card-head">
         <h3><Megaphone size={18} /> الحملات الإعلانية <small className="dp-readonly">قراءة فقط</small></h3>
         <div className="dp-inline-controls">
-          <div className="dp-source-switch" role="group" aria-label="طريقة الربط">
-            <button type="button" className={source === "direct" ? "active" : ""} aria-pressed={source === "direct"} onClick={() => chooseSource("direct")} disabled={loading || !directConnected} title={directConnected ? undefined : "غير مربوط بعد: بانتظار موافقة Snap"}>مباشر من Snapchat{directConnected ? "" : " (بانتظار Snap)"}</button>
-            <button type="button" className={source === "windsor" ? "active" : ""} aria-pressed={source === "windsor"} onClick={() => chooseSource("windsor")} disabled={loading}>عبر Windsor.ai</button>
-          </div>
           {data?.accounts?.length ? (
             <select aria-label="الحساب الإعلاني" value={account} onChange={(event) => { setAccount(event.target.value); void load(event.target.value, preset); }} disabled={loading}>
               {data.accounts.map((item: any) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
             </select>
           ) : null}
-          {source === "windsor" ? (
-            <select aria-label="الفترة" value={preset} onChange={(event) => { setPreset(event.target.value); void load(account, event.target.value); }} disabled={loading}>
-              {["last_7d", "last_14d", "last_30d", "last_90d", "this_month", "last_month", "this_year"].map((value) => <option key={value} value={value}>{META_PERIODS.find((item) => item.value === value)?.label || value}</option>)}
-            </select>
-          ) : <span className="dp-muted">إجمالي مدة الحملة</span>}
+          <span className="dp-muted">إجمالي مدة الحملة</span>
           <button type="button" className="secondary compact-button" onClick={() => void load(account, preset)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button>
         </div>
       </div>
       {error ? <MarketingAlert>{error}</MarketingAlert> : null}
-      {source === "windsor" ? <p className="dp-muted">البيانات من اتصال Windsor.ai الحالي (قراءة فقط). الحالة والهدف والظهور غير متاحة من Windsor؛ النشر يظل عبر الربط المباشر بسناب.</p> : null}
-      {source === "windsor" && data?.note ? <MarketingAlert>{data.note}</MarketingAlert> : null}
-      {source === "windsor" && data?.warnings?.length ? <p className="dp-muted">{data.warnings.join(" · ")}</p> : null}
       {data && !data.campaigns?.length ? <p className="dp-muted">لا توجد حملات في هذا الحساب الإعلاني.</p> : null}
-      {expandedCampaign && source === "windsor" ? <DirectCampaignHierarchy key={`windsor:${account}:${expandedCampaign.id}:${preset}`} provider="snapchat" source="windsor" campaign={{...expandedCampaign,accountId:account,accountName:expandedCampaign.accountName||account,currency,reach:null,results:null,frequency:0,ctr:0,cpm:0,cpc:0,linkClicks:0,messages:0,engagement:0,purchases:0,resultLabel:"",costPerResult:null,hasDelivery:true,startTime:"",stopTime:"",updatedTime:"",lifetimeBudget:null,dailyBudget:null} as AdCampaign} period={preset} since="" until="" onBack={()=>setExpandedCampaign(null)}/> : source === "windsor" && data?.campaigns?.length ? (
-        <div className="dp-table-wrap" tabIndex={0} aria-label="جدول حملات سناب شات عبر Windsor"><table className="dp-table dp-snap-campaign-table">
-          <thead><tr><th>الحملة</th><th>النقرات</th><th>الليدز</th><th>التفاعل</th><th>الصرف</th></tr></thead>
-          <tbody>{data.campaigns.map((campaign: any) => (
-            <tr key={campaign.id}>
-              <td className="dp-text-cell"><button type="button" className="secondary compact-button" dir="auto" onClick={()=>setExpandedCampaign(campaign)}>{campaign.name}</button></td>
-              <td>{campaign.clicks == null ? "—" : number(campaign.clicks)}</td><td>{campaign.leads == null ? "—" : number(campaign.leads)}</td><td>{campaign.interactions == null ? "—" : number(campaign.interactions)}</td>
-              <td>{campaign.spend == null ? "—" : money(campaign.spend, currency)}</td>
-            </tr>
-          ))}</tbody>
-        </table></div>
-      ) : expandedCampaign ? <DirectCampaignHierarchy key={`${account}:${expandedCampaign.id}`} provider="snapchat" campaign={{...expandedCampaign,accountId:account,accountName:data?.accounts?.find((a:any)=>a.id===account)?.name||account,currency,clicks:expandedCampaign.swipes,reach:null,leads:null,results:null,spend:expandedCampaign.statsError?null:expandedCampaign.spend,impressions:expandedCampaign.statsError?null:expandedCampaign.impressions,videoViews:expandedCampaign.statsError?null:expandedCampaign.videoViews} as AdCampaign} period="maximum" since="" until="" onBack={()=>setExpandedCampaign(null)}/> : data?.campaigns?.length ? (
+      {expandedCampaign ? <DirectCampaignHierarchy key={`${account}:${expandedCampaign.id}`} provider="snapchat" campaign={{...expandedCampaign,accountId:account,accountName:data?.accounts?.find((a:any)=>a.id===account)?.name||account,currency,clicks:expandedCampaign.swipes,reach:null,leads:null,results:null,spend:expandedCampaign.statsError?null:expandedCampaign.spend,impressions:expandedCampaign.statsError?null:expandedCampaign.impressions,videoViews:expandedCampaign.statsError?null:expandedCampaign.videoViews} as AdCampaign} period="maximum" since="" until="" onBack={()=>setExpandedCampaign(null)}/> : data?.campaigns?.length ? (
         <div className="dp-table-wrap" tabIndex={0} aria-label="جدول حملات سناب شات"><table className="dp-table dp-snap-campaign-table">
           <thead><tr><th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الظهور</th><th>السوايب</th><th>مشاهدات الفيديو</th><th>الصرف</th></tr></thead>
           <tbody>{data.campaigns.map((campaign: any) => (
@@ -1047,9 +1015,9 @@ function SnapchatAdsPanel({ directConnected = true }: { directConnected?: boolea
 type AdCampaign = {
   id: string; name: string; status: string; objective: string; accountId: string; accountName: string; currency: string;
   dailyBudget: number | null; lifetimeBudget: number | null; startTime: string; stopTime: string; updatedTime: string;
-  impressions: number; reach: number; frequency: number; clicks: number; linkClicks: number; spend: number; ctr: number; cpm: number; cpc: number;
-  leads: number; messages: number; videoViews: number; engagement: number; purchases: number; conversions?: number;
-  resultLabel: string; results: number; costPerResult: number | null; hasDelivery: boolean;
+  impressions: number | null; reach: number | null; frequency: number | null; clicks: number | null; linkClicks: number | null; spend: number | null; ctr: number | null; cpm: number | null; cpc: number | null;
+  leads: number | null; messages: number | null; videoViews: number | null; engagement: number | null; purchases: number | null; conversions?: number | null;
+  resultLabel: string; results: number | null; costPerResult: number | null; hasDelivery: boolean;
   conversionBreakdown?: Array<{ name: string; value: number }>;
 };
 
@@ -1083,10 +1051,10 @@ function metaStatusGroup(status: string) {
   if (status === "ARCHIVED" || status === "DELETED") return "archived";
   return "other";
 }
-function metaBudget(campaign: AdCampaign) {
+function metaBudget(campaign: AdCampaign, windsor = false) {
   if (campaign.dailyBudget != null) return `${money(campaign.dailyBudget, campaign.currency)} / يوم`;
   if (campaign.lifetimeBudget != null) return `${money(campaign.lifetimeBudget, campaign.currency)} إجمالي`;
-  return "على مستوى المجموعات";
+  return windsor ? "—" : "على مستوى المجموعات";
 }
 function csvCell(value: unknown) {
   const text = String(value ?? "");
@@ -1181,6 +1149,8 @@ type DirectCampaignDetails = {
   groups: DirectAdGroup[]; ads: DirectAdCreative[]; warnings: string[]; incomplete: boolean;
   crmTracking?: {start:string|null;error?:string;rows:Array<{groupId:string;adId:string;registrations:number;customers:number;sold:number;qualified:number;unqualified:number;quality:number|null}>};
   canBindTracking?: boolean;
+  source?: string;
+  campaignMetrics?: AdCampaign;
 };
 
 const DIRECT_CREATIVE_KINDS: Record<string, string> = {
@@ -1273,8 +1243,8 @@ function CreativeDetails({ ad, currency, selected }: { ad: DirectAdCreative; cur
     </div>
   );
 }
-function DirectCampaignHierarchy({ provider, campaign, period, since, until, onBack, source }: {
-  provider: Provider; campaign: AdCampaign; period: string; since: string; until: string; onBack: () => void; source?: "windsor";
+function DirectCampaignHierarchy({ provider, campaign, period, since, until, onBack }: {
+  provider: Provider; campaign: AdCampaign; period: string; since: string; until: string; onBack: () => void;
 }) {
   const [details, setDetails] = useState<DirectCampaignDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1289,9 +1259,8 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
     setError("");
     setDetails(null);
     const request: Record<string, unknown> = {
-      action: "ads_details", provider, adAccountId: campaign.accountId, campaignId: campaign.id, campaignName:campaign.name, objective:campaign.objective,
+      action: "ads_details", provider, adAccountId: campaign.accountId, campaignId: campaign.id, campaignName:campaign.name, objective:campaign.objective, forceRefresh:reloadKey>0,
     };
-    if (source) request.source = source;
     if (period === "custom") { request.since = since; request.until = until; }
     else request.datePreset = period;
     void api<DirectCampaignDetails>(request).then((payload) => {
@@ -1302,7 +1271,7 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
     }).catch((failure: any) => { if (current) setError(failure?.message || "تعذر قراءة تفاصيل الإعلانات");
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [provider, source, campaign.accountId, campaign.id, period, since, until, reloadKey]);
+  }, [provider, campaign.accountId, campaign.id, period, since, until, reloadKey]);
 
   const groups = details?.groups || [];
   const ads = details?.ads || [];
@@ -1319,7 +1288,7 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
   const scopeLabel=selectedAd?selectedAd.name:selected?selected.groupName:campaign.name;
   const scopeAds=selectedGroup?ads.filter(ad=>ad.groupId===selectedGroup):ads;
   const aggregate=(key:keyof DirectAdCreative):number|null=>scopeAds.length&&!details?.incomplete&&scopeAds.every(ad=>typeof ad[key]==='number')?scopeAds.reduce((sum,ad)=>sum+Number(ad[key]),0):null;
-  const metric=(key:keyof DirectAdCreative):number|null=>selectedAd?typeof selectedAd[key]==='number'?Number(selectedAd[key]):null:selectedGroup?aggregate(key):typeof (campaign as any)[key]==='number'?Number((campaign as any)[key]):null;
+  const metric=(key:keyof DirectAdCreative):number|null=>selectedAd?typeof selectedAd[key]==='number'?Number(selectedAd[key]):null:selectedGroup?aggregate(key):typeof ((details?.campaignMetrics||campaign) as any)[key]==='number'?Number(((details?.campaignMetrics||campaign) as any)[key]):null;
   const displayMetric=(v:number|null)=>v===null?'—':number(v);
   const currency=details?.currency||campaign.currency;
   const nonLeadObjective=/ENGAGEMENT|AWARENESS|VIDEO_VIEWS|REACH|APP_INSTALL|APP_PROMOTION/i.test(campaign.objective||'');
@@ -1330,14 +1299,14 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
     let ref=input.trim();try{ref=new URL(ref).searchParams.get('mzj_ref')||'';}catch{/* UUID input */}
     if(!ref)return;setBinding(true);setBindError('');try{await api({action:'tracking_bind',provider,adAccountId:campaign.accountId,campaignId:campaign.id,groupId:ad.groupId,adId:ad.adId,ref});setReloadKey(k=>k+1);}catch(e:any){setBindError(e?.message||'تعذر ربط الفورم');}finally{setBinding(false);}
   }
-  const periodLabel = period === "custom" ? `${since} — ${until}` : META_PERIODS.find((item) => item.value === period)?.label || period;
+  const periodLabel = period === "custom" ? `${since} — ${until}` : provider === "snapchat" && details?.source === "windsor" && period === "maximum" ? "آخر 365 يومًا" : META_PERIODS.find((item) => item.value === period)?.label || period;
   return (
     <div className="dp-drilldown" dir="rtl">
       <div className="dp-drill-head">
         <div className="dp-drill-heading">
           <button type="button" className="dp-back-button" onClick={onBack}><ArrowRight size={16} /> الحملات</button>
           <h4 dir="auto">{campaign.name}</h4>
-          <div className="dp-drill-context"><span title={campaign.accountName} className="dp-account-name">{campaign.accountName}</span><span>{periodLabel}</span><span>قراءة فقط</span></div>
+          <div className="dp-drill-context"><span title={campaign.accountName} className="dp-account-name">{campaign.accountName}</span><span>{periodLabel}</span><span>قراءة فقط</span>{details?.source === "windsor" ? <span>Windsor.ai</span> : null}</div>
         </div>
         <button type="button" className="secondary compact-button" disabled={loading} onClick={() => setReloadKey((key) => key + 1)}>
           {loading ? <SpinnerGap size={16} className="marketing-spin" /> : <ArrowClockwise size={16} />} تحديث التفاصيل
@@ -1425,7 +1394,8 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
   );
 }
 
-function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" }) {
+function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" | "snapchat" }) {
+  const windsor = provider === "snapchat";
   const [data, setData] = useState<any>(null);
   const [account, setAccount] = useState("all");
   const [period, setPeriod] = useState("last_30d");
@@ -1441,18 +1411,19 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
   const [appliedPeriod, setAppliedPeriod] = useState({ period: "last_30d", since: "", until: "" });
   const [expandedCampaign, setExpandedCampaign] = useState<{ accountId: string; id: string } | null>(null);
 
-  const load = useCallback(async (next: { account: string; period: string; since: string; until: string }) => {
+  const load = useCallback(async (next: { account: string; period: string; since: string; until: string; forceRefresh?: boolean }) => {
     if (next.period === "custom" && (!next.since || !next.until)) { setError("اختر تاريخ البداية والنهاية ثم اضغط تطبيق"); return; }
     setLoading(true); setError("");
     setExpandedCampaign(null);
     try {
-      const body: Record<string, unknown> = { action: "ads", provider, adAccountId: next.account };
+      const body: Record<string, unknown> = { action: "ads", provider, adAccountId: next.account, forceRefresh:next.forceRefresh===true };
       if (next.period === "custom") { body.since = next.since; body.until = next.until; } else body.datePreset = next.period;
       const payload = await api<any>(body);
       setData(payload);
+      if (windsor) setAccount(payload.selectedAccountId || "all");
       setAppliedPeriod({ period: next.period, since: next.since, until: next.until });
     } catch (failure: any) { setError(failure?.message || "تعذر تحميل الحملات"); } finally { setLoading(false); }
-  }, [provider]);
+  }, [provider, windsor]);
   useEffect(() => { void load({ account: "all", period: "last_30d", since: "", until: "" }); }, [load]);
 
   const campaigns: AdCampaign[] = data?.campaigns || [];
@@ -1482,19 +1453,22 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
     for (const campaign of filtered) {
       const row = map.get(campaign.currency) || { currency: campaign.currency, campaigns: 0, active: 0, spend: 0, impressions: 0, reach: 0, clicks: 0, linkClicks: 0, leads: 0, messages: 0, conversions: 0, videoViews: 0, results: 0 };
       row.campaigns += 1; if (campaign.status === "ACTIVE") row.active += 1;
-      for (const key of ["spend", "impressions", "reach", "clicks", "linkClicks", "leads", "messages", "conversions", "videoViews", "results"]) row[key] += Number((campaign as any)[key] || 0);
+      for (const key of ["spend", "impressions", "reach", "clicks", "linkClicks", "leads", "messages", "conversions", "videoViews", "results"]) {
+        const value = (campaign as any)[key];
+        row[key] = windsor && (row[key] == null || value == null) ? null : Number(row[key]) + Number(value || 0);
+      }
       map.set(campaign.currency, row);
     }
-    return [...map.values()].sort((a, b) => b.spend - a.spend);
-  }, [filtered]);
+    return [...map.values()].sort((a, b) => Number(b.spend || 0) - Number(a.spend || 0));
+  }, [filtered, windsor]);
 
   const exportCsv = () => {
     const header = ["الحملة", "الحساب", "الحالة", "الهدف", "الميزانية", "البداية", "النهاية", "الظهور", "الوصول", "التكرار", "النقرات", "نقرات الرابط", "CTR %", "CPM", "النتيجة", "عدد النتائج", "تكلفة النتيجة", "عملاء محتملون", "محادثات", "الصرف", "العملة"];
     const rows = filtered.map((campaign) => [
       campaign.name, campaign.accountName, META_STATUS_LABELS[campaign.status] || campaign.status, META_OBJECTIVE_LABELS[campaign.objective] || campaign.objective,
-      metaBudget(campaign), campaign.startTime.slice(0, 10), campaign.stopTime.slice(0, 10), campaign.impressions, campaign.reach, campaign.frequency.toFixed(2),
-      campaign.clicks, campaign.linkClicks, campaign.ctr.toFixed(2), campaign.cpm.toFixed(2), campaign.resultLabel, campaign.results,
-      campaign.costPerResult == null ? "" : campaign.costPerResult.toFixed(2), campaign.leads, campaign.messages, campaign.spend.toFixed(2), campaign.currency,
+      metaBudget(campaign,windsor), campaign.startTime.slice(0, 10), campaign.stopTime.slice(0, 10), campaign.impressions, campaign.reach, campaign.frequency?.toFixed(2) ?? "",
+      campaign.clicks, campaign.linkClicks, campaign.ctr?.toFixed(2) ?? "", campaign.cpm?.toFixed(2) ?? "", campaign.resultLabel, campaign.results,
+      campaign.costPerResult == null ? "" : campaign.costPerResult.toFixed(2), campaign.leads, campaign.messages, campaign.spend?.toFixed(2) ?? "", campaign.currency,
     ]);
     const csv = "﻿" + [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\n");
     const link = document.createElement("a");
@@ -1516,7 +1490,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
   const otherAccounts = allAccounts.filter((item) => !((knownCounts[item.id] || 0) > 0));
   const accountOption = (item: any) => (
     <option key={item.id} value={item.id}>
-      {item.name} · {item.accountId} · {item.currency}{typeof knownCounts[item.id] === "number" ? ` · ${knownCounts[item.id]} حملة` : ""}{item.active ? "" : ` · ${item.statusLabel}`}
+      {item.name} · {item.accountId}{item.currency ? ` · ${item.currency}` : ""}{typeof knownCounts[item.id] === "number" ? ` · ${knownCounts[item.id]} حملة` : ""}{item.active || !item.statusLabel ? "" : ` · ${item.statusLabel}`}
     </option>
   );
   const current = { account, period, since, until };
@@ -1549,10 +1523,11 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
         <h3><Megaphone size={18} /> الحملات الإعلانية <small className="dp-readonly">قراءة فقط</small></h3>
         <div className="dp-inline-controls">
           <button type="button" className="secondary compact-button" onClick={exportCsv} disabled={!filtered.length}>تصدير CSV</button>
-          <button type="button" className="secondary compact-button" onClick={() => void load(current)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button>
+          <button type="button" className="secondary compact-button" onClick={() => void load({...current,forceRefresh:true})} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button>
         </div>
       </div>
 
+      {windsor ? <p className="dp-muted">{data?.source === "windsor" ? "حملات Snapchat عبر Windsor.ai — قراءة فقط. الليدات هي تسجيلات النموذج الأصلي في سناب؛ نتائج CRM منفصلة في تفاصيل الحملة." : "قراءة حملات Snapchat عبر Windsor.ai"}</p> : null}
       {adsConnection ? <AdsConnection kind={adsConnectionKind} connection={adsConnection} onChanged={reloadAll} /> : null}
       {adsConnection && !adsConnection.connected ? null : (
       <div className="dp-filters">
@@ -1565,7 +1540,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
         </label>
         <label className="dp-filter"><span>الفترة</span>
           <select value={period} disabled={loading} onChange={(event) => { setPeriod(event.target.value); if (event.target.value !== "custom") void load({ ...current, period: event.target.value }); }}>
-            {META_PERIODS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            {META_PERIODS.map((item) => <option key={item.value} value={item.value}>{windsor && item.value === "maximum" ? "آخر 365 يومًا" : item.label}</option>)}
           </select>
         </label>
         {period === "custom" ? (
@@ -1607,7 +1582,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
       {!selectedCampaign && summary.map((row) => (
         <div key={row.currency} className="dp-kpis">
           <div><small>الحملات المعروضة{summary.length > 1 ? ` (${row.currency})` : ""}</small><b>{number(row.campaigns)}</b></div>
-          <div><small>النشطة</small><b>{number(row.active)}</b></div>
+          <div><small>النشطة</small><b>{windsor && filtered.some(c => c.currency === row.currency && c.status === "UNKNOWN") ? "—" : number(row.active)}</b></div>
           <div><small>الصرف</small><b>{money(row.spend, row.currency)}</b></div>
           <div><small>الظهور</small><b>{number(row.impressions)}</b></div>
           {provider === "youtube" ? null : <div><small>الوصول (مجموع الحملات)</small><b>{number(row.reach)}</b></div>}
@@ -1620,7 +1595,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
           ) : (
             <>
               <div><small>النقرات</small><b>{number(row.clicks)}</b></div>
-              <div><small>{provider === "youtube" ? "التحويلات" : "النتائج"}</small><b>{number(row.results)}</b></div>
+              <div><small>{provider === "youtube" ? "التحويلات" : windsor ? "العملاء المحتملون" : "النتائج"}</small><b>{number(row.results)}</b></div>
               <div><small>مشاهدات الفيديو</small><b>{number(row.videoViews)}</b></div>
             </>
           )}
@@ -1654,11 +1629,11 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
                 </td>
                 <td><span className={`dp-status dp-meta-${metaStatusGroup(campaign.status)}`}>{META_STATUS_LABELS[campaign.status] || campaign.status}</span></td>
                 <td>{META_OBJECTIVE_LABELS[campaign.objective] || campaign.objective || "—"}</td>
-                <td>{metaBudget(campaign)}</td>
-                <td>{campaign.startTime ? marketingDate(campaign.startTime) : "—"}<small>{campaign.stopTime ? `حتى ${marketingDate(campaign.stopTime)}` : "مستمرة"}</small></td>
-                <td>{number(campaign.impressions)}</td><td>{provider === "youtube" ? "—" : number(campaign.reach)}</td><td>{campaign.frequency ? campaign.frequency.toFixed(2) : "—"}</td>
+                <td>{metaBudget(campaign,windsor)}</td>
+                <td>{campaign.startTime ? marketingDate(campaign.startTime) : "—"}<small>{campaign.stopTime ? `حتى ${marketingDate(campaign.stopTime)}` : windsor ? "—" : "مستمرة"}</small></td>
+                <td>{number(campaign.impressions)}</td><td>{provider === "youtube" ? "—" : number(campaign.reach)}</td><td>{campaign.frequency != null ? campaign.frequency.toFixed(2) : "—"}</td>
                 <td>{number(campaign.clicks)}{provider === "meta" ? <small>رابط: {number(campaign.linkClicks)}</small> : null}</td>
-                <td>{campaign.ctr.toFixed(2)}%</td><td>{money(campaign.cpm, campaign.currency)}</td>
+                <td>{campaign.ctr == null ? "—" : `${campaign.ctr.toFixed(2)}%`}</td><td>{money(campaign.cpm, campaign.currency)}</td>
                 <td>{number(campaign.results)}<small>{campaign.resultLabel}</small>
                   {(campaign.conversionBreakdown || []).map((item) => <small key={item.name} dir="auto" title={item.name}>{item.name}: {number(item.value)}</small>)}</td>
                 <td>{campaign.costPerResult == null ? "—" : money(campaign.costPerResult, campaign.currency)}</td>
@@ -1705,10 +1680,12 @@ export function DirectPublishPage() {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [load]);
-  useEffect(() => { setSection(tab === "snapchat" && !status?.providers?.snapchat?.connection.connected ? "ads" : "publish"); }, [tab, status?.providers?.snapchat?.connection.connected]);
+  useEffect(() => { setSection("publish"); }, [tab]);
 
   const state = status?.providers?.[tab];
   const connected = Boolean(state?.connection.connected);
+  const windsorAds = tab === "snapchat" && Boolean(state?.windsorAdsConfigured);
+  const visibleSection = !connected && windsorAds ? "ads" : section;
 
   async function connect() {
     setBusy(true); setNotice(null);
@@ -1755,7 +1732,7 @@ export function DirectPublishPage() {
           {(Object.keys(PROVIDER_META) as Provider[]).map((provider) => (
             <button key={provider} type="button" className={tab === provider ? "active" : ""} aria-pressed={tab === provider} onClick={() => setTab(provider)}>
               {PROVIDER_META[provider].icon}<span>{PROVIDER_META[provider].label}</span>
-              {status?.providers?.[provider]?.connection.connected ? <CheckCircle size={14} weight="fill" className="dp-ok" /> : <XCircle size={14} className="dp-muted" />}
+              {status?.providers?.[provider]?.connection.connected ? <CheckCircle size={14} weight="fill" className="dp-ok" /> : provider === "snapchat" && status?.providers?.[provider]?.windsorAdsConfigured ? <LinkSimple size={14} className="dp-muted" aria-label="Windsor.ai configured" /> : <XCircle size={14} className="dp-muted" />}
             </button>
           ))}
         </nav>
@@ -1768,13 +1745,12 @@ export function DirectPublishPage() {
             <ConnectionCard provider={tab} state={state} canManage={canManage} onConnect={() => void connect()} onDisconnect={() => void disconnect()} busy={busy}>
               {tab === "meta" ? <MetaPageSelector state={state} canManage={canManage} onChanged={() => void load()} /> : null}
             </ConnectionCard>
-            {connected || tab === "snapchat" ? (
+            {connected || windsorAds ? (
               <>
-                {!connected ? <p className="dp-muted">الربط المباشر بسناب غير مفعّل بعد؛ النشر والنتائج تتطلبه. الحملات متاحة للقراءة عبر Windsor.ai.</p> : null}
                 <div className="dp-sections">
-                  {sections.filter((item) => connected || item.key === "ads").map((item) => <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-pressed={section === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}
+                  {sections.map((item) => <button key={item.key} type="button" disabled={!connected && item.key !== "ads"} className={visibleSection === item.key ? "active" : ""} aria-pressed={visibleSection === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}
                 </div>
-                {section === "publish" ? (
+                {visibleSection === "publish" && connected ? (
                   <>
                     {tab === "tiktok" ? <TikTokComposer canPublish={canPublish} onPublished={() => void load()} /> : null}
                     {tab === "snapchat" ? <SnapchatComposer canPublish={canPublish} onPublished={() => void load()} /> : null}
@@ -1783,10 +1759,10 @@ export function DirectPublishPage() {
                     <PostsList provider={tab} posts={state.posts} onRefresh={() => void refreshPending()} refreshing={refreshing} />
                   </>
                 ) : null}
-                {section === "results" ? (
+                {visibleSection === "results" && connected ? (
                   tab === "tiktok" ? <TikTokInsights /> : tab === "snapchat" ? <SnapchatInsights posts={state.posts} /> : tab === "youtube" ? <YouTubeInsights posts={state.posts} /> : <MetaInsights />
                 ) : null}
-                {section === "ads" ? (tab === "snapchat" ? <SnapchatAdsPanel directConnected={connected} /> : <CampaignsPanel key={tab} provider={tab} />) : null}
+                {visibleSection === "ads" ? (tab === "snapchat" && !windsorAds ? <SnapchatAdsPanel /> : <CampaignsPanel key={tab} provider={tab} />) : null}
               </>
             ) : null}
           </>

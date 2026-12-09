@@ -3,6 +3,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { completeGoogleAdsCallback, disconnectGoogleAds, googleAdsCampaignDetails, googleAdsOverview, startGoogleAdsOAuth } from "../_direct-google-ads.js";
 import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsOverview, tiktokAdsCampaignDetails } from "../_direct-tiktok-ads.js";
 import { getSql } from "../_db.js";
+import { windsorDirectEnabled, windsorDirectOverview, windsorDirectCampaignDetails } from "../_direct-windsor-snapchat.js";
 import { bindTrackingLink, campaignTrackingRows, syncTrackingCatalog, trackingPeriod } from "../_forward-ad-tracking.js";
 import { getSessionUser, requireUser, type SessionUser } from "../_auth.js";
 import { hasPermission } from "../../shared/system-access.js";
@@ -20,7 +21,6 @@ import {
   completeSnapchatCallback, continueSnapchatUpload, disconnectSnapchat, normalizeSnapchatPublishInput, refreshSnapchatPostStatus,
   snapchatAdsOverview, snapchatAdsCampaignDetails, snapchatOverview, startSnapchatOAuth, startSnapchatPublish, SNAPCHAT_IMAGE_TYPES, SNAPCHAT_VIDEO_TYPES,
 } from "../_direct-snapchat.js";
-import { snapchatWindsorAdsOverview, snapchatWindsorCampaignDetails } from "../_direct-snapchat-windsor.js";
 import {
   completeYouTubeCallback, continueYouTubeUpload, disconnectYouTube, normalizeYouTubePublishInput, refreshYouTubePostStatus,
   startYouTubeOAuth, startYouTubePublish, youtubeOverview, YOUTUBE_VIDEO_TYPES,
@@ -63,6 +63,7 @@ async function status(sql: Sql, request: VercelRequest) {
       redirectUri: config.redirectUri,
       connection: publicConnection(row),
       ...(provider === "meta" ? { meta: metaPublicProfile(row) } : {}),
+      ...(provider === "snapchat" ? { windsorAdsConfigured: windsorDirectEnabled() } : {}),
       posts: await listPosts(sql, provider, 30),
     };
   }
@@ -143,8 +144,17 @@ async function overview(sql: Sql, provider: DirectProvider) {
 
 async function ads(sql: Sql, request: VercelRequest, provider: DirectProvider, body: Record<string, any>) {
   if (provider === "youtube") return googleAdsOverview(sql, request, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
-  if (provider === "snapchat" && clean(body.source) === "windsor") return snapchatWindsorAdsOverview({ adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
-  if (provider === "snapchat") return snapchatAdsOverview(sql, clean(body.adAccountId));
+  if (provider === "snapchat") {
+    if (!windsorDirectEnabled()) return snapchatAdsOverview(sql, clean(body.adAccountId));
+    const result = await windsorDirectOverview({accountId:clean(body.adAccountId),datePreset:clean(body.datePreset),since:clean(body.since),until:clean(body.until),fresh:body.forceRefresh===true});
+    // Cache verified provider identities, never re-import a customer or modify an event.
+    // Refresh all returned campaigns in the selected period, not only the opened campaign.
+    try {
+      for (let i=0;i<result.catalog.length;i+=5) await Promise.all(result.catalog.slice(i,i+5).map(item=>
+        syncTrackingCatalog(sql,'snapchat',item.campaign.accountId,item.campaign.id,item,item.campaign.name,item.campaign.objective)));
+    } catch { result.payload.warnings.push('تعذر تحديث مرجع التتبع الإعلاني؛ أعد التحديث أو افتح تفاصيل الحملة.'); }
+    return result.payload;
+  }
   if (provider === "meta") return metaAdsOverview(sql, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
   return tiktokAdsOverview(sql, request, { adAccountId: clean(body.adAccountId), datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until) });
 }
@@ -193,21 +203,14 @@ export default async function handler(request: VercelRequest, response: VercelRe
     // Campaign drill-down is a read-only operation under marketing.platforms.view.
     // Never use publishing permissions or update provider objects for this action.
     if (action === "tracking_bind") return response.status(200).json(await bindTrackingLink(sql,provider,body));
-    if (action === "ads_details" && provider === "snapchat" && clean(body.source) === "windsor") {
-      // Read-only Windsor reporting rows: nothing is synced into the CRM tracking catalog from this interim source.
-      const details = await snapchatWindsorCampaignDetails({
-        accountId: clean(body.adAccountId), campaignId: clean(body.campaignId),
-        datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until),
-      });
-      return response.status(200).json({ ...details, crmTracking: { start: null, rows: [] }, canBindTracking: false });
-    }
     if (action === "ads_details") {
       const query = {
         accountId: clean(body.adAccountId), campaignId: clean(body.campaignId),
         datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until),
       };
+      const useWindsor = provider === "snapchat" && windsorDirectEnabled();
       const details = provider === "snapchat"
-        ? await snapchatAdsCampaignDetails(sql,query)
+        ? useWindsor ? await windsorDirectCampaignDetails({...query,fresh:body.forceRefresh===true}) : await snapchatAdsCampaignDetails(sql,query)
         : provider === "youtube"
         ? await googleAdsCampaignDetails(sql, query)
         : provider === "tiktok"
@@ -217,7 +220,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       let crmTracking:any={start:null,rows:[]};
       try {
         await syncTrackingCatalog(sql,provider,query.accountId,query.campaignId,details,clean(details.campaignName),clean(details.objective));
-        const range=trackingPeriod(provider==='snapchat'?'maximum':query.datePreset,query.since,query.until,details.period);
+        const range=trackingPeriod(provider==='snapchat'&&!useWindsor?'maximum':query.datePreset,query.since,query.until,details.period);
         crmTracking=await campaignTrackingRows(sql,provider,query.accountId,query.campaignId,range.from,range.to);
       } catch(error:any){crmTracking={start:null,rows:[],error:clean(error?.message)||'تعذر قراءة نتائج CRM'};}
       return response.status(200).json({...details,crmTracking,canBindTracking:hasPermission(user,'marketing.lead_forms.edit')});

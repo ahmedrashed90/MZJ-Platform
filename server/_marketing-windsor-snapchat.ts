@@ -90,7 +90,7 @@ function providerRefreshInterval() {
   const interval = text(process.env.WINDSOR_SNAPCHAT_REFRESH_INTERVAL).toLowerCase();
   return /^(?:[1-9]\d*h|(?:15|30|45)min)$/.test(interval) ? interval : '';
 }
-async function windsorRows(key: string, from: string, to: string, fields: string[], connector: 'snapchat' | 'all', fresh = false): Promise<unknown> {
+export async function windsorRows(key: string, from: string, to: string, fields: string[], connector: 'snapchat' | 'all', fresh = false): Promise<unknown> {
   const url = new URL(`https://connectors.windsor.ai/${connector}`);
   url.searchParams.set('date_from', from);
   url.searchParams.set('date_to', to);
