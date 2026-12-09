@@ -680,9 +680,7 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
   const planId = id(body.planId);
   const lineIds = [...new Set(list(body.lineIds).map(id))];
   const platform = text(body.platform, 40).toLowerCase(), accountId = text(body.accountId, 180), campaignId = text(body.campaignId, 180);
-  const campaignName = text(body.campaignName, 300);
   const rawAssignments = list(body.lineAssignments).map(row => ({ lineId:id(row.lineId), adGroupId:text(row.adGroupId,180), adGroupName:text(row.adGroupName,300), adId:text(row.adId,180) }));
-  const from = text(body.from,10), to = text(body.to,10);
   if (!lineIds.length || lineIds.length > 500 || !/^[a-z0-9_-]{2,40}$/.test(platform) || !accountId || !campaignId ||
       /[\u0000-\u001f]/.test(accountId + campaignId) || rawAssignments.length !== lineIds.length ||
       new Set(rawAssignments.map(row=>row.lineId)).size !== lineIds.length || lineIds.some(lineId=>!rawAssignments.some(row=>row.lineId===lineId))) throw new Error(W.invalid);
@@ -690,21 +688,23 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
   if (!(await marketingStrategyDraftsReady(sql))) throw new Error(STRATEGY_DRAFT_MIGRATION_MESSAGE);
   if (!(await marketingStrategyCampaignAdGroupLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-25 لتفعيل ربط مجموعات الإعلانات.');
   if (!(await marketingStrategyCampaignCreativeLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-26 لتفعيل ربط الكرييتيف بالمنشورات.');
-  const {verifyCampaignAdGroupAssignments,verifyCampaignCreativeAssignments}=await import('../_campaign-ad-choices.js');
-  const verifiedGroups=await verifyCampaignAdGroupAssignments(sql,platform,accountId,campaignId,rawAssignments,from,to);
-  const verifiedAssignments=await verifyCampaignCreativeAssignments(sql,platform,accountId,campaignId,rawAssignments,from,to);
-  const groupNameByLine=new Map(verifiedGroups.map(row=>[row.lineId,row.adGroupName]));
+  const {verifyPublishCatalogAssignments,assertPublishCatalogLinePlatforms}=await import('../_publish-campaign-catalog.js');
+  const {campaignName,assignments:verifiedAssignments}=await verifyPublishCatalogAssignments(sql,platform,accountId,campaignId,rawAssignments);
   const assignmentByLine=new Map(verifiedAssignments.map(row=>[row.lineId,row]));
   const today = saudiCalendarDay();
   return sql.begin(async tx => {
     const [plan] = await tx<any[]>`select p.id::text,p.kind,p.review_status,p.is_deleted from marketing.work_plans p
       join marketing.strategy_plan_drafts d on d.work_plan_id=p.id where p.id=${planId}::uuid for update of p`;
     if (!plan || plan.is_deleted || plan.kind !== 'campaign') throw new Error(W.notFound);
-    if (!['publishing', 'published'].includes(plan.review_status)) throw new Error('لا يمكن ربط الحملة بتقارير الحملات قبل اعتمادها');
-    const valid = await tx<any[]>`select id::text from marketing.work_plan_items where plan_id=${planId}::uuid and is_deleted=false and id=any(${lineIds}::uuid[])`;
+    if (!['publishing', 'published'].includes(plan.review_status)) throw new Error('لا يمكن ربط الحملة بالنشر المباشر قبل اعتمادها');
+    const valid = await tx<{id:string;platform_code:string;platform_name:string}[]>`select l.id::text,pf.code as platform_code,pf.name as platform_name
+      from marketing.work_plan_items l left join marketing.platform_post_types pt on pt.id=l.post_type_id
+      left join marketing.platforms pf on pf.id=pt.platform_id
+      where l.plan_id=${planId}::uuid and l.is_deleted=false and l.id=any(${lineIds}::uuid[])`;
     if (valid.length !== lineIds.length) throw new Error(W.invalid);
+    assertPublishCatalogLinePlatforms(platform,valid);
     const pendingIds = await strategyItemsPendingFiles(tx as unknown as Sql, (await tx<any[]>`select distinct product_id::text from marketing.work_plan_items where id=any(${lineIds}::uuid[])`).map(row => row.product_id));
-    if (pendingIds.size) throw new Error('بعض المنشورات المختارة لم يُسلَّم منتجها النهائي بعد — لا يمكن ربطها بتقارير الحملات قبل التنفيذ والاعتماد');
+    if (pendingIds.size) throw new Error('بعض المنشورات المختارة لم يُسلَّم منتجها النهائي بعد — لا يمكن ربطها بالنشر المباشر قبل التنفيذ والاعتماد');
     // One live provider ad belongs to one post within this campaign. Reject cross-post
     // conflicts, then clear only the selected posts inside the same transaction so
     // switching two existing creatives cannot violate the unique provider-ad index.
@@ -721,7 +721,7 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
       await tx`insert into marketing.strategy_campaign_links
         (line_id,platform,account_id,campaign_id,campaign_name,ad_group_id,ad_group_name,ad_id,ad_name,creative_id,linked_on,linked_by)
         values(${lineId}::uuid,${platform},${accountId},${campaignId},${campaignName},
-          ${ad.adGroupId},${groupNameByLine.get(lineId)||''},
+          ${ad.adGroupId},${ad.adGroupName},
           ${ad.adId},${ad.adName},${ad.creativeId||null},${today}::date,${user.id}::uuid)
         on conflict(line_id) do update set platform=excluded.platform,account_id=excluded.account_id,
           campaign_id=excluded.campaign_id,campaign_name=excluded.campaign_name,
@@ -729,7 +729,7 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
           ad_id=excluded.ad_id,ad_name=excluded.ad_name,creative_id=excluded.creative_id,updated_at=now()`;
     }
     await tx`update marketing.work_plan_items set updated_at=now() where id=any(${lineIds}::uuid[])`;
-    return { ok: true, id: planId, linkedOn: today, message: 'تم ربط الحملة بتقارير الحملات' };
+    return { ok: true, id: planId, linkedOn: today, message: 'تم ربط الحملة بالنشر المباشر' };
   });
 }
 

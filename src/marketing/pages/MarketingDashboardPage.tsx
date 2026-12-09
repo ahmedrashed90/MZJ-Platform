@@ -358,7 +358,7 @@ export function MarketingDashboardPage() {
         }}>{chooserIsCampaign ? 'تصدير PDF — ملخص الحملة' : 'تصدير PDF — ملخص الأجندة'}</button>
         {chooserIsCampaign && chooserSourceLines[0]?.strategy_draft_id && <button type="button" className="primary" disabled={!['publishing','published'].includes(chooserSourceLines[0]?.review_status || '')}
           title={['publishing','published'].includes(chooserSourceLines[0]?.review_status || '') ? '' : 'متاح بعد اعتماد الحملة'}
-          onClick={() => setLinkPlanId(chooserSourceLines[0].plan_id)}>ربط الحملة بتقارير الحملات (تفاعل النشر)</button>}
+          onClick={() => setLinkPlanId(chooserSourceLines[0].plan_id)}>ربط الحملة بالنشر المباشر</button>}
       </div>}
       <WorkAlert>{pdfError}</WorkAlert>
       {!chooserIsCampaign && !!chooserSourceLines.length &&
@@ -384,7 +384,7 @@ export function MarketingDashboardPage() {
         const approved = ['publishing','published'].includes(chooserSourceLines[0]?.review_status || '');
         const linkedCount = platformLines.filter(row => row.strategy_campaign_link).length;
         return <button type="button" className="secondary mkw-platform-link-btn" disabled={!approved}
-          title={approved ? 'اختر الحملة الإعلانية من تقارير الحملات لهذه المنصة' : 'متاح بعد اعتماد الحملة'}
+          title={approved ? 'اختر الحملة الإعلانية من النشر المباشر لهذه المنصة' : 'متاح بعد اعتماد الحملة'}
           onClick={() => setLinkPlatformLines(platformLines)}><LinkSimple size={15}/>{linkedCount === platformLines.length && platformLines.length ? 'تغيير الحملة المرتبطة' : linkedCount ? `اختيار الحملة (${linkedCount}/${platformLines.length} مرتبط)` : 'اختيار الحملة'}</button>;
       })()}</div></th></tr>}
       <tr key={line.id} data-preparation-line={line.id}><td><strong>{line.idea_name}</strong><small className="mkw-muted" style={{ display: 'block' }}>{line.task_no} · {line.task_name}</small></td><td className="mkw-plan-idea-cell">{line.product_idea || '—'}</td><td>{showDate(line.scheduled_on)}{line.strategy_funding_on && <small className="mkw-muted" style={{ display: 'block' }}>تاريخ التمويل: {showDate(line.strategy_funding_on)}{line.strategy_campaign_link ? ` · مرتبطة بـ ${line.strategy_campaign_link.campaignName}` : ''}</small>}</td><td>{line.platform_name || '—'}</td><td>{(line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : '—')}</td>{chooserIsCampaign && <td className="mkw-budget-value">{Number(line.budget_amount || 0).toLocaleString('ar-SA-u-nu-latn', { minimumFractionDigits: 2 })}</td>}<td>{line.strategy_draft_id

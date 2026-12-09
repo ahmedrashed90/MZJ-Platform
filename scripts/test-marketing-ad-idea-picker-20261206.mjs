@@ -39,11 +39,11 @@ assert.match(panel,/groupCampaignAdChoices\(result\?\.ads\|\|\[\]\)/,'all varian
 assert.match(panel,/loading="lazy"/,'media previews lazy');
 assert.match(panel,/setVideoOpen\(true\)/,'videos play on demand');
 const linkModal=load('src/marketing/workflow/StrategyDrafts.tsx');
-assert.match(linkModal,/120 \* 86400000/,'publish-prep picker starts with a faster modern period');
+assert.match(linkModal,/workGet<PublishCatalogList>\('publish_campaign_catalog'/,'publish-prep uses the synchronized Direct Publish identity list without report period');
 assert.match(linkModal,/rows\.slice\(0,visibleCount\)/,'publish-prep campaign choices are paged');
 assert.match(linkModal,/setVisibleCount\(count=>count\+25\)/,'publish-prep can load more without rendering all rows');
 assert.match(linkModal,/setAccountFilter/,'publish-prep supports account filter');
-assert.match(linkModal,/loadOlderCampaigns\(\)/,'historical campaigns remain available');
+assert.doesNotMatch(linkModal,/resource: 'campaign_report'|loadOlderCampaigns\(\)/,'no report date restriction on retained identities');
 const sql=load('database/marketing-campaign-ad-idea-links-20261206.sql');
 assert.match(sql,/CREATE TABLE IF NOT EXISTS marketing\.campaign_ad_idea_links/);
 assert.doesNotMatch(sql,/\b(?:INSERT|UPDATE|DELETE|TRUNCATE|DROP)\b\s+(?:FROM\s+)?(?:crm|operations)\./i,'migration cannot change CRM or operations');
