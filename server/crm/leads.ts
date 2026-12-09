@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { audit, branchForDepartment, calculateCreditLimit, calculateLeadCompletion, chooseAssignment, chooseCallCenterAssignment, clean, departmentCodeFromKey, departmentKey, isCrmManager, normalizePhone, parseBody, positiveInt, requireCrmUser, resolveSourceName, sourceLabel, userScope, crmLeadScopeSql, currentCrmLeadBranchSql } from "../_crm-utils.js";
-import { leadTrackingDetails } from "../_forward-ad-tracking.js";
+import { leadTrackingDetails, trackingStart, crmAdTrackingJoin, crmAdTrackingOptions } from "../_forward-ad-tracking.js";
 import { getSql, withDatabaseAdvisoryLock } from "../_db.js";
 import { getCustomerFieldDefinitions, missingRequiredCustomerFields, sanitizeCustomFieldValues } from "../_crm-customer-fields.js";
 import { attachLeadToContactAndOpenRequest, closeCurrentServiceRequest, recordOwnershipEvent, syncLeadConversationContext } from "../_crm-lifecycle.js";
@@ -177,6 +177,25 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
   const offset = Math.max(0, Number(request.query.offset || 0) || 0);
 
   const customerFields = await getCustomerFieldDefinitions();
+  const databaseView = request.query.view === "database";
+  const adCampaign = databaseView ? clean(request.query.adCampaign) : "";
+  const adGroup = databaseView ? clean(request.query.adGroup) : "";
+  const ad = databaseView ? clean(request.query.ad) : "";
+  const start = databaseView ? await trackingStart(sql) : null;
+  const adJoin = start ? crmAdTrackingJoin(sql,start) : sql``;
+  const adColumns = start ? sql`, ad_tracking.provider as ad_tracking_provider,
+      ad_tracking.attribution_status as ad_tracking_status,
+      ad_tracking.campaign_name as ad_tracking_campaign_name, ad_tracking.campaign_id as ad_tracking_campaign_id,
+      ad_tracking.group_name as ad_tracking_group_name, ad_tracking.group_id as ad_tracking_group_id,
+      ad_tracking.ad_name as ad_tracking_ad_name, ad_tracking.ad_id as ad_tracking_ad_id,
+      ad_tracking.account_id as ad_tracking_account_id, ad_tracking.request_status as ad_tracking_request_status,
+      ad_tracking.occurred_at as ad_tracking_occurred_at` : sql``;
+  const adFilter = start ? sql`
+      and (${adCampaign}='' or ad_tracking.campaign_key=${adCampaign})
+      and (${adGroup}='' or ad_tracking.group_key=${adGroup})
+      and (${ad}='' or ad_tracking.ad_key=${ad})` : sql`and ${!adCampaign&&!adGroup&&!ad}::boolean`;
+  const adSearch = start ? sql`,ad_tracking.campaign_name,ad_tracking.group_name,ad_tracking.ad_name,
+      ad_tracking.campaign_id,ad_tracking.group_id,ad_tracking.ad_id` : sql``;
 
   const rows = await sql<any[]>`
     select l.*, l.id::text, l.assigned_to::text, l.call_center_assigned_to::text,
@@ -185,8 +204,8 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
       coalesce(c.id::text, '') as conversation_id, c.legacy_id as conversation_legacy_id, c.channel_code, c.preview_text,
       greatest(coalesce(l.unread_count,0),coalesce(c.unread_count,0))::int as unread_count,
       greatest(l.last_message_at,c.last_message_at) as last_message_at,
-      coalesce(sale_summary.sold_count,0)::int as sold_count
-    from crm.leads l
+      coalesce(sale_summary.sold_count,0)::int as sold_count ${adColumns}
+    from crm.leads l ${adJoin}
     left join core.sources src on src.code = l.source_code
     left join core.users sales on sales.id = l.assigned_to
     left join core.users cc on cc.id = l.call_center_assigned_to
@@ -201,7 +220,7 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
     ) sale_summary on true
     where l.is_deleted = false
       and ${leadScope}
-      and (${q || null}::text is null or concat_ws(' ', l.customer_name,l.phone,l.phone_normalized,l.car_name,l.car_category,l.source_name,l.campaign_name,l.notes) ilike ${q ? `%${q}%` : null})
+      and (${q || null}::text is null or concat_ws(' ', l.customer_name,l.phone,l.phone_normalized,l.car_name,l.car_category,l.source_name,l.campaign_name,l.notes ${adSearch}) ilike ${q ? `%${q}%` : null})
       and (${source || null}::text is null or l.source_code = ${source || null} or l.source_name = ${source || null})
       and (${status || null}::text is null or l.status_label = ${status || null})
       and (${department || null}::text is null or l.department_code = ${department || null} or l.service_key = ${department || null})
@@ -211,17 +230,18 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
       and (${payment || null}::text is null or l.payment_type = ${payment || null})
       and (${car || null}::text is null or l.car_name = ${car || null})
       and (${campaign || null}::text is null or l.campaign_name = ${campaign || null})
+      ${adFilter}
       and (${from || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date >= ${from || null}::date)
       and (${to || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date <= ${to || null}::date)
-    order by l.updated_at desc, l.created_at desc
+    order by l.updated_at desc, l.created_at desc, l.id
     limit ${limit} offset ${offset}
   `;
 
   const [count] = await sql<{ total: number }[]>`
-    select count(*)::int as total from crm.leads l
+    select count(*)::int as total from crm.leads l ${adJoin}
     where l.is_deleted = false
       and ${leadScope}
-      and (${q || null}::text is null or concat_ws(' ', l.customer_name,l.phone,l.phone_normalized,l.car_name,l.car_category,l.source_name,l.campaign_name,l.notes) ilike ${q ? `%${q}%` : null})
+      and (${q || null}::text is null or concat_ws(' ', l.customer_name,l.phone,l.phone_normalized,l.car_name,l.car_category,l.source_name,l.campaign_name,l.notes ${adSearch}) ilike ${q ? `%${q}%` : null})
       and (${source || null}::text is null or l.source_code = ${source || null} or l.source_name = ${source || null})
       and (${status || null}::text is null or l.status_label = ${status || null})
       and (${department || null}::text is null or l.department_code = ${department || null} or l.service_key = ${department || null})
@@ -231,6 +251,7 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
       and (${payment || null}::text is null or l.payment_type = ${payment || null})
       and (${car || null}::text is null or l.car_name = ${car || null})
       and (${campaign || null}::text is null or l.campaign_name = ${campaign || null})
+      ${adFilter}
       and (${from || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date >= ${from || null}::date)
       and (${to || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date <= ${to || null}::date)
   `;
@@ -820,6 +841,10 @@ export default async function handler(request: VercelRequest, response: VercelRe
   const user = await requireCrmUser(request, response);
   if (!user) return;
   response.setHeader("Cache-Control", "no-store");
+  if (request.method === "GET" && request.query.view === "ad_tracking_options") {
+    try {return response.status(200).json({ok:true,...await crmAdTrackingOptions(getSql(),user)});}
+    catch {return response.status(503).json({ok:false,error:"تعذر تحميل فلاتر المصدر الإعلاني"});}
+  }
   if (request.method === "GET" && request.query.view === "ad_tracking") {
     try {return response.status(200).json({ok:true,rows:await leadTrackingDetails(getSql(),user,clean(request.query.id))});}
     catch {return response.status(503).json({ok:false,error:"تعذر قراءة المصدر الإعلاني"});}

@@ -87,6 +87,17 @@ export type CrmLead = {
   finance_type?: string | null;
   follow_up_at?: string | null;
   campaign_name?: string | null;
+  ad_tracking_provider?: string | null;
+  ad_tracking_status?: string | null;
+  ad_tracking_account_id?: string | null;
+  ad_tracking_campaign_name?: string | null;
+  ad_tracking_campaign_id?: string | null;
+  ad_tracking_group_name?: string | null;
+  ad_tracking_group_id?: string | null;
+  ad_tracking_ad_name?: string | null;
+  ad_tracking_ad_id?: string | null;
+  ad_tracking_request_status?: string | null;
+  ad_tracking_occurred_at?: string | null;
   campaign_date?: string | null;
   notes?: string | null;
   status_note?: string | null;

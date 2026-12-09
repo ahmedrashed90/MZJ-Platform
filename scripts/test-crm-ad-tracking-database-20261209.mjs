@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+const page=fs.readFileSync('src/crm/pages/CrmDatabasePage.tsx','utf8');
+const leads=fs.readFileSync('server/crm/leads.ts','utf8');
+const tracking=fs.readFileSync('server/_forward-ad-tracking.ts','utf8');
+const types=fs.readFileSync('src/crm/types.ts','utf8');
+for(const [name,source] of [['page.tsx',page],['leads.ts',leads],['tracking.ts',tracking],['types.ts',types]]) {
+  const compiled=ts.transpileModule(source,{fileName:name,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},reportDiagnostics:true});
+  assert.equal(compiled.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0,name);
+}
+const mockModule={exports:{}};
+const compiled=ts.transpileModule(tracking,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+vm.runInNewContext(compiled,{exports:mockModule.exports,module:mockModule,require:()=>({crmLeadScopeSql:()=> 'PERMISSION_SCOPE',userScope:()=>({})}),URL,Date,Intl,console,Map,Set});
+const {crmAdTrackingJoin,crmAdTrackingOptions}=mockModule.exports;
+const queries=[];
+const start='2026-12-09T14:00:52.847Z';
+let ready=true;
+function sql(parts,...args){
+  const q=parts.join('?'); queries.push(q);
+  if(q.includes('to_regclass'))return [{ready}];
+  if(q.includes('activated_at'))return [{start}];
+  if(q.includes('select distinct l.campaign_name'))return [{name:'Legacy campaign'}];
+  if(q.includes('select distinct ad_tracking.provider'))return [{provider:'meta',campaign_key:'verified-key'}];
+  return q;
+}
+const join=crmAdTrackingJoin(sql,start);
+assert.match(join,/left join lateral/);assert.match(join,/limit 1/);
+assert.match(join,/e\.occurred_at>=\?/);assert.match(join,/e\.captured_at>=\?/);
+assert.match(join,/verified_campaign_id/);assert.match(join,/verified_group_id/);assert.match(join,/verified_ad_id/);
+assert.match(join,/jsonb_build_array\(e.provider,e.verified_account_id,e.verified_campaign_id,e.verified_group_id,e.verified_ad_id\)/);
+assert.match(join,/r\.id=e\.request_id and r\.lead_id=e\.lead_id/);
+const options=await crmAdTrackingOptions(sql,{});
+assert.equal(options.legacyCampaigns[0],'Legacy campaign');assert.equal(options.options[0].campaign_key,'verified-key');
+assert.ok(queries.some(q=>q.includes('select distinct ad_tracking.provider')&&q.includes('l.is_deleted=false')&&q.includes('ad_tracking.campaign_key is not null')));
+ready=false;const legacyOnly=await crmAdTrackingOptions(sql,{});assert.equal(legacyOnly.options.length,0);assert.equal(legacyOnly.legacyCampaigns[0],'Legacy campaign');
+assert.ok(!queries.some(q=>/\b(?:update|insert into|delete from)\s+crm\./i.test(q)));
+const list=leads.slice(leads.indexOf('async function list('),leads.indexOf('async function create('));
+assert.equal((list.match(/\$\{adFilter\}/g)||[]).length,2,'same filters apply to data and total');
+assert.equal((list.match(/\$\{adJoin\}/g)||[]).length,2);
+assert.match(list,/databaseView = request.query.view === "database"/);
+assert.match(list,/ad_tracking\.campaign_key=\$\{adCampaign\}/);
+assert.match(list,/ad_tracking\.group_key=\$\{adGroup\}/);
+assert.match(list,/ad_tracking\.ad_key=\$\{ad\}/);
+assert.ok(!/\b(?:update|insert into|delete from)\s+crm\./i.test(list));
+assert.match(page,/view: "database", \.\.\.filters, limit: pageSize/);
+assert.match(page,/view: "database", \.\.\.filters, limit: batchSize/);
+assert.match(page,/row\.campaign_key === filters\.adCampaign/);
+assert.match(page,/row\.group_key === filters\.adGroup/);
+assert.match(page,/adCampaign:value,adGroup:"",ad:""/);
+assert.match(page,/adGroup:value,ad:""/);
+assert.match(page,/row\.ad_tracking_group_name/);assert.match(page,/row\.ad_tracking_ad_name/);
+assert.match(page,/colSpan=\{20\}/);
+assert.match(page,/row\.ad_tracking_request_status/);
+assert.match(page,/row\.ad_tracking_campaign_name \|\| row\.campaign_name/);
+console.log('PASS CRM read-only tracking projections, permission-scoped global options, legacy fallback, exact composite identities, date gates, consistent list/count/export filters and cascading selection.');

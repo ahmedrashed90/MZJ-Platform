@@ -145,6 +145,49 @@ export async function leadTrackingDetails(sql:Sql,user:SessionUser,leadId:string
   from marketing.ad_tracking_resolved e join crm.leads l on l.id=e.lead_id where l.id=${leadId}::uuid and not l.is_deleted and ${scope} order by e.occurred_at desc limit 30`;
 }
 
+/** CRM database read model. One deterministic acquisition per visible customer.
+ * A linked post-activation request takes precedence over an unattached registration.
+ * The drawer retains the full registration history. Never write back to crm.leads.
+ */
+export function crmAdTrackingJoin(sql:Sql,start:string) {
+  return sql`left join lateral (
+    select e.provider,e.attribution_status,e.occurred_at,
+      nullif(e.verified_campaign_id,'') as campaign_id,
+      nullif(e.verified_group_id,'') as group_id,
+      nullif(e.verified_ad_id,'') as ad_id,
+      nullif(e.verified_account_id,'') as account_id,
+      coalesce(nullif(e.verified_campaign_name,''),nullif(e.verified_campaign_id,'')) as campaign_name,
+      coalesce(nullif(e.verified_group_name,''),nullif(e.verified_group_id,'')) as group_name,
+      coalesce(nullif(e.verified_ad_name,''),nullif(e.verified_ad_id,'')) as ad_name,
+      case when e.verified_campaign_id<>'' then jsonb_build_array(e.provider,e.verified_account_id,e.verified_campaign_id)::text end as campaign_key,
+      case when e.verified_group_id<>'' then jsonb_build_array(e.provider,e.verified_account_id,e.verified_campaign_id,e.verified_group_id)::text end as group_key,
+      case when e.verified_ad_id<>'' then jsonb_build_array(e.provider,e.verified_account_id,e.verified_campaign_id,e.verified_group_id,e.verified_ad_id)::text end as ad_key,
+      r.status_label as request_status
+    from marketing.ad_tracking_resolved e
+    left join crm.service_requests r on r.id=e.request_id and r.lead_id=e.lead_id
+    where e.lead_id=l.id and e.occurred_at>=${start}::timestamptz and e.captured_at>=${start}::timestamptz
+    order by (r.id is not null) desc,e.occurred_at desc,e.captured_at desc,e.route_source,e.event_key
+    limit 1
+  ) ad_tracking on true`;
+}
+
+/** Global filter options, constrained to CRM authorization scope (not a page). */
+export async function crmAdTrackingOptions(sql:Sql,user:SessionUser) {
+  const start=await trackingStart(sql);
+  const scope=crmLeadScopeSql(sql,userScope(user));
+  const legacy=await sql<{name:string}[]>`select distinct l.campaign_name as name from crm.leads l
+    where l.is_deleted=false and ${scope} and nullif(btrim(l.campaign_name),'') is not null
+    order by name`;
+  const legacyCampaigns=legacy.map(row=>row.name);
+  if(!start)return {start,options:[],legacyCampaigns};
+  const options=await sql<any[]>`select distinct ad_tracking.provider,ad_tracking.account_id,ad_tracking.campaign_key,ad_tracking.campaign_name,
+    ad_tracking.group_key,ad_tracking.group_name,ad_tracking.ad_key,ad_tracking.ad_name
+    from crm.leads l ${crmAdTrackingJoin(sql,start)}
+    where l.is_deleted=false and ${scope} and ad_tracking.campaign_key is not null
+    order by ad_tracking.provider,ad_tracking.campaign_name,ad_tracking.group_name,ad_tracking.ad_name`;
+  return {start,options,legacyCampaigns};
+}
+
 export function trackingPeriod(preset:string,since:string,until:string,period?:any) {
   if(/^\d{4}-\d{2}-\d{2}$/.test(since)&&/^\d{4}-\d{2}-\d{2}$/.test(until))return {from:since,to:until};
   if(period?.since&&period?.until)return {from:String(period.since),to:String(period.until)};
