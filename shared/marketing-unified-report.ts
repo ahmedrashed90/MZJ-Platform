@@ -171,3 +171,10 @@ export function combineReportMetricWindows(parts:ReportMetricResult[]):ReportMet
   const incomplete=parts.some(p=>p.incomplete)||rows.some(r=>r.spend===null||r.interactions===null);
   return {key:parts[0]?.key||'',total:sumMetrics(parts.map(p=>p.total)),rows,incomplete,warnings:[...new Set(parts.flatMap(p=>p.warnings)),...(incomplete?['بعض تفاصيل الفترات غير متاحة؛ لم تُقدّر القيم الناقصة.']:[])]};
 }
+
+/** Explicit report-only exclusions requested by the operator. Never remove identities from the tracking catalog. */
+export function hiddenReportCampaign(c:{platform:string;campaignName:string;campaignId:string}) {
+  const name=c.campaignName.trim();
+  return (c.platform==='meta'&&['MM_LITE_DEFAULT_AD_CAMPAIGN_GROUP','Traffic Campaign'].includes(name)) ||
+    (c.platform==='snapchat'&&c.campaignId==='58095224-fa40-433d-8aa2-242763da23db');
+}

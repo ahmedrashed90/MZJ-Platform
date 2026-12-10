@@ -7,6 +7,7 @@ export type LegacyCrmLinksPayload = {ok:true;ready:boolean;options:LegacyCrmOpti
 export type LegacyCrmRow = {leadId:string;sourceKey:string;sourceName?:string;campaignName:string;carName:string;occurredAt:string;status:string|null};
 export const WEBSITE_REPORT_TARGET='crm:website';
 export const WEBSITE_REPORT_NAME='حمله تسجيل ليدز مباشر من الموقع 11-2026';
+export const isWebsiteGoogleReportName=(name:string)=>[WEBSITE_REPORT_NAME,'حمله تسجيل ليدز مباشر من الموقع 2026-11'].includes(name.trim());
 export const WEBSITE_REPORT_KEY=reportKey('website','crm','website');
 export const legacyAliasKey=(sourceKey:string,campaignName:string,carName:string|null)=>JSON.stringify([sourceKey,campaignName,carName]);
 export function legacySourcePlatform(sourceKey:string,sourceName='',campaignName=''):string {
@@ -26,7 +27,7 @@ export function legacySourceProvider(platform:string):string {
   return ['facebook','instagram','meta'].includes(platform)?'meta':platform==='youtube'?'google':platform;
 }
 /** Anchor is a storage member only, not evidence of an ad or placement. */
-export function legacyAnchor(campaigns:Pick<ReportCampaign,'key'|'provider'>[],platform:string,primaryKey?:string){
+export function legacyAnchor<T extends Pick<ReportCampaign,'key'|'provider'>>(campaigns:T[],platform:string,primaryKey?:string){
   return campaigns.find(c=>c.provider===legacySourceProvider(platform))||campaigns.find(c=>c.key===primaryKey)||campaigns[0];
 }
 export function validateLegacyCrmLinks(links:LegacyCrmLink[],campaigns:Pick<ReportCampaign,'key'|'provider'>[],options:LegacyCrmOption[],existing:LegacyCrmLink[],primaryKey?:string):LegacyCrmLink[] {
@@ -55,6 +56,8 @@ export function legacyReportCustomers(rows:LegacyCrmRow[],links:LegacyCrmLink[],
     const link=mapping.get(legacyAliasKey(r.sourceKey,r.campaignName,r.carName));if(!link)return [];
     const platform=legacySourcePlatform(r.sourceKey,r.sourceName,r.campaignName);
     const c=legacyAnchor(campaigns,platform,link.campaignKey||primaryKey);if(!c)return [];
-    return [{leadId:r.leadId,requestId:'',occurredAt:r.occurredAt,eventKey:`legacy:${r.leadId}`,key:c.key,platform,groupId:'',adId:'',status:r.status,legacy:true}];
+    // Explicitly linked Website form of the named Google Ads campaign belongs to Google in reports only.
+    const reportPlacement=platform==='website'&&c.provider==='google'&&isWebsiteGoogleReportName(c.name)?'google':platform;
+    return [{leadId:r.leadId,requestId:'',occurredAt:r.occurredAt,eventKey:`legacy:${r.leadId}`,key:c.key,platform:reportPlacement,groupId:'',adId:'',status:r.status,legacy:true}];
   });
 }

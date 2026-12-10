@@ -62,8 +62,8 @@ assert.match(source,/crmLeadScopeSql\(sql,userScope\(user\)\)/);
 assert.match(source,/trackingStart\(sql\)/);
 assert.doesNotMatch(source,/from marketing\.campaign_lead_evidence/);
 const uiMarketing=fs.readFileSync('src/marketing/reports/MarketingReportsPage.tsx','utf8');
-const uiCrm=fs.readFileSync('src/crm/components/CrmCampaignPerformance.tsx','utf8');
-for(const ui of [uiMarketing,uiCrm]){assert.doesNotMatch(ui,/type="date"/);assert.match(ui,/تصدير PDF/);}
+const uiCrm=fs.readFileSync('src/crm/reports/RepresentativeCampaignReport.tsx','utf8');
+assert.doesNotMatch(uiMarketing,/type="date"/);assert.match(uiCrm,/type="date"/);for(const ui of [uiMarketing,uiCrm])assert.match(ui,/تصدير PDF/);
 const worker=fs.readFileSync('workers/MZJ-Three-Platform-CRM-Sheets-Worker-V16-Forward-Attribution-FULL.js','utf8');
 assert.match(worker,/identityScheme === "external-lead-id-v2"/);
 assert.match(worker,/identityScheme:"external-lead-id-v2"/);

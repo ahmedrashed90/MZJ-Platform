@@ -54,7 +54,7 @@ function crmRequirement(route: string, request: VercelRequest): ApiPermissionReq
     return req("crm.conversation.send_text", "crm", "inbox_agent", "send");
   }
   if (route === "crm/unread") return clean(payload.action) === "mark_unread" ? req("crm.conversation.mark_unread", "crm", "inbox_agent", "mark_unread") : req("crm.conversation.mark_read", "crm", "inbox_agent", "mark_read");
-  if (route === "crm/reports") return req("crm.reports.view", "crm", "reports", "view");
+  if (route === "crm/reports" || route === "crm/representative-campaign-report") return req("crm.reports.view", "crm", "reports", "view");
   if (route === "crm/data-review") return req(method === "POST" && clean(payload.action) === "execute" ? "crm.data_review.execute" : "crm.data_review.view", "crm", "reports", clean(payload.action) || "view");
   if (route === "crm/kpi") {
     if (method === "GET") return req("crm.kpi.view", "crm", "kpi", "view");

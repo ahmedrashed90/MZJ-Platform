@@ -12,7 +12,7 @@ for(const file of [
   'src/marketing/reporting/campaignInsightsTypes.ts',
   'src/marketing/reporting/campaignInsightsPdf.ts',
   'src/marketing/reports/MarketingReportsPage.tsx',
-  'src/crm/components/CrmCampaignPerformance.tsx',
+  'src/crm/reports/RepresentativeCampaignReport.tsx',
 ]) {
   const output = compile(file,file.endsWith('tsx'));
   assert.equal((output.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0,
@@ -48,12 +48,12 @@ assert.deepEqual([s.unqualified,s.qualified,s.postponed,s.completed,s.newCustome
 const types=source('src/marketing/reporting/campaignInsightsTypes.ts');
 assert.match(types,/meta:'إعلانات ميتا'/);
 assert.doesNotMatch(types,/ميتا \(غير محدد\)/);
-for(const view of ['src/crm/components/CrmCampaignPerformance.tsx']) {
+for(const view of ['src/crm/reports/RepresentativeCampaignReport.tsx']) {
   const code=source(view);
   assert.doesNotMatch(code,/report\.warnings\.map|report\.warnings\|\|\[\]/);
   assert.doesNotMatch(code,/ربط العملاء من أحداث الاستيراد الأصلية|بعض الحملات من سجلات CRM|وجود عميل بعد نوفمبر/);
-  assert.match(code,/platformText\(row\.displayPlatform\|\|row\.platform\)/);
-  assert.match(code,/تم الانتهاء/);
+  assert.match(code,/p\.label/);
+  assert.match(code,/الحالات الأخرى تدخل في الإجمالي فقط/);
 }
 const pdf=source('src/marketing/reporting/campaignInsightsPdf.ts');
 assert.doesNotMatch(pdf,/report\.warnings\.map|\$\{warnings\}/);

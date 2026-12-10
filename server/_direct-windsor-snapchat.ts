@@ -187,15 +187,18 @@ export async function windsorUnifiedReportMetrics(accountId:string,campaignId:st
   const period=windsorDirectPeriod({since:from,until:to});const warnings:string[]=[];
   const groupFields=['account_id','campaign_id','ad_squad_id','ad_squad_name','spend'] as const;
   const [data,groupRows,engCampaign,engGroup,engAd]=await Promise.all([snapshot(period,false),optional(groupFields,period,false,warnings,'مصروف المجموعات'),
-    optional(['account_id','campaign_id','engagements'],period,false,warnings,'تفاعل الحملة'),
-    optional(['account_id','campaign_id','ad_squad_id','engagements'],period,false,warnings,'تفاعل المجموعات'),
-    optional(['account_id','campaign_id','ad_squad_id','ad_id','engagements'],period,false,warnings,'تفاعل الإعلانات')]);
+    optional(['account_id','campaign_id','swipes'],period,false,warnings,'Swipe Ups للحملة'),
+    optional(['account_id','campaign_id','ad_squad_id','swipes'],period,false,warnings,'Swipe Ups للمجموعات'),
+    optional(['account_id','campaign_id','ad_squad_id','ad_id','swipes'],period,false,warnings,'Swipe Ups للإعلانات')]);
   const campaign=data.campaigns.find(c=>c.accountId===accountId&&c.id===campaignId);
   if(!campaign)throw new Error('لا تتوفر الحملة في بيانات Windsor للفترة المحددة');
   const details=buildWindsorDetails(data.hierarchy,[],[],[],campaign,[]);
   const groups=indexWindsorRows(groupRows.filter(r=>id(r.account_id)===accountId&&id(r.campaign_id)===campaignId),groupKey,groupFields);
-  const ec=indexWindsorRows(engCampaign,campaignKey,['engagements']),eg=indexWindsorRows(engGroup,groupKey,['engagements']),ea=indexWindsorRows(engAd,adKey,['engagements']);
-  const rows:import('../shared/marketing-unified-report.js').ReportMetricRow[]=[...groups].map(([k,r])=>({platform:'',groupId:(JSON.parse(k) as string[])[2],adId:'',name:str(r.ad_squad_name),spend:adMoneySar(r.spend,campaign.currency),interactions:adMetric(eg.get(k)?.engagements)}));
-  rows.push(...details.ads.map(a=>({platform:'',groupId:a.groupId,adId:a.adId,name:a.name,spend:adMoneySar(a.spend,campaign.currency),interactions:adMetric(ea.get(key(accountId,campaignId,a.groupId,a.adId))?.engagements)})));
-  return {total:{spend:adMoneySar(campaign.spend,campaign.currency),interactions:adMetric(ec.get(key(accountId,campaignId))?.engagements)},rows,warnings:[...data.warnings,...warnings],incomplete:data.incomplete||warnings.length>0};
+  const ec=indexWindsorRows(engCampaign,campaignKey,['swipes']),eg=indexWindsorRows(engGroup,groupKey,['swipes']),ea=indexWindsorRows(engAd,adKey,['swipes']);
+  const rows:import('../shared/marketing-unified-report.js').ReportMetricRow[]=[...groups].map(([k,r])=>({platform:'',groupId:(JSON.parse(k) as string[])[2],adId:'',name:str(r.ad_squad_name),spend:adMoneySar(r.spend,campaign.currency),interactions:adMetric(eg.get(k)?.swipes)}));
+  rows.push(...details.ads.map(a=>({platform:'',groupId:a.groupId,adId:a.adId,name:a.name,spend:adMoneySar(a.spend,campaign.currency),interactions:adMetric(ea.get(key(accountId,campaignId,a.groupId,a.adId))?.swipes)})));
+  const total={spend:adMoneySar(campaign.spend,campaign.currency),interactions:adMetric(ec.get(key(accountId,campaignId))?.swipes)};
+  const missingSwipes=total.interactions===null||rows.some(r=>r.interactions===null);
+  if(missingSwipes)warnings.push('بعض قيم Swipe Ups غير متاحة من Windsor.ai؛ تعرض القيم الناقصة —، ولا يتم تقديرها.');
+  return {total,rows,warnings:[...data.warnings,...warnings],incomplete:data.incomplete||warnings.length>0};
 }

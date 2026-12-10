@@ -70,13 +70,11 @@ assert.equal(meta.crmByCampaign[0].leads,86);
 assert.equal(meta.attribution.matchedById,86);
 const combined=await call({view:'marketing',mode:'final',keys:`snapchat:${SNAP_ACC}:${SNAP},meta:act_1:${META_ID}`});
 assert.equal(combined.crm.leads,154);
-const rep=await call({view:'crm',mode:'final',agent:'00000000-0000-4000-8000-000000000001',keys:`snapchat:${SNAP_ACC}:${SNAP}`});
-assert.equal(rep.crm.leads,50);
-assert.equal(rep.crm.unqualified,43);
+// Representative results are tested by test-representative-campaign-report-20261210.cjs; old CRM view is retired.
 assert.ok(queries.some(q=>q.includes('crm.sales_transactions')),'Must read actual sales without changing them');
 assert.ok(!queries.some(q=>/^\s*update |^\s*delete |^\s*insert /i.test(q)),'Report is read only');
 assert.ok(queries.some(q=>q.includes('crm.lead_events e')&&q.includes('integrations.inbound_events i')));
 assert.ok(!queries.some(q=>q.includes('registered_at')),'No customer registration date filter');
-assert.match(fs.readFileSync('src/crm/components/CrmCampaignPerformance.tsx','utf8'),/crm-table reports/,'Use existing CRM report table style');
-assert.match(fs.readFileSync('src/marketing/reports/ReportContent.tsx','utf8'),/section\.ads/);assert.match(fs.readFileSync('server/marketing/unified-reports.ts','utf8'),/marketing\.strategy_campaign_links/);
+assert.match(fs.readFileSync('src/crm/reports/RepresentativeCampaignReport.tsx','utf8'),/rc-table/,'Use existing CRM report table style');
+assert.match(fs.readFileSync('src/marketing/reports/ReportContent.tsx','utf8'),/section\.ads/);assert.match(fs.readFileSync('server/_marketing-report-data.ts','utf8'),/marketing\.strategy_campaign_links/);
 console.log('PASS live-style campaign-insights: Snapchat 68, Meta duplicated sheets 86, rep scope, archived Oct, original sales, no SQL writes');

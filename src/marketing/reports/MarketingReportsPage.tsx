@@ -10,7 +10,7 @@ import { ReportCrmLinksDialog } from './ReportCrmLinksDialog';
 import { ReportContent, printMarketingReport } from './ReportContent';
 import './marketingReports.css';
 
-type ReportOptions = { selections: ReportSelection[]; catalog: PublishCatalogCampaign[]; merges: ReportMerge[]; mergeReady: boolean; crmLinksReady: boolean; undatedCount: number; hiddenMerges: ReportMerge[] };
+type ReportOptions = { selections: ReportSelection[]; catalog: PublishCatalogCampaign[]; merges: ReportMerge[]; mergeReady: boolean; crmLinksReady: boolean; undatedCount: number; hiddenMerges: ReportMerge[]; websiteMigrationPending: boolean };
 
 export function MarketingReportsPage() {
   const { user } = useAuth();
@@ -89,6 +89,7 @@ export function MarketingReportsPage() {
     </section>
     {selection && !base && <div className="mr-selected"><strong dir="auto">{selection.name}</strong><small>{selection.detail}</small></div>}
     {error && <div role="alert" className="mr-alert">{error}{!options && <button type="button" disabled={optionsLoading} onClick={() => void refreshOptions()}>إعادة المحاولة</button>}</div>}
+    {options?.websiteMigrationPending && <p className="mr-note">نقل ارتباط الموقع إلى Google Ads لم يكتمل. نفّذ SQL الخاص بتوحيد تقرير الموقع؛ الارتباط القديم محفوظ حتى النقل.</p>}
     {progress && <p role="status" className="mr-progress">{progress}</p>}
     {!optionsLoading && options && !options.selections.length && <p className="mr-empty">لا توجد حملات متاحة من نوفمبر 2026 فصاعدًا.</p>}
     {base ? <div ref={printRef}><ReportContent base={base} metrics={metrics} loading={loading}/></div> : !loading && options?.selections.length ? <div className="mr-empty">اختر الحملة ثم اضغط عرض التقرير.</div> : null}

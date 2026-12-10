@@ -69,13 +69,13 @@ export async function saveReportCrmLinks(sql:Sql,target:string,links:LegacyCrmLi
     return {ok:true};
   });
 }
-export async function readLegacyReportCustomers(sql:Sql,target:string,start:string|null,campaigns:ReportCampaign[],primaryKey?:string){
+export async function readLegacyReportCustomers(sql:Sql,target:string,start:string|null,campaigns:ReportCampaign[],primaryKey?:string,leadIds?:string[]){
   if(!await reportCrmLinksReady(sql))return {ready:false,links:0,pending:0,customers:[]};
   const o=owner(target),links=await listReportCrmLinks(sql,target);if(!links.length)return {ready:true,links:0,pending:0,customers:[]};
   const rows=await sql<LegacyCrmRow[]>`select l.id::text as "leadId",b.source_key as "sourceKey",coalesce(nullif(src.name,''),nullif(l.source_name,''),l.source_code,'') as "sourceName",coalesce(l.campaign_name,'') as "campaignName",coalesce(l.car_name,'') as "carName",coalesce(l.registered_at,l.created_at)::text as "occurredAt",l.status_label as status
     from marketing.report_campaign_crm_links b join crm.leads l on coalesce(l.campaign_name,'')=b.crm_campaign_name and coalesce(l.car_name,'')=b.crm_car_name and b.source_key=(case when nullif(trim(l.source_code),'') is not null then 'code:'||trim(l.source_code) else 'name:'||trim(coalesce(l.source_name,'')) end)
     left join core.sources src on src.code=l.source_code
-    where b.merge_id is not distinct from ${o.mergeId}::uuid and (${o.mergeId}::uuid is not null or (b.provider,b.account_id,b.campaign_id)=(${o.provider},${o.accountId},${o.campaignId})) and not l.is_deleted
+    where (${leadIds===undefined}::boolean or l.id=any(${leadIds??[]}::uuid[])) and b.merge_id is not distinct from ${o.mergeId}::uuid and (${o.mergeId}::uuid is not null or (b.provider,b.account_id,b.campaign_id)=(${o.provider},${o.accountId},${o.campaignId})) and not l.is_deleted
       and (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date between ${REPORT_CAMPAIGN_START}::date and (now() at time zone 'Asia/Riyadh')::date
       and not exists(select 1 from marketing.ad_tracking_resolved e where e.lead_id=l.id and e.match_count=1 and nullif(e.verified_account_id,'') is not null and nullif(e.verified_campaign_id,'') is not null and e.occurred_at>=${start}::timestamptz and e.occurred_at<=now())`;
   return {ready:true,links:links.filter(l=>l.carName!==null).length,pending:links.filter(l=>l.carName===null).length,customers:legacyReportCustomers(rows,links,campaigns,primaryKey)};

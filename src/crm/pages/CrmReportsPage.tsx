@@ -1,4 +1,4 @@
-import { CrmCampaignPerformance } from "../components/CrmCampaignPerformance";
+import { RepresentativeCampaignReport } from "../reports/RepresentativeCampaignReport";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowClockwise, Buildings, CalendarBlank, FilePdf, FileXls, FunnelSimple, MagnifyingGlass, UserFocus, Users, X } from "@phosphor-icons/react";
 import { useEscapeToClose } from "../../components/useEscapeToClose";
@@ -459,7 +459,7 @@ export function CrmReportsPage() {
         ))}
       </div>
 
-      <CrmCampaignPerformance />
+      <RepresentativeCampaignReport />
 
       {popup ? (
         <div className="crm-modal-backdrop" onMouseDown={() => setPopup(null)}>

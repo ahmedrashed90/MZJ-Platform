@@ -1,7 +1,7 @@
 import type {getSql} from './_db.js';
 import {listReportCatalog} from './_marketing-report-catalog.js';
 import {reportCrmLinksReady} from './_marketing-report-crm-links.js';
-import {eligibleReportCampaigns,reportKey,validateReportMerge,type ReportMerge} from '../shared/marketing-unified-report.js';
+import {eligibleReportCampaigns,hiddenReportCampaign,reportKey,validateReportMerge,type ReportMerge} from '../shared/marketing-unified-report.js';
 type Sql=ReturnType<typeof getSql>;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function reportMergesReady(sql:Sql){const [r]=await sql<{ready:boolean}[]>`select to_regclass('marketing.report_campaign_merges') is not null and to_regclass('marketing.report_campaign_merge_members') is not null as ready`;return Boolean(r?.ready);}
@@ -23,7 +23,7 @@ export async function saveReportMerge(sql:Sql,input:{id:string;primaryKey:string
     const {rows}=await listReportCatalog(tx);
     const linksReady=await reportCrmLinksReady(tx);
     if(linksReady)await tx`lock table marketing.report_campaign_crm_links in share row exclusive mode`;
-    const verified=validateReportMerge(input.primaryKey,input.memberKeys,eligibleReportCampaigns(rows),occupied);
+    const verified=validateReportMerge(input.primaryKey,input.memberKeys,eligibleReportCampaigns(rows).filter(r=>!hiddenReportCampaign(r)||groups.some(g=>g.id===input.id&&g.memberKeys.includes(r.key))),occupied);
     let id=input.id;
     if(id){await tx`update marketing.report_campaign_merges set name=${verified.name},updated_at=now() where id=${id}::uuid`;// Keep identical members so report-only CRM links survive edits. Removed members retain their own reporting links as standalone aliases.
       await tx`update marketing.report_campaign_merge_members set is_primary=false where merge_id=${id}::uuid`;

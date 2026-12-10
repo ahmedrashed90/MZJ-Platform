@@ -238,6 +238,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'GET') return res.status(405).json({ok:false,error:'القراءة فقط'});
   const user = await requireUser(req, res);
   if (!user) return;
+  if (String(req.query.view || '') === 'crm') return res.status(410).json({ok:false,error:'تم استبدال تقرير المندوب؛ افتح صفحة التقارير في CRM من جديد.'});
   const view = String(req.query.view || 'marketing');
   if (view !== 'crm' && view !== 'marketing') return res.status(400).json({ok:false,error:'نوع التقرير غير صالح'});
   const permission = view === 'crm' ? 'crm.reports.view' : 'marketing.dashboard.view';
