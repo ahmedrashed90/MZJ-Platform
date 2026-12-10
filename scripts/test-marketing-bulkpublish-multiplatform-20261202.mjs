@@ -89,7 +89,10 @@ try {
   assert.equal(lastPost().postTypeOverrides.snapchat, 'spotlight'); assert.ok(Array.from(lastPost().content).length <= 160); assert.equal(r.captionTruncated, true);
   await m.scheduleBulkPublish({ platform: 'snapchat', date: day(5), time: '17:45', caption: 'نص', hashtags: '', files: [media('v.mp4', 'video/mp4')], format: 'story', postTypeName: 'Story' });
   assert.equal(lastPost().postTypeOverrides.snapchat, 'story');
-  await assert.rejects(() => m.scheduleBulkPublish({ platform: 'snapchat', date: day(5), time: '17:45', caption: 'ن', hashtags: '', files: [media('a.jpg', 'image/jpeg'), media('b.jpg', 'image/jpeg')], format: 'story' }), /ملفًا واحدًا/);
+  // A Snapchat image carousel is one Story per image (details in test-marketing-snapchat-story-per-image); Google Business still takes a single file.
+  r = await m.scheduleBulkPublish({ platform: 'snapchat', date: day(5), time: '17:45', caption: 'ن', hashtags: '', files: [media('a.jpg', 'image/jpeg'), media('b.jpg', 'image/jpeg')], format: 'story' });
+  assert.equal(r.postIds.length, 2);
+  assert.throws(() => m.bulkPublishMediaKind('google_my_business', [media('a.jpg', 'image/jpeg'), media('b.jpg', 'image/jpeg')]), /ملفًا واحدًا/);
 
   // TikTok keeps its own settings and the legacy wrapper.
   await m.scheduleBulkPublishTikTok({ date: day(5), time: '20:00', caption: 'نص', hashtags: '#MZJ', files: [media('v.mp4', 'video/mp4')], format: 'reel' });

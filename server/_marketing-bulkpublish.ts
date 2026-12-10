@@ -33,7 +33,7 @@ type PlatformSpec = {
 const SPECS: Record<BulkPublishPlatform, PlatformSpec> = {
   tiktok: { label: 'TikTok', channelNames: ['tiktok'], charLimit: 2200, maxImages: 35, allowsVideo: true, allowsImages: true, envChannel: 'BULKPUBLISH_PUBLISH_TIKTOK_CHANNEL_ID' },
   linkedin: { label: 'LinkedIn', channelNames: ['linkedin'], charLimit: 3000, maxImages: 20, allowsVideo: true, allowsImages: true, envChannel: 'BULKPUBLISH_PUBLISH_LINKEDIN_CHANNEL_ID' },
-  snapchat: { label: 'Snapchat', channelNames: ['snapchat'], charLimit: 160, maxImages: 1, allowsVideo: true, allowsImages: true, envChannel: 'BULKPUBLISH_PUBLISH_SNAPCHAT_CHANNEL_ID' },
+  snapchat: { label: 'Snapchat', channelNames: ['snapchat'], charLimit: 160, maxImages: 10, allowsVideo: true, allowsImages: true, envChannel: 'BULKPUBLISH_PUBLISH_SNAPCHAT_CHANNEL_ID' },
   google_my_business: { label: 'Google Business', channelNames: ['google_my_business', 'googlemybusiness', 'google_business', 'gmb', 'google'], charLimit: 1500, maxImages: 1, allowsVideo: false, allowsImages: true, envChannel: 'BULKPUBLISH_PUBLISH_GOOGLE_CHANNEL_ID' },
   x: { label: 'X', channelNames: ['x', 'twitter'], charLimit: 280, maxImages: 4, allowsVideo: true, allowsImages: true, envChannel: 'BULKPUBLISH_PUBLISH_X_CHANNEL_ID' },
 };
@@ -314,7 +314,55 @@ export async function resolveBulkPublishChannel(platform: BulkPublishPlatform, k
   return { channelId: Number(usable[0].id), platform: clean(usable[0].platform).toLowerCase() };
 }
 
-/** One scheduled POST, never an immediate publish. A success means scheduled, NOT posted. */
+/** One BulkPublish post that was scheduled: the unit every later step (verify, reschedule, link) works on. */
+export type ScheduledBulkPost = { postId: number; mediaIds: number[]; scheduledAt: string };
+
+/** Raised when some posts of a multi-post publication were already scheduled and a later one failed.
+ *  The scheduled posts are named in the message so nobody republishes (and duplicates) them blindly. */
+export class BulkPublishPartialError extends Error {
+  readonly posts: ScheduledBulkPost[];
+  constructor(message: string, posts: ScheduledBulkPost[]) { super(message); this.name = 'BulkPublishPartialError'; this.posts = posts; }
+}
+
+/** A Snapchat image carousel has no carousel format: every image is its own Story, one minute apart so they keep their order. */
+export const SNAPCHAT_STORY_SPACING_MS = 60_000;
+
+/** Wall-clock Saudi date/time `index` minutes after the given one (Saudi Arabia has no DST, so plain UTC+3 arithmetic is exact). */
+export function riyadhMinutesAfter(date: string, time: string, minutes: number): { date: string; time: string } {
+  const shifted = new Date(new Date(`${date}T${time}:00+03:00`).getTime() + minutes * 60_000 + 3 * 3600_000).toISOString();
+  return { date: shifted.slice(0, 10), time: shifted.slice(11, 16) };
+}
+
+/** Uploads `files` and creates ONE scheduled BulkPublish post. A success means scheduled, NOT posted. */
+async function createScheduledPost(key: string, channel: { channelId: number; platform: string }, platform: BulkPublishPlatform, kind: Kind,
+  postType: string | null, content: string, files: FinalMedia[], scheduledAt: string): Promise<ScheduledBulkPost> {
+  const mediaIds: number[] = [];
+  let result: Record<string, any>;
+  try {
+    for (const file of files) mediaIds.push(await uploadFinalMedia(key, file, kind));
+    const specific = platformSpecific(platform);
+    result = await request('POST', '/api/posts', key, JSON.stringify({
+      ...(content ? { content } : {}),
+      channels: [{ channelId: channel.channelId, platform: channel.platform }],
+      mediaFiles: mediaIds,
+      ...(postType ? { postTypeOverrides: { [channel.platform]: postType } } : {}),
+      status: 'scheduled', scheduledAt, timezone: 'Asia/Riyadh',
+      ...(specific ? { platformSpecific: specific } : {}),
+      deleteMediaAfterPublish: true,
+    }), true, 35_000);
+  } catch (error) {
+    // Only a definite rejection frees the media. A timeout may still have created the post, so its files must stay.
+    if (error instanceof Error && /^BulkPublish رفض الطلب|^مساحة ملفات BulkPublish|Media ID/.test(error.message)) await discardMedia(key, mediaIds);
+    throw error;
+  }
+  const post = postData(result);
+  const postId = Number(post.id);
+  if (!Number.isSafeInteger(postId) || postId < 1) throw new Error('BulkPublish ربما استقبل المنشور لكنه لم يرجع Post ID؛ تحقق قبل إعادة الإرسال');
+  if (clean(post.status) !== 'scheduled') throw new Error(`BulkPublish استقبل المنشور ${postId} لكنه لم يؤكد الجدولة؛ تحقق منه قبل إعادة الإرسال`);
+  return { postId, mediaIds, scheduledAt };
+}
+
+/** Scheduled post(s), never an immediate publish. One post per media set, except a Snapchat image carousel: one Story per image. */
 export async function scheduleBulkPublish(input: {
   platform: unknown; date: string; time: string; caption: string; hashtags: string; files: FinalMedia[];
   format?: string; postTypeName?: string;
@@ -326,31 +374,35 @@ export async function scheduleBulkPublish(input: {
   const postType = bulkPublishPostType(platform, kind, input.files.length, clean(input.format), clean(input.postTypeName));
   const { content, truncated } = bulkPublishContent(platform, input.caption, input.hashtags, postType);
   const channel = await resolveBulkPublishChannel(platform, key);
-  const mediaIds: number[] = [];
-  let result: Record<string, any>;
-  try {
-    for (const file of input.files) mediaIds.push(await uploadFinalMedia(key, file, kind));
-    const specific = platformSpecific(platform);
-    result = await request('POST', '/api/posts', key, JSON.stringify({
-    ...(content ? { content } : {}),
-    channels: [{ channelId: channel.channelId, platform: channel.platform }],
-    mediaFiles: mediaIds,
-    ...(postType ? { postTypeOverrides: { [channel.platform]: postType } } : {}),
-    status: 'scheduled', scheduledAt, timezone: 'Asia/Riyadh',
-    ...(specific ? { platformSpecific: specific } : {}),
-    deleteMediaAfterPublish: true,
-  }), true, 35_000);
-  } catch (error) {
-    // Only a definite rejection frees the media. A timeout may still have created the post, so its files must stay.
-    if (error instanceof Error && /^BulkPublish رفض الطلب|^مساحة ملفات BulkPublish|Media ID/.test(error.message)) await discardMedia(key, mediaIds);
-    throw error;
+  const storyPerImage = platform === 'snapchat' && kind === 'images' && input.files.length > 1;
+  const groups = storyPerImage ? input.files.map(file => [file]) : [input.files];
+  const posts: ScheduledBulkPost[] = [];
+  for (const [index, files] of groups.entries()) {
+    try {
+      posts.push(await createScheduledPost(key, channel, platform, kind, postType, content, files, new Date(Date.parse(scheduledAt) + index * SNAPCHAT_STORY_SPACING_MS).toISOString()));
+    } catch (error) {
+      if (!posts.length) throw error;
+      const reason = error instanceof Error ? error.message : 'تعذر إكمال الجدولة';
+      throw new BulkPublishPartialError(`تمت جدولة ${posts.length} من ${groups.length} Story على ${SPECS[platform].label} (المنشورات ${posts.map(post => post.postId).join('، ')} في BulkPublish) ثم توقف الباقي: ${reason}. راجع هذه المنشورات في BulkPublish قبل إعادة المحاولة حتى لا تتكرر`, posts);
+    }
   }
-  const post = postData(result);
-  const postId = Number(post.id);
-  if (!Number.isSafeInteger(postId) || postId < 1) throw new Error('BulkPublish ربما استقبل المنشور لكنه لم يرجع Post ID؛ تحقق قبل إعادة الإرسال');
-  if (clean(post.status) !== 'scheduled') throw new Error(`BulkPublish استقبل المنشور ${postId} لكنه لم يؤكد الجدولة؛ تحقق منه قبل إعادة الإرسال`);
-  return { provider: 'bulkpublish', bulkPlatform: platform, postId, mediaIds, mediaId: mediaIds[0], channelId: channel.channelId, channelPlatform: channel.platform,
+  const [first] = posts;
+  return { provider: 'bulkpublish', bulkPlatform: platform, postId: first.postId, postIds: posts.map(post => post.postId), posts,
+    mediaIds: posts.flatMap(post => post.mediaIds), mediaId: first.mediaIds[0], channelId: channel.channelId, channelPlatform: channel.platform,
     status: 'scheduled' as const, scheduledAt, timezone: 'Asia/Riyadh', caption: content, kind: postType || kind, postType, captionTruncated: truncated };
+}
+
+/** The BulkPublish posts behind a stored publish result. Results saved before multi-post support hold a single `postId`. */
+export function bulkPublishPostsOf(result: unknown): ScheduledBulkPost[] {
+  const stored = item(result);
+  const posts = (Array.isArray(stored.posts) ? stored.posts : [])
+    .map((post: any) => ({ postId: Number(post?.postId), mediaIds: (Array.isArray(post?.mediaIds) ? post.mediaIds : []).map(Number), scheduledAt: clean(post?.scheduledAt) }))
+    .filter((post: ScheduledBulkPost) => Number.isSafeInteger(post.postId) && post.postId > 0);
+  if (posts.length) return posts;
+  const postId = Number(stored.postId);
+  if (!Number.isSafeInteger(postId) || postId < 1) return [];
+  const mediaIds = (Array.isArray(stored.mediaIds) ? stored.mediaIds : [stored.mediaId]).map(Number);
+  return [{ postId, mediaIds, scheduledAt: clean(stored.scheduledAt) }];
 }
 
 /** Read-only on demand; never call publish-immediately here. */

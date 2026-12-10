@@ -2,7 +2,7 @@ import { inlineMediaMime, mediaResponseRange } from './media-range.js';
 import { consolidatedCampaignReport, saveCampaignReportManager } from '../_marketing-campaign-report.js';
 import { handleMarketingWorkflow, assertWorkflowFileAccess, workflowScheduleFiles, assertLegacyMarketingTarget, runDueWorkflowPublications } from './workflow.js';
 import { assertMarketingWorkflowReady } from '../_marketing-workflow-schema.js';
-import { isTerminalApproval, workPlatformUsesBulkPublish } from '../../shared/marketing-workflow.js';
+import { isTerminalApproval, workPlatformUsesBulkPublish, workDate } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { Readable } from "node:stream";
@@ -3756,7 +3756,8 @@ async function publishScheduleItem(sql:ReturnType<typeof getSql>,schedule:any,us
     const approvedMedia=[];
     for(const approved of files)approvedMedia.push({fileName:clean(approved.original_name),mimeType:clean(approved.mime_type),fileUrl:await finalMediaDeliveryUrl(sql,approved)});
     // «نشر الآن» schedules a few minutes ahead (BulkPublish only accepts future times); otherwise use the approved date/time.
-    let publishDay=isoDate(schedule.publish_date),publishAt=clean(publishOptions.publishTime)||'20:00';
+    // `select s.*` returns the DATE column as a Date object, which isoDate (plain YYYY-MM-DD strings only) turned into null.
+    let publishDay=workDate(schedule.publish_date),publishAt=clean(publishOptions.publishTime)||'20:00';
     const holdUntilTime=bulkPublishSettingFor(await getBulkPublishSettings(sql),schedule.platform_code)?.mode==='at_time';
     if(publishOptions.publishNow===true||holdUntilTime){
       const soon=new Date(Date.now()+4*60_000).toLocaleString('sv-SE',{timeZone:'Asia/Riyadh'});

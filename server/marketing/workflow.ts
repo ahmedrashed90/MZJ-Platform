@@ -1,7 +1,7 @@
 import { getPlanExecutorDates, savePlanExecutorDates, planExecutorDatesSchemaReady } from './plan-executor-dates.js';
 import { applyApprovedPlanExecutorDates } from './approved-executor-dates.js';
 import { getBulkPublishSettings, bulkPublishSettingFor, bulkPublishAtTimeCodes, defaultPublishTimeFor, publishSettingFor, getAutoActivationSettings } from '../_marketing-bulkpublish-settings.js';
-import { bulkPublishConfigured, riyadhPublishIso, bulkPublishStatus, rescheduleBulkPublish, bulkPublishLabel } from '../_marketing-bulkpublish.js';
+import { bulkPublishConfigured, riyadhPublishIso, bulkPublishStatus, rescheduleBulkPublish, bulkPublishLabel, bulkPublishPostsOf, riyadhMinutesAfter, SNAPCHAT_STORY_SPACING_MS } from '../_marketing-bulkpublish.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { randomUUID } from 'node:crypto';
 import { getSql, withDatabaseAdvisoryLock } from '../_db.js';
@@ -3104,7 +3104,9 @@ async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: W
       // A provider may accept content before a connection fails. Never
       // automatically retry an ambiguous public write or downgrade success.
       const message = text(error?.message, 3000) || W.failed;
-      await sql`update marketing.publish_schedule set status='verification_required',publish_result=${sql.json({ error: message, verificationRequired: true })},
+      // Posts a multi-post publication had already scheduled stay on record, so a retry never duplicates them.
+      const partialPosts = Array.isArray(error?.posts) ? error.posts : [];
+      await sql`update marketing.publish_schedule set status='verification_required',publish_result=${sql.json({ error: message, verificationRequired: true, ...(partialPosts.length ? { partialPosts } : {}) })},
         updated_at=now() where id=${scheduleId}::uuid and status<>'published'`;
       await sql`insert into marketing.publish_logs(schedule_id,platform,status,error,published_by)
         values(${scheduleId}::uuid,${claimed.schedule.platform_code},'verification_required',${message},${user.id}::uuid)`;
@@ -3156,7 +3158,7 @@ async function resetPublishedBulkForRepost(sql: Sql, user: SessionUser, body: Ro
     where id=${scheduleId}::uuid and status='published' returning id`;
   if (!changed) throw new Error(W.immutable);
   await sql`insert into marketing.publish_logs(schedule_id,platform,status,result,published_by)
-    values(${scheduleId}::uuid,${target.platform_code},'reset_for_repost',${sql.json({ previousPostId: target.publish_result?.postId ?? null, url: target.publish_result?.url ?? null })},${user.id}::uuid)`;
+    values(${scheduleId}::uuid,${target.platform_code},'reset_for_repost',${sql.json({ previousPostId: target.publish_result?.postId ?? null, previousPostIds: bulkPublishPostsOf(target.publish_result).map(post => post.postId), url: target.publish_result?.url ?? null })},${user.id}::uuid)`;
   return { ok: true, message: W.saved };
 }
 
@@ -3172,24 +3174,34 @@ async function checkScheduledBulkPublish(sql: Sql, user: SessionUser, body: Row)
   if (!target || !workPlatformUsesBulkPublish(target.platform_code) || !(await planLines(sql, user)).some(line => line.id === target.line_id)) throw new Error(W.notFound);
   if (target.status === 'published') return { ok: true, status: 'published', result: target.publish_result };
   if (target.status !== 'scheduled' || target.publish_result?.provider !== 'bulkpublish') throw new Error('لا يوجد منشور مجدول عبر BulkPublish للتحقق منه');
-  const postId = Number(target.publish_result.postId);
-  const latest = await bulkPublishStatus(target.platform_code, postId);
-  if (latest.status === 'published') {
+  const posts = bulkPublishPostsOf(target.publish_result);
+  if (!posts.length) throw new Error('رقم المنشور في BulkPublish غير موجود في سجل النشر');
+  // One BulkPublish post per media set (a Snapchat image carousel has one Story per image): the target is done only when ALL of them are.
+  const statuses = [];
+  for (const post of posts) statuses.push(await bulkPublishStatus(target.platform_code, post.postId));
+  const postId = posts[0].postId;
+  const failed = statuses.find(item => ['failed','error','rejected'].includes(item.status) || ['failed','error','rejected'].includes(item.providerStatus));
+  const latest = failed || statuses.find(item => item.status !== 'published') || statuses[statuses.length - 1];
+  if (!failed && statuses.every(item => item.status === 'published')) {
+    const url = statuses.map(item => item.url).find(Boolean) || '';
+    const publishedAt = statuses.map(item => item.publishedAt).filter(Boolean).sort().pop() || '';
     const [changed] = await sql<any[]>`update marketing.publish_schedule
-      set status='published', published_at=coalesce(${latest.publishedAt || null}::timestamptz,now()), publish_result=coalesce(publish_result,'{}'::jsonb) || ${sql.json({ providerStatus:'published', verifiedAt:new Date().toISOString(), url:latest.url, ...(latest.url ? { provider_post_url: latest.url } : {}) })}::jsonb, updated_at=now()
+      set status='published', published_at=coalesce(${publishedAt || null}::timestamptz,now()), publish_result=coalesce(publish_result,'{}'::jsonb) || ${sql.json({ providerStatus:'published', verifiedAt:new Date().toISOString(), url, ...(url ? { provider_post_url: url } : {}) })}::jsonb, updated_at=now()
       where id=${scheduleId}::uuid and status='scheduled' and publish_result->>'postId'=${String(postId)} returning id`;
     if (changed) await sql`insert into marketing.publish_logs(schedule_id,platform,status,result,published_by)
-      values(${scheduleId}::uuid,${target.platform_code},'published',${sql.json({ postId, url:latest.url })},${user.id}::uuid)`;
-    return { ok: true, status: 'published', result: latest, message: `أكد BulkPublish نشر المنشور على ${bulkPublishLabel(target.platform_code)}` };
+      values(${scheduleId}::uuid,${target.platform_code},'published',${sql.json({ postId, postIds: posts.map(post => post.postId), url })},${user.id}::uuid)`;
+    return { ok: true, status: 'published', result: { ...latest, url, publishedAt }, message: `أكد BulkPublish نشر المنشور على ${bulkPublishLabel(target.platform_code)}` };
   }
-  if (['failed','error','rejected'].includes(latest.status) || ['failed','error','rejected'].includes(latest.providerStatus)) {
+  if (failed) {
     await sql`update marketing.publish_schedule set status='verification_required',
-      publish_result=coalesce(publish_result,'{}'::jsonb) || ${sql.json({ providerStatus:latest.status, error:'أبلغ BulkPublish بفشل النشر، يلزم التأكد قبل إعادة المحاولة' })}::jsonb,
+      publish_result=coalesce(publish_result,'{}'::jsonb) || ${sql.json({ providerStatus:failed.status, error:`أبلغ BulkPublish بفشل النشر${posts.length > 1 ? ` (المنشور ${failed.postId})` : ''}، يلزم التأكد قبل إعادة المحاولة` })}::jsonb,
       updated_at=now() where id=${scheduleId}::uuid and status='scheduled'`;
-    return { ok: true, status:'verification_required', result:latest, message:'أبلغ BulkPublish بفشل النشر. تحقق من الحالة قبل إعادة المحاولة.' };
+    return { ok: true, status:'verification_required', result:failed, message:'أبلغ BulkPublish بفشل النشر. تحقق من الحالة قبل إعادة المحاولة.' };
   }
   return { ok: true, status:'scheduled', result:latest, message:latest.status ? `حالة BulkPublish الحالية: ${latest.status}` : 'لم يرجع BulkPublish حالة نهائية؛ يظل المنشور مجدولًا' };
 }
+
+type ScheduledPostMove = { postId: number; mediaIds: number[]; scheduledAt: string };
 
 /** Reschedule an already queued BulkPublish post in place: never create a second post. */
 async function rescheduleWorkflowBulkPublish(sql: Sql, user: SessionUser, body: Row) {
@@ -3217,31 +3229,40 @@ async function rescheduleWorkflowBulkPublish(sql: Sql, user: SessionUser, body: 
       throw new Error('هذا المنتج له أكثر من منصة نشر؛ لتغيير التاريخ عدّل موعد الجدول المشترك أولًا. يمكنك تغيير الوقت فقط هنا.');
     }
     const result = target.publish_result;
-    const mediaIds = Array.isArray(result.mediaIds) ? result.mediaIds.map(Number) : [Number(result.mediaId)];
-    const postId = Number(result.postId);
-    let providerResult: { postId: number; status: 'scheduled'; scheduledAt: string };
+    const posts = bulkPublishPostsOf(result);
+    if (!posts.length) throw new Error('بيانات المنشور المجدول غير مكتملة؛ لا يمكن إعادة الجدولة بشكل آمن');
+    const postId = posts[0].postId;
+    let providerResult: { postId: number; status: 'scheduled'; scheduledAt: string } | undefined;
+    const moved: ScheduledPostMove[] = [];
     try {
-      providerResult = await rescheduleBulkPublish({ platform: target.platform_code, postId, channelId: Number(result.channelId), mediaIds,
-        date: newDate, time: newTime, caption: [text(target.caption), text(target.hashtags)].filter(Boolean).join('\n\n') });
+      // Every post of a multi-post publication (one Story per Snapchat image) moves together, keeping its minute offset.
+      for (const [index, post] of posts.entries()) {
+        const slot = riyadhMinutesAfter(newDate, newTime, index * (SNAPCHAT_STORY_SPACING_MS / 60_000));
+        const rescheduled = await rescheduleBulkPublish({ platform: target.platform_code, postId: post.postId, channelId: Number(result.channelId), mediaIds: post.mediaIds,
+          date: slot.date, time: slot.time, caption: [text(target.caption), text(target.hashtags)].filter(Boolean).join('\n\n') });
+        moved.push({ postId: post.postId, mediaIds: post.mediaIds, scheduledAt: rescheduled.scheduledAt });
+        if (!providerResult) providerResult = rescheduled;
+      }
     } catch (error) {
       // PUT may have succeeded despite a network timeout. Never retry blindly.
       const message = error instanceof Error ? error.message : W.failed;
       await sql`update marketing.publish_schedule set status='verification_required',updated_at=now(),
         publish_result=coalesce(publish_result,'{}'::jsonb) || ${sql.json({ error: `تعديل الموعد يحتاج مراجعة BulkPublish: ${message}`, verificationRequired: true })}::jsonb
         where id=${scheduleId}::uuid and status='scheduled'`;
-      throw new Error(`تعذر تأكيد تغيير الموعد. راجع المنشور رقم ${postId} في BulkPublish قبل إعادة المحاولة: ${message}`);
+      throw new Error(`تعذر تأكيد تغيير الموعد. راجع ${posts.length > 1 ? `المنشورات ${posts.map(post => post.postId).join('، ')}` : `المنشور رقم ${postId}`} في BulkPublish قبل إعادة المحاولة: ${message}`);
     }
+    if (!providerResult) throw new Error('بيانات المنشور المجدول غير مكتملة؛ لا يمكن إعادة الجدولة بشكل آمن');
     await sql.begin(async tx => {
       await tx`update marketing.publish_schedule set publish_date=${newDate}::date,
         publish_options=coalesce(publish_options,'{}'::jsonb) || ${tx.json({ publishTime: newTime })}::jsonb,
-        publish_result=coalesce(publish_result,'{}'::jsonb) || ${tx.json({ scheduledAt: providerResult.scheduledAt, status: 'scheduled' })}::jsonb,
+        publish_result=coalesce(publish_result,'{}'::jsonb) || ${tx.json({ scheduledAt: providerResult.scheduledAt, status: 'scheduled', ...(moved.length > 1 ? { posts: moved } : {}) })}::jsonb,
         updated_at=now() where id=${scheduleId}::uuid and status='scheduled'`;
       if (newDate !== target.publish_date) {
         await tx`update marketing.work_plan_items set scheduled_on=${newDate}::date,version=version+1,updated_at=now() where id=${target.line_id}::uuid`;
         await tx`update marketing.creatives set schedule_day=${newDate}::date where id=${target.creative_id}::uuid`;
       }
       await tx`insert into marketing.publish_logs(schedule_id,platform,status,result,published_by)
-        values(${scheduleId}::uuid,${target.platform_code},'rescheduled',${tx.json({ postId, scheduledAt: providerResult.scheduledAt })},${user.id}::uuid)`;
+        values(${scheduleId}::uuid,${target.platform_code},'rescheduled',${tx.json({ postId, postIds: moved.map(post => post.postId), scheduledAt: providerResult.scheduledAt })},${user.id}::uuid)`;
     });
     return { ok: true, id: scheduleId, status: 'scheduled', scheduledAt: newInstant, message: `تم تغيير موعد ${bulkPublishLabel(target.platform_code)} المجدول دون إنشاء منشور جديد` };
   });
