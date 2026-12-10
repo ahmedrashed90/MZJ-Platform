@@ -15,7 +15,7 @@ export type ReportSection = { platform:string; summary:ReportSummary; campaigns:
 export const emptyMetrics = ():ReportMetrics => ({spend:null,interactions:null});
 export const emptyStat = ():ReportStat => ({customers:0,unqualified:0,qualified:0,sold:0,other:0});
 export const reportKey=(...values:string[])=>JSON.stringify(values);
-export const reportPlatformLabels:Record<string,string>={facebook:'فيسبوك',instagram:'إنستجرام',meta:'Meta — منصات أخرى أو غير محددة',tiktok:'تيك توك',snapchat:'سناب شات',google:'Google Ads',youtube:'يوتيوب',google_mixed:'Google Ads / YouTube',unknown:'منصة غير محددة'};
+export const reportPlatformLabels:Record<string,string>={facebook:'فيسبوك',instagram:'إنستجرام',meta:'Meta — منصات أخرى أو غير محددة',tiktok:'تيك توك',snapchat:'سناب شات',google:'Google Ads',youtube:'يوتيوب',google_mixed:'Google Ads / YouTube',website:'Website — الموقع الإلكتروني',whatsapp:'واتساب',unknown:'منصة غير محددة'};
 export function reportPlatform(code:unknown,name:unknown=''):string {
   for(const v of [code,name]){
     const s=String(v||'').trim().toLowerCase();
@@ -65,7 +65,7 @@ export function buildUnifiedReport(base:ReportBase, metrics:ReportMetricResult[]
   const known=allCampaigns.reduce<{spend:number;interactions:number}>((s,r)=>({spend:s.spend+(r.spend??0),interactions:s.interactions+(r.interactions??0)}),{spend:0,interactions:0});
   const sections:ReportSection[]=[];
   const productPlatform=(p:ReportProduct)=>{const c=base.campaigns.find(c=>c.key===p.key);return c?.provider==='google'?c.platform:p.platform;};
-  const platforms=new Set<string>(base.products.map(productPlatform));
+  const platforms=new Set<string>([...base.products.map(productPlatform),...base.crm.map(r=>r.platform)]);
   // Google campaigns linked to both platforms cannot be split using name or plan budget.
   for(const c of base.campaigns){
     if(c.provider==='meta'){
@@ -77,12 +77,12 @@ export function buildUnifiedReport(base:ReportBase, metrics:ReportMetricResult[]
   for(const platform of [...platforms].sort((a,b)=>Object.keys(reportPlatformLabels).indexOf(a)-Object.keys(reportPlatformLabels).indexOf(b))){
     const pp=base.products.filter(p=>productPlatform(p)===platform);
     const crm=base.crm.filter(r=>r.platform===platform);
-    const campaignRows:ReportDetail[]=[],groups:ReportDetail[]=[],ads:ReportDetail[]=[];
+    const campaignRows:ReportDetail[]=[],groups:ReportDetail[]=[],ads:ReportDetail[]=[],handled=new Set<string>();
     for(const c of base.campaigns){
       const result=results.get(c.key),rows=(result?.rows||[]).filter(r=>c.provider==='meta'?r.platform===platform:platform===c.platform);
       const cc=crm.filter(r=>r.key===c.key),products=pp.filter(p=>p.key===c.key);
       const noMetaBreakdown=c.provider==='meta'&&!(result?.rows||[]).some(r=>r.platform)&&!base.crm.some(r=>r.key===c.key)&&!base.products.some(p=>p.key===c.key);
-      if(c.provider==='meta'?!rows.length&&!cc.length&&!products.length&&!(platform==='meta'&&noMetaBreakdown):c.platform!==platform)continue;
+      if(c.provider==='meta'?(!['facebook','instagram','meta'].includes(platform)||(!rows.length&&!cc.length&&!products.length&&!(platform==='meta'&&noMetaBreakdown))):c.platform!==platform)continue;
       const metric=(groupId:string,adId:string)=>{
         if(!groupId&&!adId&&(c.provider!=='meta'||noMetaBreakdown))return result?.total||emptyMetrics();
         return rows.find(r=>r.groupId===groupId&&r.adId===adId)||emptyMetrics();
@@ -92,7 +92,7 @@ export function buildUnifiedReport(base:ReportBase, metrics:ReportMetricResult[]
         return {key:reportKey(c.key,groupId,adId),name,campaignName:c.name,groupName,productNames:[...new Set(matching.map(p=>p.name))],
           ...reportSummary(metric(groupId,adId),sumStats(cc.filter(r=>(!groupId||r.groupId===groupId)&&(!adId||r.adId===adId))),uniqueProducts(matching))};
       };
-      campaignRows.push(detail('','',c.name,''));
+      handled.add(c.key);campaignRows.push(detail('','',c.name,''));
       const identity=new Map<string,ReportIdentity>();
       const put=(r:ReportIdentity)=>{if(r.groupId||r.adId)identity.set(reportKey(r.groupId,r.adId),r);};
       for(const r of c.identities){if(c.provider!=='meta'||noMetaBreakdown||rows.some(x=>x.groupId===r.groupId&&(!r.adId||x.adId===r.adId))||cc.some(x=>x.groupId===r.groupId&&(!r.adId||x.adId===r.adId))||products.some(x=>x.groupId===r.groupId&&(!r.adId||x.adId===r.adId)))put(r);}
@@ -106,6 +106,13 @@ export function buildUnifiedReport(base:ReportBase, metrics:ReportMetricResult[]
       // Preserve customer counts at less precise levels instead of inventing ad links.
       if(cc.some(r=>!r.groupId))groups.push({...detail('','','عملاء بدون مجموعة موثقة',''),...reportSummary(emptyMetrics(),sumStats(cc.filter(r=>!r.groupId)),0),productNames:[],key:reportKey(c.key,'unresolved_group')});
       for(const g of [...new Set(cc.filter(r=>!r.adId).map(r=>r.groupId))])ads.push({...detail(g,'','عملاء بدون إعلان موثق',identity.get(reportKey(g,''))?.name||'—'),...reportSummary(emptyMetrics(),sumStats(cc.filter(r=>r.groupId===g&&!r.adId)),0),productNames:[],key:reportKey(c.key,g,'unresolved_ad')});
+    }
+    // A CRM-only source (including Website) need not have an advertising member.
+    // Retain its customers in both detail levels without inventing an ad or spend.
+    const independent=crm.filter(r=>!handled.has(r.key));
+    if(independent.length){
+      const detail:ReportDetail={key:reportKey(platform,'crm_only'),name:'عملاء بدون مجموعة موثقة',campaignName:base.plan.name,groupName:'—',productNames:[],...reportSummary(emptyMetrics(),sumStats(independent),0)};
+      groups.push(detail);ads.push({...detail,key:reportKey(platform,'crm_only_ad'),name:'عملاء بدون إعلان موثق'});
     }
     // Google mixed lines live only in the combined section, not in two separate spend totals.
     const unlinked=pp.filter(p=>!p.key||!p.adId).map(p=>p.name);
@@ -136,15 +143,18 @@ export function reportStartDay(value:unknown):string {
   const s=typeof value==='string'?value:'';
   return /^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s?s:'';
 }
-export function eligibleReportCampaigns<T extends {startDate?:string;campaignName:string}>(rows:T[]):T[]{
-  return rows.filter(c=>reportStartDay(c.startDate)>=REPORT_CAMPAIGN_START).sort((a,b)=>b.startDate!.localeCompare(a.startDate!)||a.campaignName.localeCompare(b.campaignName));
+type ReportPeriodEvidence={startDate?:string;endDate?:string;reportActivitySinceNovember?:boolean};
+export function reportCampaignEligible(c:ReportPeriodEvidence){
+  const start=reportStartDay(c.startDate),end=reportStartDay(c.endDate);
+  return start>=REPORT_CAMPAIGN_START||Boolean(start&&end>=REPORT_CAMPAIGN_START)||c.reportActivitySinceNovember===true;
 }
-export function automaticReportPeriod(rows:Array<{startDate?:string}>,today:string){
-  const starts=rows.map(r=>reportStartDay(r.startDate));
-  if(!rows.length||starts.some(d=>!d||d<REPORT_CAMPAIGN_START)||!reportStartDay(today))throw new Error('تاريخ بداية إحدى الحملات غير موثق أو قبل نوفمبر 2026.');
-  const from=starts.sort()[0];
-  if(from>today)throw new Error('الحملة لم تبدأ بعد.');
-  return {from,to:today};
+export function eligibleReportCampaigns<T extends ReportPeriodEvidence & {campaignName:string}>(rows:T[]):T[]{
+  return rows.filter(reportCampaignEligible).sort((a,b)=>(b.startDate||'').localeCompare(a.startDate||'')||a.campaignName.localeCompare(b.campaignName));
+}
+export function automaticReportPeriod(rows:ReportPeriodEvidence[],today:string){
+  if(!rows.length||rows.some(r=>!reportCampaignEligible(r))||!reportStartDay(today)||today<REPORT_CAMPAIGN_START)throw new Error('لا يوجد نشاط موثق للحملة من نوفمبر 2026.');
+  if(rows.every(r=>reportStartDay(r.startDate)>today))throw new Error('الحملة لم تبدأ بعد.');
+  return {from:REPORT_CAMPAIGN_START,to:today};
 }
 /** Non-overlapping inclusive windows for providers that limit a custom range to 365 days. */
 export function reportDateWindows(from:string,to:string){

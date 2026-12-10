@@ -22,7 +22,7 @@ export const PUBLISH_CATALOG_LABELS: Record<PublishCatalogProvider,string> = {
 };
 export type PublishCatalogCampaign = {
   key:string; platform:PublishCatalogProvider; platformName:string; accountId:string; accountName:string;
-  campaignId:string; campaignName:string; objective:string; refreshedAt:string; startDate?:string;
+  campaignId:string; campaignName:string; objective:string; refreshedAt:string; startDate?:string; endDate?:string; reportActivitySinceNovember?:boolean;
 };
 export type PublishCatalogList = {ok:true; rows:PublishCatalogCampaign[]};
 export type PublishCatalogDetails = {ok:true; platform:PublishCatalogProvider; accountId:string; campaignId:string;

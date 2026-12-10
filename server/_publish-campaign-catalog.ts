@@ -1,6 +1,7 @@
 /** Read-only projection of Direct Publish's verified advertising identity catalog.
  * Used exclusively for dashboard publish-preparation selection and validation.
  * No report API, date filter, CRM write, provider write, or live fetch. */
+import {REPORT_CAMPAIGN_START,reportStartDay} from '../shared/marketing-unified-report.js';
 import type {getSql} from './_db.js';
 import {isPublishCatalogProvider, PUBLISH_CATALOG_LABELS, publishCatalogProvider,
   type PublishCatalogCampaign,type PublishCatalogDetails,type PublishCatalogProvider} from '../shared/publish-campaign-catalog.js';
@@ -30,24 +31,29 @@ export async function listPublishCatalog(sql:Sql,filter:unknown){
   // Account display names only from the already saved Direct Publish overview.
   // Identity and membership never depend on overview dates or metrics.
   const [state]=await sql<{ready:boolean}[]>`select to_regclass('marketing.ad_tracking_sync_state') is not null as ready`;
-  const snapshots=state?.ready?await sql<{provider:string;accounts:unknown;campaigns:unknown}[]>`
-    select provider,overview->'accounts' as accounts,overview->'campaigns' as campaigns from marketing.ad_tracking_sync_state
+  const snapshots=state?.ready?await sql<{provider:string;accounts:unknown;campaigns:unknown;period?:unknown;overview_day?:string}[]>`
+    select provider,overview->'accounts' as accounts,overview->'campaigns' as campaigns,overview->'period' as period,overview_day::text from marketing.ad_tracking_sync_state
     where (${platform}='' or provider=${platform}) and overview is not null`:[];
-  const accountNames=new Map<string,string>(),campaignStarts=new Map<string,Set<string>>();
+  const accountNames=new Map<string,string>(),campaignStarts=new Map<string,Set<string>>(),campaignEnds=new Map<string,Set<string>>(),activity=new Set<string>();
   for(const snapshot of snapshots){
     for(const account of Array.isArray(snapshot.accounts)?snapshot.accounts:[]){const id=clean(account?.accountId)||clean(account?.id),name=clean(account?.name);if(id&&name)accountNames.set(JSON.stringify([snapshot.provider,id]),name);}
     for(const c of Array.isArray(snapshot.campaigns)?snapshot.campaigns:[]){
       const account=clean(c?.accountId),id=clean(c?.id),date=clean(c?.startTime).slice(0,10);
-      if(!account||!id||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)continue;
+      if(!account||!id)continue;
       const k=JSON.stringify([snapshot.provider,account.replace(snapshot.provider==='meta'?/^act_/:/^$/,''),id]);
-      const days=campaignStarts.get(k)||new Set<string>();days.add(date);campaignStarts.set(k,days);
+      const record=(map:Map<string,Set<string>>,day:string)=>{if(reportStartDay(day)){const days=map.get(k)||new Set<string>();days.add(day);map.set(k,days);}};
+      record(campaignStarts,date);record(campaignEnds,clean(c?.stopTime).slice(0,10));
+      const period=snapshot.period as {since?:string;until?:string;preset?:string}|null;
+      let from=reportStartDay(period?.since),to=reportStartDay(period?.until);
+      if(!from&&period?.preset==='last_30d'&&reportStartDay(snapshot.overview_day)){to=snapshot.overview_day!;from=new Date(Date.parse(to)-30*86400000).toISOString().slice(0,10);}
+      if(from>=REPORT_CAMPAIGN_START&&to>=from&&c?.hasDelivery===true)activity.add(k);
     }
   }
-  const startDate=(key:string)=>{const dates=campaignStarts.get(key);return dates?.size===1?[...dates][0]:'';};
+  const uniqueDate=(map:Map<string,Set<string>>,key:string)=>{const dates=map.get(key);return dates?.size===1?[...dates][0]:'';};
   const campaigns:PublishCatalogCampaign[]=rows.map(row=>({key:JSON.stringify([row.provider,row.account_id,row.campaign_id]),
     platform:row.provider,platformName:PUBLISH_CATALOG_LABELS[row.provider],accountId:row.account_id,
     accountName:accountNames.get(JSON.stringify([row.provider,row.account_id]))||row.account_id,
-    campaignId:row.campaign_id,campaignName:row.campaign_name||row.campaign_id,objective:row.objective,refreshedAt:row.refreshed_at,startDate:startDate(JSON.stringify([row.provider,row.account_id,row.campaign_id]))}));
+    campaignId:row.campaign_id,campaignName:row.campaign_name||row.campaign_id,objective:row.objective,refreshedAt:row.refreshed_at,startDate:uniqueDate(campaignStarts,JSON.stringify([row.provider,row.account_id,row.campaign_id])),endDate:uniqueDate(campaignEnds,JSON.stringify([row.provider,row.account_id,row.campaign_id])),reportActivitySinceNovember:activity.has(JSON.stringify([row.provider,row.account_id,row.campaign_id]))}));
   return {ok:true as const,rows:campaigns};
 }
 type CatalogRow={campaign_name:string;group_id:string;group_name:string;ad_id:string;ad_name:string;creative_id:string;objective:string;group_conflict:boolean;ad_conflict:boolean};

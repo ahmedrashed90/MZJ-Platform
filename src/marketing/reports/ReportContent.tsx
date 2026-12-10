@@ -61,7 +61,7 @@ export function ReportContent({ base, metrics, loading }: { base: ReportBase; me
       <div className="mr-total-body"><h3>الإجمالي</h3><Summary value={report.total}/><p className="mr-formula">نسبة جودة الحملة = تم البيع ÷ إجمالي عدد العملاء × 100 · جيد: 30% فأكثر · متوسط: 20% إلى أقل من 30% · ضعيف: 10% إلى أقل من 20%</p></div>
     </section>
     {report.sections.map(section => <section className="mr-platform" data-platform={section.platform} key={section.platform}>
-      <header className="mr-platform-header"><h2>{reportPlatformLabels[section.platform] || section.platform}</h2><div className="mr-original-names">{section.campaigns.map(c => <span key={c.key} dir="auto" title={c.name}>{c.name}</span>)}</div></header>
+      <header className="mr-platform-header"><h2>{reportPlatformLabels[section.platform] || section.platform.replace(/^crm:(?:code|name):/, '')}</h2><div className="mr-original-names">{section.campaigns.map(c => <span key={c.key} dir="auto" title={c.name}>{c.name}</span>)}</div></header>
       <div className="mr-platform-body"><h3>تقرير المنصة</h3><Summary value={section.summary}/><DetailTable rows={section.groups} kind="group"/><DetailTable rows={section.ads} kind="ad"/>
         {section.unlinked.length > 0 && <details className="mr-note"><summary>منتجات غير مرتبطة بإعلان ({section.unlinked.length})</summary><p>{section.unlinked.join('، ')}</p></details>}
       </div>

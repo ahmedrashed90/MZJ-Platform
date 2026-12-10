@@ -6,9 +6,11 @@ import {requireUser} from '../_auth.js';
 import {hasPermission} from '../_access-control.js';
 import {marketingStrategyCampaignCreativeLinksReady,marketingStrategyCampaignAdGroupLinksReady} from '../_marketing-workflow-schema.js';
 import {trackingId,trackingProvider,trackingStart} from '../_forward-ad-tracking.js';
-import {projectPublishCatalog,listPublishCatalog} from '../_publish-campaign-catalog.js';
+import {projectPublishCatalog} from '../_publish-campaign-catalog.js';
+import {listReportCatalog} from '../_marketing-report-catalog.js';
+import {WEBSITE_REPORT_TARGET,WEBSITE_REPORT_KEY,WEBSITE_REPORT_NAME} from '../../shared/marketing-report-crm-links.js';
 import {listReportMerges,reportMergesReady,saveReportMerge,deleteReportMerge} from '../_marketing-report-merges.js';
-import {aggregateReportCustomers,automaticReportPeriod,eligibleReportCampaigns,reportStartDay,reportDateWindows,combineReportMetricWindows,emptyMetrics,reportKey,reportPlatform,REPORT_PROVIDER_NAMES,type ReportBase,type ReportPlan,type ReportProduct,type ReportCampaign,type ReportMetricResult,type RawReportCustomer,type ReportSelection} from '../../shared/marketing-unified-report.js';
+import {aggregateReportCustomers,automaticReportPeriod,eligibleReportCampaigns,reportStartDay,reportDateWindows,combineReportMetricWindows,emptyMetrics,reportKey,reportPlatform,REPORT_CAMPAIGN_START,REPORT_PROVIDER_NAMES,type ReportBase,type ReportPlan,type ReportProduct,type ReportCampaign,type ReportMetricResult,type RawReportCustomer,type ReportSelection} from '../../shared/marketing-unified-report.js';
 import {metaUnifiedReportMetrics} from '../_direct-meta.js';
 import {tiktokUnifiedReportMetrics} from '../_direct-tiktok-ads.js';
 import {googleUnifiedReportMetrics} from '../_direct-google-ads.js';
@@ -22,17 +24,19 @@ const saudiDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:
 type Line={lineId:string;productId:string;name:string;platformCode:string;platformName:string;provider:string;accountId:string;campaignId:string;groupId:string;adId:string};
 type Catalog={provider:string;account_id:string;campaign_id:string;campaign_name:string;group_id:string;group_name:string;ad_id:string;ad_name:string;creative_id:string;objective:string;group_conflict:boolean;ad_conflict:boolean};
 async function reportOptions(sql:Sql){
-  const [all,merges,mergeReady,crmLinksReady]=await Promise.all([listPublishCatalog(sql,''),listReportMerges(sql),reportMergesReady(sql),reportCrmLinksReady(sql)]);
+  const [all,merges,mergeReady,crmLinksReady]=await Promise.all([listReportCatalog(sql),listReportMerges(sql),reportMergesReady(sql),reportCrmLinksReady(sql)]);
   const catalog=eligibleReportCampaigns(all.rows),byKey=new Map(catalog.map(c=>[c.key,c]));
   const eligibleMerges=merges.filter(g=>g.memberKeys.every(k=>byKey.has(k))&&byKey.has(g.primaryKey));
   const occupied=new Set(merges.flatMap(g=>g.memberKeys));
   const selections:ReportSelection[]=[...eligibleMerges.map(g=>({id:'merge:'+g.id,name:g.name,kind:'merged' as const,detail:`${g.memberKeys.length} منصات إعلانية`})),
     ...catalog.filter(c=>!occupied.has(c.key)).map(c=>({id:'ad:'+c.key,name:c.campaignName,kind:'campaign' as const,detail:REPORT_PROVIDER_NAMES[c.platform]||c.platformName,provider:c.platform}))];
-  return {ok:true as const,selections,catalog,merges,mergeReady,crmLinksReady,undatedCount:all.rows.filter(c=>!reportStartDay(c.startDate)).length,hiddenMerges:merges.filter(g=>!eligibleMerges.some(m=>m.id===g.id))};
+  selections.push({id:WEBSITE_REPORT_TARGET,name:WEBSITE_REPORT_NAME,kind:'campaign',detail:'CRM · Website',provider:'website'});
+  return {ok:true as const,selections,catalog,merges,mergeReady,crmLinksReady,undatedCount:all.rows.filter(c=>!byKey.has(c.key)&&!reportStartDay(c.startDate)).length,hiddenMerges:merges.filter(g=>!eligibleMerges.some(m=>m.id===g.id))};
 }
 async function reportStructure(sql:Sql,target:string){
   const options=await reportOptions(sql),selection=options.selections.find(s=>s.id===target);
   if(!selection)throw new Error('اختر حملة إعلانية متاحة من نوفمبر 2026 أو أحدث.');
+  if(target===WEBSITE_REPORT_TARGET){const from=REPORT_CAMPAIGN_START,to=saudiDay();return {plan:{id:target,name:selection.name,planNo:'',from,to,products:0},from,to,campaigns:[] as ReportCampaign[],products:[] as ReportProduct[],warnings:['تقرير الموقع من CRM فقط؛ لا توجد قيمة صرف أو تفاعل إعلاني موثق لهذا التقرير.']};}
   const selectedKeys=selection.kind==='merged'?options.merges.find(g=>'merge:'+g.id===target)!.memberKeys:[target.slice(3)];
   const chosen=options.catalog.filter(c=>selectedKeys.includes(c.key));
   if(chosen.length!==selectedKeys.length)throw new Error('إحدى الحملات غير متاحة في مرجع التقارير.');
@@ -94,7 +98,10 @@ async function reportBase(sql:Sql,target:string):Promise<ReportBase>{
       e.verified_account_id as "accountId",e.verified_campaign_id as "campaignId",e.verified_group_id as "groupId",e.verified_ad_id as "adId",e.source_code as "sourceCode",l.status_label as status
     from marketing.ad_tracking_resolved e join crm.leads l on l.id=e.lead_id and not l.is_deleted
     join jsonb_to_recordset(${sql.json(keys)}::jsonb) as k(provider text,"accountId" text,"campaignId" text) on (e.provider,e.verified_account_id,e.verified_campaign_id)=(k.provider,k."accountId",k."campaignId")
-    where e.match_count=1 and e.occurred_at>=${start}::timestamptz and (e.occurred_at at time zone 'Asia/Riyadh')::date between ${structure.from}::date and ${structure.to}::date`:[];
+    where e.match_count=1 and nullif(e.verified_account_id,'') is not null and nullif(e.verified_campaign_id,'') is not null and e.occurred_at>=${start}::timestamptz and e.occurred_at<=now()
+      and (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date between ${REPORT_CAMPAIGN_START}::date and ${structure.to}::date
+      and not exists(select 1 from marketing.ad_tracking_resolved x where x.lead_id=e.lead_id and x.match_count=1 and nullif(x.verified_account_id,'') is not null and nullif(x.verified_campaign_id,'') is not null and x.occurred_at>=${start}::timestamptz and x.occurred_at<=now()
+        and ((x.request_id is not null)::int*-1,x.occurred_at,x.event_key)<((e.request_id is not null)::int*-1,e.occurred_at,e.event_key))`:[];
   const byKey=new Map(structure.campaigns.map(c=>[c.key,c]));
   const customers:RawReportCustomer[]=raw.flatMap(r=>{
     const key=reportKey(r.provider,r.accountId,r.campaignId),c=byKey.get(key);if(!c)return [];
@@ -104,13 +111,13 @@ async function reportBase(sql:Sql,target:string):Promise<ReportBase>{
     return [{leadId:r.leadId,requestId:r.requestId||'',occurredAt:r.occurredAt,eventKey:r.eventKey,key,platform,groupId,adId,status:r.status}];
   });
   if(!start)structure.warnings.push('التتبع الجديد غير مفعّل؛ لا يمكن إسناد العملاء إلى الإعلانات.');
-  if(start&&target.startsWith('merge:')){
-    const legacy=await readLegacyReportCustomers(sql,target.slice(6),start,structure.campaigns);
-    customers.push(...legacy.customers);
-    if(!legacy.ready)structure.warnings.push('ربط حملات CRM القديمة غير مهيأ؛ نفّذ SQL الخاص بربط التقارير.');
-    else if(!legacy.links&&structure.from<=start.slice(0,10))structure.warnings.push('لم يتم اختيار أسماء حملات CRM القديمة لهذا الدمج. استخدم زر ربط الحملات بـ CRM لإضافة العملاء السابقين.');
-    else if(legacy.links)structure.warnings.push(`تمت قراءة ${legacy.links} روابط أسماء ومصادر قديمة من CRM؛ لا تُنسب إلى مجموعة أو إعلان دون تتبع موثق.`);
-  }else if(start&&structure.from<=start.slice(0,10))structure.warnings.push('هذا التقرير يعتمد على التتبع الجديد؛ يمكن ربط أسماء CRM القديمة داخل حملة مدمجة.');
+  const aliasCampaigns=target===WEBSITE_REPORT_TARGET?[{key:WEBSITE_REPORT_KEY,provider:'website',accountId:'crm',campaignId:'website',name:structure.plan.name,platform:'website',objective:'',identities:[]}]:structure.campaigns;
+  const legacy=await readLegacyReportCustomers(sql,target,start,aliasCampaigns);
+  customers.push(...legacy.customers);
+  if(!legacy.ready)structure.warnings.push('ربط حملات CRM يحتاج تهيئة نوفمبر؛ نفّذ SQL الخاص بربط التقارير.');
+  else if(!legacy.links)structure.warnings.push('لم يتم اختيار أسماء حملات CRM لهذا التقرير. استخدم زر ربط الحملات بـ CRM لإضافة العملاء غير المطابقين بالمعرفات.');
+  else structure.warnings.push(`تمت قراءة ${legacy.links} روابط المصدر واسم الحملة واسم السيارة من CRM؛ لا تُنسب إلى مجموعة أو إعلان دون تتبع موثق.`);
+  if(legacy.pending)structure.warnings.push(`${legacy.pending} روابط قديمة تحتاج تحديد اسم السيارة؛ لم تدخل في أعداد العملاء.`);
   structure.warnings.push('حالات العملاء من حقل الحالة الحالي في قاعدة بيانات CRM. الحالات الأخرى تدخل في الإجمالي فقط.');
   return {ok:true,...structure,trackingStart:start,crm:aggregateReportCustomers(customers)};
 }
@@ -145,10 +152,10 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
         if(body.action==='save_merge')return res.status(200).json(await saveReportMerge(sql,{id:str(body.id),primaryKey:str(body.primaryKey),memberKeys:Array.isArray(body.memberKeys)?body.memberKeys.map(str):[]},user.id));
         if(body.action==='delete_merge')return res.status(200).json(await deleteReportMerge(sql,str(body.id)));
         if(body.action==='save_crm_links'){
-          const target=str(body.target);if(!target.startsWith('merge:')||!Array.isArray(body.links))throw new Error('اختر حملة مدمجة وروابط CRM صالحة.');
-          await reportStructure(sql,target);
-          const links=body.links.map((r:Record<string,unknown>)=>({campaignKey:str(r?.campaignKey),sourceKey:str(r?.sourceKey),campaignName:typeof r?.campaignName==='string'?r.campaignName:''}));
-          return res.status(200).json(await saveReportCrmLinks(sql,target.slice(6),links,user.id));
+          const target=str(body.target);if(!target||!Array.isArray(body.links))throw new Error('اختر حملة وروابط CRM صالحة.');
+          if(!(await reportOptions(sql)).selections.some(s=>s.id===target))throw new Error('اختر حملة متاحة.');
+          const links=body.links.map((r:Record<string,unknown>)=>({campaignKey:str(r?.campaignKey),sourceKey:str(r?.sourceKey),campaignName:typeof r?.campaignName==='string'?r.campaignName:'',carName:typeof r?.carName==='string'?r.carName:null}));
+          return res.status(200).json(await saveReportCrmLinks(sql,target,links,user.id));
         }
         return res.status(400).json({ok:false,error:'عملية الدمج غير صالحة'});
       }catch(e){const message=e instanceof Error?e.message:'';return res.status(400).json({ok:false,error:/[\u0600-\u06ff]/.test(message)?message:'تعذر حفظ الدمج؛ تحقق من عدم تكرار الحملة أو نفّذ تهيئة الجداول.'});}
@@ -158,9 +165,8 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
     if(mode==='report')return res.status(200).json(await reportBase(sql,target));
     if(mode==='crm_links'){
       if(!hasPermission(user,'marketing.campaign.edit')&&!hasPermission(user,'platform.superadmin'))return res.status(403).json({ok:false,error:'لا توجد صلاحية لربط الحملات'});
-      if(!target.startsWith('merge:'))throw new Error('اختر حملة مدمجة أولًا.');
-      const s=await reportStructure(sql,target);
-      return res.status(200).json(await reportCrmLinkOptions(sql,target.slice(6),s.campaigns));
+      if(!(await reportOptions(sql)).selections.some(s=>s.id===target))throw new Error('اختر حملة متاحة.');
+      return res.status(200).json(await reportCrmLinkOptions(sql,target));
     }
     if(mode==='metrics'){
       const s=await reportStructure(sql,target),c=s.campaigns.find(c=>c.key===str(req.query.key));
