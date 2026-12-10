@@ -44,16 +44,19 @@ export function qualityLevel(v:number|null){return v===null?'غير متاح':v>
 export type RawReportCustomer = { leadId:string; requestId:string; occurredAt:string; eventKey:string; key:string; platform:string; groupId:string; adId:string; status:string|null; legacy?:boolean };
 /** One customer per selected report. Prefer verified attribution over report-only aliases, then the acquisition with a linked request;
  * among those pick the earliest event, never duplicate a sale across campaigns. */
-export function aggregateReportCustomers(rows:RawReportCustomer[]):ReportCrmRow[]{
+export function selectReportCustomers(rows:RawReportCustomer[]):RawReportCustomer[]{
   const selected=new Map<string,RawReportCustomer>();
   const sorted=[...rows].sort((a,b)=>Number(Boolean(a.legacy))-Number(Boolean(b.legacy))||Number(Boolean(b.requestId))-Number(Boolean(a.requestId))||Date.parse(a.occurredAt)-Date.parse(b.occurredAt)||a.eventKey.localeCompare(b.eventKey));
   for(const r of sorted)if(r.leadId&&!selected.has(r.leadId))selected.set(r.leadId,r);
+  return [...selected.values()];
+}
+export function aggregateReportCustomers(rows:RawReportCustomer[]):ReportCrmRow[]{
   const buckets=new Map<string,ReportCrmRow>();
-  for(const r of selected.values()){
+  for(const r of selectReportCustomers(rows)){
     const k=reportKey(r.key,r.platform,r.groupId,r.adId);
     let b=buckets.get(k);if(!b){b={key:r.key,platform:r.platform,groupId:r.groupId,adId:r.adId,...emptyStat()};buckets.set(k,b);}
     b.customers++;
-    if(r.status==='تم البيع')b.sold++;else if(r.status==='مؤهل')b.qualified++;else if(r.status==='غير مؤهل')b.unqualified++;else b.other++;
+    if(r.status==='تم البيع')b.sold++;else if(r.status==='غير مؤهل')b.unqualified++;else b.qualified++;
   }
   return [...buckets.values()];
 }
@@ -122,19 +125,28 @@ export function buildUnifiedReport(base:ReportBase, metrics:ReportMetricResult[]
   return {total,known,sections,warnings:[...new Set([...base.warnings,...metrics.flatMap(r=>r.warnings)])],missingMetrics:base.campaigns.filter(c=>!results.has(c.key)||results.get(c.key)?.total.spend===null||results.get(c.key)?.incomplete).length};
 }
 
-export type ReportMerge = { id:string; name:string; primaryKey:string; memberKeys:string[] };
-export type ReportSelection = { id:string; name:string; kind:'merged'|'campaign'; from?:string; to?:string; detail:string; provider?:string };
-/** Advertising provider, not placement: Meta and Google must not be counted twice. */
-export function validateReportMerge(primaryKey:string, memberKeys:string[], catalog:Array<{key:string;platform:string;campaignName:string}>, occupied:ReadonlySet<string>){
-  if(!Array.isArray(memberKeys)||memberKeys.length<2||memberKeys.length>4||!memberKeys.includes(primaryKey)||new Set(memberKeys).size!==memberKeys.length)throw new Error('اختر حملة أساسية وحملة إضافية على الأقل، بدون تكرار.');
-  const selected=memberKeys.map(k=>catalog.find(c=>c.key===k));
-  if(selected.some(c=>!c))throw new Error('إحدى الحملات غير موجودة في مرجع النشر المباشر.');
-  const providers=selected.map(c=>c!.platform);
-  if(new Set(providers).size!==providers.length)throw new Error('مسموح بحملة واحدة فقط من كل منصة إعلانية.');
-  if(memberKeys.some(k=>occupied.has(k)))throw new Error('إحدى الحملات مدمجة بالفعل في تقرير آخر.');
-  return {name:selected.find(c=>c!.key===primaryKey)!.campaignName,memberKeys,primaryKey};
+export type ReportMerge = { id:string; name:string; primaryKey:string; memberKeys:string[]; planId:string|null };
+export type ApprovedReportPlan = { id:string; name:string; planNo:string; from:string; to:string };
+export type ReportSelection = { id:string; name:string; kind:'approved'; from:string; to:string; detail:string; planId:string; mergeId?:string };
+/** A plan is the only report identity. Old groups can be adopted only in full. */
+export function validateReportMerge(plan:ApprovedReportPlan|undefined,memberKeys:string[],catalog:Array<{key:string}>,merges:ReportMerge[],existingId:string){
+  if(!plan)throw new Error('اختر حملة معتمدة من الداش بورد.');
+  if(!Array.isArray(memberKeys)||!memberKeys.length||new Set(memberKeys).size!==memberKeys.length)throw new Error('اختر حملة إعلانية واحدة على الأقل بدون تكرار.');
+  if(memberKeys.some(k=>!catalog.some(c=>c.key===k)))throw new Error('إحدى الحملات غير موجودة في مرجع النشر المباشر.');
+  const existing=merges.find(g=>g.planId===plan.id);
+  if((existing?.id||'')!==existingId)throw new Error('تغير الدمج؛ أعد تحميل القائمة.');
+  const adopted=merges.filter(g=>g.id!==existingId&&g.memberKeys.some(k=>memberKeys.includes(k)));
+  if(adopted.some(g=>g.planId))throw new Error('إحدى الحملات مدمجة في حملة معتمدة أخرى.');
+  if(adopted.some(g=>g.memberKeys.some(k=>!memberKeys.includes(k))))throw new Error('اختر كامل الدمج السابق لنقل ارتباطاته دون فقد أو تجزئة.');
+  return {name:plan.name,planId:plan.id,memberKeys,primaryKey:existing&&memberKeys.includes(existing.primaryKey)?existing.primaryKey:memberKeys[0],adopted};
 }
-
+/** Inclusive overlap; no guessed date or fixed monthly boundaries. */
+export function fundingReportPeriod(plan:{from:string;to:string},from:string,to:string){
+  const a=reportStartDay(plan.from),b=reportStartDay(plan.to);
+  if(!a||!b||b<a)return null;
+  const start=[a,from,REPORT_CAMPAIGN_START].sort().at(-1)!,end=[b,to].sort()[0];
+  return start<=end?{from:start,to:end}:null;
+}
 /** Reporting eligibility only: campaign start as returned by Direct Publish, never the last sync date or title. */
 export const REPORT_CAMPAIGN_START='2026-11-01';
 export const REPORT_PROVIDERS=['meta','tiktok','snapchat','google'] as const;

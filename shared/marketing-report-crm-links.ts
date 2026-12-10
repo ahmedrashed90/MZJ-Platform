@@ -28,7 +28,7 @@ export function legacySourceProvider(platform:string):string {
 }
 /** Anchor is a storage member only, not evidence of an ad or placement. */
 export function legacyAnchor<T extends Pick<ReportCampaign,'key'|'provider'>>(campaigns:T[],platform:string,primaryKey?:string){
-  return campaigns.find(c=>c.provider===legacySourceProvider(platform))||campaigns.find(c=>c.key===primaryKey)||campaigns[0];
+  return campaigns.find(c=>c.key===primaryKey&&c.provider===legacySourceProvider(platform))||campaigns.find(c=>c.provider===legacySourceProvider(platform))||campaigns.find(c=>c.key===primaryKey)||campaigns[0];
 }
 export function validateLegacyCrmLinks(links:LegacyCrmLink[],campaigns:Pick<ReportCampaign,'key'|'provider'>[],options:LegacyCrmOption[],existing:LegacyCrmLink[],primaryKey?:string):LegacyCrmLink[] {
   if(!Array.isArray(links)||links.length>500)throw new Error('عدد روابط CRM غير صالح.');
@@ -44,7 +44,7 @@ export function validateLegacyCrmLinks(links:LegacyCrmLink[],campaigns:Pick<Repo
     // Old ambiguous pairs are retained for review, never used to count customers.
     if(link.carName===null&&!saved)throw new Error('حدد اسم السيارة لتأكيد الربط.');
     const platform=option?.platform||legacySourcePlatform(link.sourceKey,'',link.campaignName);
-    const anchor=legacyAnchor(campaigns,platform,primaryKey);
+    const anchor=campaigns.find(c=>c.key===saved?.campaignKey)||legacyAnchor(campaigns,platform,primaryKey);
     if(!anchor)throw new Error('الحملة غير موجودة.');
     if(anchor.key===WEBSITE_REPORT_KEY&&platform!=='website')throw new Error('تقرير الموقع مخصص لمصدر Website فقط.');
     return {...link,campaignKey:anchor.key};

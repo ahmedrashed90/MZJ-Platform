@@ -36,7 +36,7 @@ function verifyCampaignPicker(){
  const jsx=(type,props)=>({type,props:props||{}});
  const icons=new Proxy({}, {get:(_,key)=>String(key)});
  const picker=createLoader(root,{'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},'@phosphor-icons/react':icons,'./CampaignMergeDialog':{providerNames:{meta:'Meta',tiktok:'TikTok',snapchat:'Snapchat',google:'Google Ads'}}})('src/marketing/reports/MarketingReportCampaignPicker.tsx').MarketingReportCampaignPicker;
- const choices=[{id:'merge:one',name:'Merged',kind:'merged',detail:'2 platforms'},...['meta','tiktok','snapchat','google','website'].map(provider=>({id:'ad:'+provider,name:provider==='meta'||provider==='google'?'Same campaign':provider,kind:'campaign',detail:provider,provider}))];
+ const choices=[{id:'plan:one',name:'Approved One',kind:'approved',detail:'2026-11-15 — 2026-12-20'},{id:'plan:two',name:'Same campaign',kind:'approved',detail:'2026-11-01 — 2026-12-01'},{id:'plan:three',name:'Same campaign',kind:'approved',detail:'2026-11-15 — 2026-12-20'},{id:'plan:four',name:'Website',kind:'approved',detail:'2026-11-15 — 2026-12-20'}];
  const find=(node,predicate)=>{if(node==null||typeof node!=='object')return [];if(Array.isArray(node))return node.flatMap(n=>find(n,predicate));return [...(predicate(node)?[node]:[]),...find(node.props?.children,predicate)];};
  const byClass=(tree,cls)=>find(tree,n=>String(n.props?.className||'').split(' ').includes(cls));
  const labels=tree=>find(tree,n=>n.type==='strong').flatMap(n=>n.props.children);
@@ -44,16 +44,16 @@ function verifyCampaignPicker(){
  const render=()=>{cursor=0;return picker({options:choices,value,onChange:id=>{changes.push(id);value=id;},loading:false,disabled,optionLabel:c=>c.name});};
  let tree=render();assert.equal(find(tree,n=>n.type==='select').length,0,'native select was replaced');
  byClass(tree,'mr-campaign-picker-trigger')[0].props.onClick();tree=render();
- assert.equal(byClass(tree,'mr-campaign-group').length,6,'merged, all four ad providers and Website are retained');
- const rows=byClass(tree,'mr-campaign-option');assert.equal(rows.length,choices.length,'one row per campaign ID');assert.equal(labels(tree).filter(n=>n==='Same campaign').length,2,'identical names on different providers stay independently selectable');
+ assert.equal(byClass(tree,'mr-campaign-group').length,0,'approved plans are not grouped by providers');
+ const rows=byClass(tree,'mr-campaign-option');assert.equal(rows.length,choices.length,'one row per campaign ID');assert.equal(labels(tree).filter(n=>n==='Same campaign').length,2,'identical names on different plans stay independently selectable');
  const search=find(tree,n=>n.type==='input'&&n.props.type==='search')[0];assert(search);search.props.onChange({target:{value:'same campaign'}});tree=render();
  assert.equal(byClass(tree,'mr-campaign-option').length,2,'case-insensitive search');
- byClass(tree,'mr-campaign-option')[1].props.onClick();tree=render();assert.equal(value,'ad:google');assert.equal(changes.length,1);assert.equal(byClass(tree,'mr-campaign-picker-popup').length,0,'choosing closes the popup');
+ byClass(tree,'mr-campaign-option')[1].props.onClick();tree=render();assert.equal(value,'plan:three');assert.equal(changes.length,1);assert.equal(byClass(tree,'mr-campaign-picker-popup').length,0,'choosing closes the popup');
  byClass(tree,'mr-campaign-picker-trigger')[0].props.onClick();tree=render();assert.equal(byClass(tree,'mr-campaign-option').length,choices.length,'search clears after selection');assert.equal(byClass(tree,'mr-campaign-option').filter(n=>String(n.props.className).includes(' active')).length,1);
- const website=byClass(tree,'mr-campaign-option').find(n=>labels(n).includes('website'));assert(website);website.props.onClick();tree=render();assert.equal(value,'ad:website');
- byClass(tree,'mr-campaign-clear')[0].props.onClick();tree=render();assert.equal(value,'');assert.equal(byClass(tree,'mr-campaign-current').length,0);
+ const website=byClass(tree,'mr-campaign-option').find(n=>labels(n).includes('Website'));assert(website);website.props.onClick();tree=render();assert.equal(value,'plan:four');
+ byClass(tree,'mr-campaign-clear')[0].props.onClick();tree=render();assert.equal(value,'');assert.equal(byClass(tree,'mr-campaign-clear').length,0);
  disabled=true;tree=render();assert.equal(byClass(tree,'mr-campaign-picker-trigger')[0].props.disabled,true);
- console.log('PASS marketing report campaign picker: exact IDs, provider groups, Website, duplicate names, search, selection and clear.');
+ console.log('PASS marketing report campaign picker: approved plan IDs, no provider groups, duplicate names, search, selection and clear.');
 }
 const writes=[];
 (async()=>{
@@ -81,12 +81,16 @@ const writes=[];
  const oldRows=[old('a',f,'تم البيع'),old('b',f,'غير مؤهل'),old('c',i,'مؤهل'),old('d',s,'عميل جديد'),old('e',t,'مؤجل','2026-12-10T10:00:00Z'),old('outside',h,'تم البيع')];
  const read=scriptedSql([ready,listed,{match:'from marketing.report_campaign_crm_links b join crm.leads l',rows:oldRows,check:(v,q)=>{assert(v.includes(start));assert(v.includes('2026-11-01'));assert(q.includes('l.status_label as status'));assert(q.includes("coalesce(l.car_name,'')=b.crm_car_name"));assert(q.includes('not l.is_deleted'));assert(q.includes('not exists(select 1 from marketing.ad_tracking_resolved'));}}]);
  const legacy=await readLegacyReportCustomers(read,target,start,campaigns);read.assertDone();assert.equal(legacy.pending,1);assert.equal(legacy.customers.length,5);assert(legacy.customers.every(x=>!x.groupId&&!x.adId&&x.legacy));assert(!legacy.customers.some(x=>x.leadId==='outside'));
+ const meta2=reportKey('meta','m','c2'),second={...campaigns[0],key:meta2,campaignId:'c2'},secondLink={...f,campaignKey:meta2};
+ assert.equal(validateLegacyCrmLinks([secondLink],[...campaigns,second],opts,[secondLink],meta)[0].campaignKey,meta2);
+ assert.equal(legacyReportCustomers([old('saved',secondLink,'مؤجل')],[secondLink],[...campaigns,second])[0].key,meta2);
+ const periodRead=scriptedSql([ready,listed,{match:'from marketing.report_campaign_crm_links b join crm.leads l',rows:[],check:v=>{assert(v.includes('2027-02-15'));assert(v.includes('2027-03-20'));}}]);await readLegacyReportCustomers(periodRead,target,start,campaigns,undefined,undefined,{from:'2027-02-15',to:'2027-03-20'});periodRead.assertDone();
  const verified={leadId:'a',requestId:'',occurredAt:'2026-12-09T14:03:00Z',eventKey:'new',key:meta,platform:'facebook',groupId:'g',adId:'a',status:'تم البيع'};
  const crm=aggregateReportCustomers([...legacy.customers,verified]);assert.equal(crm.reduce((n,r)=>n+r.customers,0),5);assert.equal(crm.find(r=>r.adId==='a').sold,1);
  const base={ok:true,plan:{id:target,name:'Merged',planNo:'',from:'2026-11-01',to:'2026-12-10',products:0},from:'2026-11-01',to:'2026-12-10',trackingStart:start,campaigns,products:[],crm,warnings:[]};
  const metric=(platform,spend)=>({platform,groupId:'',adId:'',name:'',spend,interactions:100});
  const report=buildUnifiedReport(base,[{key:meta,total:{spend:300,interactions:200},rows:[metric('facebook',200),metric('instagram',100)],warnings:[],incomplete:false},{key:snap,total:{spend:100,interactions:100},rows:[],warnings:[],incomplete:false}]);
- assert.equal(report.total.customers,5);assert.equal(report.total.sold,1);assert.equal(report.total.unqualified,1);assert.equal(report.total.qualified,1);assert.equal(report.total.other,2);assert.equal(report.total.cpl,80);assert.equal(report.total.quality,20);
+ assert.equal(report.total.customers,5);assert.equal(report.total.sold,1);assert.equal(report.total.unqualified,1);assert.equal(report.total.qualified,3);assert.equal(report.total.other,0);assert.equal(report.total.cpl,80);assert.equal(report.total.quality,20);
  assert.deepEqual(report.sections.map(r=>[r.platform,r.summary.customers,r.summary.cpl]),[['facebook',2,100],['instagram',1,100],['tiktok',1,null],['snapchat',1,100]]);
  for(const p of report.sections){assert.equal(p.groups.reduce((n,r)=>n+r.customers,0),p.summary.customers);assert.equal(p.ads.reduce((n,r)=>n+r.customers,0),p.summary.customers);}
  const websiteCampaign={key:WEBSITE_REPORT_KEY,provider:'website',accountId:'crm',campaignId:'website',name:'Website',platform:'website',objective:'',identities:[]};

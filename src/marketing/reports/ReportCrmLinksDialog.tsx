@@ -63,7 +63,7 @@ export function ReportCrmLinksDialog({ selection, onClose, onSaved }: { selectio
     <section className="mr-dialog mr-crm-dialog" role="dialog" aria-modal="true" aria-labelledby="mr-crm-links-title" onClick={e=>e.stopPropagation()}>
       <header><h2 id="mr-crm-links-title">ربط الحملات بـ CRM</h2><button type="button" className="mr-close" aria-label="إغلاق" disabled={busy} onClick={onClose}><X size={19}/></button></header>
       <div className="mr-primary-field"><small>الحملة المختارة</small><h3 dir="auto">{selection.name}</h3></div>
-      <p className="mr-dialog-hint">العملاء من 1 نوفمبر 2026. الربط للتقارير فقط؛ التتبع الموثق له الأولوية. الاختيار الجماعي يحفظ التطابقات الدقيقة المعروضة فقط، ولا يغير البيانات أو يضيف أسماء مستقبلية تلقائيًا.</p>
+      <p className="mr-dialog-hint">العملاء داخل فترة التمويل ({selection.from} — {selection.to}) ومن 1 نوفمبر 2026 فصاعدًا. الربط للتقارير فقط؛ التتبع الموثق له الأولوية. الاختيار الجماعي يحفظ التطابقات الدقيقة المعروضة فقط، ولا يغير البيانات أو يضيف أسماء مستقبلية تلقائيًا.</p>
       {loading&&<p role="status" className="mr-progress">جاري تحميل بيانات CRM…</p>}
       {data&&!data.ready&&<p className="mr-alert">تهيئة ربط تقارير CRM غير مكتملة. نفّذ ملف SQL الخاص بربط نوفمبر.</p>}
       {data?.ready&&<>

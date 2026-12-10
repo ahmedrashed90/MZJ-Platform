@@ -3,9 +3,9 @@ import type {VercelRequest,VercelResponse} from '@vercel/node';
 import {getSql} from '../_db.js';
 import {requireUser} from '../_auth.js';
 import {hasPermission} from '../_access-control.js';
-import {reportOptions,reportStructure,reportBase} from '../_marketing-report-data.js';
+import {reportOptions,reportStructure,reportBase,saudiDay} from '../_marketing-report-data.js';
 import {saveReportMerge,deleteReportMerge} from '../_marketing-report-merges.js';
-import {reportDateWindows,combineReportMetricWindows,emptyMetrics,type ReportCampaign,type ReportMetricResult} from '../../shared/marketing-unified-report.js';
+import {reportDateWindows,combineReportMetricWindows,emptyMetrics,fundingReportPeriod,REPORT_CAMPAIGN_START,type ReportCampaign,type ReportMetricResult} from '../../shared/marketing-unified-report.js';
 import {metaUnifiedReportMetrics} from '../_direct-meta.js';
 import {tiktokUnifiedReportMetrics} from '../_direct-tiktok-ads.js';
 import {googleUnifiedReportMetrics} from '../_direct-google-ads.js';
@@ -15,6 +15,7 @@ import {withAdSyncDeadline} from '../_ad-sync-deadline.js';
 type Sql=ReturnType<typeof getSql>;
 const str=(v:unknown)=>typeof v==='string'?v.trim():'';
 async function campaignMetrics(sql:Sql,c:ReportCampaign,from:string,to:string):Promise<ReportMetricResult>{
+  if(from>to)return {key:c.key,total:emptyMetrics(),rows:[],warnings:['فترة التمويل لم تبدأ ضمن نطاق التقرير.'],incomplete:true};
   try{
     return await withAdSyncDeadline(85_000,async()=>{
       const parts:ReportMetricResult[]=[];
@@ -42,13 +43,16 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
       if(!hasPermission(user,'marketing.campaign.edit')&&!hasPermission(user,'platform.superadmin'))return res.status(403).json({ok:false,error:'لا توجد صلاحية لتعديل دمج الحملات'});
       const body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};
       try{
-        if(body.action==='save_merge')return res.status(200).json(await saveReportMerge(sql,{id:str(body.id),primaryKey:str(body.primaryKey),memberKeys:Array.isArray(body.memberKeys)?body.memberKeys.map(str):[]},user.id));
+        if(body.action==='save_merge')return res.status(200).json(await saveReportMerge(sql,{id:str(body.id),planId:str(body.planId),memberKeys:Array.isArray(body.memberKeys)?body.memberKeys.map(str):[]},user.id));
         if(body.action==='delete_merge')return res.status(200).json(await deleteReportMerge(sql,str(body.id)));
         if(body.action==='save_crm_links'){
           const target=str(body.target);if(!target||!Array.isArray(body.links))throw new Error('اختر حملة وروابط CRM صالحة.');
-          if(!(await reportOptions(sql)).selections.some(s=>s.id===target))throw new Error('اختر حملة متاحة.');
+          const selection=(await reportOptions(sql)).selections.find(s=>s.id===target);
+          if(!selection?.mergeId)throw new Error('ادمج الحملات الإعلانية مع الحملة المعتمدة أولًا.');
           const links=body.links.map((r:Record<string,unknown>)=>({campaignKey:str(r?.campaignKey),sourceKey:str(r?.sourceKey),campaignName:typeof r?.campaignName==='string'?r.campaignName:'',carName:typeof r?.carName==='string'?r.carName:null}));
-          return res.status(200).json(await saveReportCrmLinks(sql,target,links,user.id));
+          const period=fundingReportPeriod(selection,REPORT_CAMPAIGN_START,saudiDay());
+          if(!period)throw new Error('لا توجد فترة تمويل بدأت ضمن نطاق التقرير.');
+          return res.status(200).json(await saveReportCrmLinks(sql,'merge:'+selection.mergeId,links,user.id,period,selection.planId));
         }
         return res.status(400).json({ok:false,error:'عملية الدمج غير صالحة'});
       }catch(e){const message=e instanceof Error?e.message:'';return res.status(400).json({ok:false,error:/[\u0600-\u06ff]/.test(message)?message:'تعذر حفظ الدمج؛ تحقق من عدم تكرار الحملة أو نفّذ تهيئة الجداول.'});}
@@ -58,8 +62,11 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
     if(mode==='report')return res.status(200).json(await reportBase(sql,target));
     if(mode==='crm_links'){
       if(!hasPermission(user,'marketing.campaign.edit')&&!hasPermission(user,'platform.superadmin'))return res.status(403).json({ok:false,error:'لا توجد صلاحية لربط الحملات'});
-      if(!(await reportOptions(sql)).selections.some(s=>s.id===target))throw new Error('اختر حملة متاحة.');
-      return res.status(200).json(await reportCrmLinkOptions(sql,target));
+      const selection=(await reportOptions(sql)).selections.find(s=>s.id===target);
+          if(!selection?.mergeId)throw new Error('ادمج الحملات الإعلانية مع الحملة المعتمدة أولًا.');
+      const period=fundingReportPeriod(selection,REPORT_CAMPAIGN_START,saudiDay());
+      if(!period)throw new Error('لا توجد فترة تمويل بدأت ضمن نطاق التقرير.');
+      return res.status(200).json(await reportCrmLinkOptions(sql,'merge:'+selection.mergeId,period));
     }
     if(mode==='metrics'){
       const s=await reportStructure(sql,target),c=s.campaigns.find(c=>c.key===str(req.query.key));

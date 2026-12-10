@@ -1,155 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CaretDown, CheckCircle, MagnifyingGlass, MegaphoneSimple, X } from '@phosphor-icons/react';
-import { REPORT_PROVIDERS, type ReportSelection } from '../../../shared/marketing-unified-report';
-import { providerNames } from './CampaignMergeDialog';
+import { CaretDown, CheckCircle, MagnifyingGlass, X } from '@phosphor-icons/react';
+import type { ReportSelection } from '../../../shared/marketing-unified-report';
 
-type Props = {
-  options: ReportSelection[];
-  value: string;
-  onChange: (id: string) => void;
-  loading: boolean;
-  disabled: boolean;
-  optionLabel: (selection: ReportSelection) => string;
-};
-
-type Group = { id: string; title: string; items: ReportSelection[] };
-
-export function MarketingReportCampaignPicker({ options, value, onChange, loading, disabled, optionLabel }: Props) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const panelRef = useRef<HTMLDivElement>(null);
-  const selected = useMemo(() => options.find(option => option.id === value) ?? null, [options, value]);
-
-  const groups = useMemo<Group[]>(() => {
-    const term = search.trim().toLocaleLowerCase('ar');
-    const filtered = !term
-      ? options
-      : options.filter(option => `${optionLabel(option)} ${option.name} ${option.detail}`.toLocaleLowerCase('ar').includes(term));
-    return ['merged', ...REPORT_PROVIDERS, 'website']
-      .map(provider => {
-        const items = filtered.filter(option => provider === 'merged'
-          ? option.kind === 'merged'
-          : option.provider === provider);
-        if (!items.length) return null;
-        return {
-          id: provider,
-          title: provider === 'merged'
-            ? 'الحملات المدمجة'
-            : provider === 'website'
-              ? 'الموقع الإلكتروني (Website)'
-              : providerNames[provider as keyof typeof providerNames],
-          items,
-        } satisfies Group;
-      })
-      .filter((group): group is Group => !!group);
-  }, [options, optionLabel, search]);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: PointerEvent) => {
-      if (panelRef.current && !panelRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', escape);
-    return () => {
-      document.removeEventListener('pointerdown', close);
-      document.removeEventListener('keydown', escape);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!disabled) return;
-    setOpen(false);
-  }, [disabled]);
-
-  const visibleCount = groups.reduce((sum, group) => sum + group.items.length, 0);
-  const summary = selected ? optionLabel(selected) : loading ? 'جاري تحميل الحملات…' : 'اختر الحملة بالاسم';
-
-  return <div className="mr-campaign-picker" ref={panelRef}>
-    <label htmlFor="mr-campaign-picker-trigger"><span>الحملة الإعلانية</span></label>
-    <button
-      id="mr-campaign-picker-trigger"
-      type="button"
-      className="mr-campaign-picker-trigger"
-      disabled={disabled}
-      aria-expanded={open}
-      aria-controls="mr-campaign-picker-popup"
-      onClick={() => setOpen(value => !value)}
-    >
-      <span className="mr-campaign-picker-trigger-content">
-        <strong dir="auto">{summary}</strong>
-        <small>{selected ? selected.detail : `${options.length.toLocaleString('en-US')} حملة متاحة`}</small>
-      </span>
-      <CaretDown size={16} />
-    </button>
-
-    {selected && <div className="mr-campaign-current" aria-label="الحملة المختارة حالياً">
-      <div className="mr-campaign-current-text">
-        <span><MegaphoneSimple size={15} /> الحملة المختارة</span>
-        <strong dir="auto">{optionLabel(selected)}</strong>
-        <small>{selected.detail}</small>
-      </div>
-      <button type="button" className="mr-campaign-clear" onClick={() => onChange('')}>
-        <X size={14} /> مسح الاختيار
+type Props = { options:ReportSelection[]; value:string; onChange:(id:string)=>void; loading:boolean; disabled:boolean; optionLabel:(selection:ReportSelection)=>string };
+export function MarketingReportCampaignPicker({options,value,onChange,loading,disabled,optionLabel}:Props){
+  const [open,setOpen]=useState(false),[search,setSearch]=useState('');
+  const panel=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
+  const selected=options.find(o=>o.id===value);
+  const visible=useMemo(()=>options.filter(o=>`${o.name} ${o.detail}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())),[options,search]);
+  useEffect(()=>{
+    if(!open)return;
+    const close=(event:PointerEvent)=>{if(panel.current&&!panel.current.contains(event.target as Node))setOpen(false);};
+    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);trigger.current?.focus();}};
+    document.addEventListener('pointerdown',close);document.addEventListener('keydown',escape);
+    return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',escape);};
+  },[open]);
+  useEffect(()=>{if(disabled)setOpen(false);},[disabled]);
+  return <div className="mr-campaign-picker" ref={panel}>
+    <label htmlFor="mr-campaign-picker-trigger">الحملة الإعلانية</label>
+    <div className="mr-campaign-control">
+      <button ref={trigger} type="button" id="mr-campaign-picker-trigger" className="mr-campaign-picker-trigger" disabled={disabled} aria-expanded={open} aria-controls="mr-campaign-picker-popup" onClick={()=>{setSearch('');setOpen(v=>!v);}}>
+        <span className="mr-campaign-picker-trigger-content"><strong dir="auto">{selected?optionLabel(selected):loading?'جاري تحميل الحملات…':'اختر الحملة المعتمدة'}</strong><small>{selected?selected.detail:`${options.length} حملة معتمدة`}</small></span><CaretDown size={16}/>
       </button>
-    </div>}
-
-    {open && <div id="mr-campaign-picker-popup" className="mr-campaign-picker-popup" role="group" aria-label="اختيار الحملة الإعلانية">
-      <div className="mr-campaign-picker-top">
-        <label className="mr-campaign-search">
-          <MagnifyingGlass size={17} />
-          <input
-            autoFocus
-            type="search"
-            value={search}
-            onChange={event => setSearch(event.target.value)}
-            placeholder="ابحث باسم الحملة"
-            aria-label="ابحث باسم الحملة"
-          />
-        </label>
-        <div className="mr-campaign-picker-stats">
-          <strong>{visibleCount.toLocaleString('en-US')}</strong>
-          <small>حملة مطابقة</small>
-        </div>
-      </div>
-
-      <div className="mr-campaign-groups">
-        {groups.length ? groups.map(group => <section key={group.id} className="mr-campaign-group">
-          <header>
-            <strong>{group.title}</strong>
-            <small>{group.items.length.toLocaleString('en-US')} حملة</small>
-          </header>
-          <div className="mr-campaign-group-list">
-            {group.items.map(option => {
-              const active = option.id === value;
-              return <button
-                type="button"
-                key={option.id}
-                className={`mr-campaign-option${active ? ' active' : ''}`}
-                onClick={() => {
-                  onChange(option.id);
-                  setOpen(false);
-                  setSearch('');
-                }}
-              >
-                <span className="mr-campaign-option-text">
-                  <strong dir="auto">{optionLabel(option)}</strong>
-                  <small>{option.detail}</small>
-                </span>
-                {active ? <span className="mr-campaign-option-check"><CheckCircle size={16} /> مختارة</span> : null}
-              </button>;
-            })}
-          </div>
-        </section>) : <p className="mr-campaign-empty">لا توجد حملات مطابقة للبحث الحالي.</p>}
-      </div>
-
-      <div className="mr-campaign-picker-bottom">
-        <small>تم الاحتفاظ بنفس المنطق والبيانات، مع تحسين واجهة الاختيار فقط.</small>
-        <button type="button" className="mr-primary" onClick={() => setOpen(false)}>إغلاق</button>
-      </div>
+      {selected&&<button type="button" className="mr-campaign-clear" aria-label="مسح الاختيار" title="مسح الاختيار" onClick={()=>{setOpen(false);onChange('');}} disabled={disabled}><X size={18}/></button>}
+    </div>
+    {open&&<div id="mr-campaign-picker-popup" className="mr-campaign-picker-popup" role="group" aria-label="الحملات المعتمدة">
+      <div className="mr-campaign-picker-top"><label className="mr-campaign-search"><MagnifyingGlass size={17}/><input autoFocus type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="ابحث باسم الحملة" aria-label="ابحث باسم الحملة"/></label><span className="mr-campaign-picker-stats"><strong>{visible.length}</strong><small>حملة</small></span></div>
+      <div className="mr-campaign-groups"><div className="mr-campaign-group-list">{visible.length?visible.map(o=><button key={o.id} type="button" className={`mr-campaign-option${o.id===value?' active':''}`} aria-pressed={o.id===value} onClick={()=>{setOpen(false);setSearch('');onChange(o.id);trigger.current?.focus();}}><span className="mr-campaign-option-text"><strong dir="auto">{optionLabel(o)}</strong><small>{o.detail}</small></span>{o.id===value&&<CheckCircle size={18}/>}</button>):<p className="mr-campaign-empty">لا توجد حملات مطابقة.</p>}</div></div>
     </div>}
   </div>;
 }

@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowClockwise, ChartBar, FilePdf, GitMerge, LinkSimple } from '@phosphor-icons/react';
+import { ChartBar, FilePdf, GitMerge, LinkSimple } from '@phosphor-icons/react';
 import { useAuth } from '../../auth/AuthContext';
 import { hasPermission } from '../../systemAccess';
 import { marketingFetch, marketingQuery } from '../api';
-import { emptyMetrics, type ReportBase, type ReportMerge, type ReportMetricResult, type ReportSelection } from '../../../shared/marketing-unified-report';
+import { emptyMetrics, type ApprovedReportPlan, type ReportBase, type ReportMerge, type ReportMetricResult, type ReportSelection } from '../../../shared/marketing-unified-report';
 import type { PublishCatalogCampaign } from '../../../shared/publish-campaign-catalog';
-import { CampaignMergeDialog, REPORTS_API, campaignOptionName } from './CampaignMergeDialog';
+import { CampaignMergeDialog, REPORTS_API } from './CampaignMergeDialog';
 import { ReportCrmLinksDialog } from './ReportCrmLinksDialog';
 import { ReportContent, printMarketingReport } from './ReportContent';
 import { MarketingReportCampaignPicker } from './MarketingReportCampaignPicker';
 import './marketingReports.css';
 
-type ReportOptions = { selections: ReportSelection[]; catalog: PublishCatalogCampaign[]; merges: ReportMerge[]; mergeReady: boolean; crmLinksReady: boolean; undatedCount: number; hiddenMerges: ReportMerge[]; websiteMigrationPending: boolean };
+type ReportOptions = { selections: ReportSelection[]; plans:ApprovedReportPlan[]; catalog: PublishCatalogCampaign[]; merges: ReportMerge[]; mergeReady: boolean; crmLinksReady: boolean; undatedCount: number; hiddenMerges: ReportMerge[]; websiteMigrationPending: boolean };
 
 export function MarketingReportsPage() {
   const { user } = useAuth();
@@ -30,10 +30,11 @@ export function MarketingReportsPage() {
   const optionGeneration = useRef(0);
   const printRef = useRef<HTMLDivElement>(null);
   const selection = options?.selections.find(s => s.id === selectionId);
-  const selectedMerge = options?.merges.find(m => `merge:${m.id}` === selectionId);
+  const selectedMerge = options?.merges.find(m => m.planId === selection?.planId);
 
   function select(id: string) {
     generation.current++; setSelectionId(id); setBase(null); setMetrics([]); setLoading(false); setProgress(''); setError('');
+    if(id)void showReport(id);
   }
   async function refreshOptions(next?: string) {
     const run = ++optionGeneration.current;
@@ -48,12 +49,12 @@ export function MarketingReportsPage() {
   }
   useEffect(() => { void refreshOptions(); return () => { generation.current++; optionGeneration.current++; }; }, []);
 
-  async function showReport() {
-    if (!selection) return;
+  async function showReport(id=selectionId) {
+    if (!id) return;
     const run = ++generation.current;
     setLoading(true); setError(''); setBase(null); setMetrics([]); setProgress('جاري قراءة الحملة وحالات العملاء…');
     try {
-      const params = { target: selectionId };
+      const params = { target: id };
       const data = await marketingFetch<ReportBase>(REPORTS_API + marketingQuery({ ...params, mode: 'report' }));
       if (run !== generation.current) return;
       setBase(data);
@@ -70,15 +71,11 @@ export function MarketingReportsPage() {
     } catch (e) { if (run === generation.current) setError(e instanceof Error ? e.message : 'تعذر عرض التقرير'); }
     finally { if (run === generation.current) { setLoading(false); setProgress(''); } }
   }
-  function optionLabel(s: ReportSelection) {
-    const row = options?.catalog.find(c => `ad:${c.key}` === s.id);
-    return row ? campaignOptionName(row, options!.catalog) : s.name;
-  }
   return <main dir="rtl" className="mr-page">
     <header className="mr-page-header"><h1><ChartBar size={25}/> التقارير</h1><div className="mr-actions">
       {canMerge && <button type="button" disabled={!options?.mergeReady || loading || optionsLoading} onClick={() => setEditor({ merge: null })}><GitMerge size={17}/> دمج الحملات</button>}
       {canMerge && selectedMerge && <button type="button" disabled={loading || optionsLoading} onClick={() => setEditor({ merge: selectedMerge })}>تعديل / فك الدمج</button>}
-      {canMerge && <button type="button" disabled={!selection || !options?.crmLinksReady || loading || optionsLoading} title={!selection ? 'اختر حملة أولًا' : !options?.crmLinksReady ? 'نفّذ تهيئة ربط CRM' : undefined} onClick={() => setCrmEditor(true)}><LinkSimple size={17}/> ربط الحملات بـ CRM</button>}
+      {canMerge && <button type="button" disabled={!selection?.mergeId || !options?.crmLinksReady || loading || optionsLoading} title={!selection?.mergeId ? 'ادمج الحملات الإعلانية أولًا' : !options?.crmLinksReady ? 'نفّذ تهيئة ربط CRM' : undefined} onClick={() => setCrmEditor(true)}><LinkSimple size={17}/> ربط الحملات بـ CRM</button>}
       <button type="button" disabled={!base || loading} onClick={() => { try { if (printRef.current) printMarketingReport(printRef.current, base?.plan.name || 'التقرير'); } catch (e) { setError(e instanceof Error ? e.message : 'تعذر تصدير التقرير'); } }}><FilePdf size={17}/> تصدير PDF</button>
     </div></header>
     <section className="mr-filters mr-filters-report">
@@ -88,18 +85,19 @@ export function MarketingReportsPage() {
         onChange={select}
         loading={optionsLoading}
         disabled={optionsLoading || !options}
-        optionLabel={optionLabel}
+        optionLabel={s=>s.name}
       />
-      <button type="button" className="mr-primary mr-report-show" disabled={!selection || loading || optionsLoading} onClick={() => void showReport()}><ArrowClockwise size={16}/> {loading ? 'جاري التحميل…' : 'عرض التقرير'}</button>
     </section>
-    {selection && !base && <div className="mr-selected"><strong dir="auto">{selection.name}</strong><small>{selection.detail}</small></div>}
     {error && <div role="alert" className="mr-alert">{error}{!options && <button type="button" disabled={optionsLoading} onClick={() => void refreshOptions()}>إعادة المحاولة</button>}</div>}
     {options?.websiteMigrationPending && <p className="mr-note">نقل ارتباط الموقع إلى Google Ads لم يكتمل. نفّذ SQL الخاص بتوحيد تقرير الموقع؛ الارتباط القديم محفوظ حتى النقل.</p>}
     {progress && <p role="status" className="mr-progress">{progress}</p>}
-    {!optionsLoading && options && !options.selections.length && <p className="mr-empty">لا توجد حملات متاحة من نوفمبر 2026 فصاعدًا.</p>}
-    {base ? <div ref={printRef}><ReportContent base={base} metrics={metrics} loading={loading}/></div> : !loading && options?.selections.length ? <div className="mr-empty">اختر الحملة ثم اضغط عرض التقرير.</div> : null}
-    {options && (options.undatedCount > 0 || !options.mergeReady || !options.crmLinksReady || (canMerge && options.hiddenMerges.length > 0)) && <details className="mr-note"><summary>ملاحظات قائمة الحملات</summary>{options.undatedCount > 0 && <p>{options.undatedCount} حملة بدون تاريخ بداية موثق لم تظهر في القائمة.</p>}{!options.mergeReady && <p>تهيئة دمج الحملات غير مكتملة؛ نفّذ SQL الخاص بالمرحلة الثانية.</p>}{!options.crmLinksReady && <p>تهيئة ربط الحملات بـ CRM غير مكتملة؛ نفّذ SQL الخاص بربط التقارير.</p>}{canMerge && options.hiddenMerges.map((m, i) => <button type="button" disabled={loading} key={m.id} onClick={() => setEditor({ merge: m })}>إدارة دمج سابق: {m.name || i + 1}</button>)}</details>}
+    {selection&&!selection.mergeId&&!loading&&options?.mergeReady&&<p className="mr-note">لم تُربط الحملات الإعلانية بهذه الحملة المعتمدة بعد. استخدم دمج الحملات لإظهار بياناتها.</p>}
+    {!optionsLoading && options && !options.selections.length && <p className="mr-empty">لا توجد حملات معتمدة في الداش بورد.</p>}
+    {base ? <div ref={printRef}><ReportContent base={base} metrics={metrics} loading={loading}/></div> : !loading && options?.selections.length ? <div className="mr-empty">اختر الحملة المعتمدة لعرض التقرير تلقائيًا.</div> : null}
+    {options && !options.mergeReady && <p className="mr-note">نفّذ SQL الخاص بالحملات المعتمدة للتقارير. جميع الارتباطات السابقة محفوظة.</p>}
+    {options?.mergeReady && canMerge && options.hiddenMerges.some(m=>!m.planId) && <div className="mr-note mr-legacy-notice"><span>{options.hiddenMerges.filter(m=>!m.planId).length} دمج سابق محفوظ يحتاج اختيار الحملة الأساسية المعتمدة. لا يلزم إعادة ربط العملاء.</span><button type="button" disabled={loading||optionsLoading} onClick={()=>setEditor({merge:null})}>ربط الدمجات السابقة</button></div>}
+    {options && (options.undatedCount>0 || !options.crmLinksReady) && <details className="mr-note"><summary>ملاحظات قائمة الحملات</summary>{options.undatedCount>0&&<p>{options.undatedCount} حملة إعلانية بدون تاريخ بداية موثق لم تظهر في اختيار الدمج.</p>}{!options.crmLinksReady&&<p>تهيئة ربط الحملات بـ CRM غير مكتملة؛ نفّذ SQL الخاص بربط التقارير.</p>}</details>}
     {crmEditor && selection && options && <ReportCrmLinksDialog key={selection.id} selection={selection} onClose={()=>setCrmEditor(false)} onSaved={()=>{setCrmEditor(false);void showReport();}}/>}
-    {editor && options && <CampaignMergeDialog catalog={options.catalog} merges={options.merges} existing={editor.merge} onClose={() => setEditor(null)} onSaved={id => { setEditor(null); select(''); void refreshOptions(id); }}/>}
+    {editor && options && <CampaignMergeDialog catalog={options.catalog} plans={options.plans} merges={options.merges} existing={editor.merge} initialPlanId={selection?.planId&&!selectedMerge?selection.planId:undefined} onClose={() => setEditor(null)} onSaved={id => { setEditor(null); select(''); void refreshOptions(id); }}/>}
   </main>;
 }
