@@ -72,16 +72,88 @@ export function ReportContent({ base, metrics, loading }: { base: ReportBase; me
   </div>;
 }
 
+const marketingPrintCss = `
+@page{size:A3 landscape;margin:10mm}
+html,body{margin:0;padding:0;background:#fff;color:#4a211c;font:12px Arial,sans-serif}
+h2,h3,h4,p{margin:6px 0}
+.mr-print-page + .mr-print-page{break-before:page;page-break-before:always}
+.mr-print-context{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #ded0c3;padding:0 0 10px;margin-bottom:12px;font-size:12px;color:#80665a;break-inside:avoid}
+.mr-print-context strong{font-size:16px;color:#4a211c;overflow-wrap:anywhere}
+.mr-total,.mr-platform{margin:0;break-inside:auto;overflow:visible}
+.mr-total-header,.mr-platform-header{padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:14px;break-inside:avoid;break-after:avoid}
+.mr-total-header{background:#4a211c;color:#fff9f1;border-radius:9px 9px 0 0}
+.mr-total-header h2{overflow-wrap:anywhere}
+.mr-platform-header,.mr-table th{background:var(--mr-platform-tint,#f3e8dc);color:var(--mr-platform-ink,#4a211c)}
+.mr-platform-header{border-top:3px solid var(--mr-platform-ink,#4a211c)}
+.mr-quality{display:grid;text-align:center;flex-shrink:0}.mr-quality strong{font-size:22px}
+.mr-total-body,.mr-platform-body{padding:10px 0}
+.mr-summary{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;break-inside:avoid}
+.mr-stat{border:1px solid #d9c8bc;padding:7px;border-radius:4px;background:#faf4ec;break-inside:avoid}
+.mr-spend{background:var(--mr-platform-tint,#f3e8dc)}
+.mr-stat span,.mr-stat strong,.mr-stat small,.mr-name small,.mr-product{display:block}
+.mr-stat span,.mr-stat small{font-size:10px}.mr-stat strong{font-size:14px;margin-top:5px}
+.mr-sold-number,.mr-sold strong{color:#235d42}
+.mr-detail{margin-top:12px;break-inside:auto}
+.mr-print-detail-title{font-size:12px;font-weight:700;margin:8px 0;color:var(--mr-platform-ink,#4a211c);break-after:avoid;page-break-after:avoid}
+.mr-print-detail-title small,.mr-detail-caret,.mr-name-action{display:none}
+.mr-table-wrap{overflow:visible;max-height:none}
+.mr-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px}
+.mr-name-col{width:28%}
+.mr-table :is(th,td){padding:6px;border-bottom:1px solid #bfae9f;text-align:center;overflow-wrap:anywhere}
+.mr-table :is(th,td):first-child{text-align:right}
+.mr-table tbody tr:nth-child(even){background:#faf7f2}
+.mr-table thead{display:table-header-group}.mr-table tr{break-inside:avoid;page-break-inside:avoid}
+.mr-name-expanded p{font-size:9px}.mr-note{font-size:10px;line-height:1.5;margin-top:10px;overflow-wrap:anywhere}
+.mr-original-names{max-width:70%}.mr-original-names span{display:block;overflow-wrap:anywhere}
+.mr-formula{font-size:10px;color:#775e53}
+[data-platform=facebook]{--mr-platform-ink:#1455a3;--mr-platform-tint:#e9f1fc}
+[data-platform=instagram]{--mr-platform-ink:#a32967;--mr-platform-tint:#f9eaf2}
+[data-platform=meta]{--mr-platform-ink:#1a5599;--mr-platform-tint:#e7f0fa}
+[data-platform=tiktok]{--mr-platform-ink:#176d6d;--mr-platform-tint:#e4f4f3}
+[data-platform=snapchat]{--mr-platform-ink:#746000;--mr-platform-tint:#fff5cc}
+[data-platform=google],[data-platform=google_mixed]{--mr-platform-ink:#286444;--mr-platform-tint:#e8f4eb}
+[data-platform=youtube]{--mr-platform-ink:#a52626;--mr-platform-tint:#fce8e8}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+`;
+
 export function printMarketingReport(node: HTMLElement, title: string) {
   const popup = window.open('', '_blank');
   if (!popup) throw new Error('اسمح بفتح النوافذ المنبثقة لتصدير التقرير.');
   const doc = popup.document;
   doc.documentElement.lang = 'ar'; doc.documentElement.dir = 'rtl'; doc.title = title;
-  const style = doc.createElement('style');
-  style.textContent = '@page{size:A3 landscape;margin:10mm}body{font:12px Arial,sans-serif;color:#4a211c}h2,h3,h4,p{margin:6px 0}.mr-total,.mr-platform{margin-bottom:16px}.mr-total-header,.mr-platform-header{background:#f3e8dc;padding:10px;display:flex;justify-content:space-between;gap:12px}.mr-quality{display:grid;text-align:center}.mr-quality strong{font-size:22px}.mr-summary{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}.mr-stat{border:1px solid #d9c8bc;padding:7px;break-inside:avoid}.mr-stat span,.mr-stat strong,.mr-stat small,.mr-name small,.mr-product{display:block}.mr-stat span,.mr-stat small{font-size:10px}.mr-stat strong{font-size:14px;margin-top:5px}.mr-sold-number,.mr-sold strong{color:#235d42}.mr-detail{margin-top:12px}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px}.mr-name-col{width:28%}th,td{padding:6px;border-bottom:1px solid #bfae9f;text-align:center;overflow-wrap:anywhere}th{background:#f3e8dc}th:first-child,td:first-child{text-align:right}thead{display:table-header-group}tr{break-inside:avoid}.mr-full-name summary{display:none}.mr-name-expanded p{font-size:9px}.mr-note{font-size:10px}.mr-original-names span{display:block}.mr-formula{font-size:10px;color:#775e53}';
-  style.textContent += '.mr-detail>summary{font-weight:700;margin:8px 0}.mr-detail>summary small,.mr-detail-caret{display:none}.mr-platform-header, .mr-table th{background:var(--mr-platform-tint,#f3e8dc);color:var(--mr-platform-ink,#4a211c)}.mr-platform-header{border-top:3px solid var(--mr-platform-ink,#4a211c)}[data-platform=facebook]{--mr-platform-ink:#1455a3;--mr-platform-tint:#e9f1fc}[data-platform=instagram]{--mr-platform-ink:#a32967;--mr-platform-tint:#f9eaf2}[data-platform=meta]{--mr-platform-ink:#1a5599;--mr-platform-tint:#e7f0fa}[data-platform=tiktok]{--mr-platform-ink:#176d6d;--mr-platform-tint:#e4f4f3}[data-platform=snapchat]{--mr-platform-ink:#746000;--mr-platform-tint:#fff5cc}[data-platform=google],[data-platform=google_mixed]{--mr-platform-ink:#286444;--mr-platform-tint:#e8f4eb}[data-platform=youtube]{--mr-platform-ink:#a52626;--mr-platform-tint:#fce8e8}';
-  doc.head.append(style);
+  const style = doc.createElement('style'); style.textContent = marketingPrintCss; doc.head.append(style);
   const copy = doc.importNode(node, true);
-  copy.querySelectorAll('details').forEach(d => d.open = true);
-  doc.body.append(copy); popup.focus(); popup.print();
+  // Flatten the interactive disclosure widgets in the print copy only. This
+  // exposes every row and allows tables to fragment across paper pages.
+  for(const detail of Array.from(copy.querySelectorAll('details'))){
+    const block=doc.createElement('div');block.className=detail.className;
+    for(const child of Array.from(detail.childNodes)){
+      if(child.nodeType===1&&(child as HTMLElement).tagName==='SUMMARY'){
+        if(!detail.classList.contains('mr-full-name')){
+          const heading=doc.createElement('div');heading.className='mr-print-detail-title';
+          while(child.firstChild)heading.append(child.firstChild);
+          block.append(heading);
+        }
+      }else block.append(child);
+    }
+    detail.replaceWith(block);
+  }
+  const root=copy.matches('.mr-report')?copy:copy.querySelector<HTMLElement>('.mr-report');
+  if(!root)throw new Error('تعذر تجهيز التقرير للطباعة.');
+  const summary=doc.createElement('section');summary.className='mr-print-page mr-print-summary';
+  const pages:HTMLElement[]=[];
+  const funding=root.querySelector('.mr-total-header > div > small:last-child')?.textContent||'';
+  // Summary first, then each platform on a fresh page. Long platform tables
+  // continue naturally with repeated column headers rather than losing rows.
+  for(const child of Array.from(root.children)){
+    if(child.classList.contains('mr-platform')){
+      const page=doc.createElement('section');page.className='mr-print-page';
+      const context=doc.createElement('header');context.className='mr-print-context';
+      const name=doc.createElement('strong');name.dir='auto';name.textContent=title;
+      const period=doc.createElement('span');period.textContent=funding;
+      context.append(name,period);page.append(context,child);pages.push(page);
+    }else summary.append(child);
+  }
+  root.append(summary,...pages);doc.body.append(copy);
+  void (async()=>{try{await doc.fonts.ready;}finally{popup.focus();popup.print();}})();
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowClockwise, CaretDown, ChartBar, FilePdf, MagnifyingGlass, X } from '@phosphor-icons/react';
+import { CaretDown, ChartBar, FilePdf, MagnifyingGlass, X } from '@phosphor-icons/react';
 import { crmFetch } from '../api';
 import { REPORT_CAMPAIGN_START, qualityLevel } from '../../../shared/marketing-unified-report';
 import { representativeReportPeriod, type RepresentativeOptions, type RepresentativeReport } from '../../../shared/crm-representative-campaign-report';
@@ -16,7 +16,7 @@ export function RepresentativeCampaignReport(){
   const [options,setOptions]=useState<RepresentativeOptions|null>(null),[selected,setSelected]=useState<string[]>([]);
   const [search,setSearch]=useState(''),[picker,setPicker]=useState(false),[error,setError]=useState('');
   const [optionsLoading,setOptionsLoading]=useState(false),[loading,setLoading]=useState(false),[report,setReport]=useState<RepresentativeReport|null>(null);
-  const [retry,setRetry]=useState(0);
+  const [retry,setRetry]=useState(0),[reportRetry,setReportRetry]=useState(0);
   const generation=useRef(0),printRef=useRef<HTMLDivElement>(null);
   const currentOptions=options?.from===from&&options?.to===to?options:null;
   const invalidate=()=>{generation.current++;setReport(null);setLoading(false);setError('');};
@@ -39,16 +39,24 @@ export function RepresentativeCampaignReport(){
   const allVisible=visible.length>0&&visible.every(c=>selected.includes(c.id));
   const choose=(id:string,checked:boolean)=>{invalidate();setSelected(old=>checked?[...new Set([...old,id])]:old.filter(x=>x!==id));};
   const chooseVisible=()=>{invalidate();setSelected(old=>allVisible?old.filter(id=>!visible.some(c=>c.id===id)):[...new Set([...old,...visible.map(c=>c.id)])]);};
-  async function show(){
-    if(!currentOptions||!agent||!selectedCount)return;
-    const run=++generation.current;setLoading(true);setError('');setReport(null);setPicker(false);
-    try{
-      const targets=selected.filter(id=>campaigns.some(c=>c.id===id));
-      const qs=new URLSearchParams({mode:'report',from,to,agent,targets:targets.length===campaigns.length?'all':JSON.stringify(targets)});
-      const data=await crmFetch<RepresentativeReport>(`${API}?${qs}`);if(run===generation.current)setReport(data);
-    }catch(e){if(run===generation.current)setError(e instanceof Error?e.message:'تعذر عرض تقرير المندوب');}
-    finally{if(run===generation.current)setLoading(false);}
-  }
+  // Fetch only after the options for the current period have arrived. Batch
+  // campaign edits until the picker closes; date and representative changes
+  // refresh automatically. Abort superseded requests and ignore stale replies.
+  const targets=selected.filter(id=>campaigns.some(c=>c.id===id));
+  const targetQuery=currentOptions&&!optionsLoading&&targets.length
+    ? (targets.length===campaigns.length?'all':JSON.stringify(targets)) : '';
+  useEffect(()=>{
+    if(!targetQuery||!agent||picker){setLoading(false);return;}
+    const controller=new AbortController();
+    const run=++generation.current;
+    setLoading(true);setError('');setReport(null);
+    const qs=new URLSearchParams({mode:'report',from,to,agent,targets:targetQuery});
+    void crmFetch<RepresentativeReport>(`${API}?${qs}`,{signal:controller.signal})
+      .then(data=>{if(!controller.signal.aborted&&run===generation.current)setReport(data);})
+      .catch(e=>{if(!controller.signal.aborted&&run===generation.current)setError(e instanceof Error?e.message:'تعذر عرض تقرير المندوب');})
+      .finally(()=>{if(!controller.signal.aborted&&run===generation.current)setLoading(false);});
+    return()=>{controller.abort();generation.current++;};
+  },[from,to,agent,targetQuery,picker,reportRetry]);
   return <section className="rc-report" dir="rtl" aria-label="تقرير المندوب في الحملات">
     <header className="rc-heading"><h2><ChartBar size={22} weight="duotone"/> تقرير المندوب في الحملات</h2><button type="button" className="rc-button" disabled={!report||loading} onClick={()=>{try{if(printRef.current&&report)printRepresentativeReport(printRef.current,report.agent.name);}catch(e){setError(e instanceof Error?e.message:'تعذر تصدير PDF');}}}><FilePdf size={17}/> تصدير PDF</button></header>
     <div className="rc-toolbar">
@@ -56,14 +64,14 @@ export function RepresentativeCampaignReport(){
       <label><span>التاريخ من</span><input type="date" min={REPORT_CAMPAIGN_START} max={to||today()} value={from} onChange={e=>{invalidate();setFrom(e.target.value);}}/></label>
       <label><span>التاريخ إلى</span><input type="date" min={from||REPORT_CAMPAIGN_START} max={today()} value={to} onChange={e=>{invalidate();setTo(e.target.value);}}/></label>
       <div className="rc-filter rc-campaign-field"><span>الحملات الإعلانية</span><button type="button" className="rc-button rc-picker-button" disabled={!currentOptions||optionsLoading||!campaigns.length} aria-expanded={picker} aria-controls="rc-campaign-picker" onClick={()=>setPicker(v=>!v)}><span className="rc-picker-trigger-text"><strong>{optionsLoading?'جاري تحميل الحملات…':allSelected?'كل الحملات محددة':selectedCount?`${selectedCount} حملة مختارة`:'اختر الحملات بالاسم'}</strong><small>{campaigns.length?`${campaigns.length} حملة متاحة في الفترة المحددة`:'لا توجد حملات متاحة'}</small></span><CaretDown size={16}/></button>{selectedItems.length>0&&!allSelected&&<div className="rc-selected-list">{selectedItems.slice(0,4).map(c=><span key={c.id} className="rc-chip"><b dir="auto">{c.name}</b><button type="button" aria-label={`إلغاء اختيار ${c.name}`} onClick={()=>choose(c.id,false)}><X size={12}/></button></span>)}{selectedItems.length>4&&<span className="rc-chip rc-chip-count">+{selectedItems.length-4}</span>}<button type="button" className="rc-link-button" onClick={()=>{invalidate();setSelected([]);}}>مسح الكل</button></div>}</div>
-      <button type="button" className="rc-button rc-primary" disabled={!currentOptions||!agent||!selectedCount||loading||optionsLoading} onClick={()=>void show()}><ArrowClockwise size={17}/>{loading?'جاري التحميل…':'عرض التقرير'}</button>
     </div>
     {picker&&currentOptions&&<div className="rc-picker" id="rc-campaign-picker">
       <div className="rc-picker-tools"><label className="rc-search"><MagnifyingGlass size={17}/><input type="search" placeholder="ابحث باسم الحملة" value={search} onChange={e=>setSearch(e.target.value)} /></label><div className="rc-picker-stats"><strong>{visible.length}</strong><small>نتيجة ظاهرة</small></div><button type="button" className="rc-button" disabled={!visible.length} onClick={chooseVisible}>{allVisible?'إلغاء تحديد الظاهر':'تحديد الظاهر'}</button><button type="button" className="rc-button" disabled={!selected.length} onClick={()=>{invalidate();setSelected([]);}}>مسح التحديد</button></div>
       <div className="rc-options" role="group" aria-label="الحملات في الفترة المحددة">{visible.length?visible.map(c=><label key={c.id} className="rc-option"><input type="checkbox" checked={selected.includes(c.id)}  onChange={e=>choose(c.id,e.target.checked)}/><span><strong dir="auto">{c.name}</strong><small>{c.detail}</small></span>{selected.includes(c.id)&&<em className="rc-option-badge">محدد</em>}</label>):<p className="rc-empty">لا توجد نتائج مطابقة.</p>}</div>
       <div className="rc-picker-footer"><small>{selectedCount} حملة محددة · {campaigns.length} حملة متاحة في الفترة</small><button type="button" className="rc-button rc-primary" onClick={()=>setPicker(false)}>تم</button></div>
     </div>}
-    {error&&<p role="alert" className="rc-error">{error}{!currentOptions&&!optionsLoading&&<button type="button" className="rc-button" onClick={()=>setRetry(x=>x+1)}>إعادة المحاولة</button>}</p>}
+    {error&&<p role="alert" className="rc-error">{error}{!currentOptions&&!optionsLoading?<button type="button" className="rc-button" onClick={()=>setRetry(x=>x+1)}>إعادة المحاولة</button>:targetQuery&&agent&&!loading&&!picker?<button type="button" className="rc-button" onClick={()=>setReportRetry(x=>x+1)}>إعادة المحاولة</button>:null}</p>}
+    {(optionsLoading||loading)&&<p role="status" className="rc-loading">{optionsLoading?'جاري تحميل الحملات…':'جاري إعداد تقرير المندوب…'}</p>}
     {!error&&!optionsLoading&&currentOptions&&!campaigns.length&&<p className="rc-empty">لا توجد حملات معتمدة تتداخل فترة تمويلها مع الفترة المحددة.</p>}
     {report&&<div ref={printRef} className="rc-result">
       <header className="rc-result-header"><div><small>تقرير المندوب</small><h3>{report.agent.name}</h3><p dir="ltr">{report.from} — {report.to}</p></div><div className="rc-quality"><span>نسبة جودة المندوب</span><strong>{report.quality===null?'—':`${report.quality.toFixed(1)}%`}</strong><small>{qualityLevel(report.quality)}</small></div></header>

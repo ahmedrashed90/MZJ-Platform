@@ -1,15 +1,58 @@
 /** Print the exact rendered report (no filter or duplicate data). */
 import reportCss from './representativeCampaignReport.css?inline';
+
+const printCss = `
+@page{size:A4 landscape;margin:12mm}
+html,body{margin:0;padding:0;background:white;color:#4a211c;font-family:Tajawal,Arial,sans-serif}
+.rc-report{padding:0;border:0;margin:0;background:white;box-shadow:none;border-radius:0;font-family:Tajawal,Arial,sans-serif}
+.rc-result{margin:0}
+.rc-print-page + .rc-print-page{break-before:page;page-break-before:always}
+.rc-print-context{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #e2d4c7;padding:0 0 10px;margin-bottom:12px;font-size:12px;color:#806d62}
+.rc-print-context strong{font-size:15px;color:#4a211c;overflow-wrap:anywhere}
+.rc-campaign-detail{margin:0;overflow:visible;break-inside:auto}
+.rc-campaign-detail-header{break-after:avoid;page-break-after:avoid}
+.rc-campaign-detail .rc-table-wrap,.rc-table-wrap{overflow:visible;max-height:none}
+.rc-table{min-width:0;width:100%}
+.rc-totals{grid-template-columns:repeat(4,minmax(0,1fr))}
+.rc-result-header,.rc-totals,.rc-campaign-names,.rc-print-context{break-inside:avoid}
+.rc-table thead{display:table-header-group}
+.rc-table tfoot{display:table-row-group}
+.rc-table tr{break-inside:avoid;page-break-inside:avoid}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+`;
+
 export function printRepresentativeReport(node:HTMLElement,agent:string){
-  const popup=window.open('','_blank');if(!popup)throw new Error('اسمح بفتح النوافذ المنبثقة لتصدير التقرير.');
-  const doc=popup.document;doc.documentElement.lang='ar';doc.documentElement.dir='rtl';doc.title=`تقرير المندوب - ${agent}`;
+  const popup=window.open('','_blank');
+  if(!popup)throw new Error('اسمح بفتح النوافذ المنبثقة لتصدير التقرير.');
+  const doc=popup.document;
+  doc.documentElement.lang='ar';doc.documentElement.dir='rtl';doc.title=`تقرير المندوب - ${agent}`;
   // Carry the application's existing font definitions into the print window.
   for(const style of document.querySelectorAll('style,link[rel="stylesheet"]')){
     const clone=style.cloneNode(true) as HTMLElement;
     if(style instanceof HTMLLinkElement)clone.setAttribute('href',style.href);
     doc.head.appendChild(clone);
   }
-  const style=doc.createElement('style');style.textContent=reportCss+'\n@page{size:A4 landscape;margin:12mm}body{margin:0;background:white;color:#4a211c;font-family:Tajawal,Arial,sans-serif}.rc-report{padding:0;border:0;margin:0}.rc-result{margin:0}.rc-table-wrap{overflow:visible}.rc-table{min-width:0}.rc-totals{grid-template-columns:repeat(4,minmax(0,1fr))}.rc-result-header,.rc-totals,.rc-campaign-names{break-inside:avoid}.rc-table thead{display:table-header-group}.rc-table tr{break-inside:avoid}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}';doc.head.appendChild(style);
-  const wrapper=doc.createElement('main');wrapper.className='rc-report';wrapper.appendChild(node.cloneNode(true));doc.body.appendChild(wrapper);
+  const style=doc.createElement('style');style.textContent=reportCss+'\n'+printCss;doc.head.appendChild(style);
+  const wrapper=doc.createElement('main');wrapper.className='rc-report';
+  const report=doc.importNode(node,true);report.classList.add('rc-result');
+  const summary=doc.createElement('section');summary.className='rc-print-page rc-print-summary';
+  const pages:HTMLElement[]=[];
+  const dateRange=report.querySelector('.rc-result-header p')?.textContent||'';
+  // Keep the summary (including the calculation note) on its own page.
+  // Every campaign begins a new page, without clipping a long table.
+  for(const child of Array.from(report.children)){
+    if(child.classList.contains('rc-campaign-detail')){
+      const page=doc.createElement('section');page.className='rc-print-page';
+      const context=doc.createElement('header');context.className='rc-print-context';
+      const name=doc.createElement('strong');name.textContent=`تقرير المندوب - ${agent}`;
+      const period=doc.createElement('span');period.dir='ltr';period.textContent=dateRange;
+      context.append(name,period);page.append(context,child);pages.push(page);
+    }else if(child.tagName==='H4'&&child.textContent?.trim()==='تفاصيل الحملات'){
+      child.remove();
+    }else{
+      summary.append(child);
+    }
+  }
+  report.append(summary,...pages);wrapper.append(report);doc.body.append(wrapper);
   void (async()=>{try{await doc.fonts.ready;}finally{popup.focus();popup.print();}})();
 }
