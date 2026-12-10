@@ -51,3 +51,16 @@ const src = fs.readFileSync('server/_marketing-bulkpublish.ts', 'utf8');
 assert.match(src, /MAX_STREAMED_VIDEO_BYTES = 512/, 'streamed video ceiling');
 assert.match(src, /headerBytes > MAX_MEDIA_BYTES\) return streamVideo/, 'large videos stream instead of failing');
 console.log('bulkpublish large video OK');
+// Regression (2026-12-10): the envelope must be parseable by a real multipart parser. A `filename*=` parameter made BulkPublish reject it.
+{
+  const env = m.multipartVideoEnvelope('فيديو "كبير".mp4', 'video/mp4');
+  const payload = new Uint8Array(5000).fill(7);
+  const bytes = new Uint8Array(env.head.length + payload.length + env.tail.length);
+  bytes.set(env.head); bytes.set(payload, env.head.length); bytes.set(env.tail, env.head.length + payload.length);
+  const form = await new Response(bytes, { headers: { 'content-type': `multipart/form-data; boundary=${env.boundary}` } }).formData();
+  const parsed = form.get('file');
+  assert.equal(parsed.size, 5000, 'real multipart parser reads the streamed envelope');
+  assert.ok(!/filename\*/.test(new TextDecoder().decode(env.head)), 'no RFC 5987 filename* parameter');
+}
+console.log('bulkpublish multipart envelope parses OK');
+

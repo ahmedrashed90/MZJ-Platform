@@ -174,6 +174,20 @@ async function discardMedia(key: string, mediaIds: number[]) {
   }
 }
 
+/** The multipart envelope around a streamed video, shaped exactly like the one fetch's own FormData writes:
+ * one plain quoted filename (UTF-8 bytes, quote/CR/LF percent-escaped). An extra RFC 5987 `filename*=` parameter made
+ * BulkPublish answer 400 "Failed to parse form data", so it must never be added. */
+export function multipartVideoEnvelope(fileName: string, mime: string): { boundary: string; head: Uint8Array; tail: Uint8Array } {
+  const boundary = `----mzj${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
+  const safeName = (fileName || 'video.mp4').replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22');
+  const encoder = new TextEncoder();
+  return {
+    boundary,
+    head: encoder.encode(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeName}"\r\nContent-Type: ${mime}\r\n\r\n`),
+    tail: encoder.encode(`\r\n--${boundary}--\r\n`),
+  };
+}
+
 /** Large video: pipe the storage download straight into BulkPublish's multipart upload with a known Content-Length,
  * so the file is never held in memory (the buffered path copies it three times). Validates the MP4/MOV header on the first bytes. */
 async function streamVideo(key: string, file: FinalMedia, response: Response, size: number): Promise<number> {
@@ -188,11 +202,7 @@ async function streamVideo(key: string, file: FinalMedia, response: Response, si
   }
   mediaMime(first, 'video');
   const mime = /quicktime/i.test(file.mimeType) ? 'video/quicktime' : 'video/mp4';
-  const boundary = `----mzj${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
-  const asciiName = file.fileName.replace(/[^\x20-\x7e]|["\\]/g, '_') || 'video.mp4';
-  const encoder = new TextEncoder();
-  const head = encoder.encode(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(file.fileName)}\r\nContent-Type: ${mime}\r\n\r\n`);
-  const tail = encoder.encode(`\r\n--${boundary}--\r\n`);
+  const { head, tail, boundary } = multipartVideoEnvelope(file.fileName, mime);
   let sent = first.length;
   const body = new ReadableStream<Uint8Array>({
     start(controller) { controller.enqueue(head); controller.enqueue(first); },
