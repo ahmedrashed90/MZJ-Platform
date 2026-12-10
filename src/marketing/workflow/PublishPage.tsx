@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CaretDown, CheckCircle, PaperPlaneTilt } from '@phosphor-icons/react';
 import { Modal } from '../../components/Modal';
@@ -168,6 +168,10 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   const [formatIds, setFormatIds] = useState(initialSelected.length ? initialSelected : (data.draftFormatIds?.length ? data.draftFormatIds : data.product.formats.map(format => format.id)));
   const [caption, setCaption] = useState(data.line.caption || ''), [hashtags, setHashtags] = useState(data.line.hashtags || '');
   const [postUrl, setPostUrl] = useState(data.line.effective_post_url || data.line.manual_post_url || '');
+  // The link can arrive after this editor opened (automatic publishing records it on the schedule): follow the server value until the person types their own.
+  const savedPostUrl = data.line.effective_post_url || data.line.manual_post_url || '';
+  const postUrlEdited = useRef(false);
+  useEffect(() => { if (!postUrlEdited.current) setPostUrl(savedPostUrl); }, [savedPostUrl]);
   const [correctingDate, setCorrectingDate] = useState(false);
   const [correctedPublishedOn, setCorrectedPublishedOn] = useState(String(data.line.manual_published_on || '').slice(0, 10));
   const [correctionReason, setCorrectionReason] = useState('');
@@ -419,7 +423,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     <section className="mkp-card mkw-post-link-entry mkp-link" aria-label="بيانات النشر الفعلي">
       <div className="mkp-card-title"><h3>رابط المنشور وتاريخ النشر الفعلي</h3>{linkFinalized && <span className="mkp-state is-ok"><CheckCircle size={16} weight="fill"/> تم النشر</span>}</div>
       <div className="mkw-post-link-fields">
-        <label>رابط المنشور<input type="url" value={postUrl} disabled={busy || ((!data.canSaveLinks || linkFinalized) && !data.canRestoreOriginalUrl)} readOnly={linkFinalized && !data.canRestoreOriginalUrl} placeholder="https://..." onChange={event => setPostUrl(event.target.value)} /></label>
+        <label>رابط المنشور<input type="url" value={postUrl} disabled={busy || ((!data.canSaveLinks || linkFinalized) && !data.canRestoreOriginalUrl)} readOnly={linkFinalized && !data.canRestoreOriginalUrl} placeholder="https://..." onChange={event => { postUrlEdited.current = true; setPostUrl(event.target.value); }} /></label>
         <label>تاريخ النشر الفعلي (ثابت)<input type="date" value={String(data.line.manual_published_on || '').slice(0, 10)} readOnly disabled aria-label="تاريخ النشر الفعلي المسجل تلقائيًا" /></label>
       </div>
       {orphanedOriginalUrl && <small className="mkw-publish-legacy-link-warning">هذا سجل منشور قديم: تاريخ النشر الأصلي محفوظ لكن رابط المنشور مفقود من السجل الأساسي. لا تُغيّر التاريخ؛ استعد الرابط الأصلي فقط.</small>}

@@ -93,4 +93,10 @@ test('Preparation chooser uses the identical content definition', () => {
   assert.match(dashboard, /isPublishContentPrepared\(line\) \? <><CheckCircle/);
   assert.match(dashboard, /publishContentMissingLabel\(line\)/);
 });
+test('Post-link field follows the link recorded by automatic publishing until the person edits it', () => {
+  const page = fs.readFileSync('src/marketing/workflow/PublishPage.tsx', 'utf8');
+  assert.match(page, /postUrlEdited = useRef\(false\)/);
+  assert.match(page, /useEffect\(\(\) => \{ if \(!postUrlEdited\.current\) setPostUrl\(savedPostUrl\); \}, \[savedPostUrl\]\)/);
+  assert.match(page, /postUrlEdited\.current = true; setPostUrl\(event\.target\.value\)/);
+});
 console.log(`${checks}/${checks} checks passed: publish content preparation is independent of scheduling and publishing.`);
