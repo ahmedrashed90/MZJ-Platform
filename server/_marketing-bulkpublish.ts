@@ -8,7 +8,7 @@ const clean = (value: unknown) => String(value ?? '').trim();
 const item = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
 /** Images and videos of unknown size are buffered in memory, so they keep the small ceiling. */
 const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
-/** A video whose size the storage reports is streamed straight to BulkPublish (never held in memory), so it can be much larger. */
+/** A video whose size the storage reports goes through BulkPublish's multipart upload (documented ceiling 1 GB; we stop at 512 MB so download + upload fit one 120 s function). */
 const MAX_STREAMED_VIDEO_BYTES = 512 * 1024 * 1024;
 /** Download and upload run at the same time inside one 120 s function, so both share one window. */
 const STREAM_WINDOW_MS = 110_000;
@@ -53,12 +53,11 @@ function apiKey() {
 }
 export function bulkPublishConfigured() { return Boolean(clean(process.env.BULKPUBLISH_API_KEY)); }
 
-async function request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, key: string, body?: BodyInit, json = false, timeout = 40_000, stream?: { headers: Record<string, string> }): Promise<Record<string, any>> {
+async function request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, key: string, body?: BodyInit, json = false, timeout = 40_000): Promise<Record<string, any>> {
   const response = await fetch(`${ORIGIN}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', ...(json ? { 'Content-Type': 'application/json' } : {}), ...(stream?.headers || {}) },
+    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', ...(json ? { 'Content-Type': 'application/json' } : {})},
     ...(body ? { body } : {}),
-    ...(stream ? { duplex: 'half' } : {}),
     redirect: 'manual',
     signal: AbortSignal.timeout(timeout),
   });
@@ -174,56 +173,95 @@ async function discardMedia(key: string, mediaIds: number[]) {
   }
 }
 
-/** The multipart envelope around a streamed video, shaped exactly like the one fetch's own FormData writes:
- * one plain quoted filename (UTF-8 bytes, quote/CR/LF percent-escaped). An extra RFC 5987 `filename*=` parameter made
- * BulkPublish answer 400 "Failed to parse form data", so it must never be added. */
-export function multipartVideoEnvelope(fileName: string, mime: string): { boundary: string; head: Uint8Array; tail: Uint8Array } {
-  const boundary = `----mzj${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
-  const safeName = (fileName || 'video.mp4').replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22');
-  const encoder = new TextEncoder();
-  return {
-    boundary,
-    head: encoder.encode(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeName}"\r\nContent-Type: ${mime}\r\n\r\n`),
-    tail: encoder.encode(`\r\n--${boundary}--\r\n`),
-  };
+const MULTIPART_PART_BYTES = 10 * 1024 * 1024;
+const MULTIPART_PARALLEL = 3;
+
+/** Reads the fields BulkPublish returns when a multipart upload starts. Its docs do not name them, so every plausible
+ * spelling is accepted; if none matches, the error lists what came back so the next fix needs no guessing. */
+export function parseMultipartStart(reply: Record<string, any>, size: number): { uploadId: string; r2Key: string; partBytes: number; urls: string[] } {
+  const root = { ...item(reply.data), ...reply };
+  const pick = (...names: string[]) => { for (const name of names) { const value = root[name]; if (typeof value === 'string' && value) return value; } return ''; };
+  const uploadId = pick('uploadId', 'upload_id', 'UploadId');
+  const r2Key = pick('r2Key', 'key', 'objectKey', 'Key', 'r2_key');
+  const partBytes = Number(root.partSize ?? root.partSizeBytes ?? root.chunkSize ?? root.part_size ?? MULTIPART_PART_BYTES) || MULTIPART_PART_BYTES;
+  const list = [root.parts, root.partUrls, root.urls, root.presignedUrls, root.uploadUrls, root.part_urls].find(value => Array.isArray(value)) as any[] | undefined;
+  const urls = (list || []).map((entry: any) => typeof entry === 'string' ? entry : clean(item(entry).url || item(entry).uploadUrl || item(entry).presignedUrl || item(entry).signedUrl)).filter(Boolean);
+  const expected = Math.ceil(size / partBytes);
+  if (!uploadId || !r2Key || urls.length < expected) {
+    throw new Error(`BulkPublish بدأ الرفع المجزأ لكن رده غير مفهوم (الحقول: ${Object.keys(root).slice(0, 10).join(', ') || 'لا شيء'}؛ ${urls.length} رابط من ${expected})`);
+  }
+  return { uploadId, r2Key, partBytes, urls };
 }
 
-/** Large video: pipe the storage download straight into BulkPublish's multipart upload with a known Content-Length,
- * so the file is never held in memory (the buffered path copies it three times). Validates the MP4/MOV header on the first bytes. */
-async function streamVideo(key: string, file: FinalMedia, response: Response, size: number): Promise<number> {
+/** Large video (over 100 MB): BulkPublish refuses a single-request upload, so the file is pushed through its multipart upload
+ * (10 MB parts, a few at a time, never more than ~30 MB in memory) straight from the storage download. Validates the MP4/MOV header first. */
+async function multipartVideo(key: string, file: FinalMedia, response: Response, size: number): Promise<number> {
   if (size > MAX_STREAMED_VIDEO_BYTES) { await response.body?.cancel(); throw new Error(`حجم الفيديو أكبر من ${MAX_STREAMED_VIDEO_BYTES / 1024 / 1024} ميجابايت`); }
   if (!response.body) throw new Error('تعذر تنزيل الملف النهائي المعتمد من المخزن');
-  const reader = response.body.getReader();
-  let first: Uint8Array = new Uint8Array(0);
-  while (first.length < 12) {
-    const part = await reader.read();
-    if (part.done) break;
-    const merged = new Uint8Array(first.length + part.value.length); merged.set(first); merged.set(part.value, first.length); first = merged;
-  }
-  mediaMime(first, 'video');
   const mime = /quicktime/i.test(file.mimeType) ? 'video/quicktime' : 'video/mp4';
-  const { head, tail, boundary } = multipartVideoEnvelope(file.fileName, mime);
-  let sent = first.length;
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) { controller.enqueue(head); controller.enqueue(first); },
-    async pull(controller) {
-      const part = await reader.read();
-      if (part.done) {
-        if (sent !== size) { controller.error(new Error('انقطع تنزيل الفيديو قبل اكتماله')); return; }
-        controller.enqueue(tail); controller.close(); return;
+  const reader = response.body.getReader();
+  const deadline = Date.now() + STREAM_WINDOW_MS;
+  const start = parseMultipartStart(await request('POST', '/api/media/multipart/create', key, JSON.stringify({ contentType: mime, sizeBytes: size }), true, 20_000), size);
+  const abort = () => request('POST', '/api/media/multipart/abort', key, JSON.stringify({ r2Key: start.r2Key, uploadId: start.uploadId }), true, 15_000).catch(() => undefined);
+  try {
+    const etags: string[] = [];
+    let pending: Promise<void>[] = [];
+    let queue: Uint8Array[] = [], queued = 0, index = 0, received = 0, checked = false;
+    const take = (bytes: number) => { // exactly `bytes` from the queue, copying each incoming chunk once
+      const out = new Uint8Array(bytes); let filled = 0;
+      while (filled < bytes) {
+        const head = queue[0], need = bytes - filled;
+        if (head.length <= need) { out.set(head, filled); filled += head.length; queue.shift(); }
+        else { out.set(head.subarray(0, need), filled); queue[0] = head.subarray(need); filled += need; }
       }
-      sent += part.value.length;
-      if (sent > size) { controller.error(new Error('حجم الفيديو أكبر مما أعلنه المخزن')); return; }
-      controller.enqueue(part.value);
-    },
-    cancel(reason) { return reader.cancel(reason); },
-  });
-  const upload = await request('POST', '/api/media', key, body as unknown as BodyInit, false, STREAM_WINDOW_MS, {
-    headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': String(head.length + size + tail.length) },
-  });
-  const mediaId = uploadedMediaId(upload);
-  if (!Number.isSafeInteger(mediaId) || mediaId < 1) throw new Error(`BulkPublish استقبل الملف لكنه لم يرجع Media ID (الحقول المرجعة: ${Object.keys(upload).slice(0, 8).join(', ') || 'لا شيء'})`);
-  return mediaId;
+      queued -= bytes; return out;
+    };
+    const sendPart = async (bytes: Uint8Array, number: number) => {
+      const put = await fetch(start.urls[number - 1], { method: 'PUT', headers: { 'Content-Type': mime }, body: bytes as unknown as BodyInit, signal: AbortSignal.timeout(Math.max(10_000, deadline - Date.now())) });
+      if (!put.ok) throw new Error(`فشل رفع جزء الفيديو رقم ${number} إلى BulkPublish (${put.status})`);
+      const etag = put.headers.get('etag');
+      if (!etag) throw new Error(`لم يرجع BulkPublish ETag للجزء ${number}`);
+      etags[number - 1] = etag;
+    };
+    const flush = async (bytes: Uint8Array) => {
+      index += 1;
+      pending.push(sendPart(bytes, index));
+      if (pending.length >= MULTIPART_PARALLEL) { await Promise.all(pending); pending = []; }
+    };
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      received += part.value.length;
+      if (received > size) throw new Error('حجم الفيديو أكبر مما أعلنه المخزن');
+      if (!checked) { mediaMime(part.value.length >= 12 ? part.value : new Uint8Array(12), 'video'); checked = true; }
+      queue.push(part.value); queued += part.value.length;
+      while (queued >= start.partBytes) await flush(take(start.partBytes));
+    }
+    if (received !== size) throw new Error('انقطع تنزيل الفيديو قبل اكتماله');
+    if (queued) await flush(take(queued));
+    await Promise.all(pending);
+    const shapes = [
+      etags.map((etag, i) => ({ partNumber: i + 1, etag })),
+      etags.map((etag, i) => ({ PartNumber: i + 1, ETag: etag })),
+    ];
+    let upload: Record<string, any> | null = null, failure: unknown = null;
+    for (const parts of shapes) {
+      try {
+        upload = await request('POST', '/api/media/multipart/complete', key, JSON.stringify({ r2Key: start.r2Key, uploadId: start.uploadId, parts, fileName: file.fileName, mimeType: mime, sizeBytes: size }), true, 40_000);
+        break;
+      } catch (error) {
+        failure = error;
+        if (!/\(400\)/.test(error instanceof Error ? error.message : '')) break; // only a rejected shape is retried with the next spelling
+      }
+    }
+    if (!upload) throw failure instanceof Error ? failure : new Error('تعذر إتمام رفع الفيديو في BulkPublish');
+    const mediaId = uploadedMediaId(upload);
+    if (!Number.isSafeInteger(mediaId) || mediaId < 1) throw new Error(`BulkPublish أتم الرفع لكنه لم يرجع Media ID (الحقول المرجعة: ${Object.keys(upload).slice(0, 8).join(', ') || 'لا شيء'})`);
+    return mediaId;
+  } catch (error) {
+    await abort();
+    throw error;
+  }
 }
 
 async function uploadFinalMedia(key: string, file: FinalMedia, kind: Kind): Promise<number> {
@@ -234,7 +272,7 @@ async function uploadFinalMedia(key: string, file: FinalMedia, kind: Kind): Prom
   const response = await fetch(url, { signal: AbortSignal.timeout(kind === 'video' ? STREAM_WINDOW_MS : 90_000) });
   if (!response.ok) throw new Error('تعذر تنزيل الملف النهائي المعتمد من المخزن');
   const headerBytes = Number(response.headers.get('content-length')) || 0;
-  if (kind === 'video' && headerBytes > MAX_MEDIA_BYTES) return streamVideo(key, file, response, headerBytes);
+  if (kind === 'video' && headerBytes > MAX_MEDIA_BYTES) return multipartVideo(key, file, response, headerBytes);
   if (headerBytes > MAX_MEDIA_BYTES) { await response.body?.cancel(); throw new Error('حجم الملف أكبر من حد الرفع المباشر (100 ميجابايت)'); }
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (!bytes.byteLength || bytes.byteLength > MAX_MEDIA_BYTES) throw new Error('الملف فارغ أو حجمه أكبر من 100 ميجابايت');
