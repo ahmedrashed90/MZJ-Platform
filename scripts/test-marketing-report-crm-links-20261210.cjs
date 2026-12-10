@@ -27,6 +27,34 @@ const listed={match:'select provider,account_id,campaign_id,source_key,crm_campa
 const optionRead={match:'with legacy as',rows:optionRows,check:(v,q)=>{assert(v.includes(start));assert(v.includes('2026-11-01'));assert(q.includes('not l.is_deleted'));assert(q.includes('coalesce(l.registered_at,l.created_at)'));assert(q.includes('Asia/Riyadh'));assert(q.includes('e.match_count=1'));assert(q.includes('e.verified_campaign_id'));assert(q.includes('coalesce(l.car_name'));assert(q.includes('b.crm_car_name=a.car'));assert(!q.includes('l.created_at<'));}};
 const members={match:'select provider,account_id,campaign_id,is_primary from marketing.report_campaign_merge_members',rows:campaigns.map((c,i)=>({provider:c.provider,account_id:c.accountId,campaign_id:c.campaignId,is_primary:i===0}))};
 const locks=[{match:'lock table marketing.report_campaign_merges,marketing.report_campaign_merge_members'},{match:'lock table marketing.report_campaign_crm_links'}];
+// Test the actual new picker, not the obsolete native select markup. The
+// render harness preserves hook state and invokes real event handlers; it does
+// not simulate browser layout or replace the server-side CRM assertions below.
+function verifyCampaignPicker(){
+ const state=[];let cursor=0;const changes=[];
+ const react={useState(initial){const slot=cursor++;if(!(slot in state))state[slot]=typeof initial==='function'?initial():initial;return [state[slot],next=>{state[slot]=typeof next==='function'?next(state[slot]):next;}];},useMemo:fn=>fn(),useRef:initial=>({current:initial}),useEffect:()=>{}};
+ const jsx=(type,props)=>({type,props:props||{}});
+ const icons=new Proxy({}, {get:(_,key)=>String(key)});
+ const picker=createLoader(root,{'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},'@phosphor-icons/react':icons,'./CampaignMergeDialog':{providerNames:{meta:'Meta',tiktok:'TikTok',snapchat:'Snapchat',google:'Google Ads'}}})('src/marketing/reports/MarketingReportCampaignPicker.tsx').MarketingReportCampaignPicker;
+ const choices=[{id:'merge:one',name:'Merged',kind:'merged',detail:'2 platforms'},...['meta','tiktok','snapchat','google','website'].map(provider=>({id:'ad:'+provider,name:provider==='meta'||provider==='google'?'Same campaign':provider,kind:'campaign',detail:provider,provider}))];
+ const find=(node,predicate)=>{if(node==null||typeof node!=='object')return [];if(Array.isArray(node))return node.flatMap(n=>find(n,predicate));return [...(predicate(node)?[node]:[]),...find(node.props?.children,predicate)];};
+ const byClass=(tree,cls)=>find(tree,n=>String(n.props?.className||'').split(' ').includes(cls));
+ const labels=tree=>find(tree,n=>n.type==='strong').flatMap(n=>n.props.children);
+ let value='',disabled=false;
+ const render=()=>{cursor=0;return picker({options:choices,value,onChange:id=>{changes.push(id);value=id;},loading:false,disabled,optionLabel:c=>c.name});};
+ let tree=render();assert.equal(find(tree,n=>n.type==='select').length,0,'native select was replaced');
+ byClass(tree,'mr-campaign-picker-trigger')[0].props.onClick();tree=render();
+ assert.equal(byClass(tree,'mr-campaign-group').length,6,'merged, all four ad providers and Website are retained');
+ const rows=byClass(tree,'mr-campaign-option');assert.equal(rows.length,choices.length,'one row per campaign ID');assert.equal(labels(tree).filter(n=>n==='Same campaign').length,2,'identical names on different providers stay independently selectable');
+ const search=find(tree,n=>n.type==='input'&&n.props.type==='search')[0];assert(search);search.props.onChange({target:{value:'same campaign'}});tree=render();
+ assert.equal(byClass(tree,'mr-campaign-option').length,2,'case-insensitive search');
+ byClass(tree,'mr-campaign-option')[1].props.onClick();tree=render();assert.equal(value,'ad:google');assert.equal(changes.length,1);assert.equal(byClass(tree,'mr-campaign-picker-popup').length,0,'choosing closes the popup');
+ byClass(tree,'mr-campaign-picker-trigger')[0].props.onClick();tree=render();assert.equal(byClass(tree,'mr-campaign-option').length,choices.length,'search clears after selection');assert.equal(byClass(tree,'mr-campaign-option').filter(n=>String(n.props.className).includes(' active')).length,1);
+ const website=byClass(tree,'mr-campaign-option').find(n=>labels(n).includes('website'));assert(website);website.props.onClick();tree=render();assert.equal(value,'ad:website');
+ byClass(tree,'mr-campaign-clear')[0].props.onClick();tree=render();assert.equal(value,'');assert.equal(byClass(tree,'mr-campaign-current').length,0);
+ disabled=true;tree=render();assert.equal(byClass(tree,'mr-campaign-picker-trigger')[0].props.disabled,true);
+ console.log('PASS marketing report campaign picker: exact IDs, provider groups, Website, duplicate names, search, selection and clear.');
+}
 const writes=[];
 (async()=>{
  assert.equal(legacySourcePlatform('code:website'),'website');assert.equal(legacySourcePlatform('code:meta_lead','','فيسبوك'),'facebook');assert.equal(legacySourcePlatform('code:meta_lead','','انستجرام'),'instagram');assert.equal(legacySourcePlatform('code:meta_lead','','MG Instagram Campaign'),'meta');assert.equal(legacySourcePlatform('code:whatsapp'),'whatsapp');
@@ -66,8 +94,8 @@ const writes=[];
  assert.equal(website.total.customers,1);assert.equal(website.total.spend,null);assert.equal(website.sections[0].platform,'website');assert.equal(website.sections[0].ads[0].customers,1);
  const migration=source('database/migrations/20261210_marketing_report_crm_links_november.sql');assert(migration.includes('crm_car_name IS NOT NULL'));assert(migration.includes('count(DISTINCT coalesce(l.car_name'));assert(!/\b(?:alter table|update|delete from|insert into|truncate(?: table)?)\s+(?:crm\.|marketing\.ad_tracking)/i.test(migration));
  for(const c of [...writes,...read.calls])assert(!/^(?:update|delete from|insert into|alter table|truncate) crm\./i.test(c.query));
- const api=source('server/marketing/unified-reports.ts'),page=source('src/marketing/reports/MarketingReportsPage.tsx'),ui=source('src/marketing/reports/ReportCrmLinksDialog.tsx');assert(source('server/_marketing-report-data.ts').includes('l.status_label as status'));assert(api.includes("mode==='crm_links'"));assert(api.includes("body.action==='save_crm_links'"));assert(api.includes('carName:'));assert(page.includes('ربط الحملات بـ CRM'));assert(page.includes("...REPORT_PROVIDERS, 'website'"));assert(ui.includes('اسم السيارة في CRM'));assert(ui.includes('بدون اسم حملة'));assert(!ui.includes('حتى تفعيل التتبع'));
- const files=['shared/marketing-report-crm-links.ts','shared/marketing-unified-report.ts','server/_marketing-report-crm-links.ts','server/_marketing-report-merges.ts','server/_marketing-report-catalog.ts','server/_marketing-report-data.ts','server/marketing/unified-reports.ts','src/marketing/reports/ReportCrmLinksDialog.tsx','src/marketing/reports/MarketingReportsPage.tsx','src/marketing/reports/ReportContent.tsx'];
+ const api=source('server/marketing/unified-reports.ts'),page=source('src/marketing/reports/MarketingReportsPage.tsx'),ui=source('src/marketing/reports/ReportCrmLinksDialog.tsx');assert(source('server/_marketing-report-data.ts').includes('l.status_label as status'));assert(api.includes("mode==='crm_links'"));assert(api.includes("body.action==='save_crm_links'"));assert(api.includes('carName:'));assert(page.includes('ربط الحملات بـ CRM'));assert(page.includes('<MarketingReportCampaignPicker'));assert(page.includes('options={options?.selections || []}'));assert(page.includes('value={selectionId}'));assert(page.includes('onChange={select}'));verifyCampaignPicker();assert(ui.includes('اسم السيارة في CRM'));assert(ui.includes('بدون اسم حملة'));assert(!ui.includes('حتى تفعيل التتبع'));
+ const files=['shared/marketing-report-crm-links.ts','shared/marketing-unified-report.ts','server/_marketing-report-crm-links.ts','server/_marketing-report-merges.ts','server/_marketing-report-catalog.ts','server/_marketing-report-data.ts','server/marketing/unified-reports.ts','src/marketing/reports/ReportCrmLinksDialog.tsx','src/marketing/reports/MarketingReportsPage.tsx','src/marketing/reports/MarketingReportCampaignPicker.tsx','src/marketing/reports/ReportContent.tsx'];
  for(const f of files){const result=ts.transpileModule(source(f),{fileName:f,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}});assert.equal((result.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0,f);}
  const checkFiles=['server/_marketing-report-crm-links.ts','server/_marketing-report-merges.ts','server/_marketing-report-catalog.ts','server/_marketing-report-data.ts','server/marketing/unified-reports.ts'];for(const f of checkFiles)assert(!/\b(?:alter table|update|delete from|insert into|truncate)\s+(?:crm\.|marketing\.ad_tracking)/i.test(source(f)),f);
  console.log('PASS CRM reports: exact source/campaign/car tuple, November scope, blanks, Website and standalone, cross-provider links, old pair review, global uniqueness, verified priority, actual statuses, group/ad reconciliation, CPL/quality, CRM read-only');
