@@ -3719,6 +3719,14 @@ async function validateWorkflowPublication(sql:ReturnType<typeof getSql>,schedul
     bulkPublishMediaKind(platform,files.map((file:any)=>({fileName:clean(file.original_name),mimeType:clean(file.mime_type),fileUrl:''})));
     return;
   }
+  if(schedule.platform_code==='youtube'){
+    // YouTube publishes through the «النشر المباشر» connection, not the old «ربط المنصات» one.
+    const [direct]=await sql<any[]>`select connected from marketing.direct_social_connections where provider='youtube'`;
+    if(!direct?.connected)throw new Error(W.connectionMissing);
+    const options=normalizeYouTubePublishOptions(schedule.publish_options?.youtube,await getYouTubePublishSettings(sql),{title:schedule.caption});
+    if(!clean(options.title)||options.title.length>100)throw new Error(W.youtubeTitleInvalid);
+    return;
+  }
   const [connection]=await sql<any[]>`select * from marketing.platform_connections where platform=${schedule.platform_code}`;
   if(!connection?.connected)throw new Error(W.connectionMissing);
   if(schedule.platform_code==='facebook'){
@@ -3727,9 +3735,6 @@ async function validateWorkflowPublication(sql:ReturnType<typeof getSql>,schedul
   }else if(schedule.platform_code==='instagram'){
     const token=decryptPlatformToken(connection.page_access_token_encrypted||connection.access_token_encrypted||connection.user_access_token_encrypted);
     if(!clean(connection.ig_user_id||connection.account_id)||!token)throw new Error(W.connectionMissing);
-  }else if(schedule.platform_code==='youtube'){
-    const options=normalizeYouTubePublishOptions(schedule.publish_options?.youtube,await getYouTubePublishSettings(sql),{title:schedule.caption});
-    if(!clean(options.title)||options.title.length>100)throw new Error(W.youtubeTitleInvalid);
   }
 }
 

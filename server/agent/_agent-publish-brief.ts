@@ -35,7 +35,7 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
       s.status as schedule_status, s.publish_options->>'publishTime' as publish_time,
       coalesce(s.publish_options->>'autoPublish','')='true' as auto_publish, coalesce(s.publish_options->>'manualOnly','')='true' as manual_only,
       exists(select 1 from marketing.work_publish_files wf where wf.schedule_id=s.id) as has_files,
-      s.publish_result->>'url' as post_url, l.manual_published_on::text as manual_published_on
+      s.publish_result->>'url' as post_url, s.publish_result->>'blockedError' as blocked_error, l.manual_published_on::text as manual_published_on
     from marketing.work_plan_items l join marketing.work_plans p on p.id=l.plan_id
     join marketing.work_items i on i.id=l.product_id join marketing.work_tasks t on t.id=i.task_id
     left join marketing.platform_post_types pt on pt.id=l.post_type_id left join marketing.platforms pf on pf.id=pt.platform_id
@@ -70,6 +70,7 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
       if (!r.schedule_status) issues.push("لم يُجهَّز للنشر (لا جدول نشر)");
       else {
         if (["failed", "verification_required"].includes(r.schedule_status)) issues.push(`فشل النشر: ${r.schedule_status}`);
+        if (r.schedule_status === "waiting" && r.blocked_error) issues.push(`تعذّر بدء النشر: ${String(r.blocked_error).slice(0, 160)}`);
         if (!r.has_files && !r.manual_only) issues.push("لا ملفات مربوطة بالنشر");
         if (!r.publish_time) issues.push("لا موعد نشر محدد");
         else if (!inPublishHours(r.publish_time)) issues.push(`الموعد ${r.publish_time} خارج ساعات النشر (9ص–12ظ و3م–8م)`);

@@ -65,6 +65,19 @@ export const YOUTUBE_CATEGORY_FALLBACKS: YouTubeOptionItem[] = [
 ];
 
 function text(value: unknown) { return String(value ?? "").trim(); }
+
+/** YouTube allows a title of at most 100 characters, on one line, without < or >. A valid title is returned unchanged;
+ * anything else (typically a whole caption used as the title) falls back to its first line, cut at a word boundary. */
+export function youtubeSafeTitle(value: unknown) {
+  const raw = String(value ?? "").trim();
+  if (raw && [...raw].length <= 100 && !/[\r\n<>]/.test(raw)) return raw;
+  const first = raw.split(/\r?\n/).map((line) => line.replace(/[<>]/g, "").replace(/\s+/g, " ").trim()).find(Boolean) || "";
+  const chars = [...first];
+  if (chars.length <= 100) return first;
+  const cut = chars.slice(0, 100).join("");
+  const space = cut.lastIndexOf(" ");
+  return (space > 50 ? cut.slice(0, space) : cut).trim();
+}
 function boolean(value: unknown, fallback: boolean) {
   if (value === true || value === "true" || value === 1 || value === "1") return true;
   if (value === false || value === "false" || value === 0 || value === "0") return false;
@@ -108,7 +121,7 @@ export function normalizeYouTubePublishOptions(
   const input = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const description = text(input.description) || text(seed.description);
   return {
-    title: text(input.title) || text(seed.title),
+    title: youtubeSafeTitle(text(input.title) || text(seed.title)),
     description: [description, !text(input.description) ? defaults.descriptionTemplate : ""].filter(Boolean).join("\n\n").slice(0, 5000),
     tags: tags(Object.prototype.hasOwnProperty.call(input, "tags") ? input.tags : defaults.defaultTags),
     privacyStatus: privacy(input.privacyStatus, defaults.privacyStatus),

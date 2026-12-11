@@ -3469,7 +3469,11 @@ export async function runDueWorkflowPublications(sql: Sql, services: WorkflowSer
       await publishTarget(sql, owner, { scheduleId: target.schedule_id }, services);
       results.push({ scheduleId: target.schedule_id, ok: true });
     } catch (failure) {
-      results.push({ scheduleId: target.schedule_id, ok: false, error: failure instanceof Error ? failure.message : W.failed });
+      const message = failure instanceof Error ? failure.message : W.failed;
+      results.push({ scheduleId: target.schedule_id, ok: false, error: message });
+      // A post that could not even start stays «waiting»; keep the reason on it so the owner and the manager can see why (no status change, no retry storm).
+      await sql`update marketing.publish_schedule set publish_result=coalesce(publish_result,'{}'::jsonb) || ${sql.json({ blockedError: message.slice(0, 300), blockedAt: new Date().toISOString() })}::jsonb
+        where id=${target.schedule_id}::uuid and status='waiting'`.catch(() => undefined);
     }
   }
   // Confirm BulkPublish posts whose time has passed so «scheduled» becomes «published» and the link is recorded automatically.
