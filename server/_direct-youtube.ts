@@ -168,6 +168,12 @@ async function youtubeAccess(sql: Sql) {
   return { accessToken, row };
 }
 
+/** The one YouTube credential used by every part of the system (agenda publishing, engagement): the direct-publishing connection. */
+export async function getDirectYouTubeAccess(sql: Sql) {
+  const { accessToken, row } = await youtubeAccess(sql);
+  return { accessToken, connection: { scopes: row.scopes } };
+}
+
 export type YouTubePublishInput = {
   title: string;
   description: string;

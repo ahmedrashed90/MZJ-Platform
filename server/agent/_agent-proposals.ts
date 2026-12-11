@@ -51,7 +51,10 @@ export async function createProposal(input: Record<string, unknown>) {
   const platformPlan = kind === "platform_suggestion" && input.platformPlan && typeof input.platformPlan === "object" ? input.platformPlan : null;
   // A task-draft proposal carries the frozen draft (built by the rules code, never typed by the model) so approving it creates exactly that.
   const taskDraft = input.taskDraft && typeof input.taskDraft === "object" && input.__rulesBuilt === true ? input.taskDraft : null;
+  // Caption suggestions carry the validated drafts (line ids and text only: never a date).
+  const captionPlan = kind === "caption_suggestion" && input.captionPlan && typeof input.captionPlan === "object" ? input.captionPlan : null;
   if (platformPlan) assertWriteAllowed({ action: "create_proposal", payload: platformPlan });
+  if (captionPlan) assertWriteAllowed({ action: "create_proposal", payload: captionPlan });
   // Date lock: a suggestion may describe a problem in prose but can never carry a date field/value.
   assertWriteAllowed({ action: "create_proposal", payload: { kind, title, body, target_ref: targetRef } });
   await ensureProposalSchema();
@@ -59,9 +62,9 @@ export async function createProposal(input: Record<string, unknown>) {
   const [{ n }] = await sql<{ n: string }[]>`select count(*)::text as n from marketing.agent_proposals where status='pending'`;
   if (Number(n) >= 50) throw new Error("صندوق الموافقات ممتلئ (50 اقتراح معلّق). على المالك المراجعة أولًا");
   const [row] = await sql<{ id: string }[]>`
-    insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : platformPlan ? JSON.stringify({ platformPlan }) : taskDraft ? JSON.stringify({ taskDraft }) : null}::text::jsonb) returning id`;
+    insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : platformPlan ? JSON.stringify({ platformPlan }) : captionPlan ? JSON.stringify({ captionPlan }) : taskDraft ? JSON.stringify({ taskDraft }) : null}::text::jsonb) returning id`;
   if (!taskDraft) {
-    const label = kind === "idea_suggestion" ? "اقتراح فكرة جديدة" : kind === "platform_suggestion" ? "اقتراح منصات" : "اقتراح جديد";
+    const label = kind === "idea_suggestion" ? "اقتراح فكرة جديدة" : kind === "platform_suggestion" ? "اقتراح منصات" : kind === "caption_suggestion" ? "اقتراح كابشن" : "اقتراح جديد";
     await notifyAgent({ eventType: "agent_proposal_created", title: `${label}: ${title}`, body: "في صندوق الموافقات بانتظار قرارك.", severity: "info", entityType: "agent_proposal", entityId: row.id, dedupeScope: "agent-proposal", dedupeId: row.id, metadata: { kind } });
   }
   return { id: row.id, status: "pending" as const };
@@ -75,12 +78,12 @@ export async function pendingCount() {
 }
 
 /** Older rows were stored as a JSON string inside jsonb; unwrap them so payload.idea is always an object. */
-export function normalizePayload(raw: unknown): { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown>; taskDraft?: unknown } | null {
+export function normalizePayload(raw: unknown): { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown>; captionPlan?: Record<string, unknown>; taskDraft?: unknown } | null {
   let value: unknown = raw;
   for (let i = 0; i < 2 && typeof value === "string"; i++) {
     try { value = JSON.parse(value); } catch { return null; }
   }
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown>; taskDraft?: unknown }) : null;
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown>; captionPlan?: Record<string, unknown>; taskDraft?: unknown }) : null;
 }
 
 export async function listProposals(status: string, limit = 60) {

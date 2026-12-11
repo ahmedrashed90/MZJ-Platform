@@ -1,7 +1,7 @@
 import type { getSql } from "./_db.js";
 import { createDownloadUrl } from "./_media-storage.js";
 import { openGoogleDriveFile } from "./_google-drive-storage.js";
-import { getYouTubeAccessToken } from "./_platform-connections.js";
+import { getDirectYouTubeAccess } from "./_direct-youtube.js";
 import { getZohoFileInfo, getZohoRuntime } from "./_zoho-workdrive.js";
 import type { YouTubePublishOptions } from "../shared/youtube-publishing.js";
 
@@ -125,9 +125,9 @@ async function addToPlaylist(accessToken: string, playlistId: string, videoId: s
 }
 
 export async function publishYouTubeVideo(sql: Sql, file: any, options: YouTubePublishOptions) {
-  const { accessToken, connection } = await getYouTubeAccessToken(sql);
+  const { accessToken, connection } = await getDirectYouTubeAccess(sql);
   if (options.playlistId && !canInsertPlaylistItem(connection)) {
-    throw new Error("إضافة الفيديو إلى قائمة تشغيل تحتاج إعادة ربط YouTube والموافقة على صلاحية إدارة القوائم");
+    throw new Error("ربط YouTube في النشر المباشر يمنح صلاحية الرفع والقراءة فقط، فلا يمكن إضافة الفيديو إلى قائمة تشغيل. اترك القائمة فارغة.");
   }
   const source = await openUploadSource(sql, file);
   const metadata = {

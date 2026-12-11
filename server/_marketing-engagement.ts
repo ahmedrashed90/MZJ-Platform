@@ -3,7 +3,8 @@ import { ensureCrmSchema } from "./_crm-schema.js";
 import { ensureMarketingSchema } from "./_marketing-schema.js";
 import { classifyConversationService, ensureContactIdentity } from "./_crm-lifecycle.js";
 import { appendCrmSourceHistory } from "./_crm-utils.js";
-import { decryptPlatformToken, getYouTubeAccessToken } from "./_platform-connections.js";
+import { decryptPlatformToken } from "./_platform-connections.js";
+import { getDirectYouTubeAccess } from "./_direct-youtube.js";
 import type { SessionUser } from "./_auth.js";
 import { emitSocialEngagementLeadNotification } from "./_notifications.js";
 import { externalMetaPosts, manageExternalMetaPost, metaAccountData } from "./_marketing-meta-sync.js";
@@ -718,7 +719,7 @@ async function graphCollection(
 }
 
 async function youtubeVideoStatistics(sql: ReturnType<typeof getSql>, post: any) {
-  const { accessToken } = await getYouTubeAccessToken(sql);
+  const { accessToken } = await getDirectYouTubeAccess(sql);
   const videoId = clean(post.provider_media_id || post.provider_post_id);
   if (!videoId) throw new Error("معرف فيديو YouTube غير موجود");
   const url = new URL("https://www.googleapis.com/youtube/v3/videos");

@@ -24,6 +24,7 @@ import {
 import { normalizeYouTubePublishOptions } from "../../shared/youtube-publishing.js";
 import { normalizeMarketingPublishFormat, publishFormatRequiresImages, publishFormatRequiresVideo, type MarketingPublishFormat } from "../../shared/marketing-publishing.js";
 import { publishYouTubeVideo } from "../_youtube-publisher.js";
+import { getDirectYouTubeAccess } from "../_direct-youtube.js";
 import { publishInstagramContent } from "../_instagram-publisher.js";
 import { resolveMetaPostUrl } from "../_meta-post-url.js";
 import { publishFacebookReel, publishFacebookVideoStory } from "../_facebook-video-publisher.js";
@@ -4640,7 +4641,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       if(resource==='packages')return response.status(200).json({ok:true,rows:await sql<any[]>`select p.*,p.id::text,p.category_id::text,p.sales_type_id::text,coalesce(c.name,p.category) as category_name,coalesce(s.name,p.sales_type,'—') as sales_type_name from marketing.packages p left join marketing.package_categories c on c.id=p.category_id left join marketing.package_sales_types s on s.id=p.sales_type_id where p.is_active=true order by coalesce(c.sort_order,999),coalesce(s.sort_order,999),p.name`});
       if(resource==='package_settings')return response.status(200).json(await packageSettings(sql));
       if(resource==='publish_prep')return response.status(200).json(await publishPrep(sql,user));
-      if(resource==='youtube_publish_options')return response.status(200).json(await loadYouTubePublishOptions(sql));
+      if(resource==='youtube_publish_options')return response.status(200).json(await loadYouTubePublishOptions(sql,getDirectYouTubeAccess));
       if(resource==='campaign_report'){
         if(!hasPermission(user,'marketing.engagement.view'))return response.status(403).json({ok:false,error:'لا توجد صلاحية لتقرير الحملات'});
         const canRefreshReport=hasPermission(user,'marketing.engagement.refresh');

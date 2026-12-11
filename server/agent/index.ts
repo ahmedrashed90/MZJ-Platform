@@ -18,12 +18,13 @@ import { approveProposal, decideProposal, listProposals, pendingCount } from "./
 import { taskPlanPreview } from "./_agent-taskplan-preview.js";
 import { submitTaskDraft } from "./_agent-taskdraft-watch.js";
 import { createNextTask } from "./_agent-taskcreate.js";
+import { applyCaptions } from "./_agent-captions.js";
 
 function agentPermissionFor(request: VercelRequest) {
   if (request.method === "GET") return "marketing.agent.view";
   const b = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;
   const a = String(b.action || "");
-  if (a === "decide" || a === "platformfit_apply" || a === "suggest_cars" || a === "submit_taskdraft" || a === "taskdraft_step") return "marketing.agent.decide";
+  if (a === "decide" || a === "platformfit_apply" || a === "captions_apply" || a === "suggest_cars" || a === "submit_taskdraft" || a === "taskdraft_step") return "marketing.agent.decide";
   if (a.startsWith("experience_") || a === "knowledge_save" || a === "knowledge_reset") return "marketing.agent.train";
   return "marketing.agent.chat";
 }
@@ -174,6 +175,16 @@ export default async function handler(request: VercelRequest, response: VercelRe
         return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
       } catch (error) {
         return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تطبيق المنصات" });
+      }
+    }
+    if (rawBody.action === "captions_apply") {
+      try {
+        const result = await applyCaptions(String(rawBody.id || ""), user);
+        await notifyAgent({ eventType: "agent_captions_applied", audience: "admins", title: "تم حفظ كابشنات المدير في تجهيز النشر", body: String(result.note || "راجع تجهيز النشر."), severity: "info", entityType: "agent_proposal", entityId: String(rawBody.id || ""), dedupeScope: "agent-captions-applied", dedupeId: String(rawBody.id || "") });
+        await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: "captions_apply", mode: cfg.mode, input: { id: rawBody.id }, resultSummary: result.note });
+        return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
+      } catch (error) {
+        return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر حفظ الكابشنات" });
       }
     }
     if (rawBody.action === "suggest_cars") {

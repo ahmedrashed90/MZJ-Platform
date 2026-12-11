@@ -1,5 +1,6 @@
 import { watchTaskDraft } from "./_agent-taskdraft-watch.js";
 import { watchPlatformFit } from "./_agent-platformfit-run.js";
+import { watchCaptions } from "./_agent-captions.js";
 import { createNotification, notificationDedupe } from "../_notifications.js";
 import { liveSnapshot, riyadhToday, type LiveSnapshot } from "./_agent-live.js";
 import { briefNotificationBody, missingLinks, missingLinksBody, publishBrief } from "./_agent-publish-brief.js";
@@ -87,5 +88,7 @@ export async function runAgentAlerts(now = new Date()) {
   try { draft = await watchTaskDraft(now); if (draft.created) created += 1; } catch (error) { console.warn("Task draft watch failed", error instanceof Error ? error.message : error); }
   let fit: Awaited<ReturnType<typeof watchPlatformFit>> | null = null;
   try { fit = await watchPlatformFit(); created += fit.created.length; } catch (error) { console.warn("Platform fit watch failed", error instanceof Error ? error.message : error); }
-  return { skipped: null, created, draft, fit };
+  let captions: Awaited<ReturnType<typeof watchCaptions>> | null = null;
+  try { captions = await watchCaptions(day); created += captions.created.length; } catch (error) { console.warn("Caption watch failed", error instanceof Error ? error.message : error); }
+  return { skipped: null, created, draft, fit, captions };
 }

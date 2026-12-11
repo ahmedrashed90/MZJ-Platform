@@ -782,11 +782,15 @@ export async function getYouTubeAccessToken(sql: Sql) {
   return { accessToken, connection: row };
 }
 
-export async function loadYouTubePublishOptions(sql: Sql) {
+/** Categories/playlists for the publish forms. The credential is the direct-publishing YouTube connection, passed in by the caller. */
+export async function loadYouTubePublishOptions(sql: Sql, directAccess: (sql: Sql) => Promise<{ accessToken: string }>) {
   const settings = await getYouTubePublishSettings(sql);
-  const [connection] = await sql<ConnectionRow[]>`select * from marketing.platform_connections where platform='youtube'`;
-  if (!connection?.connected) return { ok: true, connected: false, settings, categories: YOUTUBE_CATEGORY_FALLBACKS, playlists: [] };
-  const { accessToken } = await getYouTubeAccessToken(sql);
+  let accessToken = "";
+  try { ({ accessToken } = await directAccess(sql)); }
+  catch (error: any) {
+    if (/غير مربوطة/.test(clean(error?.message))) return { ok: true, connected: false, settings, categories: YOUTUBE_CATEGORY_FALLBACKS, playlists: [] };
+    throw error;
+  }
   const categoryUrl = new URL("https://www.googleapis.com/youtube/v3/videoCategories");
   categoryUrl.searchParams.set("part", "snippet");
   categoryUrl.searchParams.set("regionCode", "SA");

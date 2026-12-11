@@ -9,7 +9,7 @@ import { TaskPlanPreview } from "./TaskPlanPreview";
 import "./agent.css";
 
 type Msg = { role: "user" | "assistant"; content: string };
-type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { taskDraft?: { tasks: { block: string; name: string; input?: { rows: { code: string; title: string; executor: string; executorDelivery: string; najiDate: string | null; publishOn: string; fundOn: string | null }[] } }[]; done: { block: string; taskNo: string }[] }; idea?: Record<string, unknown>; platformPlan?: { items?: { code: string; groups: string[]; reason: string }[] } } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
+type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { taskDraft?: { tasks: { block: string; name: string; input?: { rows: { code: string; title: string; executor: string; executorDelivery: string; najiDate: string | null; publishOn: string; fundOn: string | null }[] } }[]; done: { block: string; taskNo: string }[] }; idea?: Record<string, unknown>; platformPlan?: { items?: { code: string; groups: string[]; reason: string }[] }; captionPlan?: { items?: { lineId: string; platform: string; postType: string; ideaName: string; caption: string; hashtags: string }[] } } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
 type Status = { mode: string; configured: boolean; strategyConfigured: boolean; callsToday: number; dailyCallLimit: number; pending: number; spendTodayUsd: number | null; spendMonthUsd: number | null; audit?: { created_at: string; kind: string; tool: string | null; result_summary: string | null; ok: boolean }[] };
 
 const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", idea_suggestion: "اقتراح فكرة", stock_alert: "تنبيه استوك", other: "اقتراح" };
@@ -116,6 +116,17 @@ export function AgentPage() {
       if (r.failed?.length) setError(`${r.note || ""} ${r.failed.slice(0, 4).join(" · ")}`);
       await loadInbox();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تطبيق المنصات"); }
+    finally { setBusyId(""); }
+  }
+  async function applyCaptionPlan(id: string) {
+    if (!window.confirm("سيتم حفظ الكابشن والهاشتاج لكل منشور في «تجهيز النشر». المنشورات التي لها كابشن لا تُمس، ولا يتغير أي تاريخ. نكمل؟")) return;
+    setBusyId(id); setError("");
+    try {
+      const r = await marketingFetch<{ ok?: boolean; error?: string; note?: string; failed?: string[] }>("/api/agent", { method: "POST", body: JSON.stringify({ action: "captions_apply", id }) });
+      if (r.ok === false) throw new Error(r.error || "تعذر حفظ الكابشنات");
+      if (r.failed?.length) setError(`${r.note || ""} ${r.failed.slice(0, 4).join(" · ")}`);
+      await loadInbox();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الكابشنات"); }
     finally { setBusyId(""); }
   }
   const canCreateTasks = hasPermission(user, "marketing.assignments.create");
@@ -270,6 +281,12 @@ export function AgentPage() {
                   {p.payload.platformPlan.items.map((it) => <div key={it.code}><b>{it.code}:</b> {it.reason}</div>)}
                 </details>
               ) : null}
+              {p.kind === "caption_suggestion" && p.payload?.captionPlan?.items ? (
+                <details className="agent-idea">
+                  <summary>الكابشنات المقترحة ({p.payload.captionPlan.items.length})</summary>
+                  {p.payload.captionPlan.items.map((it) => <div key={it.lineId} className="agent-idea-block"><b>{it.ideaName} · {it.platform} · {it.postType}</b><div style={{ whiteSpace: "pre-wrap" }}>{it.caption}</div><div>{it.hashtags}</div></div>)}
+                </details>
+              ) : null}
               {p.payload?.taskDraft ? <details className="agent-draft" open>
                 <summary>المسودة المجمّدة المرفوعة للموافقة ({p.payload.taskDraft.tasks.reduce((n, t) => n + (t.input?.rows.length || 0), 0)} فكرة)</summary>
                 {p.payload.taskDraft.tasks.map((t) => <div key={t.block}>
@@ -282,7 +299,7 @@ export function AgentPage() {
               <div className="agent-proposal-actions">
                 {!canDecide ? <span className="agent-note">للعرض فقط — الاعتماد والتنفيذ يحتاجان صلاحية «اعتماد أو رفض اقتراحات المدير».</span> : null}
                 {p.status === "pending" ? <>
-                  <button type="button" className="ok" disabled={busyId === p.id || !canDecide || (!!p.payload?.taskDraft && !canCreateTasks)} onClick={() => (p.payload?.taskDraft ? createFromDraft(p.id, true) : p.kind === "platform_suggestion" && p.payload?.platformPlan ? applyFit(p.id) : decide(p.id, "approve"))}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : p.kind === "platform_suggestion" && p.payload?.platformPlan ? "تطبيق على المسودة" : "موافقة"}</button>
+                  <button type="button" className="ok" disabled={busyId === p.id || !canDecide || (!!p.payload?.taskDraft && !canCreateTasks)} onClick={() => (p.payload?.taskDraft ? createFromDraft(p.id, true) : p.kind === "platform_suggestion" && p.payload?.platformPlan ? applyFit(p.id) : p.kind === "caption_suggestion" && p.payload?.captionPlan ? applyCaptionPlan(p.id) : decide(p.id, "approve"))}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : p.kind === "platform_suggestion" && p.payload?.platformPlan ? "تطبيق على المسودة" : "موافقة"}</button>
                   {p.target_ref?.startsWith("taskdraft:") ? <>
                     <button type="button" disabled={busyId === p.id || !canDecide} onClick={() => { const note = window.prompt("اكتب التعديل المطلوب على المسودة:") || ""; if (note.trim()) void decide(p.id, "changes", note); }}>طلب تعديل</button>
                   </> : null}

@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { getDirectYouTubeAccess } from "../_direct-youtube.js";
 import { getBulkPublishSettings, saveBulkPublishSettings, getAutoActivationSettings, saveAutoActivationSettings } from "../_marketing-bulkpublish-settings.js";
 import { getSql } from "../_db.js";
 import { getSessionUser, requireUser } from "../_auth.js";
@@ -86,7 +87,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
     if (action === "validate") return response.status(200).json(await validatePlatformConnection(sql, user, request, body.provider));
     if (action === "disconnect") return response.status(200).json(await disconnectPlatformConnection(sql, user, body.provider));
     if (action === "save_google_ads_accounts") return response.status(200).json(await saveGoogleAdsAccountSelection(sql, user, body.accountIds));
-    if (action === "youtube_publish_options") return response.status(200).json(await loadYouTubePublishOptions(sql));
+    if (action === "youtube_publish_options") return response.status(200).json(await loadYouTubePublishOptions(sql, getDirectYouTubeAccess));
     if (action === "bulkpublish_settings") return response.status(200).json({ ok: true, settings: await getBulkPublishSettings(sql), autoActivation: await getAutoActivationSettings(sql) });
     if (action === "save_auto_activation_settings") return response.status(200).json(await saveAutoActivationSettings(sql, user, body.enabled));
     if (action === "save_bulkpublish_settings") return response.status(200).json(await saveBulkPublishSettings(sql, user, body.settings));
