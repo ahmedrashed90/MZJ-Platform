@@ -27,11 +27,23 @@ export function buildPrefill(input: PrefillInput, env: { executors: Executor[]; 
   const agendaName = `أجندة شهر ${input.month} ${input.year}`, campaignName = `حملة شهر ${input.month} ${input.year}`;
   const existing = (kind: "agenda" | "campaign", name: string) => env.drafts.find((d) => d.kind === kind && nameKey(d.name) === nameKey(name));
   const agenda = existing("agenda", agendaName), campaign = existing("campaign", campaignName);
+  const ratioOf = (w: number, h: number) => (w === h ? "1:1" : w * 9 === h * 16 ? "16:9" : w * 16 === h * 9 ? "9:16" : w * 5 === h * 4 ? "4:5" : "");
+  const kindOf = (f: Format) => f.media_type || (f.mediaKinds?.length === 1 ? f.mediaKinds[0] : undefined);
   const pickFormats = (slot: SizeSlot | null, label: string) => {
     if (!slot) return [] as string[];
     const spec = SLOT_SIZES[slot];
-    const ids = spec.sizes.map(([w, h]) => env.formats.find((f) => Number(f.width) === w && Number(f.height) === h && (f.media_type ? f.media_type === spec.kind : f.mediaKinds?.includes(spec.kind)))?.id).filter(Boolean) as string[];
-    if (ids.length !== spec.sizes.length) warnings.push(`${label}: مقاسات «${slot}» غير مكتملة في كتالوج المقاسات`);
+    const matchesKind = (f: Format) => (f.media_type ? f.media_type === spec.kind : Boolean(f.mediaKinds?.includes(spec.kind)));
+    const ids: string[] = [];
+    let complete = true;
+    for (const [w, h] of spec.sizes) {
+      // The catalog may list exact sizes (width x height) or only an approved aspect ratio (width/height empty): match the size first, then the ratio.
+      const ratio = ratioOf(w, h);
+      const byRatio = (f: Format) => Boolean(ratio) && f.aspect_ratio === ratio && !(Number(f.width) > 0 && Number(f.height) > 0);
+      const found = env.formats.find((f) => matchesKind(f) && Number(f.width) === w && Number(f.height) === h) || env.formats.find((f) => matchesKind(f) && byRatio(f));
+      if (!found) complete = false;
+      else if (!ids.includes(found.id)) ids.push(found.id);
+    }
+    if (!complete) warnings.push(`${label}: مقاسات «${slot}» غير مكتملة في كتالوج المقاسات`);
     return ids;
   };
   for (const row of input.rows) {
