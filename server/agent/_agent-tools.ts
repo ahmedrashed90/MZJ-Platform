@@ -7,6 +7,7 @@ import { buildTaskPlan, type StrategyIdea } from "./_agent-taskplan.js";
 import { getKnowledge, listKnowledge } from "./_agent-knowledge.js";
 import { publishBrief } from "./_agent-publish-brief.js";
 import { submitTaskDraft } from "./_agent-taskdraft-watch.js";
+import { OBSERVE_TOOLS } from "./_agent-observe-tools.js";
 
 /**
  * Phase 1 tool registry: READ tools (SELECT / read-only strategy gateway) plus one "propose" tool that only adds
@@ -222,6 +223,8 @@ export const AGENT_TOOLS: AgentTool[] = [
     async run(input) { return strategyRead("agenda", { agendaId: String(input.agenda_id || "").slice(0, 120) }); },
   },
 ];
+
+AGENT_TOOLS.push(...OBSERVE_TOOLS);
 
 AGENT_TOOLS.push(
   {
