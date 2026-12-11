@@ -1,0 +1,16 @@
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+const prev = strip(fs.readFileSync("server/agent/_agent-taskplan-preview.ts", "utf8"));
+const tools = strip(fs.readFileSync("server/agent/_agent-tools.ts", "utf8"));
+assert.match(prev, /export async function najiNextStart/, "najiNextStart is shared");
+assert.match(prev, /addDays\(lastDay, 1\)/, "Naji starts the day after his last date");
+const proposeTool = tools.slice(tools.indexOf('name: "propose_task_plan"'), tools.indexOf('name: "plan_dates"'));
+assert.match(proposeTool, /najiNextStart\(\)/, "the chat plan tool uses the same automatic Naji start as the preview");
+assert.match(proposeTool, /buildTaskPlan\(res\.ideas,.*,\s*najiStart\)/);
+assert.match(tools, /from "\.\/_agent-taskplan-preview\.js"/);
+const caps = strip(fs.readFileSync("server/agent/_agent-captions.ts", "utf8"));
+const q = caps.slice(caps.indexOf("export async function linesNeedingCaptions"), caps.indexOf("async function askClaude"));
+assert.match(q, /p\.review_status='publishing'/, "captions are written only for an approved agenda");
+assert.match(q, /strategy_plan_drafts d where d\.work_plan_id=p\.id/, "still only agendas that came from an approved draft");
+console.log("agent naji + captions gate test passed");

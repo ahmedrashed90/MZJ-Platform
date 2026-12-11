@@ -8,6 +8,7 @@ import { getKnowledge, listKnowledge } from "./_agent-knowledge.js";
 import { publishBrief } from "./_agent-publish-brief.js";
 import { submitTaskDraft } from "./_agent-taskdraft-watch.js";
 import { OBSERVE_TOOLS } from "./_agent-observe-tools.js";
+import { najiNextStart } from "./_agent-taskplan-preview.js";
 
 /**
  * Phase 1 tool registry: READ tools (SELECT / read-only strategy gateway) plus one "propose" tool that only adds
@@ -32,7 +33,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: "propose_task_plan",
     mode: "read",
-    description: "يبني جدول اقتراح لـ4 تكليفات × 9 أفكار (بيعي، براند، مواصفات، ويب سايت) لشهر الأجندة: الأفكار المعتمدة غير المستخدمة (4 فيديو + 5 صور لكل تكليف)، المنفذ لكل فكرة بقاعدة أحمد (محمود 2 فيديو+1 صورة، بلال 2 فيديو+1 صورة، عبدالله 3 صور، وناجي على الكل)، وتواريخ التسليم من الحاسبة. اقتراح للعرض فقط: لا ينشئ شيئًا ولا تُمرَّر تواريخه لأي أداة كتابة. اعرضه على أحمد كجدول لكل تكليف ونبّهه لأي نقص.",
+    description: "يبني جدول اقتراح لـ4 تكليفات × 9 أفكار (بيعي، براند، مواصفات، ويب سايت) لشهر الأجندة: الأفكار المعتمدة غير المستخدمة (4 فيديو + 5 صور لكل تكليف)، المنفذ لكل فكرة بقاعدة أحمد (محمود 2 فيديو+1 صورة، بلال 2 فيديو+1 صورة، عبدالله 3 صور، وناجي على الكل)، وتواريخ التسليم من الحاسبة. اقتراح للعرض فقط: لا ينشئ شيئًا ولا تُمرَّر تواريخه لأي أداة كتابة. تصوير ناجي يبدأ تلقائيًا بعد آخر تاريخ تصوير/تسليم له، فلا تسأل أحمد عنه. اعرضه على أحمد كجدول لكل تكليف ونبّهه لأي نقص.",
     input_schema: {
       type: "object",
       properties: { year: { type: "integer", minimum: 2026, maximum: 2040 }, month: { type: "integer", minimum: 1, maximum: 12 }, najiStart: { type: "string", description: "YYYY-MM-DD أول يوم تصوير لناجي (اختياري)" } },
@@ -42,7 +43,10 @@ export const AGENT_TOOLS: AgentTool[] = [
     async run(input) {
       const res = (await strategyRead("ideas_list", {})) as { ok?: boolean; error?: string; ideas?: StrategyIdea[] };
       if (!res.ok || !res.ideas) return { ok: false, error: res.error || "تعذر قراءة الأفكار" };
-      return buildTaskPlan(res.ideas, Number(input.year), Number(input.month), dateOrNull(input.najiStart) || undefined);
+      // Naji's photography starts the day after his last real shooting/delivery date (same rule as the «تجهيز التكليفات» preview), unless the owner gives a start.
+      let najiStart = dateOrNull(input.najiStart) || undefined;
+      if (!najiStart) { try { najiStart = (await najiNextStart())?.start; } catch { najiStart = undefined; } }
+      return buildTaskPlan(res.ideas, Number(input.year), Number(input.month), najiStart);
     },
   },
   {

@@ -17,3 +17,6 @@ assert(/taskdraft_step/.test(gw), "gateway maps taskdraft_step");
 assert(/createFromDraft\(p\.id, true\)/.test(ui) && /createFromDraft\(p\.id, false\)/.test(ui), "UI approve+resume");
 assert(/taskdraft_step/.test(ui) && /problems/.test(ui), "UI loops steps and shows problems");
 console.log("agent taskcreate OK");
+// A new approval of the same month must not replay deleted tasks: the request key includes the proposal id.
+assert(/const ref = `\$\{row\.target_ref[^`]*`\}:\$\{row\.id\}`/.test(tc) || /:\$\{row\.id\}`;/.test(tc), "request keys are per approved proposal");
+console.log("agent taskcreate per-proposal key OK");

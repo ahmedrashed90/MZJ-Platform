@@ -31,6 +31,7 @@ export async function linesNeedingCaptions(sql: Sql, today: string): Promise<Cap
     join marketing.platform_post_types pt on pt.id=l.post_type_id
     join marketing.platforms pf on pf.id=pt.platform_id
     where p.kind='agenda' and p.is_deleted=false and l.is_deleted=false
+      and p.review_status='publishing'
       and exists (select 1 from marketing.strategy_plan_drafts d where d.work_plan_id=p.id)
       and btrim(coalesce(l.caption,''))='' and btrim(coalesce(l.hashtags,''))=''
       and l.scheduled_on >= ${today}::date and l.scheduled_on <= (${today}::date + ${WINDOW_DAYS})

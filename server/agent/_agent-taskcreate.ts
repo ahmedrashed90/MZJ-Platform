@@ -153,7 +153,10 @@ export async function createNextTask(proposalId: string): Promise<StepResult> {
   const { row, snapshot } = await loadProposal(proposalId);
   if (row.status !== "approved") throw new Error("لازم توافق على المسودة أولًا");
   const total = snapshot.tasks.length;
-  const ref = row.target_ref || `taskdraft:${snapshot.year}-${snapshot.month}`;
+  // The request keys are per APPROVED PROPOSAL (not per month): a retry of this approval stays idempotent, but approving a NEW draft for a month
+  // whose tasks were deleted must create new tasks. A month-only key made the marketing system replay the deleted tasks' used reservations
+  // («existed») and report «created» while creating nothing.
+  const ref = `${row.target_ref || `taskdraft:${snapshot.year}-${snapshot.month}`}:${row.id}`;
   const pending = snapshot.tasks.filter((t) => !snapshot.done.some((d) => d.block === t.block));
   if (!pending.length) return finish(proposalId, snapshot);
   const today = nowInRiyadh();
@@ -192,7 +195,7 @@ async function finish(proposalId: string, snapshot: TaskDraftSnapshot): Promise<
   // Best-effort: tell the owner the agenda draft is ready and queue the platform-fit proposal (applied by his click).
   await notifyAgent({
     eventType: "agent_taskcreate_done", title: `تم إنشاء تاسكات شهر ${snapshot.month} ${snapshot.year}`,
-    body: "مسودة الأجندة جاهزة. راجع اقتراح المنصات في صندوق الموافقات واضغط «تطبيق على المسودة».",
+    body: "تم إنشاء التاسكات والأجندة والحملة. المدير يختار المنصات وأنواع النشر ويرسل الأجندة للمراجعة تلقائيًا؛ لو وقف في خطوة يظهر اقتراح المنصات في صندوق الموافقات لتطبقه.",
     severity: "info", entityType: "agent_taskdraft", entityId: proposalId, dedupeScope: "agent-taskcreate", dedupeId: proposalId, metadata: { year: snapshot.year, month: snapshot.month },
   });
   try { const { watchPlatformFit } = await import("./_agent-platformfit-run.js"); await watchPlatformFit(); } catch (error) { console.warn("Platform fit after create failed", error instanceof Error ? error.message : error); }

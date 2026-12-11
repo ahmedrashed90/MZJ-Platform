@@ -2547,6 +2547,9 @@ async function deleteWorkflowPlan(sql: Sql, user: SessionUser, planId: string) {
     // review notes and manually entered post URLs. Source products remain.
     await tx`delete from marketing.work_plan_reviews where plan_id=${planId}::uuid`;
     await tx`delete from marketing.work_plan_items where plan_id=${planId}::uuid`;
+    // The strategy draft that became this plan points at it (strategy_plan_drafts.work_plan_id has no cascade): remove it with its entries,
+    // otherwise deleting a plan that was created from a draft fails on that foreign key. Its ideas stay untouched.
+    await tx`delete from marketing.strategy_plan_drafts where work_plan_id=${planId}::uuid`;
     if (plan.kind === 'campaign') await tx`delete from marketing.campaigns where id=${planId}::uuid`;
     else await tx`delete from marketing.agendas where id=${planId}::uuid`;
     await tx`delete from marketing.work_plans where id=${planId}::uuid`;

@@ -13,7 +13,7 @@ import { addDays, planDates } from "./_agent-calendar.js";
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Naji's last real delivery date (his work items in the marketing system, read-only); his next photography day is the day after. */
-async function najiNextStart() {
+export async function najiNextStart() {
   const rows = await getSql()<{ last: string | Date | null }[]>`
     select max(i.due_on) as last
     from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id join core.users u on u.id=i.assigned_to
