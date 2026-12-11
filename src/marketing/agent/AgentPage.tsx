@@ -140,7 +140,13 @@ export function AgentPage() {
         const r = await marketingFetch<{ ok: boolean; finished?: boolean; done?: number; total?: number; note?: string; problems?: string[] }>("/api/agent", { method: "POST", body: JSON.stringify({ action: "taskdraft_step", id }) });
         if (!r.ok) { setCreateMsg((cur) => ({ ...cur, [id]: { text: `توقف الإنشاء بعد ${r.done ?? 0} من ${r.total ?? 4} تاسكات. لم يُغيَّر شيء غير ما تم إنشاؤه:`, problems: r.problems } })); break; }
         setCreateMsg((cur) => ({ ...cur, [id]: { text: r.finished ? (r.note || "تم الإنشاء") : `تم إنشاء ${r.done} من ${r.total} تاسكات…` } }));
-        if (r.finished) break;
+        if (r.finished) {
+          // The mechanical rest: platforms on the agenda draft, date check, send for review. Stops with the reason if anything is off.
+          setCreateMsg((cur) => ({ ...cur, [id]: { text: "تم إنشاء التاسكات. المدير يطبّق المنصات ويرسل الأجندة للمراجعة…" } }));
+          const c = await marketingFetch<{ ok: boolean; steps?: string[]; problems?: string[] }>("/api/agent", { method: "POST", body: JSON.stringify({ action: "agenda_chain", id }) });
+          setCreateMsg((cur) => ({ ...cur, [id]: c.ok ? { text: (c.steps || []).join(" · ") + ". الاعتماد النهائي للأجندة لك." } : { text: "توقفت خطوات الأجندة (التاسكات اتعملت):", problems: c.problems } }));
+          break;
+        }
       }
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر الإنشاء"); }
     finally { setBusyId(""); await loadInbox(); }
