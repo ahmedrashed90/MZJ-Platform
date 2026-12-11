@@ -3438,8 +3438,30 @@ export async function runAutoActivation(sql: Sql, services: WorkflowServices) {
   return result;
 }
 
+/** A post claimed as «processing» that never finished (the serverless call was cut off before it could record a result) is put back to
+ * «waiting» after 30 minutes so the next tick publishes it. It happens once per post: a post that gets stuck a second time is left
+ * for a person, so a post that really is on the platform can never be re-sent in a loop. Only the auto-published platforms are touched. */
+export const STUCK_PROCESSING_MINUTES = 30;
+export async function resetStuckProcessingPublications(sql: Sql) {
+  const reset = await sql<any[]>`update marketing.publish_schedule s
+    set status='waiting',updated_at=now(),
+      publish_result=jsonb_build_object('autoResetAt',now(),'autoResetFrom','processing','autoResetAfterMinutes',${STUCK_PROCESSING_MINUTES}::int)
+    from marketing.platforms pl
+    where pl.id=s.platform_id and pl.code in ${sql(['facebook','instagram','youtube',...WORK_BULKPUBLISH_PLATFORM_CODES])}
+      and s.status='processing' and s.updated_at<now()-make_interval(mins=>${STUCK_PROCESSING_MINUTES}::int)
+      and s.publish_result->>'autoResetAt' is null
+      and exists(select 1 from marketing.work_publish_targets target where target.schedule_id=s.id)
+    returning s.id::text as schedule_id,pl.code as platform_code`;
+  for (const row of reset) {
+    await sql`insert into marketing.publish_logs(schedule_id,platform,status,error)
+      values(${row.schedule_id}::uuid,${row.platform_code},'auto_reset_stuck',${`أُعيد النشر تلقائيًا بعد ${STUCK_PROCESSING_MINUTES} دقيقة بلا نتيجة`})`.catch(() => undefined);
+  }
+  return reset.length;
+}
+
 export async function runDueWorkflowPublications(sql: Sql, services: WorkflowServices) {
   await assertMarketingWorkflowReady(sql);
+  await resetStuckProcessingPublications(sql).catch(() => 0);
   // Complete posts are activated first, so the due-publication query below sees them in the same tick.
   const autoActivation = await runAutoActivation(sql, services).catch(failure => ({ enabled: true, activated: 0, skipped: 0, failed: 1, errors: [failure instanceof Error ? failure.message : W.failed] }));
   const atTimeCodes = bulkPublishAtTimeCodes(await getBulkPublishSettings(sql));
