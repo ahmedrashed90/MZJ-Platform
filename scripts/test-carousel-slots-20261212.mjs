@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 const ui = readFileSync(new URL("../src/marketing/workflow/TaskDetail.tsx", import.meta.url), "utf8");
 assert.ok(/export function carouselImageCount\(idea: string\)/.test(ui) && /الصورة\\s\+\\d\+\\s\+من\\s\+\(\\d\+\)/.test(ui));
 assert.ok(/data-testid="carousel-slots"/.test(ui) && /رفع الصور بالترتيب/.test(ui));
-assert.ok(/filter\(\(file\): file is File => Boolean\(file\)\)/.test(ui) && /void upload\(ordered, 'final', \[format\.id\]\)/.test(ui), "uploads the slots in order");
+assert.ok(/filter\(\(file\): file is File => Boolean\(file\)\)/.test(ui) && /void upload\(ordered, 'final', \[format\.id\], true\)/.test(ui), "uploads the slots in order");
 assert.ok(/disabled=\{busy \|\| \(slotFiles\[format\.id\] \|\| \[\]\)\.filter\(Boolean\)\.length !== carouselCount\}/.test(ui), "needs every position filled");
 assert.ok(/carouselCount <= 1 && <label className="mkw-upload-action">/.test(ui), "single image keeps the plain picker");
 // same count logic, executed
@@ -27,3 +27,9 @@ assert.ok(/Undoing ONE size only matters to posts that were built from that size
 console.log("undo one size: passed");
 assert.ok(/set status='revision',approved_at=null,approved_by=null,\s+submitted_at=coalesce\(submitted_at,now\(\)\),updated_at=now\(\)\s+where item_id=\$\{itemId\}::uuid and format_id=any\(\$\{formatIds\}::text\[\]\) and status='approved'`;\s+await tx`update marketing\.work_items set status='editing'/.test(wf), "undoing approval reopens the files for the executor (editing)");
 console.log("undo reopens for editing: passed");
+const schemaSrc = readFileSync(new URL('../server/_marketing-workflow-schema.ts', import.meta.url), 'utf8');
+const taskSrc = readFileSync(new URL('../src/marketing/workflow/TaskDetail.tsx', import.meta.url), 'utf8');
+assert.ok(/work_uploads add column if not exists slot_index integer/.test(schemaSrc), "uploads keep the chosen slot");
+assert.ok(/slot_index\)\s+values/.test(wf) && /coalesce\(\$\{upload\.slot_index\}::int,/.test(wf), "order_index follows the chosen slot, not the finishing order");
+assert.ok(/inOrder \? \{ slot: index \}/.test(taskSrc) && /void upload\(ordered, 'final', \[format\.id\], true\)/.test(taskSrc), "slot uploads send their position");
+console.log("slot order: passed");

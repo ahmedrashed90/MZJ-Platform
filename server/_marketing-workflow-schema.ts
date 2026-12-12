@@ -48,6 +48,7 @@ create table if not exists marketing.work_uploads (
   committed_at timestamptz, cancelled_at timestamptz,
   check((reservation_id is not null) <> (item_id is not null))
 );
+alter table marketing.work_uploads add column if not exists slot_index integer;
 create table if not exists marketing.work_item_files (
   id uuid primary key default gen_random_uuid(), item_id uuid not null references marketing.work_items(id) on delete cascade,
   file_id uuid not null references marketing.files(id), category text not null check(category in ('idea','final')),

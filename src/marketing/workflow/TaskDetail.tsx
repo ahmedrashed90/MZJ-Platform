@@ -524,7 +524,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
     catch (e) { setError(e instanceof Error ? e.message : W.invalid); return false; }
     finally { setBusy(false); }
   }
-  async function upload(files: FileList | File[] | null, category: 'idea' | 'final', formatIds: string[] = []) {
+  async function upload(files: FileList | File[] | null, category: 'idea' | 'final', formatIds: string[] = [], inOrder = false) {
     if (!files?.length || busy) return;
     const selected = Array.from(files);
     if (selected.some(file => category === 'idea' ? !ideaFileAllowed(file.name) : !workFileMatches(item.media_kind, file.name, file.type))) { setError(W.fileInvalid); return; }
@@ -541,7 +541,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
         // multi-file image upload must not submit after the first image.
         for (const [index, file] of selected.entries()) {
           if (uploadController.signal.aborted) throw new DOMException(W.cancel, 'AbortError');
-          await uploadWorkFile(file, { itemId: item.id, category, formatIds, dimensions: dimensions[index] },
+          await uploadWorkFile(file, { itemId: item.id, category, formatIds, dimensions: dimensions[index], ...(inOrder ? { slot: index } : {}) },
             percent => setProgress({ name: file.name, percent }), uploadController.signal,
             // Video: the single file completes the requirement, so it is sent automatically. Images: the executor may upload one image or
             // several (carousel) in separate picks, so nothing is sent until they press «إرسال للمراجعة».
@@ -723,7 +723,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
                   </label>;
                 })}
                 <button type="button" className="primary" disabled={busy || (slotFiles[format.id] || []).filter(Boolean).length !== carouselCount}
-                  onClick={() => { const ordered = (slotFiles[format.id] || []).filter((file): file is File => Boolean(file)); setSlotFiles(current => ({ ...current, [format.id]: [] })); void upload(ordered, 'final', [format.id]); }}>رفع الصور بالترتيب</button>
+                  onClick={() => { const ordered = (slotFiles[format.id] || []).filter((file): file is File => Boolean(file)); setSlotFiles(current => ({ ...current, [format.id]: [] })); void upload(ordered, 'final', [format.id], true); }}>رفع الصور بالترتيب</button>
               </div>}
               {canUpload && !locked && carouselCount <= 1 && <label className="mkw-upload-action"><UploadSimple size={17}/><span>{item.media_kind === 'image' ? (formatFiles.length ? 'إضافة صور أخرى' : 'رفع صورة أو أكثر (أكثر من صورة = كاروسيل)') : `${W.upload} ${W.finalFiles}`}</span><input type="file" accept={item.media_kind === 'image' ? '.jpg,.jpeg,.png,.webp,.gif,.heic,.heif' : '.mp4,.mov,.m4v,.webm'} multiple={item.media_kind === 'image'} disabled={busy} onChange={event => { void upload(event.target.files, 'final', [format.id]); event.target.value = ''; }} /></label>}
               {capabilities.review && item.status !== 'rejected' && item.status !== 'revision' && reviewableFormatIds.has(format.id) && <div className="mkw-format-review-actions"><button type="button" className="primary" disabled={busy || !approvableFormatIds.has(format.id)} onClick={() => void review('approve', format.id)}>اعتماد المقاس</button>{canAddRevision && <button type="button" className="secondary" disabled={busy} onClick={() => beginRevision(format.id)}><Plus size={15}/> إضافة تعديل</button>}</div>}

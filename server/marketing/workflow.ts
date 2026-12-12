@@ -1326,8 +1326,10 @@ async function prepareUpload(sql: Sql, body: Row, user: SessionUser) {
       sourceName: taskNo, taskId: itemId || '', taskName: category, category: `workflow-${category}`, fileName });
     const [file] = await tx<any[]>`insert into marketing.files(storage_key,original_name,mime_type,file_size,category,source_type,source_id,status,uploaded_by,storage_provider)
       values(${storageKey},${fileName},${mimeType},${size},${`workflow-${category}`},'workflow',${taskId || reservationId}::uuid,'uploading',${user.id}::uuid,${provider}) returning id::text`;
-    await tx`insert into marketing.work_uploads(file_id,reservation_id,item_id,category,format_ids,created_by)
-      values(${file.id}::uuid,${reservationId}::uuid,${itemId}::uuid,${category},${tx.json(formats)},${user.id}::uuid)`;
+    // A carousel image carries the position the executor chose for it: its order never depends on which upload finishes first.
+    const slot = category === 'final' && Number.isInteger(Number(body.slot)) && body.slot !== null && body.slot !== '' && Number(body.slot) >= 0 && Number(body.slot) < 50 ? Number(body.slot) : null;
+    await tx`insert into marketing.work_uploads(file_id,reservation_id,item_id,category,format_ids,created_by,slot_index)
+      values(${file.id}::uuid,${reservationId}::uuid,${itemId}::uuid,${category},${tx.json(formats)},${user.id}::uuid,${slot})`;
     return { fileId: file.id as string, storageKey };
   });
   try {
@@ -1400,7 +1402,8 @@ async function commitUpload(sql: Sql, body: Row, user: SessionUser) {
         where item_id=${upload.item_id}::uuid and category='final' and format_id=any(${formatIds}::text[])`;
       for (const formatId of formatIds) await tx`insert into marketing.work_item_files(item_id,file_id,category,format_id,order_index)
         values(${upload.item_id}::uuid,${fileId}::uuid,${upload.category},${formatId},
-          (select coalesce(max(order_index),-1)+1 from marketing.work_item_files where item_id=${upload.item_id}::uuid and format_id=${formatId}))
+          coalesce(${upload.slot_index}::int,
+            (select coalesce(max(order_index),-1)+1 from marketing.work_item_files where item_id=${upload.item_id}::uuid and format_id=${formatId})))
         on conflict(item_id,file_id,format_id) do nothing`;
       if (upload.category === 'final') {
         await tx`delete from marketing.work_format_reviews where item_id=${upload.item_id}::uuid
