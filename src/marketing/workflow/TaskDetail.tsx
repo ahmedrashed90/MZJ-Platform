@@ -449,7 +449,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
   const [revisionFormat, setRevisionFormat] = useState<string | null>(null);
   const [showFormatPicker, setShowFormatPicker] = useState(false);
   // Carousel ideas: the executor picks the image of each position (first, second, …); they are uploaded in exactly that order.
-  const carouselCount = item.media_kind === 'image' ? carouselImageCount(item.idea) : 1;
+  const carouselCount = item.media_kind === 'image' ? Math.max(item.carousel_count || 1, carouselImageCount(item.idea)) : 1;
   const [slotFiles, setSlotFiles] = useState<Record<string, (File | null)[]>>({});
   const [newFormatIds, setNewFormatIds] = useState<string[]>([]);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);

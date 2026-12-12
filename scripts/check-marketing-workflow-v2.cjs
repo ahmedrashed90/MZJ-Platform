@@ -420,7 +420,7 @@ test('Undoing one approved format retains every other approval and the uploaded 
     step('select format_id,status,submitted_at,approved_at,approved_by',[
       {format_id:format.id,status:'approved',approved_at:'2026-10-24',approved_by:admin.id},
       {format_id:secondFormat.id,status:'approved',approved_at:'2026-10-24',approved_by:admin.id}]),
-    step('select 1 from marketing.work_plan_items line',[]),
+    step('select 1 from marketing.work_plan_items line',[]),step("update marketing.publish_schedule set status='cancelled'",[]),
     step('update marketing.work_format_reviews',[],(v,q)=>{assert.deepEqual(v[1],[format.id]);assert(q.includes("status='approved'"));}),
     step('update marketing.work_items',[],(v,q)=>{assert.equal(v[0],item.id);assert(q.includes("status='submitted'"));assert(q.includes('approved_at=null'));assert(q.includes('version=version+1'));}),
     step('update marketing.work_action_progress'),
@@ -438,7 +438,7 @@ test('Undo all approvals returns 100% item to pending review and leaves files/ra
   const db=scriptedSql([
     itemRead([approvedItem]),taskLock(),itemLock([approvedItem]),
     step('select format_id,status,submitted_at,approved_at,approved_by',[{format_id:format.id,status:'approved',approved_at:'2026-10-24',approved_by:admin.id}]),
-    step('select 1 from marketing.work_plan_items line',[]),
+    step('select 1 from marketing.work_plan_items line',[]),step("update marketing.publish_schedule set status='cancelled'",[]),
     step('update marketing.work_format_reviews',[],v=>assert.deepEqual(v[1],[format.id])),
     step('update marketing.work_items'),step('update marketing.work_action_progress'),
     step('insert into marketing.work_history',[],v=>assert.equal(v[2],'product_approval_undone')),

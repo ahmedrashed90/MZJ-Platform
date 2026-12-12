@@ -12,3 +12,14 @@ const count = (idea) => { let t = 1; for (const m of String(idea || "").matchAll
 assert.equal(count("بريف إبداعي:\nالصورة 1 من 4 — الغلاف\nالصورة 2 من 4"), 4);
 assert.equal(count("صورة واحدة"), 1);
 console.log("carousel slots: passed");
+// Re-opening approved files is allowed while the post was never sent (still «waiting»): its preparation is cancelled and rebuilt later.
+const wf = readFileSync(new URL("../server/marketing/workflow.ts", import.meta.url), "utf8");
+assert.ok(/schedule\.status not in \('cancelled','waiting'\) limit 1/.test(wf), "waiting preparations do not block undoing approval");
+assert.ok(/update marketing\.publish_schedule set status='cancelled',updated_at=now\(\)\n\s+where status='waiting' and id in/.test(wf), "waiting preparations are cancelled");
+assert.ok(/لا يمكن التراجع عن اعتماد منتج مرتبط بنشر مجدول أو منشور/.test(wf), "scheduled/published still block");
+console.log("undo approval with waiting prep: passed");
+// The carousel image count comes from the idea bank (ideas page «N صور»), attached to each image item of a task.
+assert.ok(/async function withCarouselCounts/.test(wf) && /strategyRead\('idea_detail', \{ code \}\)/.test(wf) && /item\.carousel_count = hit\.count/.test(wf));
+assert.ok(/result = await withCarouselCounts\(sql, await taskSummary\(/.test(wf));
+assert.ok(/Math\.max\(item\.carousel_count \|\| 1, carouselImageCount\(item\.idea\)\)/.test(ui));
+console.log("carousel count from idea bank: passed");

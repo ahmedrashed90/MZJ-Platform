@@ -4,6 +4,7 @@ import { getBulkPublishSettings, bulkPublishSettingFor, bulkPublishAtTimeCodes, 
 import { bulkPublishConfigured, riyadhPublishIso, bulkPublishStatus, rescheduleBulkPublish, bulkPublishLabel, bulkPublishPostsOf, riyadhMinutesAfter, SNAPCHAT_STORY_SPACING_MS } from '../_marketing-bulkpublish.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { randomUUID } from 'node:crypto';
+import { strategyRead } from '../agent/_agent-strategy-client.js';
 import { getSql, withDatabaseAdvisoryLock } from '../_db.js';
 import { loadUserProfile, type SessionUser } from '../_auth.js';
 import { hasPermission } from '../../shared/system-access.js';
@@ -301,6 +302,31 @@ async function recalculateTask(db: any, taskId: string) {
     updated_at=now(),version=version+1 where id=${taskId}::uuid`;
   return readiness;
 }
+/** Image count of each carousel idea, read from the idea bank (the ideas page shows it as «N صور»). Cached for a few minutes; a failed
+ *  lookup simply leaves the item without a count (the page then falls back to the brief text). */
+const IDEA_IMAGE_COUNTS = new Map<string, { count: number; at: number }>();
+async function withCarouselCounts(sql: Sql, detail: any) {
+  try {
+    const items: any[] = detail?.task?.items || [];
+    const images = items.filter(item => item.media_kind === 'image');
+    if (!images.length) return detail;
+    const identities = await strategyProductIdentities(sql, [String(detail.task.id)]);
+    for (const item of images) {
+      const code = identities.get(String(item.id))?.ideaCode;
+      if (!code) continue;
+      let hit = IDEA_IMAGE_COUNTS.get(code);
+      if (!hit || Date.now() - hit.at > 10 * 60_000) {
+        const result = await strategyRead('idea_detail', { code }) as { ok?: boolean; idea?: { imageCount?: number } };
+        if (result?.ok === false) continue;
+        hit = { count: Math.max(1, Math.min(10, Number(result?.idea?.imageCount) || 1)), at: Date.now() };
+        IDEA_IMAGE_COUNTS.set(code, hit);
+      }
+      if (hit.count > 1) item.carousel_count = hit.count;
+    }
+  } catch { /* the count is an aid only */ }
+  return detail;
+}
+
 async function taskSummary(db: any, user: SessionUser, taskId: string) {
   const task = await taskVisible(db, user, taskId);
   const all = await loadItems(db, taskId);
@@ -1163,8 +1189,13 @@ async function unapproveItem(sql: Sql, body: Row, user: SessionUser) {
       join marketing.work_publish_targets target on target.line_id=line.id
       join marketing.publish_schedule schedule on schedule.id=target.schedule_id
       where line.product_id=${itemId}::uuid and line.is_deleted=false
-        and schedule.status<>'cancelled' limit 1`;
-    if (publication) throw new Error('لا يمكن التراجع عن اعتماد منتج مرتبط بتجهيز نشر أو نشر مجدول أو منشور. راجع حالة النشر أولًا.');
+        and schedule.status not in ('cancelled','waiting') limit 1`;
+    if (publication) throw new Error('لا يمكن التراجع عن اعتماد منتج مرتبط بنشر مجدول أو منشور. راجع حالة النشر أولًا.');
+    // A preparation that was never sent (still «waiting») holds nothing on any platform: it is cancelled so the files can be replaced,
+    // and the post is prepared again from the new files.
+    await tx`update marketing.publish_schedule set status='cancelled',updated_at=now()
+      where status='waiting' and id in (select target.schedule_id from marketing.work_plan_items line
+        join marketing.work_publish_targets target on target.line_id=line.id where line.product_id=${itemId}::uuid and line.is_deleted=false)`;
     const formatIds = approved.map(row => row.format_id);
     await tx`update marketing.work_format_reviews
       set status='submitted',approved_at=null,approved_by=null,
@@ -3719,7 +3750,7 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
       result = await marketingIdeaTracking(sql,user,request.query);
     } else if (resource === 'work_task') {
       if (!hasPermission(user, 'marketing.task.view_assigned') && !hasPermission(user, 'marketing.task.view_all') && !hasPermission(user, 'marketing.database.view') && !hasPermission(user, 'marketing.task.review') && !(await canGradeWorkItem(sql,user))) throw new Error(W.denied);
-      result = await taskSummary(sql, user, id(request.query.id));
+      result = await withCarouselCounts(sql, await taskSummary(sql, user, id(request.query.id)));
     } else if (resource === 'work_evaluation_settings') {
       result = await evaluationSettings(sql, user);
     } else if (resource === 'work_ratings') {
