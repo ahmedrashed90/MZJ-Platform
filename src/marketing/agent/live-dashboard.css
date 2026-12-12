@@ -57,3 +57,7 @@
   .agent-page .ld-list li { grid-template-columns: minmax(0,1fr); }
   .agent-page .ld-list li em { grid-column: 1; grid-row: auto; justify-self: start; max-width: none; }
 }
+
+.agent-page .ld-table tr.ld-manual td { background: #fdf3e1; }
+.agent-page .ld-manual-badge { display: inline-block; margin-inline-start: 6px; padding: 1px 8px; border-radius: 999px; background: #e9b44c; color: #4a211c; font-size: 11px; font-weight: 800; }
+.agent-page .ld-manual-note { color: #8a5a00; }

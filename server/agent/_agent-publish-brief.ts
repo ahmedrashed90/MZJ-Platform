@@ -11,17 +11,17 @@ import { publishTypeFullLabel } from "../../shared/marketing-publish-kinds.js";
 export type BriefRow = {
   plan_no: string; task_no: string; idea: string; date: string; platform: string; post_type: string;
   state: string; time: string | null; time_source: "scheduled" | "expected" | null; issues: string[]; ok: boolean; published: boolean; post_url: string | null;
-  link: "recorded" | "missing" | "pending" | "none"; link_source: "auto" | "manual" | null; timing: "on_time" | "late" | "upcoming";
+  link: "recorded" | "missing" | "pending" | "none"; link_source: "auto" | "manual" | null; manual: boolean; timing: "on_time" | "late" | "upcoming";
 };
 export type Brief = { from: string; to: string; checked: number; published: number; waiting: number; problems: number; late: number; missingLinks: number; rows: BriefRow[] };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 function dateOrNull(value: unknown) { const s = String(value ?? "").trim(); return DATE_RE.test(s) ? s : null; }
-/** Publishing windows (Riyadh): 9:00–12:00 and 15:00–20:00 (last publish before 20:00). */
+/** Publishing windows (Riyadh): 9:00–12:00 and 15:00–21:00 (nothing after 21:00). */
 export function inPublishHours(hhmm: string | null | undefined) {
   const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || "")); if (!m) return false;
   const mins = Number(m[1]) * 60 + Number(m[2]);
-  return (mins >= 540 && mins <= 720) || (mins >= 900 && mins < 1200);
+  return (mins >= 540 && mins <= 720) || (mins >= 900 && mins <= 1260);
 }
 
 export async function publishBrief(input: { from?: unknown; to?: unknown; limit?: number } = {}): Promise<Brief> {
@@ -57,6 +57,8 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
     const effectiveTime = scheduledTime || expectedTime;
     // Late = 30 minutes past its hour; without any hour the end of the publishing day (20:00) is used.
     r.overdue = minutesOf(r.scheduled_on, effectiveTime || "20:00") + 30 < nowMinutes;
+    // Manual-only posts (flagged manual, TikTok story, Google video) are published by the owner by hand: shown apart and noted as such.
+    const manual = Boolean(r.manual_only) || (/tiktok/i.test(String(r.platform_code || "")) && isStoryType(String(r.post_type || ""))) || (/google|gmb/i.test(String(r.platform_code || "")) && String(r.media_kind || "") === "video");
     const issues: string[] = [];
     const autoUrl = String(r.post_url || "").trim(), manualUrl = String(r.manual_url || "").trim();
     const hasLink = Boolean(autoUrl || manualUrl);
@@ -74,17 +76,17 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
       else {
         if (["failed", "verification_required"].includes(r.schedule_status)) issues.push(`فشل النشر: ${r.schedule_status}`);
         if (r.schedule_status === "waiting" && r.blocked_error) issues.push(`تعذّر بدء النشر: ${String(r.blocked_error).slice(0, 160)}`);
-        if (!r.has_files && !r.manual_only) issues.push("لا ملفات مربوطة بالنشر");
+        if (!r.has_files && !manual) issues.push("لا ملفات مربوطة بالنشر");
         if (!r.publish_time) issues.push("لا موعد نشر محدد");
-        else if (!inPublishHours(r.publish_time)) issues.push(`الموعد ${r.publish_time} خارج ساعات النشر (9ص–12ظ و3م–8م)`);
-        if (!r.auto_publish && !r.manual_only) issues.push("النشر الآلي غير مفعّل");
+        else if (!inPublishHours(r.publish_time)) issues.push(`الموعد ${r.publish_time} خارج ساعات النشر (9ص–12ظ و3م–9م)`);
+        if (!r.auto_publish && !manual) issues.push("النشر الآلي غير مفعّل");
       }
       if (r.overdue) issues.unshift("تأخر في النشر عن موعده");
     } else if (!hasLink && !noLinkExpected) issues.push("منشور لكن رابطه غير مسجّل");
     return {
       plan_no: r.plan_no, task_no: r.task_no, idea: r.idea_name, date: r.scheduled_on, platform: r.platform || "—", post_type: r.post_type ? publishTypeFullLabel(r.post_type, r.media_kind) : "—",
       state: published ? "منشور" : r.schedule_status || "غير مجهز", time: effectiveTime, time_source: scheduledTime ? "scheduled" : expectedTime ? "expected" : null, issues,
-      ok: issues.length === 0, published, post_url: autoUrl || manualUrl || null, link, link_source: autoUrl ? "auto" : manualUrl ? "manual" : null, timing,
+      ok: issues.length === 0, published, post_url: autoUrl || manualUrl || null, link, link_source: autoUrl ? "auto" : manualUrl ? "manual" : null, manual, timing,
     };
   });
   out.sort((a, b) => a.date.localeCompare(b.date) || String(a.time || "99:99").localeCompare(String(b.time || "99:99")) || a.platform.localeCompare(b.platform, "ar"));

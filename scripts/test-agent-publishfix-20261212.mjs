@@ -52,3 +52,11 @@ assert(/saveAgentPostUrl\(/.test(src) && /resetAgentStuckPublication\(/.test(src
 assert(/matchPagePost\(/.test(src.slice(src.indexOf("export async function applyPublishFix"))), "a reset re-checks the page right before applying");
 assert(!/scheduleId|publishedAt|scheduled_on:/.test(src.slice(src.indexOf("export type LinkItem"), src.indexOf("const STUCK"))), "no date-like keys in the proposal payload");
 console.log("agent publish fix test passed");
+// Manual-only posts are marked apart; the publishing window ends at 21:00.
+{
+  const b = read("server/agent/_agent-publish-brief.ts"), ui = read("src/marketing/agent/PublishBrief.tsx");
+  assert(/mins <= 1260/.test(b) && /3م–9م/.test(b), "window is 9am-12pm and 3pm-9pm");
+  assert(/const manual = /.test(b) && /manual,\s*timing/.test(b) && /!manual\) issues\.push\("النشر الآلي/.test(b), "manual posts are flagged and skip the auto-publish issue");
+  assert(/ld-manual/.test(ui) && /نشر يدوي/.test(ui), "manual rows are styled and noted");
+}
+console.log("agent manual rows + window test passed");
