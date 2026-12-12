@@ -1201,11 +1201,13 @@ async function unapproveItem(sql: Sql, body: Row, user: SessionUser) {
       where status='waiting' and id in (select target.schedule_id from marketing.work_plan_items line
         join marketing.work_publish_targets target on target.line_id=line.id where line.product_id=${itemId}::uuid and line.is_deleted=false)`;
     const formatIds = approved.map(row => row.format_id);
+    // Undoing an approval reopens the files for the assignee (no review note, no revision counted): the undone sizes become
+    // editable «قيد التعديل» so the executor can remove and upload again, then send them back for review.
     await tx`update marketing.work_format_reviews
-      set status='submitted',approved_at=null,approved_by=null,
+      set status='revision',approved_at=null,approved_by=null,
         submitted_at=coalesce(submitted_at,now()),updated_at=now()
       where item_id=${itemId}::uuid and format_id=any(${formatIds}::text[]) and status='approved'`;
-    await tx`update marketing.work_items set status='submitted',approved_at=null,approved_by=null,
+    await tx`update marketing.work_items set status='editing',approved_at=null,approved_by=null,
       version=version+1,updated_at=now() where id=${itemId}::uuid`;
     await tx`update marketing.work_action_progress ap
       set completed=false,completed_by=null,updated_at=now()

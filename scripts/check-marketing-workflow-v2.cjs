@@ -422,11 +422,11 @@ test('Undoing one approved format retains every other approval and the uploaded 
       {format_id:secondFormat.id,status:'approved',approved_at:'2026-10-24',approved_by:admin.id}]),
     step('select 1 from marketing.work_plan_items line',[]),step("update marketing.publish_schedule set status='cancelled'",[]),
     step('update marketing.work_format_reviews',[],(v,q)=>{assert.deepEqual(v[1],[format.id]);assert(q.includes("status='approved'"));}),
-    step('update marketing.work_items',[],(v,q)=>{assert.equal(v[0],item.id);assert(q.includes("status='submitted'"));assert(q.includes('approved_at=null'));assert(q.includes('version=version+1'));}),
+    step('update marketing.work_items',[],(v,q)=>{assert.equal(v[0],item.id);assert(q.includes("status='editing'"));assert(q.includes('approved_at=null'));assert(q.includes('version=version+1'));}),
     step('update marketing.work_action_progress'),
     step('insert into marketing.work_history',[],v=>{assert.equal(v[2],'format_approval_undone');assert.deepEqual(v[6].formatIds,[format.id]);}),
     ...recalc([{...approvedItem,status:'submitted',format_reviews:[
-      {format_id:format.id,status:'submitted'},{format_id:secondFormat.id,status:'approved'}],files:[file,{...file,id:uid(81),format_id:secondFormat.id}]}],'active'),
+      {format_id:format.id,status:'revision'},{format_id:secondFormat.id,status:'approved'}],files:[file,{...file,id:uid(81),format_id:secondFormat.id}]}],'active'),
   ]);
   const result=await api.unapproveItem(db,{itemId:item.id,version:8,formatId:format.id},admin);
   assert.equal(result.count,1); assert.equal(result.readiness.percent,75);

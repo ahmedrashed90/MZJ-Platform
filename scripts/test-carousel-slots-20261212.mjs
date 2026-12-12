@@ -25,3 +25,5 @@ assert.ok(/Math\.max\(item\.carousel_count \|\| 1, carouselImageCount\(item\.ide
 console.log("carousel count from idea bank: passed");
 assert.ok(/Undoing ONE size only matters to posts that were built from that size's files/.test(wf) && /jf\.format_id=\$\{requestedFormat \|\| null\}::text/.test(wf), "undoing one size is blocked only by posts that used that size");
 console.log("undo one size: passed");
+assert.ok(/set status='revision',approved_at=null,approved_by=null,\s+submitted_at=coalesce\(submitted_at,now\(\)\),updated_at=now\(\)\s+where item_id=\$\{itemId\}::uuid and format_id=any\(\$\{formatIds\}::text\[\]\) and status='approved'`;\s+await tx`update marketing\.work_items set status='editing'/.test(wf), "undoing approval reopens the files for the executor (editing)");
+console.log("undo reopens for editing: passed");
