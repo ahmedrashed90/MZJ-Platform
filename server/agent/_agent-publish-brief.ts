@@ -64,7 +64,7 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
     // On time = published with its link recorded. Late = its time passed (+30 min) and it is not published, or published without a link.
     // Stories have no permanent link: a published story without one is complete, never «missing».
     const noLinkExpected = !hasLink && isStoryType(String(r.post_type || ""));
-    const link: BriefRow["link"] = hasLink ? "recorded" : noLinkExpected && published ? "none" : published || r.overdue ? "missing" : "pending";
+    const link: BriefRow["link"] = hasLink ? "recorded" : noLinkExpected ? (published ? "none" : "pending") : published || r.overdue ? "missing" : "pending";
     const timing: BriefRow["timing"] = published && (hasLink || noLinkExpected) ? "on_time" : r.overdue ? "late" : "upcoming";
     if (!published) {
       if (!r.caption.trim()) issues.push("الكابشن فاضي");

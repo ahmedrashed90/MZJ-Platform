@@ -40,7 +40,7 @@ assert(isStoryType("فيديو · ستوري") && isStoryType("Story") && !isSto
 
 // wiring
 const brief = read("server/agent/_agent-publish-brief.ts");
-assert(/isStoryType\(/.test(brief) && /"none"/.test(brief) && /!noLinkExpected/.test(brief), "stories are not reported as missing a link");
+assert(/isStoryType\(/.test(brief) && /"none"/.test(brief) && /!noLinkExpected/.test(brief) && /noLinkExpected \? \(published/.test(brief), "stories are not reported as missing a link");
 assert(/watchPublishFixes\(day\)/.test(read("server/agent/_agent-alerts.ts")), "the watcher runs on the agent tick");
 const idx = read("server/agent/index.ts");
 assert(/a === "fix_apply"/.test(idx) && /marketing\.agent\.decide/.test(idx) && /applyPublishFix\(/.test(idx), "fix_apply needs the decide permission");
