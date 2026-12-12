@@ -38,3 +38,5 @@ assert.ok(/FINAL_VIDEO_MAX_SECONDS = 60/.test(dimSrc) && /FINAL_VIDEO_MIN_SECOND
 assert.ok(/item\.media_kind === 'video'\) await assertFinalVideoDurations\(selected/.test(taskSrc), "the length is checked before the upload starts");
 assert.ok(/schema-27/.test(schemaSrc) && /hasUploadSlots/.test(schemaSrc) && /runSqlScript\(MARKETING_WORKFLOW_UPLOAD_SLOTS_SQL\)/.test(schemaSrc), "slot_index is migrated by schema-27");
 console.log("video length + schema-27: passed");
+assert.ok(/work_reorder_final_files/.test(wf) && /async function reorderFinalFiles/.test(wf) && /set order_index=\$\{position\}/.test(wf), "reviewer can fix a carousel's order without touching files");
+console.log("reorder action: passed");

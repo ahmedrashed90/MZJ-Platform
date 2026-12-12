@@ -1165,6 +1165,34 @@ async function reviewItem(sql: Sql, body: Row, user: SessionUser) {
  * format or all currently approved formats return to the review queue.
  * Publication that is already scheduled/in progress/published must not be
  * invalidated by reopening its source product. */
+/** Reviewer fixes the order of a carousel's final images for ONE size: the list must be exactly that size's current final files.
+ * Only the order changes (no file is deleted or replaced), so approvals and posts already published are untouched. */
+async function reorderFinalFiles(sql: Sql, body: Row, user: SessionUser) {
+  requirePermission(user, 'marketing.task.review');
+  const itemId = id(body.itemId), formatId = text(body.formatId, 80);
+  const fileIds = list(body.fileIds).map(id);
+  if (!formatId || fileIds.length < 2 || new Set(fileIds).size !== fileIds.length) throw new Error(W.invalid);
+  return sql.begin(async tx => {
+    await tx`set local lock_timeout = '3s'`;
+    await tx`set local statement_timeout = '15s'`;
+    const visible = await visibleItem(tx, user, itemId);
+    await tx`select id from marketing.work_tasks where id=${visible.task_id}::uuid for update`;
+    const [locked] = await tx<any[]>`select * from marketing.work_items where id=${itemId}::uuid for update`;
+    if (!locked || locked.status === 'rejected') throw new Error(W.immutable);
+    if (!list(locked.formats).some((format: WorkFormat) => format.id === formatId)) throw new Error(W.selectFormats);
+    const current = await tx<any[]>`select file_id::text from marketing.work_item_files
+      where item_id=${itemId}::uuid and category='final' and format_id=${formatId} for update`;
+    const have = new Set(current.map(row => String(row.file_id)));
+    if (have.size !== fileIds.length || fileIds.some(fileId => !have.has(fileId))) throw new Error(W.invalid);
+    for (const [position, fileId] of fileIds.entries()) await tx`update marketing.work_item_files set order_index=${position}
+      where item_id=${itemId}::uuid and category='final' and format_id=${formatId} and file_id=${fileId}::uuid`;
+    // A preparation that was never sent keeps its own copy of the order: it is rebuilt from the new files when prepared again.
+    await tx`update marketing.work_items set version=version+1,updated_at=now() where id=${itemId}::uuid`;
+    await history(tx, user, locked.task_id, itemId, 'final_files_reordered', 'تعديل ترتيب صور الكاروسيل', { formatId, fileIds });
+    return { ok: true, message: W.saved };
+  });
+}
+
 async function unapproveItem(sql: Sql, body: Row, user: SessionUser) {
   requirePermission(user, 'marketing.task.review');
   const itemId = id(body.itemId), requestedFormat = body.formatId ? id(body.formatId) : '';
@@ -3801,6 +3829,7 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
     else if (action === 'work_decline_revision') result = await respondToItemRevision(sql, body, user, false);
     else if (action === 'work_accept_revision') result = await respondToItemRevision(sql, body, user, true);
     else if (action === 'work_unapprove') result = await unapproveItem(sql, body, user);
+    else if (action === 'work_reorder_final_files') result = await reorderFinalFiles(sql, body, user);
     else if (action === 'work_save_evaluation_setting') result = await manageEvaluationSetting(sql, user, body);
     else if (action === 'work_save_rating') {
       const item = await visibleItem(sql, user, id(body.itemId));
