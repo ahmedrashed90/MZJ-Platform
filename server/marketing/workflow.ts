@@ -1225,7 +1225,10 @@ async function unapproveItem(sql: Sql, body: Row, user: SessionUser) {
     if (publication) throw new Error('لا يمكن التراجع عن اعتماد منتج مرتبط بنشر مجدول أو منشور. راجع حالة النشر أولًا.');
     // A preparation that was never sent (still «waiting») holds nothing on any platform: it is cancelled so the files can be replaced,
     // and the post is prepared again from the new files.
-    await tx`update marketing.publish_schedule set status='cancelled',updated_at=now()
+    // The undo is a person's decision: the cancelled preparation is marked so the automatic activation does not prepare and publish
+    // the post again from the old files before the executor uploads the new ones.
+    await tx`update marketing.publish_schedule set status='cancelled',
+        publish_options=(publish_options-'autoPublish'-'activatedBy'-'activatedAt'-'publishNow'-'autoActivated') || '{"autoActivationOff":true}'::jsonb,updated_at=now()
       where status='waiting' and id in (select target.schedule_id from marketing.work_plan_items line
         join marketing.work_publish_targets target on target.line_id=line.id where line.product_id=${itemId}::uuid and line.is_deleted=false)`;
     const formatIds = approved.map(row => row.format_id);
@@ -3489,6 +3492,8 @@ export async function runAutoActivation(sql: Sql, services: WorkflowServices) {
       and coalesce(l.manual_post_url,'')='' and btrim(coalesce(l.caption,''))<>'' and btrim(coalesce(l.hashtags,''))<>''
       and exists(select 1 from marketing.work_item_files jf join marketing.files f on f.id=jf.file_id
         where jf.item_id=i.id and jf.category='final' and f.status='ready')
+      and not exists(select 1 from marketing.work_publish_targets stopped join marketing.publish_schedule ss on ss.id=stopped.schedule_id
+        where stopped.line_id=l.id and ss.status='cancelled' and ss.publish_options->>'autoActivationOff'='true')
       and (target.schedule_id is null or (target.status='waiting' and target.publish_options->>'autoPublish' is distinct from 'true'
         and target.publish_options->>'autoActivationOff' is distinct from 'true'))
     order by l.scheduled_on,l.id limit 20`;

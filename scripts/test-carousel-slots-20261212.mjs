@@ -15,7 +15,7 @@ console.log("carousel slots: passed");
 // Re-opening approved files is allowed while the post was never sent (still «waiting»): its preparation is cancelled and rebuilt later.
 const wf = readFileSync(new URL("../server/marketing/workflow.ts", import.meta.url), "utf8");
 assert.ok(/schedule\.status not in \('cancelled','waiting'\)/.test(wf), "waiting preparations do not block undoing approval");
-assert.ok(/update marketing\.publish_schedule set status='cancelled',updated_at=now\(\)\n\s+where status='waiting' and id in/.test(wf), "waiting preparations are cancelled");
+assert.ok(/update marketing\.publish_schedule set status='cancelled',\n\s+publish_options=[^\n]+autoActivationOff[^\n]+\n\s+where status='waiting' and id in/.test(wf), "waiting preparations are cancelled");
 assert.ok(/لا يمكن التراجع عن اعتماد منتج مرتبط بنشر مجدول أو منشور/.test(wf), "scheduled/published still block");
 console.log("undo approval with waiting prep: passed");
 // The carousel image count comes from the idea bank (ideas page «N صور»), attached to each image item of a task.

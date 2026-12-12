@@ -55,3 +55,7 @@ assert.match(api, /autoActivation: await getAutoActivationSettings\(sql\)/);
 assert.match(panel, /save_auto_activation_settings/);
 assert.match(panel, /data-testid="auto-activation"/);
 console.log('marketing auto activation checks passed');
+
+// Undoing an approval is a person's decision: no automatic re-preparation from the old files.
+assert.match(workflow, /status='cancelled',\s*publish_options=\(publish_options-'autoPublish'[\s\S]{0,120}autoActivationOff":true/, 'undo marks the cancelled preparation as stopped by a person');
+assert.match(runner, /ss\.status='cancelled' and ss\.publish_options->>'autoActivationOff'='true'/, 'auto-activation skips a line whose preparation was cancelled by an undo');
