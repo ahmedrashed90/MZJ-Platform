@@ -59,7 +59,7 @@ export function FormatSelector({ formats, selected, onChange, disabled }: { form
     </div>
   </details>;
 }
-export function FileLink({ file, onRemove }: { file: WorkFile; onRemove?: () => void }) { return <div className="mkw-file-link"><FileArrowDown size={20} /><a href={fileUrl(file.id, true)} target="_blank" rel="noreferrer">{file.name}</a><small>{(Number(file.file_size || 0) / 1024 / 1024).toFixed(1)} MB</small>{onRemove && <button type="button" className="icon-button" aria-label={W.remove} onClick={onRemove}><X size={16} /></button>}</div>; }
+export function FileLink({ file, onRemove, label }: { file: WorkFile; onRemove?: () => void; label?: string }) { return <div className="mkw-file-link"><FileArrowDown size={20} />{label && <strong>{label}</strong>}<a href={fileUrl(file.id, true)} target="_blank" rel="noreferrer">{file.name}</a><small>{(Number(file.file_size || 0) / 1024 / 1024).toFixed(1)} MB</small>{onRemove && <button type="button" className="icon-button" aria-label={W.remove} onClick={onRemove}><X size={16} /></button>}</div>; }
 /** Only start a video when requested. Keep the preview's intrinsic aspect
  * ratio, and let users retry or open/download the original if decoding fails. */
 function MediaFilePreview({ file, format }: { file: WorkFile; format?: WorkFormat }) {

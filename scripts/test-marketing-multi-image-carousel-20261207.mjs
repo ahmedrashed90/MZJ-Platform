@@ -11,7 +11,7 @@ const detail = read("src/marketing/workflow/TaskDetail.tsx");
 assert.match(detail, /multiple=\{item\.media_kind === 'image'\}/);
 assert.match(detail, /category === 'final' && item\.media_kind === 'video' && index === selected\.length - 1/);
 assert.match(detail, /data-testid="carousel-count"/);
-assert.match(detail, /أكثر من صورة تُنشر كاروسيل/);
+assert.match(detail, /الكاروسيل: اختر صورة كل ترتيب/);
 // server keeps every image of a format (only video replaces its previous file)
 const wf = read("server/marketing/workflow.ts");
 assert.match(wf, /kind\.media_kind === 'video'\) await tx`delete from marketing\.work_item_files/);

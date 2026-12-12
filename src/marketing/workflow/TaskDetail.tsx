@@ -47,6 +47,15 @@ type Detail = {
   canRate: boolean;
 };
 
+/** Number of images a carousel idea asks for, read from the brief headings «الصورة 1 من 4». 1 = a single image. */
+export function carouselImageCount(idea: string): number {
+  let total = 1;
+  for (const match of String(idea || '').matchAll(/الصورة\s+\d+\s+من\s+(\d+)/g)) total = Math.max(total, Number(match[1]) || 1);
+  return Math.min(total, 10);
+}
+const SLOT_NAMES = ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة', 'الثامنة', 'التاسعة', 'العاشرة'];
+const slotName = (index: number) => `الصورة ${SLOT_NAMES[index] || `رقم ${index + 1}`}`;
+
 function canEvaluateItem(item: WorkItem | RejectedRatingItem): boolean {
   return item.status === 'approved' || item.status === 'rejected';
 }
@@ -439,6 +448,9 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
   const [showNoteEditor, setShowNoteEditor] = useState(false);
   const [revisionFormat, setRevisionFormat] = useState<string | null>(null);
   const [showFormatPicker, setShowFormatPicker] = useState(false);
+  // Carousel ideas: the executor picks the image of each position (first, second, …); they are uploaded in exactly that order.
+  const carouselCount = item.media_kind === 'image' ? carouselImageCount(item.idea) : 1;
+  const [slotFiles, setSlotFiles] = useState<Record<string, (File | null)[]>>({});
   const [newFormatIds, setNewFormatIds] = useState<string[]>([]);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ name: string; percent: number } | null>(null);
@@ -512,7 +524,7 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
     catch (e) { setError(e instanceof Error ? e.message : W.invalid); return false; }
     finally { setBusy(false); }
   }
-  async function upload(files: FileList | null, category: 'idea' | 'final', formatIds: string[] = []) {
+  async function upload(files: FileList | File[] | null, category: 'idea' | 'final', formatIds: string[] = []) {
     if (!files?.length || busy) return;
     const selected = Array.from(files);
     if (selected.some(file => category === 'idea' ? !ideaFileAllowed(file.name) : !workFileMatches(item.media_kind, file.name, file.type))) { setError(W.fileInvalid); return; }
@@ -698,13 +710,27 @@ function ItemEditor({ item, number, capabilities, formatOptions, canRate, settin
             return <div className={`mkw-upload-format ${state === 'approved' && item.status !== 'rejected' ? 'mkw-format-approved' : ''}`} key={format.id}>
               <div className="mkw-section-title"><strong dir="ltr">{workFormatDisplay(format)}</strong><div className="mkw-actions">{capabilities.manageFormats && <button type="button" className="icon-button danger" aria-label={`حذف مقاس ${format.name}`} title={item.formats.length <= 1 ? 'لا يمكن حذف آخر مقاس' : locked ? state === 'approved' ? 'تراجع عن اعتماد المقاس أولًا' : 'المقاس قيد المراجعة؛ أعده للتعديل أولًا' : 'حذف المقاس'} disabled={busy || item.formats.length <= 1 || locked || item.status === 'rejected'} onClick={() => void removeFormat(format)}><Trash size={17}/></button>}<span className="mkw-format-state">{item.status === 'rejected' ? 'مرفوض' : state === 'approved' ? 'معتمد' : state === 'submitted' ? 'قيد المراجعة' : state === 'revision' ? item.status === 'editing' ? 'قيد التعديل' : 'مطلوب تعديل' : formatFiles.length ? 'تم الرفع' : 'لم يُرفع'} {item.status === 'rejected' ? <X size={19} weight="bold"/> : state === 'approved' ? <CheckCircle size={19} weight="fill"/> : <UploadSimple size={19}/>}</span></div></div>
               {item.media_kind === 'image' && formatFiles.length > 1 && <span className="mkw-muted" data-testid="carousel-count">كاروسيل · {formatFiles.length} صور بالترتيب</span>}
-              {formatFiles.map(file => <FileLink key={`${format.id}:${file.id}`} file={file} onRemove={canUpload && !locked && !busy ? () => void run(async () => { await persist(); await workPost('remove_upload', { itemId: item.id, fileId: file.id }); }) : undefined} />)}
-              {canUpload && !locked && <label className="mkw-upload-action"><UploadSimple size={17}/><span>{item.media_kind === 'image' ? (formatFiles.length ? 'إضافة صور أخرى' : 'رفع صورة أو أكثر (أكثر من صورة = كاروسيل)') : `${W.upload} ${W.finalFiles}`}</span><input type="file" accept={item.media_kind === 'image' ? '.jpg,.jpeg,.png,.webp,.gif,.heic,.heif' : '.mp4,.mov,.m4v,.webm'} multiple={item.media_kind === 'image'} disabled={busy} onChange={event => { void upload(event.target.files, 'final', [format.id]); event.target.value = ''; }} /></label>}
+              {formatFiles.map((file, position) => <FileLink key={`${format.id}:${file.id}`} label={carouselCount > 1 ? slotName(position) : undefined} file={file} onRemove={canUpload && !locked && !busy ? () => void run(async () => { await persist(); await workPost('remove_upload', { itemId: item.id, fileId: file.id }); }) : undefined} />)}
+              {canUpload && !locked && carouselCount > 1 && !formatFiles.length && <div className="mkw-carousel-slots" data-testid="carousel-slots">
+                <span className="mkw-muted">كاروسيل · {carouselCount} صور: اختر صورة كل ترتيب بالترتيب</span>
+                {Array.from({ length: carouselCount }, (_, index) => {
+                  const chosen = (slotFiles[format.id] || [])[index] || null;
+                  return <label className="mkw-upload-action mkw-carousel-slot" key={index}><UploadSimple size={17}/>
+                    <span>{slotName(index)}{chosen ? ` — ${chosen.name}` : ''}</span>
+                    <input type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.heif" disabled={busy}
+                      onChange={event => { const picked = event.target.files?.[0] || null; event.target.value = '';
+                        setSlotFiles(current => { const next = [...(current[format.id] || Array.from({ length: carouselCount }, () => null))]; next[index] = picked; return { ...current, [format.id]: next }; }); }} />
+                  </label>;
+                })}
+                <button type="button" className="primary" disabled={busy || (slotFiles[format.id] || []).filter(Boolean).length !== carouselCount}
+                  onClick={() => { const ordered = (slotFiles[format.id] || []).filter((file): file is File => Boolean(file)); setSlotFiles(current => ({ ...current, [format.id]: [] })); void upload(ordered, 'final', [format.id]); }}>رفع الصور بالترتيب</button>
+              </div>}
+              {canUpload && !locked && carouselCount <= 1 && <label className="mkw-upload-action"><UploadSimple size={17}/><span>{item.media_kind === 'image' ? (formatFiles.length ? 'إضافة صور أخرى' : 'رفع صورة أو أكثر (أكثر من صورة = كاروسيل)') : `${W.upload} ${W.finalFiles}`}</span><input type="file" accept={item.media_kind === 'image' ? '.jpg,.jpeg,.png,.webp,.gif,.heic,.heif' : '.mp4,.mov,.m4v,.webm'} multiple={item.media_kind === 'image'} disabled={busy} onChange={event => { void upload(event.target.files, 'final', [format.id]); event.target.value = ''; }} /></label>}
               {capabilities.review && item.status !== 'rejected' && item.status !== 'revision' && reviewableFormatIds.has(format.id) && <div className="mkw-format-review-actions"><button type="button" className="primary" disabled={busy || !approvableFormatIds.has(format.id)} onClick={() => void review('approve', format.id)}>اعتماد المقاس</button>{canAddRevision && <button type="button" className="secondary" disabled={busy} onClick={() => beginRevision(format.id)}><Plus size={15}/> إضافة تعديل</button>}</div>}
               {capabilities.review && item.status !== 'rejected' && approvedFormatIds.has(format.id) && <div className="mkw-format-review-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void undoApproval(format.id)}>تراجع عن الاعتماد</button></div>}
             </div>;
           })}</div>
-          {canUpload && <p className="mkw-auto-review-hint">في الصور ارفع صورة واحدة أو أكثر (أكثر من صورة تُنشر كاروسيل بترتيب الرفع) ثم اضغط «إرسال للمراجعة». الفيديو يُرسل تلقائيًا بعد رفعه. المقاسات المعتمدة تظل معتمدة.</p>}
+          {canUpload && <p className="mkw-auto-review-hint">في الصور ارفع صورة واحدة. الكاروسيل: اختر صورة كل ترتيب (الأولى ثم الثانية…) ثم «رفع الصور بالترتيب»، وتُنشر بنفس الترتيب ثم اضغط «إرسال للمراجعة». الفيديو يُرسل تلقائيًا بعد رفعه. المقاسات المعتمدة تظل معتمدة.</p>}
           {item.pending_uploads?.map(file => <div className="mkw-file-link" key={file.id}><span>{file.name}</span><span className="mkw-muted">{W.loading}</span>{canUpload && <button type="button" className="icon-button" aria-label={W.cancel} disabled={busy} onClick={() => void run(() => workPost('remove_upload', { itemId: item.id, fileId: file.id }))}><X size={15} /></button>}</div>)}
           {progress && <div className="mkw-upload-format"><span>{progress.name} {progress.percent}%</span><progress max={100} value={progress.percent} /><button type="button" className="secondary" onClick={() => controller.current?.abort()}>{W.cancel}</button></div>}
           {!!finals.length && <details><summary><FileArrowDown size={17} />{item.status === 'rejected' ? 'معاينة الملفات المرفوضة' : W.viewProduct}</summary><FilesPreview files={finals} formats={item.formats} /></details>}
