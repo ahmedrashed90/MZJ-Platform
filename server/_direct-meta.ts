@@ -355,7 +355,22 @@ export async function metaOverview(sql: Sql) {
   }))?.data).map((item) => ({
     id: clean(item.id), text: clean(item.message), createdAtIso: clean(item.created_time), url: clean(item.permalink_url), imageUrl: clean(item.full_picture),
     reactions: Number(object(object(item.reactions).summary).total_count || 0), comments: Number(object(object(item.comments).summary).total_count || 0), shares: Number(object(item.shares).count || 0),
+    views: null as number | null, reach: null as number | null, saved: null as number | null,
   })), [] as any[]);
+  // Facebook post views/reach come from the post insights. Meta renamed these metrics, so each name is tried on its own and the first one
+  // that answers is used; an unknown value stays null (shown as «—»), never zero. Facebook exposes no «saves» number for page posts.
+  await Promise.all(facebookPosts.slice(0, 10).map(async (post) => {
+    const wanted: [string, "views" | "reach"][] = [["post_media_view", "views"], ["post_impressions", "views"], ["post_total_media_view_unique", "reach"], ["post_impressions_unique", "reach"]];
+    for (const [metric, key] of wanted) {
+      if (post[key] !== null) continue;
+      try {
+        const insights = await graph("GET", `/${post.id}/insights`, access.pageToken, { metric });
+        const entry = array(insights?.data)[0];
+        const value = Number(object(array(entry?.values)[0]).value ?? entry?.total_value?.value);
+        if (Number.isFinite(value)) post[key] = value;
+      } catch { /* this metric is not available for this post */ }
+    }
+  }));
   let instagram: any = null;
   let instagramMedia: any[] = [];
   if (access.igId) {

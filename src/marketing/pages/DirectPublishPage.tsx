@@ -943,10 +943,10 @@ function MetaInsights() {
             <>
               <h4 className="dp-subtitle"><FacebookLogo size={16} /> آخر منشورات فيسبوك</h4>
               <div className="dp-table-wrap" tabIndex={0}><table className="dp-table">
-                <thead><tr><th>المنشور</th><th>التاريخ</th><th>التفاعلات</th><th>التعليقات</th><th>المشاركات</th></tr></thead>
+                <thead><tr><th>المنشور</th><th>التاريخ</th><th>المشاهدات</th><th>الوصول</th><th>الإعجابات</th><th>التعليقات</th><th>الحفظ</th><th>المشاركات</th></tr></thead>
                 <tbody>{data.facebookPosts.map((item: any) => (
                   <tr key={item.id}><td className="dp-media-cell">{item.imageUrl ? <img src={item.imageUrl} alt="" /> : null}<a href={item.url} target="_blank" rel="noreferrer">{(item.text || item.id).slice(0, 70)}</a></td>
-                    <td>{marketingDate(item.createdAtIso)}</td><td>{number(item.reactions)}</td><td>{number(item.comments)}</td><td>{number(item.shares)}</td></tr>
+                    <td>{marketingDate(item.createdAtIso)}</td><td>{number(item.views)}</td><td>{number(item.reach)}</td><td>{number(item.reactions)}</td><td>{number(item.comments)}</td><td>{number(item.saved)}</td><td>{number(item.shares)}</td></tr>
                 ))}</tbody>
               </table></div>
             </>
