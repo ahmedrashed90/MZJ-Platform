@@ -9,10 +9,10 @@ import { TaskPlanPreview } from "./TaskPlanPreview";
 import "./agent.css";
 
 type Msg = { role: "user" | "assistant"; content: string };
-type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { taskDraft?: { tasks: { block: string; name: string; input?: { rows: { code: string; title: string; executor: string; executorDelivery: string; najiDate: string | null; publishOn: string; fundOn: string | null }[] } }[]; done: { block: string; taskNo: string }[] }; idea?: Record<string, unknown>; platformPlan?: { items?: { code: string; groups: string[]; reason: string }[] }; captionPlan?: { items?: { lineId: string; platform: string; postType: string; ideaName: string; caption: string; hashtags: string }[] } } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
+type Proposal = { id: string; created_at: string; kind: string; title: string; body: string; target_ref: string | null; payload?: { taskDraft?: { tasks: { block: string; name: string; input?: { rows: { code: string; title: string; executor: string; executorDelivery: string; najiDate: string | null; publishOn: string; fundOn: string | null }[] } }[]; done: { block: string; taskNo: string }[] }; idea?: Record<string, unknown>; platformPlan?: { items?: { code: string; groups: string[]; reason: string }[] }; captionPlan?: { items?: { lineId: string; platform: string; postType: string; ideaName: string; caption: string; hashtags: string }[] }; fixPlan?: { links?: { lineId: string; url: string; platform: string; postType: string; ideaName: string; note: string }[]; resets?: { targetId: string; platform: string; postType: string; ideaName: string; verified: boolean; note: string }[] } } | null; status: "pending" | "approved" | "rejected" | "done"; decision_note: string | null };
 type Status = { mode: string; configured: boolean; strategyConfigured: boolean; callsToday: number; dailyCallLimit: number; pending: number; spendTodayUsd: number | null; spendMonthUsd: number | null; audit?: { created_at: string; kind: string; tool: string | null; result_summary: string | null; ok: boolean }[] };
 
-const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", idea_suggestion: "اقتراح فكرة", stock_alert: "تنبيه استوك", other: "اقتراح" };
+const KIND: Record<string, string> = { review_note: "ملاحظة مراجعة", caption_suggestion: "اقتراح كابشن", overdue_alert: "تنبيه تأخير", platform_suggestion: "اقتراح منصات", idea_suggestion: "اقتراح فكرة", stock_alert: "تنبيه استوك", publish_fix: "إصلاح نشر", other: "اقتراح" };
 const IDEA_LABELS: [string, string][] = [["marketingCategory", "التصنيف"], ["type", "النوع"], ["hook", "الهوك"], ["audienceAndGoal", "الجمهور والهدف"], ["message", "الرسالة"], ["creativeTreatment", "المعالجة"], ["visualDescription", "الوصف البصري"], ["screenText", "نص الشاشة"], ["script", "السكربت"], ["executionMethod", "أسلوب التنفيذ"], ["productionNotes", "تنبيهات التنفيذ"], ["shootingAssets", "مطلوبات التصوير"]];
 const FILTERS: [string, string][] = [["pending", "بانتظار موافقتي"], ["approved", "تمت الموافقة"], ["done", "تم التنفيذ"], ["rejected", "مرفوضة"]];
 const IDEA_CATEGORIES = ["تعريفي - بالبراند", "تعريفي - بالويب سايت", "تعريفي - مواصفات السيارات", "بيعي - قسط", "بيعي - كاش"];
@@ -127,6 +127,17 @@ export function AgentPage() {
       if (r.failed?.length) setError(`${r.note || ""} ${r.failed.slice(0, 4).join(" · ")}`);
       await loadInbox();
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الكابشنات"); }
+    finally { setBusyId(""); }
+  }
+  async function applyFixPlan(id: string) {
+    if (!window.confirm("سيتم تسجيل الروابط التي وجدها المدير على الصفحة (لا تُعدَّل بعد الحفظ) وإعادة المنشورات العالقة للانتظار بعد تأكده أنها لم تُنشر. لا يتغير أي تاريخ. نكمل؟")) return;
+    setBusyId(id); setError("");
+    try {
+      const r = await marketingFetch<{ ok?: boolean; error?: string; note?: string; failed?: string[] }>("/api/agent", { method: "POST", body: JSON.stringify({ action: "fix_apply", id }) });
+      if (r.ok === false) throw new Error(r.error || "تعذر تنفيذ إصلاح النشر");
+      if (r.failed?.length) setError(`${r.note || ""} ${r.failed.slice(0, 4).join(" · ")}`);
+      await loadInbox();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنفيذ إصلاح النشر"); }
     finally { setBusyId(""); }
   }
   const canCreateTasks = hasPermission(user, "marketing.assignments.create");
@@ -293,6 +304,13 @@ export function AgentPage() {
                   {p.payload.captionPlan.items.map((it) => <div key={it.lineId} className="agent-idea-block"><b>{it.ideaName} · {it.platform} · {it.postType}</b><div style={{ whiteSpace: "pre-wrap" }}>{it.caption}</div><div>{it.hashtags}</div></div>)}
                 </details>
               ) : null}
+              {p.kind === "publish_fix" && p.payload?.fixPlan ? (
+                <details className="agent-idea" open>
+                  <summary>الإصلاحات المقترحة ({(p.payload.fixPlan.links?.length || 0) + (p.payload.fixPlan.resets?.length || 0)})</summary>
+                  {(p.payload.fixPlan.links || []).map((it) => <div key={it.lineId} className="agent-idea-block"><b>رابط · {it.ideaName} · {it.platform} · {it.postType}</b><div>{it.note}</div><a href={it.url} target="_blank" rel="noreferrer">فتح المنشور للتأكد</a></div>)}
+                  {(p.payload.fixPlan.resets || []).map((it) => <div key={it.targetId} className="agent-idea-block"><b>إعادة تعيين · {it.ideaName} · {it.platform} · {it.postType}</b><div>{it.note}</div></div>)}
+                </details>
+              ) : null}
               {p.payload?.taskDraft ? <details className="agent-draft" open>
                 <summary>المسودة المجمّدة المرفوعة للموافقة ({p.payload.taskDraft.tasks.reduce((n, t) => n + (t.input?.rows.length || 0), 0)} فكرة)</summary>
                 {p.payload.taskDraft.tasks.map((t) => <div key={t.block}>
@@ -305,7 +323,7 @@ export function AgentPage() {
               <div className="agent-proposal-actions">
                 {!canDecide ? <span className="agent-note">للعرض فقط — الاعتماد والتنفيذ يحتاجان صلاحية «اعتماد أو رفض اقتراحات المدير».</span> : null}
                 {p.status === "pending" ? <>
-                  <button type="button" className="ok" disabled={busyId === p.id || !canDecide || (!!p.payload?.taskDraft && !canCreateTasks)} onClick={() => (p.payload?.taskDraft ? createFromDraft(p.id, true) : p.kind === "platform_suggestion" && p.payload?.platformPlan ? applyFit(p.id) : p.kind === "caption_suggestion" && p.payload?.captionPlan ? applyCaptionPlan(p.id) : decide(p.id, "approve"))}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : p.kind === "platform_suggestion" && p.payload?.platformPlan ? "تطبيق على المسودة" : "موافقة"}</button>
+                  <button type="button" className="ok" disabled={busyId === p.id || !canDecide || (!!p.payload?.taskDraft && !canCreateTasks)} onClick={() => (p.payload?.taskDraft ? createFromDraft(p.id, true) : p.kind === "platform_suggestion" && p.payload?.platformPlan ? applyFit(p.id) : p.kind === "caption_suggestion" && p.payload?.captionPlan ? applyCaptionPlan(p.id) : p.kind === "publish_fix" && p.payload?.fixPlan ? applyFixPlan(p.id) : decide(p.id, "approve"))}><CheckCircle size={16} weight="fill" /> {p.kind === "idea_suggestion" && p.payload?.idea ? "موافقة ورفع للاستراتيجية" : p.kind === "platform_suggestion" && p.payload?.platformPlan ? "تطبيق على المسودة" : p.kind === "publish_fix" && p.payload?.fixPlan ? "موافقة وتنفيذ" : "موافقة"}</button>
                   {p.target_ref?.startsWith("taskdraft:") ? <>
                     <button type="button" disabled={busyId === p.id || !canDecide} onClick={() => { const note = window.prompt("اكتب التعديل المطلوب على المسودة:") || ""; if (note.trim()) void decide(p.id, "changes", note); }}>طلب تعديل</button>
                   </> : null}

@@ -2382,6 +2382,13 @@ export async function createStrategyWorkflowAgenda(sql:Sql,input:StrategyAgendaI
 export async function saveAgentLineCopy(sql: Sql, user: SessionUser, body: Record<string, unknown>) {
   return saveStrategyLineCopy(sql, user, body, planLines);
 }
+/** Same saves as «حفظ رابط المنشور نهائيًا» and the reset after a verified non-publication; used by the manager's approved publish fixes. */
+export async function saveAgentPostUrl(sql: Sql, user: SessionUser, body: Record<string, unknown>) {
+  return savePlanPostUrl(sql, user, body);
+}
+export async function resetAgentStuckPublication(sql: Sql, user: SessionUser, body: Record<string, unknown>) {
+  return resetPublicationAfterCheck(sql, user, { ...body, confirmedNotPublished: true });
+}
 async function planLines(sql: Sql, user: SessionUser, planId = '') {
   const scopes = departmentScope(user);
   const planReviewer = await canReviewPlan(sql,user);

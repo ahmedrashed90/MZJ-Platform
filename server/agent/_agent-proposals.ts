@@ -8,7 +8,7 @@ import { strategyPushIdea } from "./_agent-strategy-client.js";
  * Approvals inbox. The agent can only ADD a suggestion here; the owner approves / rejects / marks it done.
  * Nothing in this file touches any marketing business table, and no suggestion carries a date field.
  */
-export const PROPOSAL_KINDS = ["review_note", "caption_suggestion", "overdue_alert", "platform_suggestion", "idea_suggestion", "stock_alert", "other"] as const;
+export const PROPOSAL_KINDS = ["review_note", "caption_suggestion", "overdue_alert", "platform_suggestion", "idea_suggestion", "stock_alert", "publish_fix", "other"] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 export type ProposalStatus = "pending" | "approved" | "rejected" | "done";
 
@@ -53,6 +53,9 @@ export async function createProposal(input: Record<string, unknown>) {
   const taskDraft = input.taskDraft && typeof input.taskDraft === "object" && input.__rulesBuilt === true ? input.taskDraft : null;
   // Caption suggestions carry the validated drafts (line ids and text only: never a date).
   const captionPlan = kind === "caption_suggestion" && input.captionPlan && typeof input.captionPlan === "object" ? input.captionPlan : null;
+  // Publish fixes carry the found links / stuck posts (line and schedule ids, urls and labels only: never a date).
+  const fixPlan = kind === "publish_fix" && input.fixPlan && typeof input.fixPlan === "object" ? input.fixPlan : null;
+  if (fixPlan) assertWriteAllowed({ action: "create_proposal", payload: fixPlan });
   if (platformPlan) assertWriteAllowed({ action: "create_proposal", payload: platformPlan });
   if (captionPlan) assertWriteAllowed({ action: "create_proposal", payload: captionPlan });
   // Date lock: a suggestion may describe a problem in prose but can never carry a date field/value.
@@ -62,9 +65,9 @@ export async function createProposal(input: Record<string, unknown>) {
   const [{ n }] = await sql<{ n: string }[]>`select count(*)::text as n from marketing.agent_proposals where status='pending'`;
   if (Number(n) >= 50) throw new Error("صندوق الموافقات ممتلئ (50 اقتراح معلّق). على المالك المراجعة أولًا");
   const [row] = await sql<{ id: string }[]>`
-    insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : platformPlan ? JSON.stringify({ platformPlan }) : captionPlan ? JSON.stringify({ captionPlan }) : taskDraft ? JSON.stringify({ taskDraft }) : null}::text::jsonb) returning id`;
+    insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : platformPlan ? JSON.stringify({ platformPlan }) : captionPlan ? JSON.stringify({ captionPlan }) : fixPlan ? JSON.stringify({ fixPlan }) : taskDraft ? JSON.stringify({ taskDraft }) : null}::text::jsonb) returning id`;
   if (!taskDraft) {
-    const label = kind === "idea_suggestion" ? "اقتراح فكرة جديدة" : kind === "platform_suggestion" ? "اقتراح منصات" : kind === "caption_suggestion" ? "اقتراح كابشن" : "اقتراح جديد";
+    const label = kind === "idea_suggestion" ? "اقتراح فكرة جديدة" : kind === "platform_suggestion" ? "اقتراح منصات" : kind === "caption_suggestion" ? "اقتراح كابشن" : kind === "publish_fix" ? "إصلاح نشر" : "اقتراح جديد";
     await notifyAgent({ eventType: "agent_proposal_created", title: `${label}: ${title}`, body: "في صندوق الموافقات بانتظار قرارك.", severity: "info", entityType: "agent_proposal", entityId: row.id, dedupeScope: "agent-proposal", dedupeId: row.id, metadata: { kind } });
   }
   return { id: row.id, status: "pending" as const };
@@ -78,12 +81,12 @@ export async function pendingCount() {
 }
 
 /** Older rows were stored as a JSON string inside jsonb; unwrap them so payload.idea is always an object. */
-export function normalizePayload(raw: unknown): { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown>; captionPlan?: Record<string, unknown>; taskDraft?: unknown } | null {
+export function normalizePayload(raw: unknown): { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown>; captionPlan?: Record<string, unknown>; fixPlan?: Record<string, unknown>; taskDraft?: unknown } | null {
   let value: unknown = raw;
   for (let i = 0; i < 2 && typeof value === "string"; i++) {
     try { value = JSON.parse(value); } catch { return null; }
   }
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown>; captionPlan?: Record<string, unknown>; taskDraft?: unknown }) : null;
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown>; captionPlan?: Record<string, unknown>; fixPlan?: Record<string, unknown>; taskDraft?: unknown }) : null;
 }
 
 export async function listProposals(status: string, limit = 60) {

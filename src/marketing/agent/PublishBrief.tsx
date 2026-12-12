@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowClockwise, PaperPlaneRight } from "@phosphor-icons/react";
 import { marketingFetch } from "../api";
 
-type Row = { plan_no: string; task_no: string; idea: string; date: string; platform: string; post_type: string; state: string; time: string | null; time_source: "scheduled" | "expected" | null; issues: string[]; ok: boolean; published: boolean; post_url: string | null; link: "recorded" | "missing" | "pending"; link_source: "auto" | "manual" | null; timing: "on_time" | "late" | "upcoming" };
+type Row = { plan_no: string; task_no: string; idea: string; date: string; platform: string; post_type: string; state: string; time: string | null; time_source: "scheduled" | "expected" | null; issues: string[]; ok: boolean; published: boolean; post_url: string | null; link: "recorded" | "missing" | "pending" | "none"; link_source: "auto" | "manual" | null; timing: "on_time" | "late" | "upcoming" };
 type Brief = { ok: boolean; error?: string; date: string; checked: number; published: number; waiting: number; problems: number; late: number; missingLinks: number; rows: Row[] };
 
 type Missing = { ok: boolean; error?: string; count: number; rows: Row[] };
@@ -64,7 +64,7 @@ export function PublishBrief() {
                   <td>{r.platform} · {r.post_type}</td>
                   <td>{r.idea}<br /><small>{r.plan_no} · {r.task_no}</small></td>
                   <td className={r.ok ? "ok" : "bad"}>{STATE[r.state] || r.state}</td>
-                  <td className={r.link === "missing" ? "bad" : r.link === "recorded" ? "ok" : ""}>{r.link === "recorded" ? <a href={r.post_url || "#"} target="_blank" rel="noreferrer">{r.link_source === "auto" ? "تلقائي ✓" : "يدوي ✓"}</a> : r.link === "missing" ? "ناقص" : "بعد النشر"}</td>
+                  <td className={r.link === "missing" ? "bad" : r.link === "recorded" ? "ok" : ""}>{r.link === "recorded" ? <a href={r.post_url || "#"} target="_blank" rel="noreferrer">{r.link_source === "auto" ? "تلقائي ✓" : "يدوي ✓"}</a> : r.link === "missing" ? "ناقص" : r.link === "none" ? "ستوري بلا رابط" : "بعد النشر"}</td>
                   <td className={r.issues.length ? "bad" : ""}>{r.issues.length ? r.issues.join(" · ") : r.timing === "on_time" ? "نُشر في الموعد" : "جاهز"}</td>
                 </tr>
               ))}</tbody>

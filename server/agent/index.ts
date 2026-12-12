@@ -12,6 +12,7 @@ import { approveExperience, experiencePlan, runExperienceBatch, synthesizeExperi
 import { getKnowledgeFull, listKnowledgeAdmin, resetKnowledge, saveKnowledge } from "./_agent-knowledge.js";
 import { strategyRead } from "./_agent-strategy-client.js";
 import { attentionLines, liveSnapshot } from "./_agent-live.js";
+import { applyPublishFix } from "./_agent-publishfix.js";
 import { missingLinks, publishBrief } from "./_agent-publish-brief.js";
 import { riyadhToday } from "./_agent-live.js";
 import { approveProposal, decideProposal, listProposals, pendingCount } from "./_agent-proposals.js";
@@ -25,7 +26,7 @@ function agentPermissionFor(request: VercelRequest) {
   if (request.method === "GET") return "marketing.agent.view";
   const b = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;
   const a = String(b.action || "");
-  if (a === "decide" || a === "platformfit_apply" || a === "captions_apply" || a === "suggest_cars" || a === "submit_taskdraft" || a === "taskdraft_step" || a === "agenda_chain") return "marketing.agent.decide";
+  if (a === "decide" || a === "platformfit_apply" || a === "captions_apply" || a === "fix_apply" || a === "suggest_cars" || a === "submit_taskdraft" || a === "taskdraft_step" || a === "agenda_chain") return "marketing.agent.decide";
   if (a.startsWith("experience_") || a === "knowledge_save" || a === "knowledge_reset") return "marketing.agent.train";
   return "marketing.agent.chat";
 }
@@ -197,6 +198,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
         return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
       } catch (error) {
         return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر حفظ الكابشنات" });
+      }
+    }
+    if (rawBody.action === "fix_apply") {
+      try {
+        const result = await applyPublishFix(String(rawBody.id || ""), user);
+        await writeAudit({ requestedBy: user.id, agentUserId: cfg.agentUserId || null, kind: "tool", tool: "fix_apply", mode: cfg.mode, input: { id: rawBody.id }, resultSummary: result.note });
+        return response.status(200).json({ ok: true, ...result, pending: await pendingCount().catch(() => 0) });
+      } catch (error) {
+        return response.status(400).json({ ok: false, error: error instanceof Error ? error.message : "تعذر تنفيذ إصلاح النشر" });
       }
     }
     if (rawBody.action === "suggest_cars") {

@@ -1,5 +1,6 @@
 import { getSql } from "../_db.js";
 import { getBulkPublishSettings, defaultPublishTimeFor } from "../_marketing-bulkpublish-settings.js";
+import { isStoryType } from "./_agent-publishfix.js";
 import { publishTypeFullLabel } from "../../shared/marketing-publish-kinds.js";
 
 /**
@@ -10,7 +11,7 @@ import { publishTypeFullLabel } from "../../shared/marketing-publish-kinds.js";
 export type BriefRow = {
   plan_no: string; task_no: string; idea: string; date: string; platform: string; post_type: string;
   state: string; time: string | null; time_source: "scheduled" | "expected" | null; issues: string[]; ok: boolean; published: boolean; post_url: string | null;
-  link: "recorded" | "missing" | "pending"; link_source: "auto" | "manual" | null; timing: "on_time" | "late" | "upcoming";
+  link: "recorded" | "missing" | "pending" | "none"; link_source: "auto" | "manual" | null; timing: "on_time" | "late" | "upcoming";
 };
 export type Brief = { from: string; to: string; checked: number; published: number; waiting: number; problems: number; late: number; missingLinks: number; rows: BriefRow[] };
 
@@ -61,8 +62,10 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
     const hasLink = Boolean(autoUrl || manualUrl);
     const published = r.schedule_status === "published" || Boolean(manualUrl) || Boolean(r.manual_published_on);
     // On time = published with its link recorded. Late = its time passed (+30 min) and it is not published, or published without a link.
-    const link: BriefRow["link"] = hasLink ? "recorded" : published || r.overdue ? "missing" : "pending";
-    const timing: BriefRow["timing"] = published && hasLink ? "on_time" : r.overdue ? "late" : "upcoming";
+    // Stories have no permanent link: a published story without one is complete, never «missing».
+    const noLinkExpected = !hasLink && isStoryType(String(r.post_type || ""));
+    const link: BriefRow["link"] = hasLink ? "recorded" : noLinkExpected && published ? "none" : published || r.overdue ? "missing" : "pending";
+    const timing: BriefRow["timing"] = published && (hasLink || noLinkExpected) ? "on_time" : r.overdue ? "late" : "upcoming";
     if (!published) {
       if (!r.caption.trim()) issues.push("الكابشن فاضي");
       if (!r.hashtags.trim()) issues.push("الهاشتاج فاضي");
@@ -77,7 +80,7 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
         if (!r.auto_publish && !r.manual_only) issues.push("النشر الآلي غير مفعّل");
       }
       if (r.overdue) issues.unshift("تأخر في النشر عن موعده");
-    } else if (!hasLink) issues.push("منشور لكن رابطه غير مسجّل");
+    } else if (!hasLink && !noLinkExpected) issues.push("منشور لكن رابطه غير مسجّل");
     return {
       plan_no: r.plan_no, task_no: r.task_no, idea: r.idea_name, date: r.scheduled_on, platform: r.platform || "—", post_type: r.post_type ? publishTypeFullLabel(r.post_type, r.media_kind) : "—",
       state: published ? "منشور" : r.schedule_status || "غير مجهز", time: effectiveTime, time_source: scheduledTime ? "scheduled" : expectedTime ? "expected" : null, issues,
