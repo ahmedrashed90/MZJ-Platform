@@ -222,7 +222,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   /** «نشر الآن» before the prep was ever saved: save the prep (creates the platform targets), then publish now.
    * Same server gates as the saved flow (approved plan, saved copy, compatible approved files, publish setting, permission). */
   const hasLiveTarget = data.targets.some(target => target.status !== 'cancelled');
-  // TikTok Stories and Google Business video cannot be published by any scheduler: they are published by hand from the downloaded file.
+  // Google Business video cannot be published by any scheduler: they are published by hand from the downloaded file.
   const manualReason = (code: string | null | undefined, formatName: string | null | undefined) => workManualOnlyPublish(code, formatName, data.product.media_kind);
   const selectedPublishable = availableFormats.some(format => formatIds.includes(format.id) && workPlatformPublishable(format.platform_code) && !manualReason(format.platform_code, format.name));
   const manualFormats = availableFormats.filter(format => formatIds.includes(format.id) && manualReason(format.platform_code, format.name));

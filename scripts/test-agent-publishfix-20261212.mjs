@@ -60,3 +60,13 @@ console.log("agent publish fix test passed");
   assert(/ld-manual/.test(ui) && /نشر يدوي/.test(ui), "manual rows are styled and noted");
 }
 console.log("agent manual rows + window test passed");
+// BulkPublish Compose has no TikTok Story: TikTok «ستوري» publishes as video / photo slideshow, so it is not manual-only any more.
+{
+  const w = read("shared/marketing-workflow.ts"), idx2 = read("server/marketing/index.ts"), bp = read("server/_marketing-bulkpublish.ts");
+  const fn = w.slice(w.indexOf("export function workManualOnlyPublish"), w.indexOf("export function defaultWorkPublishTime"));
+  assert(!/tiktok/.test(fn) && /google_my_business/.test(fn), "only Google video stays manual-only");
+  assert(!/ستوري تيك توك غير مدعوم/.test(idx2), "TikTok story is no longer refused");
+  assert(/case 'tiktok': return kind === 'video' \? 'video' : 'photo_slideshow'/.test(bp), "TikTok publishes by file kind");
+  assert(!/tiktok/i.test(read("server/agent/_agent-publish-brief.ts").slice(read("server/agent/_agent-publish-brief.ts").indexOf("const manual ="), read("server/agent/_agent-publish-brief.ts").indexOf("const issues"))), "brief does not mark TikTok manual");
+}
+console.log("agent tiktok-not-manual test passed");

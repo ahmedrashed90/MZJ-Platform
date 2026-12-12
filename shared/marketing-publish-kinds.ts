@@ -5,7 +5,7 @@ import { normalizeMarketingPublishFormat, publishFormatRequiresImages, publishFo
  * The database keeps the platform-specific rows (reel, story, post, Spotlight...) because the publishers route by them,
  * but people only ever choose and read two kinds, and each platform has ONE publish type per kind:
  *   instagram / facebook : video = reel,      image = photo post
- *   tiktok               : video = video,     image = story (published by hand)
+ *   tiktok               : video = video,     image = «ستوري» (BulkPublish has no TikTok Story: a video file publishes as a TikTok video, images as a photo slideshow)
  *   snapchat             : video = Spotlight, image = Story
  *   linkedin / google / x: video = video,     image = post
  *   youtube              : video = Shorts or video, no images

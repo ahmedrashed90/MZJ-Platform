@@ -123,10 +123,10 @@ export function workPlatformPublishable(platformCode: unknown): boolean {
   return workPlatformSupportsAutoPublish(platformCode as string) || workPlatformUsesBulkPublish(platformCode);
 }
 
-/** Post types no scheduler can publish: TikTok Stories and Google Business video. They are published by hand, then the link is saved. */
+/** Post types no scheduler can publish: Google Business video (BulkPublish Compose offers Google only under «Post»). It is published by hand, then the link is saved.
+ * TikTok has no Story in BulkPublish: its «ستوري» type publishes the idea's file as a TikTok video (video file) or photo slideshow (images). */
 export function workManualOnlyPublish(platformCode: unknown, formatName: unknown, mediaKind: unknown): string | null {
   const key = workBulkPublishKey(platformCode);
-  if (key === 'tiktok' && normalizeMarketingPublishFormat(String(formatName || '')) === 'story') return 'ستوري تيك توك غير مدعومة في أي أداة جدولة؛ انشرها من تطبيق تيك توك ثم احفظ الرابط.';
   if (key === 'google_my_business' && mediaKind === 'video') return 'Google Business لا يدعم منشورات الفيديو؛ أضف الفيديو يدويًا في قسم الصور في الملف التجاري ثم احفظ الرابط.';
   return null;
 }

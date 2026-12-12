@@ -57,8 +57,8 @@ export async function publishBrief(input: { from?: unknown; to?: unknown; limit?
     const effectiveTime = scheduledTime || expectedTime;
     // Late = 30 minutes past its hour; without any hour the end of the publishing day (20:00) is used.
     r.overdue = minutesOf(r.scheduled_on, effectiveTime || "20:00") + 30 < nowMinutes;
-    // Manual-only posts (flagged manual, TikTok story, Google video) are published by the owner by hand: shown apart and noted as such.
-    const manual = Boolean(r.manual_only) || (/tiktok/i.test(String(r.platform_code || "")) && isStoryType(String(r.post_type || ""))) || (/google|gmb/i.test(String(r.platform_code || "")) && String(r.media_kind || "") === "video");
+    // Manual-only posts (flagged manual, Google video) are published by the owner by hand: shown apart and noted as such.
+    const manual = Boolean(r.manual_only) || (/google|gmb/i.test(String(r.platform_code || "")) && String(r.media_kind || "") === "video");
     const issues: string[] = [];
     const autoUrl = String(r.post_url || "").trim(), manualUrl = String(r.manual_url || "").trim();
     const hasLink = Boolean(autoUrl || manualUrl);
