@@ -58,6 +58,8 @@
   .agent-page .ld-list li em { grid-column: 1; grid-row: auto; justify-self: start; max-width: none; }
 }
 
-.agent-page .ld-table tr.ld-manual td { background: #fdf3e1; }
+.agent-page .ld-table tr.ld-manual td { background: #fdf3e1; border-top: 2px solid #e9b44c; border-bottom: 2px solid #e9b44c; }
+.agent-page .ld-table tr.ld-manual td:first-child { border-inline-start: 4px solid #e9b44c; }
+.agent-page .ld-table tr.ld-manual td:last-child { border-inline-end: 2px solid #e9b44c; }
 .agent-page .ld-manual-badge { display: inline-block; margin-inline-start: 6px; padding: 1px 8px; border-radius: 999px; background: #e9b44c; color: #4a211c; font-size: 11px; font-weight: 800; }
 .agent-page .ld-manual-note { color: #8a5a00; }

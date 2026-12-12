@@ -1,4 +1,4 @@
-/** Offline: a Snapchat image carousel publishes one Story per image (one minute apart, no caption), and every later step handles several posts. */
+/** Offline: a Snapchat image carousel publishes one Story per image (all at the same time, no caption), and every later step handles several posts. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,14 +28,14 @@ const day = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
 const files = n => Array.from({ length: n }, (_, i) => ({ fileUrl: `https://storage.mzj.test/${i}.jpg`, fileName: `صورة ${i + 1}.jpg`, mimeType: 'image/jpeg' }));
 const run = n => m.scheduleBulkPublish({ platform: 'snapchat', date: day, time: '17:45', caption: 'كابشن', hashtags: '#MZJ', files: files(n), format: 'story', postTypeName: 'Story' });
 
-// 1) three images -> three Story posts, one image each, one minute apart, in order, no caption.
+// 1) three images -> three Story posts, one image each, all at the same time, no caption.
 let res = await run(3);
 assert.equal(posts.length, 3);
 posts.forEach((post, i) => {
   assert.equal(post.mediaFiles.length, 1, 'one image per Story');
   assert.deepEqual(post.postTypeOverrides, { snapchat: 'story' });
   assert.equal(post.content, undefined, 'Snapchat Story sends no caption');
-  assert.equal(Date.parse(post.scheduledAt), Date.parse(posts[0].scheduledAt) + i * 60_000, 'one minute apart');
+  assert.equal(Date.parse(post.scheduledAt), Date.parse(posts[0].scheduledAt), 'same time');
 });
 assert.deepEqual(res.postIds, [701, 702, 703]);
 assert.equal(res.postId, 701, 'top-level postId stays the first post (old readers keep working)');
