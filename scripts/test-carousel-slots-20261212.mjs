@@ -33,3 +33,8 @@ assert.ok(/work_uploads add column if not exists slot_index integer/.test(schema
 assert.ok(/slot_index\)\s+values/.test(wf) && /coalesce\(\$\{upload\.slot_index\}::int,/.test(wf), "order_index follows the chosen slot, not the finishing order");
 assert.ok(/inOrder \? \{ slot: index \}/.test(taskSrc) && /void upload\(ordered, 'final', \[format\.id\], true\)/.test(taskSrc), "slot uploads send their position");
 console.log("slot order: passed");
+const dimSrc = readFileSync(new URL('../src/marketing/workflow/mediaDimensions.ts', import.meta.url), 'utf8');
+assert.ok(/FINAL_VIDEO_MAX_SECONDS = 60/.test(dimSrc) && /FINAL_VIDEO_MIN_SECONDS = 6/.test(dimSrc), "video length limits");
+assert.ok(/item\.media_kind === 'video'\) await assertFinalVideoDurations\(selected/.test(taskSrc), "the length is checked before the upload starts");
+assert.ok(/schema-27/.test(schemaSrc) && /hasUploadSlots/.test(schemaSrc) && /runSqlScript\(MARKETING_WORKFLOW_UPLOAD_SLOTS_SQL\)/.test(schemaSrc), "slot_index is migrated by schema-27");
+console.log("video length + schema-27: passed");

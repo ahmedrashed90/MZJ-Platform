@@ -49,3 +49,32 @@ export async function inspectFinalSelection(files: readonly File[], kind: WorkMe
   }
   return result;
 }
+
+/** Final videos run 5–60 seconds (Snapchat Story 5–60, Spotlight 6–60, LinkedIn from 3): anything outside is refused BEFORE the upload starts,
+ * not later when the platform rejects the scheduled post. A file whose length the browser cannot read is not blocked (the platform still checks it). */
+export const FINAL_VIDEO_MIN_SECONDS = 6;
+export const FINAL_VIDEO_MAX_SECONDS = 60;
+export function finalVideoDurationError(seconds: number): string | null {
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  if (seconds > FINAL_VIDEO_MAX_SECONDS) return `مدة الفيديو ${Math.round(seconds)} ثانية؛ الحد الأقصى ${FINAL_VIDEO_MAX_SECONDS} ثانية`;
+  if (seconds < FINAL_VIDEO_MIN_SECONDS) return `مدة الفيديو ${seconds.toFixed(1)} ثانية؛ الحد الأدنى ${FINAL_VIDEO_MIN_SECONDS} ثوانٍ`;
+  return null;
+}
+export function readVideoDuration(file: File, signal?: AbortSignal): Promise<number> {
+  return new Promise(resolve => {
+    if (signal?.aborted) { resolve(0); return; }
+    const url = URL.createObjectURL(file), video = document.createElement('video');
+    const done = (value: number) => { clearTimeout(timer); video.onloadedmetadata = null; video.onerror = null; video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); resolve(value); };
+    const timer = setTimeout(() => done(0), 15000);
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => done(video.duration);
+    video.onerror = () => done(0);
+    video.src = url;
+  });
+}
+export async function assertFinalVideoDurations(files: readonly File[], signal?: AbortSignal) {
+  for (const file of files) {
+    const problem = finalVideoDurationError(await readVideoDuration(file, signal));
+    if (problem) throw new Error(`${file.name}: ${problem}`);
+  }
+}

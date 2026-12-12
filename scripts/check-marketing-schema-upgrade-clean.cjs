@@ -116,7 +116,7 @@ const schema = load('server/_marketing-workflow-schema.ts');
         tasks:true,items:true,plans:true,drafts:true,files:true,ratings:true,formats:true,categories:true,
         notes:true,rejected:true,reviewers:reviewingReady,revisionNumbers:reviewingReady,
         executorResponse:reviewingReady,rejectedRevisionNotes:reviewingReady,deadlineExceptions:reviewingReady,
-        editingState:reviewingReady,rejectedState:terminalReady,captureMode:captureReady,inquiryState:inquiryReady,
+        editingState:reviewingReady,rejectedState:terminalReady,captureMode:captureReady,inquiryState:inquiryReady,uploadSlots:true,
       }];
       throw new Error('Unexpected SQL in review upgrade fixture: '+query);
     };
@@ -143,7 +143,8 @@ const schema = load('server/_marketing-workflow-schema.ts');
             : script.includes("values('schema-23')") ? 'schema-23'
             : script.includes("values('schema-24')") ? 'schema-24'
             : script.includes("values('schema-25')") ? 'schema-25'
-            : script.includes("values('schema-26')") ? 'schema-26' : 'unexpected';
+            : script.includes("values('schema-26')") ? 'schema-26'
+            : script.includes("values('schema-27')") ? 'schema-27' : 'unexpected';
           assert.notEqual(code,'unexpected','Only additive workflow migrations are needed');
           executed.push(code); appliedCodes.add(code);
           if(code==='schema-8') reviewingReady=true;
@@ -164,8 +165,8 @@ const schema = load('server/_marketing-workflow-schema.ts');
     await loaded.ensureMarketingWorkflowSchema();
     return executed;
   }
-  assert.deepEqual(await reviewUpgradeFixture(false), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24','schema-25','schema-26']);
-  console.log('PASS: schema-7 to schema-26 safely upgrades once without touching old records');
-  assert.deepEqual(await reviewUpgradeFixture(true), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24','schema-25','schema-26']);
+  assert.deepEqual(await reviewUpgradeFixture(false), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24','schema-25','schema-26','schema-27']);
+  console.log('PASS: schema-7 to schema-27 safely upgrades once without touching old records');
+  assert.deepEqual(await reviewUpgradeFixture(true), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24','schema-25','schema-26','schema-27']);
   console.log('PASS: present migration markers with missing review structures are repaired');
 })().catch(error => { console.error(error); process.exitCode = 1; });
