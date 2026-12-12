@@ -1189,7 +1189,11 @@ async function unapproveItem(sql: Sql, body: Row, user: SessionUser) {
       join marketing.work_publish_targets target on target.line_id=line.id
       join marketing.publish_schedule schedule on schedule.id=target.schedule_id
       where line.product_id=${itemId}::uuid and line.is_deleted=false
-        and schedule.status not in ('cancelled','waiting') limit 1`;
+        and schedule.status not in ('cancelled','waiting')
+        -- Undoing ONE size only matters to posts that were built from that size's files.
+        and (${requestedFormat || null}::text is null or exists(select 1 from marketing.work_publish_files pf
+          join marketing.work_item_files jf on jf.file_id=pf.file_id and jf.item_id=${itemId}::uuid
+          where pf.schedule_id=schedule.id and jf.format_id=${requestedFormat || null}::text)) limit 1`;
     if (publication) throw new Error('لا يمكن التراجع عن اعتماد منتج مرتبط بنشر مجدول أو منشور. راجع حالة النشر أولًا.');
     // A preparation that was never sent (still «waiting») holds nothing on any platform: it is cancelled so the files can be replaced,
     // and the post is prepared again from the new files.

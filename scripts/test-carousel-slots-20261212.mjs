@@ -14,7 +14,7 @@ assert.equal(count("صورة واحدة"), 1);
 console.log("carousel slots: passed");
 // Re-opening approved files is allowed while the post was never sent (still «waiting»): its preparation is cancelled and rebuilt later.
 const wf = readFileSync(new URL("../server/marketing/workflow.ts", import.meta.url), "utf8");
-assert.ok(/schedule\.status not in \('cancelled','waiting'\) limit 1/.test(wf), "waiting preparations do not block undoing approval");
+assert.ok(/schedule\.status not in \('cancelled','waiting'\)/.test(wf), "waiting preparations do not block undoing approval");
 assert.ok(/update marketing\.publish_schedule set status='cancelled',updated_at=now\(\)\n\s+where status='waiting' and id in/.test(wf), "waiting preparations are cancelled");
 assert.ok(/لا يمكن التراجع عن اعتماد منتج مرتبط بنشر مجدول أو منشور/.test(wf), "scheduled/published still block");
 console.log("undo approval with waiting prep: passed");
@@ -23,3 +23,5 @@ assert.ok(/async function withCarouselCounts/.test(wf) && /strategyRead\('idea_d
 assert.ok(/result = await withCarouselCounts\(sql, await taskSummary\(/.test(wf));
 assert.ok(/Math\.max\(item\.carousel_count \|\| 1, carouselImageCount\(item\.idea\)\)/.test(ui));
 console.log("carousel count from idea bank: passed");
+assert.ok(/Undoing ONE size only matters to posts that were built from that size's files/.test(wf) && /jf\.format_id=\$\{requestedFormat \|\| null\}::text/.test(wf), "undoing one size is blocked only by posts that used that size");
+console.log("undo one size: passed");
