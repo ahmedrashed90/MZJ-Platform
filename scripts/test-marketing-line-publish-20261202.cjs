@@ -131,8 +131,7 @@ test('Cron honours per-post activation; Meta/YouTube wait for the approved hour,
   assert.match(body, /publishTime/);
 });
 test('Server marks and honours the size fallback', () => { assert.match(server, /sizeFallback/); assert.match(server, /fallbackWorkPublishFiles\(product\.files/); });
-test('Server matches typed profiles when scheduling files', () => {
-  assert.match(server, /profile\.aspect_ratio=\$\{aspect\}/);
+test('Server keeps typed profiles for preparation; publishing takes the files that exist at any size', () => {
   assert.match(server, /withDimensionProfiles/);
 });
 test('UI: activation lives in the preparation editor; outer card button is gone', () => {

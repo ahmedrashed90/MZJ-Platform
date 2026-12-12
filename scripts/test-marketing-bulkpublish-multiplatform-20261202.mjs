@@ -126,8 +126,8 @@ try {
   assert.match(index, /publishOptions\.publishNow===true/);
   assert.match(ui, /workPlatformUsesBulkPublish/); assert.doesNotMatch(ui, /platform_code === 'tiktok'/);
   // Task-format sizes (work_items.formats) are honoured at publish time; size fallback covers every publishable platform.
-  assert.match(workflow, /jsonb_array_elements\(i\.formats\) e where e->>'id'=jf\.format_id/);
-  assert.match(workflow, /coalesce\(source_format\.width,item_format\.width\)=destination_format\.width/);
+  // Publishing itself takes the product's ready final files at any size (no exact-size gate).
+  assert.match(workflow, /jf\.category='final' and f\.status='ready'/);
   assert.match(workflow, /const sizeFallback = !files\.length && workPlatformPublishable\(format\.platform_code\)/);
   // «نشر الآن» shows on every publishable post even before the prep was saved: save_prep then publish_line_now.
   assert.match(ui, /savePrepAndPublishNow/); assert.match(ui, /line-publish-now-unsaved/);

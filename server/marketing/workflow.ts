@@ -1609,14 +1609,14 @@ async function planProduct(db: any, user: SessionUser, itemId: string) {
     return pending;
   }
 }
-async function productVisible(db: any, user: SessionUser, itemId: string, allowPlanReviewer = false) {
+async function productVisible(db: any, user: SessionUser, itemId: string, allowPlanReviewer = false, anyStatus = false) {
   const scopes = departmentScope(user);
   const selectedPlanReviewer = allowPlanReviewer && await canReviewPlan(db as Sql,user);
   const [row] = await db`select i.*,i.due_on::text,t.name as task_name,t.task_no,t.status as task_status,t.completed_at,
     u.full_name as assignee_name,d.name as department_name from marketing.work_items i
     join marketing.work_tasks t on t.id=i.task_id left join core.users u on u.id=i.assigned_to
     left join marketing.departments d on d.id=i.department_id left join core.departments cd on cd.id=d.id
-    where i.id=${itemId}::uuid and i.status='approved' and t.is_deleted=false and (
+    where i.id=${itemId}::uuid and (${anyStatus}::boolean or i.status='approved') and t.is_deleted=false and (
       ${productManager(user)} or ${isManager(user)} or i.assigned_to=${user.id}::uuid or t.created_by=${user.id}::uuid or cd.code=any(${scopes}::text[]) or
       (t.task_no='MANUAL-KEYWORDS' and ${hasPermission(user, 'marketing.products.view') || hasPermission(user, 'marketing.publish_prep.view')}) or
       (${selectedPlanReviewer} and exists(select 1 from marketing.work_plan_items pl join marketing.work_plans wp on wp.id=pl.plan_id
@@ -2898,7 +2898,7 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
   const [visible] = (await planLines(sql, user)).filter(row => row.id === lineId);
   if (!visible) throw new Error(W.notFound);
   if (visible.strategy_product_pending) throw new Error('بانتظار تسليم الملفات النهائية واعتمادها — لا يمكن تجهيز النشر قبل تنفيذ المنتج');
-  const product = await productVisible(sql, user, visible.product_id);
+  const product = await productVisible(sql, user, visible.product_id, false, true);
   const selected = [...new Set(list(body.formatIds).map(value => id(value)))];
   const taskFormats = await withDimensionProfiles(sql, list(product.formats) as WorkFormat[]);
   const plannedFormats = visible.post_type_id ? await validateFormats(sql, product.media_kind, [visible.post_type_id]) : [];
@@ -2921,7 +2921,7 @@ async function savePreparation(sql: Sql, user: SessionUser, body: Row, services:
     if (!line || Number(body.version) !== Number(line.version)) throw new Error(W.conflict);
     // Recheck approval in the same transaction. A prepared file is never a draft upload.
     const [released] = await tx<any[]>`select i.id from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id
-      where i.id=${line.product_id}::uuid and i.status='approved' and t.is_deleted=false for share of i,t`;
+      where i.id=${line.product_id}::uuid and t.is_deleted=false for share of i,t`;
     if (!released) throw new Error(W.productUnavailable);
     const existing = await tx<any[]>`select target.*,s.status,s.caption,s.hashtags,s.publish_options from marketing.work_publish_targets target
       join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=${lineId}::uuid for update of s`;
@@ -3022,29 +3022,23 @@ const SINGLE_FILE_PUBLISH_PLATFORMS = { has: (code: string) => SINGLE_FILE_KEYS.
 
 export async function workflowScheduleFiles(sql: Sql, schedule: Row): Promise<any[] | null> {
   if (!schedule.publish_options?.workflowProductId) return null;
-  const sizeFallback = schedule.publish_options?.sizeFallback === true, aspect = String(schedule.publish_options?.aspectRatio || ''), platformCode = String(schedule.publish_options?.platformCode || '');
-  const rows = await sql<any[]>`select f.* from marketing.work_publish_files link
-    join marketing.files f on f.id=link.file_id join marketing.work_publish_targets target on target.schedule_id=link.schedule_id
+  const platformCode = String(schedule.publish_options?.platformCode || '');
+  // Publishing uses the final files that exist in the system at whatever size they were delivered (no approval or exact-size gate):
+  // the files linked at preparation first, then the product's own ready final files.
+  const [item] = await sql<any[]>`select i.id::text as item_id,i.media_kind from marketing.work_publish_targets target
     join marketing.work_plan_items l on l.id=target.line_id join marketing.work_items i on i.id=l.product_id
     join marketing.work_tasks t on t.id=i.task_id
-    where link.schedule_id=${schedule.id}::uuid and f.status='ready' and i.status='approved' and t.is_deleted=false
-      and exists(select 1 from marketing.work_item_files jf
-        left join marketing.platform_post_types source_format on source_format.id::text=jf.format_id
-        -- Sizes of task formats live inside work_items.formats (own ids), not in the platform catalog.
-        left join lateral (select nullif(e->>'width','')::numeric as width,nullif(e->>'height','')::numeric as height
-          from jsonb_array_elements(i.formats) e where e->>'id'=jf.format_id limit 1) item_format on true
-        join marketing.platform_post_types destination_format on destination_format.id=target.post_type_id
-        left join marketing.production_dimensions profile on profile.id::text=jf.format_id
-        where jf.item_id=i.id and jf.file_id=f.id and jf.category='final' and
-          (jf.format_id=target.post_type_id::text or
-           (coalesce(source_format.width,item_format.width) is not null and coalesce(source_format.height,item_format.height) is not null and
-            destination_format.width is not null and destination_format.height is not null and
-            coalesce(source_format.width,item_format.width)=destination_format.width and coalesce(source_format.height,item_format.height)=destination_format.height) or
-           (${sizeFallback}::boolean) or
-           (profile.id is not null and profile.width is null and profile.height is null
-            and profile.aspect_ratio=${aspect}::text and (profile.media_type is null or profile.media_type=i.media_kind)
-            and (profile.platform_codes='[]'::jsonb or profile.platform_codes @> to_jsonb(${platformCode}::text)))))
-    order by link.sort_order,f.created_at,f.id`;
+    where target.schedule_id=${schedule.id}::uuid and t.is_deleted=false`;
+  if (!item) throw new Error(W.productUnavailable);
+  let rows: any[] = await sql<any[]>`select f.* from marketing.work_publish_files link join marketing.files f on f.id=link.file_id
+    where link.schedule_id=${schedule.id}::uuid and f.status='ready' order by link.sort_order,f.created_at,f.id`;
+  if (!rows.length) {
+    const own = await sql<any[]>`select f.* from marketing.work_item_files jf join marketing.files f on f.id=jf.file_id
+      where jf.item_id=${item.item_id}::uuid and jf.category='final' and f.status='ready' order by jf.order_index,f.created_at,f.id`;
+    const kind = item.media_kind === 'image' ? 'image' : 'video';
+    rows = own.filter(file => workFileMatches(kind, String(file.original_name || file.name || ''), String(file.mime_type || '')));
+    if (kind === 'video') rows = rows.slice(0, 1);
+  }
   if (!rows.length) throw new Error(W.productUnavailable);
   // Same rule for targets prepared before it existed: they may already link several files.
   return SINGLE_FILE_PUBLISH_PLATFORMS.has(platformCode) && rows.length > 1 ? rows.slice(0, 1) : rows;
@@ -3409,7 +3403,8 @@ export async function runAutoActivation(sql: Sql, services: WorkflowServices) {
   const [clock] = await sql<{ today: string; minutes: number }[]>`select (now() at time zone 'Asia/Riyadh')::date::text as today,
     (extract(hour from now() at time zone 'Asia/Riyadh')*60+extract(minute from now() at time zone 'Asia/Riyadh'))::int as minutes`;
   const candidates = await sql<any[]>`select l.id::text as line_id,l.version,l.scheduled_on::text as scheduled_on,l.post_type_id::text as post_type_id,
-      l.caption,l.hashtags,pt.name as post_type_name,lower(pf.code) as platform_code,i.media_kind,target.schedule_id::text as schedule_id
+      l.caption,l.hashtags,pt.name as post_type_name,lower(pf.code) as platform_code,i.media_kind,target.schedule_id::text as schedule_id,
+      coalesce(target.publish_options->>'manualOnly','')='true' as was_manual
     from marketing.work_plan_items l
     join marketing.work_plans pl on pl.id=l.plan_id
     join marketing.work_items i on i.id=l.product_id
@@ -3420,13 +3415,13 @@ export async function runAutoActivation(sql: Sql, services: WorkflowServices) {
       join marketing.publish_schedule s on s.id=tg.schedule_id where tg.line_id=l.id and s.status<>'cancelled'
       order by s.created_at desc limit 1) target on true
     where pl.kind='agenda' and pl.review_status='publishing' and pl.is_deleted=false and l.is_deleted=false and t.is_deleted=false
-      and i.status='approved' and l.post_type_id is not null
+      and l.post_type_id is not null
       and l.scheduled_on between (now() at time zone 'Asia/Riyadh')::date and (now() at time zone 'Asia/Riyadh')::date + 7
       and coalesce(l.manual_post_url,'')='' and btrim(coalesce(l.caption,''))<>'' and btrim(coalesce(l.hashtags,''))<>''
       and exists(select 1 from marketing.work_item_files jf join marketing.files f on f.id=jf.file_id
         where jf.item_id=i.id and jf.category='final' and f.status='ready')
       and (target.schedule_id is null or (target.status='waiting' and target.publish_options->>'autoPublish' is distinct from 'true'
-        and target.publish_options->>'manualOnly' is distinct from 'true' and target.publish_options->>'autoActivationOff' is distinct from 'true'))
+        and target.publish_options->>'autoActivationOff' is distinct from 'true'))
     order by l.scheduled_on,l.id limit 20`;
   if (!candidates.length) return result;
   const hours = await getBulkPublishSettings(sql);
@@ -3435,9 +3430,12 @@ export async function runAutoActivation(sql: Sql, services: WorkflowServices) {
     // Only Google Business video is published by hand (no scheduler can).
     if (!workPlatformPublishable(code) || workManualOnlyPublish(code, name, row.media_kind)) { result.skipped++; continue; }
     const [hour, minute] = defaultPublishTimeFor(hours, code, name).split(':').map(Number);
-    if (row.scheduled_on === clock.today && clock.minutes > hour * 60 + minute + 60) { result.skipped++; continue; }
+    // A post whose hour has already passed today is published now (never after 21:00).
+    void hour; void minute;
+    if (row.scheduled_on === clock.today && clock.minutes > 21 * 60) { result.skipped++; continue; }
     try {
-      if (!row.schedule_id) await savePreparation(sql, owner, { lineId: row.line_id, version: row.version, formatIds: [row.post_type_id], caption: row.caption, hashtags: row.hashtags }, services);
+      // A post saved as manual-only (no size-matching file at that time) is prepared again: any ready final file is now accepted.
+      if (!row.schedule_id || row.was_manual) await savePreparation(sql, owner, { lineId: row.line_id, version: row.version, formatIds: [row.post_type_id], caption: row.caption, hashtags: row.hashtags }, services);
       await setLineAutoPublish(sql, owner, { lineId: row.line_id, automatic: true }, true);
       result.activated++;
     } catch (failure) {

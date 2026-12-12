@@ -21,23 +21,23 @@ assert.match(runner, /loadUserProfile\(settings\.enabledBy\)/);
 // Scope: approved agendas only, the next 7 days only, never past days.
 assert.match(runner, /pl\.kind='agenda' and pl\.review_status='publishing'/);
 assert.match(runner, /l\.scheduled_on between \(now\(\) at time zone 'Asia\/Riyadh'\)::date and \(now\(\) at time zone 'Asia\/Riyadh'\)::date \+ 7/);
-assert.match(runner, /i\.status='approved'/);
+assert.doesNotMatch(runner, /and i\.status='approved'/, 'no approved-product gate: any ready final file publishes');
 assert.match(runner, /coalesce\(l\.manual_post_url,''\)=''/, 'a recorded link means it was published by hand');
 assert.match(runner, /btrim\(coalesce\(l\.caption,''\)\)<>''.*btrim\(coalesce\(l\.hashtags,''\)\)<>''/s);
 assert.match(runner, /jf\.category='final' and f\.status='ready'/, 'needs a ready final file');
 assert.match(runner, /autoActivationOff' is distinct from 'true'/, 'a post a person stopped is left alone');
-assert.match(runner, /target\.publish_options->>'manualOnly' is distinct from 'true'/);
+assert.match(runner, /was_manual/, 'manual-flagged posts are prepared again');
 assert.match(runner, /limit 20/);
 
 // Manual formats and late posts are skipped, never published by surprise.
 assert.doesNotMatch(workflow, /autoActivationExcluded/, 'only the two truly manual kinds are skipped');
 assert.match(runner, /workManualOnlyPublish\(code, name, row\.media_kind\)\) \{ result\.skipped\+\+/);
-assert.match(runner, /clock\.minutes > hour \* 60 \+ minute \+ 60/, 'more than an hour late is skipped');
+assert.match(runner, /clock\.minutes > 21 \* 60/, 'late posts publish now, never after 21:00');
 
 // One code path: the interactive prepare + activate with the same gates.
 assert.match(runner, /savePreparation\(sql, owner,/);
 assert.match(runner, /setLineAutoPublish\(sql, owner, \{ lineId: row\.line_id, automatic: true \}, true\)/);
-assert.match(runner, /if \(!row\.schedule_id\) await savePreparation/, 'an already prepared post is only activated, not re-saved every tick');
+assert.match(runner, /if \(!row\.schedule_id \|\| row\.was_manual\) await savePreparation/, 'a prepared post is only activated; manual-flagged ones are re-prepared');
 
 // Stopping by hand sticks; activating clears the marker; editing the copy keeps it.
 assert.match(workflow, /-'autoActivated' \|\| \$\{tx\.json\(\{ autoActivationOff: true \}\)\}/);

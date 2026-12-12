@@ -198,9 +198,8 @@ test('Campaign and agenda platform choices come from active marketing catalog, n
 test('Scheduled preparation checks cross-platform media links against approved final assets',()=>{
   const api=fs.readFileSync(path.join(root,'server/marketing/workflow.ts'),'utf8');
   assert(api.includes('matchingWorkflowPublishFiles(product.files, taskFormats, format, product.media_kind)'));
-  assert(api.includes('join marketing.platform_post_types destination_format'));
-  assert(api.includes('coalesce(source_format.width,item_format.width)=destination_format.width'));
-  assert(api.includes("and jf.category='final'"));
+  // Publishing accepts the final files that exist at any size (no exact-size or approved gate); preparation still selects by closest ratio.
+  assert(api.includes("jf.category='final' and f.status='ready'"));
 });
 test('Publishing page starts collapsed with a compact row table',()=>{
   const source=fs.readFileSync(path.join(root,'src/marketing/workflow/PublishPage.tsx'),'utf8');
@@ -626,15 +625,15 @@ test('Fully approved deliverable appears in Products while its parent task is st
 test('Approved product detail opens before parent task reaches 100%',async()=>{
   const released={...item,status:'approved',formats:[format],files:[file],task_status:'active',task_no:'TSK-0001',task_name:'Tucson'};
   const db=scriptedSql([
-    step("i.status='approved' and t.is_deleted=false",[released]),
+    step("i.status='approved') and t.is_deleted=false",[released]),
     itemLoad([released]),
   ]);
   const product=await api.productVisible(db,admin,item.id);
   assert.equal(product.id,item.id);assert.equal(product.files.length,1);db.assertDone();
 });
 test('Ready approved product files may publish independently of parent task completion',async()=>{
-  const db=scriptedSql([step('from marketing.work_publish_files link',[{id:file.id}],(_,query)=>{
-    assert(query.includes("i.status='approved' and t.is_deleted=false"));
+  const db=scriptedSql([step('from marketing.work_publish_targets target',[{item_id:item.id,media_kind:'image'}]),step('from marketing.work_publish_files link',[{id:file.id}],(_,query)=>{
+    assert(!query.includes("i.status='approved'"));
     assert(!query.includes("t.status='completed'"));
   })]);
   const files=await api.workflowScheduleFiles(db,{id:uid(71),publish_options:{workflowProductId:item.id}});
