@@ -10,6 +10,7 @@ import { publishBrief } from "./_agent-publish-brief.js";
 import { submitTaskDraft } from "./_agent-taskdraft-watch.js";
 import { OBSERVE_TOOLS } from "./_agent-observe-tools.js";
 import { najiNextStart } from "./_agent-taskplan-preview.js";
+import { ideaJobsStatus, JOB_CATEGORIES, queueIdeaJob } from "./_agent-idea-jobs.js";
 
 /**
  * Phase 1 tool registry: READ tools (SELECT / read-only strategy gateway) plus one "propose" tool that only adds
@@ -375,4 +376,32 @@ AGENT_TOOLS.push({
   async run(input) {
     return submitTaskDraft(Number(input.year), Number(input.month), true);
   },
+});
+
+AGENT_TOOLS.push({
+  name: "request_idea_batch",
+  mode: "propose",
+  description: "سجّل طلب توليد أفكار لتصنيف واحد (حتى 9 أفكار). لا يكتب أفكارًا في الشات: الأفكار تُكتب في الخلفية بواحدة كل دقيقة تقريبًا وتنزل في صندوق موافقات أحمد، ومزيج كل 9 (3 فيديو 9:16 + فيديو 16:9 + 4 صور رأسية + صورة 1:1) يُضبط بالكود. للطلب «36 فكرة» استدعِه 4 مرات (تصنيف لكل استدعاء). السنة اختيارية.",
+  input_schema: {
+    type: "object",
+    properties: {
+      category: { type: "string", enum: [...JOB_CATEGORIES] },
+      month: { type: "integer", minimum: 1, maximum: 12, description: "رقم شهر الأجندة" },
+      year: { type: "integer", minimum: 2026, maximum: 2040 },
+      count: { type: "integer", minimum: 1, maximum: 9, description: "العدد (الافتراضي 9)" },
+    },
+    required: ["category", "month"],
+    additionalProperties: false,
+  },
+  async run(input) {
+    return queueIdeaJob({ category: String(input.category || ""), month: Number(input.month), year: input.year ? Number(input.year) : undefined, count: input.count ? Number(input.count) : undefined });
+  },
+});
+
+AGENT_TOOLS.push({
+  name: "idea_jobs_status",
+  mode: "read",
+  description: "حالة طلبات توليد الأفكار في الخلفية (كم فكرة نزلت من كام، وعناوينها، وآخر خطأ لو توقف الطلب). استخدمه لما يسأل أحمد «وصلنا فين».",
+  input_schema: { type: "object", properties: {}, additionalProperties: false },
+  async run() { return ideaJobsStatus(); },
 });

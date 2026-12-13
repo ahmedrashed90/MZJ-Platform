@@ -44,5 +44,5 @@ assert.doesNotMatch(res, /insert into|update marketing|delete from/i, "read only
 assert.match(read("server/agent/_agent-tools.ts"), /name: "platform_results",\s*mode: "read"/);
 // short command prompt
 const prompt = read("server/agent/_agent-claude.ts");
-for (const needle of ["36 فكرة لشهر 4 2027", "فيديو أفقي 16:9 واحد", "publishPlan", "[يُحدد من الإدارة]", "تتبع طلبك", "دفعات"]) assert.ok(prompt.includes(needle), needle);
+for (const needle of ["36 فكرة لشهر 4 2027", "request_idea_batch", "idea_jobs_status", "لا تكتب أفكارًا في الشات"]) assert.ok(prompt.includes(needle), needle);
 console.log("agent learning OK");

@@ -60,6 +60,10 @@
       "schedule": "0 * * * *"
     },
     {
+      "path": "/api/internal/agent-idea-tick",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/internal/ad-tracking-sync/meta",
       "schedule": "0,30 * * * *"
     },
