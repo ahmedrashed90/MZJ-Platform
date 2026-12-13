@@ -30,7 +30,7 @@ function ensureSchema() {
   return ready;
 }
 
-async function callClaude(system: string, user: string, maxTokens: number) {
+export async function callClaude(system: string, user: string, maxTokens: number) {
   const cfg = agentConfig();
   if (!cfg.configured) throw new Error("مفتاح Claude API غير مضبوط");
   const controller = new AbortController();
@@ -142,4 +142,21 @@ export async function approveExperience(userId: string | null) {
   if (!draft) throw new Error("لا توجد مسودة للاعتماد");
   await sql`insert into marketing.agent_knowledge(key,title,body,updated_by) values('experience_guide','دليل الخبرة',${draft.body},${userId}::uuid)
             on conflict (key) do update set body=excluded.body, updated_at=now(), updated_by=excluded.updated_by`;
+}
+
+const NOTES_HEADER = "7) ملاحظات أسبوعية معتمدة من المالك";
+/** Adds ONE approved weekly note to the active experience guide (text only, dates stripped). Nothing else changes. */
+export async function appendExperienceNote(text: string, userId: string | null) {
+  await ensureSchema();
+  const sql = getSql();
+  const note = strip(text).replace(/\s+/g, " ").trim().slice(0, 400);
+  if (note.length < 10) throw new Error("نص الملاحظة قصير جدًا");
+  const [row] = await sql<{ body: string }[]>`select body from marketing.agent_knowledge where key='experience_guide'`;
+  const body = row?.body || "";
+  if (body.includes(note)) return { added: false };
+  const next = body.includes(NOTES_HEADER) ? `${body.trimEnd()}\n- ${note}` : `${body.trimEnd()}${body.trim() ? "\n\n" : ""}${NOTES_HEADER}\n- ${note}`;
+  if (next.length > 29000) throw new Error("دليل الخبرة وصل للحد الأقصى: لخّصه من صفحة المكتبة أولًا");
+  await sql`insert into marketing.agent_knowledge(key,title,body,updated_by) values('experience_guide','دليل الخبرة',${next},${userId}::uuid)
+            on conflict (key) do update set body=excluded.body, updated_at=now(), updated_by=excluded.updated_by`;
+  return { added: true };
 }

@@ -9,7 +9,27 @@ const SLIDE_LIMITS: Record<string, number> = { title: 160, screenText: 5000, vis
 const SCENE_TEXT_KEYS = ["title", "goal", "location", "visual", "voiceOver", "screenText", "camera", "sound", "transition"] as const;
 const ISO_DATE_INSIDE = /\d{4}-\d{2}-\d{2}/;
 
-export type AgentIdea = { type: "image" | "video"; marketingCategory: string; title: string; imageCount?: number; platforms?: string[]; imageSlides?: Record<string, unknown>[]; scenes?: Record<string, unknown>[]; captionsByPlatform?: Record<string, string>; hashtagsByPlatform?: Record<string, string>; [key: string]: unknown };
+/** Sizes are ratio + orientation only (never pixels). One source for the idea validator and the platform-fit planner. */
+export type SizeGroup = "facebook" | "instagram" | "tiktok" | "snapchat" | "linkedin" | "youtube" | "google" | "x";
+export type FitRatio = "9:16" | "16:9" | "4:5" | "1:1";
+export const FIT_RATIOS: FitRatio[] = ["9:16", "16:9", "4:5", "1:1"];
+/** Which ratios each platform takes, per media kind. X's size is not decided yet: it takes any known size. */
+export const SIZE_RULES: Record<SizeGroup, { video: FitRatio[]; image: FitRatio[] }> = {
+  facebook: { video: ["9:16"], image: ["4:5"] },
+  instagram: { video: ["9:16"], image: ["4:5"] },
+  tiktok: { video: ["9:16"], image: ["9:16"] },
+  snapchat: { video: ["9:16"], image: ["9:16"] },
+  youtube: { video: ["9:16"], image: [] },
+  linkedin: { video: ["16:9"], image: ["1:1"] },
+  google: { video: ["16:9"], image: ["1:1"] },
+  x: { video: FIT_RATIOS, image: FIT_RATIOS },
+};
+export function ratioFits(group: SizeGroup, kind: "video" | "image", ratios: FitRatio[]) {
+  return ratios.some((r) => SIZE_RULES[group][kind].includes(r));
+}
+
+
+export type AgentIdea = { type: "image" | "video"; marketingCategory: string; title: string; imageCount?: number; platforms?: string[]; sizes?: FitRatio[]; publishPlan?: { platform: SizeGroup; postType: string; ratio: FitRatio }[]; imageSlides?: Record<string, unknown>[]; scenes?: Record<string, unknown>[]; captionsByPlatform?: Record<string, string>; hashtagsByPlatform?: Record<string, string>; [key: string]: unknown };
 
 function cleanText(value: unknown, max: number, label: string): string {
   if (value == null) return "";
@@ -22,7 +42,7 @@ function cleanText(value: unknown, max: number, label: string): string {
 export function sanitizeIdea(raw: unknown): AgentIdea {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("الفكرة يجب أن تكون كائنًا كاملًا في الحقل idea");
   const input = raw as Record<string, unknown>;
-  const allowed = new Set(["type", "marketingCategory", "imageCount", "platforms", "imageSlides", "scenes", "captionsByPlatform", "hashtagsByPlatform", ...Object.keys(IDEA_TEXT_LIMITS)]);
+  const allowed = new Set(["type", "marketingCategory", "imageCount", "platforms", "sizes", "publishPlan", "imageSlides", "scenes", "captionsByPlatform", "hashtagsByPlatform", ...Object.keys(IDEA_TEXT_LIMITS)]);
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error(`الحقل ${key} غير مسموح في الفكرة (لا تواريخ ولا منفذ ولا كود)`);
   const idea: Record<string, unknown> = {};
   for (const [key, max] of Object.entries(IDEA_TEXT_LIMITS)) {
@@ -81,6 +101,34 @@ export function sanitizeIdea(raw: unknown): AgentIdea {
       if (v) out[platform] = v;
     }
     if (Object.keys(out).length) idea[field] = out;
+  }
+  if (input.publishPlan != null) {
+    if (!Array.isArray(input.publishPlan) || !input.publishPlan.length || input.publishPlan.length > 8) throw new Error("publishPlan: من منصة إلى 8 منصات، لكل منصة نوع نشر ومقاس");
+    const seen = new Set<string>();
+    const plan = input.publishPlan.map((row, i) => {
+      if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error(`publishPlan[${i + 1}] غير صالح`);
+      const r = row as Record<string, unknown>;
+      for (const key of Object.keys(r)) if (!["platform", "postType", "ratio"].includes(key)) throw new Error(`publishPlan[${i + 1}]: الحقل ${key} غير مسموح`);
+      const platform = String(r.platform) as SizeGroup, ratio = String(r.ratio) as FitRatio;
+      if (!(platform in SIZE_RULES)) throw new Error(`publishPlan[${i + 1}]: منصة غير معتمدة ${platform}`);
+      if (!FIT_RATIOS.includes(ratio)) throw new Error(`publishPlan[${i + 1}]: المقاس يُكتب بالنسبة فقط: ${FIT_RATIOS.join(" / ")}`);
+      if (seen.has(platform)) throw new Error(`publishPlan: المنصة ${platform} مكررة`);
+      seen.add(platform);
+      if (!ratioFits(platform, input.type as "image" | "video", [ratio])) throw new Error(`publishPlan[${i + 1}]: ${input.type === "video" ? "فيديو" : "صورة"} ${ratio} لا يناسب ${platform} (الجدول المعتمد: فيديو 9:16 فيسبوك/إنستجرام/تيك توك/سناب/يوتيوب Shorts، فيديو 16:9 لينكد إن/جوجل، صورة 4:5 فيسبوك/إنستجرام، صورة 9:16 تيك توك/سناب، صورة 1:1 لينكد إن/جوجل، ويوتيوب بلا صور)`);
+      const postType = cleanText(r.postType, 40, `publishPlan[${i + 1}].postType`);
+      if (!postType) throw new Error(`publishPlan[${i + 1}]: اكتب نوع النشر (ريل، Shorts، Spotlight، بوست صور، ستوري…)`);
+      return { platform, postType, ratio };
+    });
+    // A video takes exactly one size; images may take several (4:5 and 9:16 together).
+    if (input.type === "video" && new Set(plan.map((p) => p.ratio)).size > 1) throw new Error("الفيديو له مقاس واحد فقط: كل منصات الفكرة لازم تكون على نفس المقاس");
+    idea.publishPlan = plan;
+    idea.sizes = [...new Set(plan.map((p) => p.ratio))];
+    if (input.platforms == null) idea.platforms = [...new Set(plan.map((p) => p.platform).filter((p) => (PLATFORM_KEYS as readonly string[]).includes(p)))];
+  }
+  if (input.sizes != null) {
+    if (!Array.isArray(input.sizes) || input.sizes.some((r) => !FIT_RATIOS.includes(String(r) as FitRatio))) throw new Error("sizes بالنسب فقط: 9:16 / 16:9 / 4:5 / 1:1");
+    if (idea.sizes && [...(idea.sizes as string[])].sort().join() !== [...new Set(input.sizes.map(String))].sort().join()) throw new Error("sizes لا تطابق مقاسات publishPlan");
+    idea.sizes = [...new Set(input.sizes.map(String))] as FitRatio[];
   }
   if (input.platforms != null) {
     if (!Array.isArray(input.platforms) || input.platforms.some((p) => !(PLATFORM_KEYS as readonly string[]).includes(String(p)))) throw new Error("platforms من: facebook, instagram, tiktok, snapchat");

@@ -1,3 +1,4 @@
+import { platformResults } from "./_agent-results.js";
 import { getSql } from "../_db.js";
 import { strategyRead } from "./_agent-strategy-client.js";
 import { createProposal, PROPOSAL_KINDS } from "./_agent-proposals.js";
@@ -279,7 +280,7 @@ AGENT_TOOLS.push({
   input_schema: {
     type: "object",
     properties: {
-      kind: { type: "string", enum: [...PROPOSAL_KINDS] },
+      kind: { type: "string", enum: PROPOSAL_KINDS.filter((k) => k !== "experience_suggestion") },
       title: { type: "string", description: "عنوان قصير" },
       body: { type: "string", description: "التفاصيل والاقتراح" },
       target_ref: { type: "string", description: "كود التاسك أو الأجندة مثل TSK-000224-01 (اختياري)" },
@@ -327,6 +328,15 @@ AGENT_TOOLS.push({
           executionMethod: { type: "string", description: "مثل: تصوير حقيقي + تصميم بالهوية" },
           category: { type: "string" },
           platforms: { type: "array", items: { type: "string", enum: ["facebook", "instagram", "tiktok", "snapchat"] } },
+          publishPlan: {
+            type: "array", minItems: 1, maxItems: 8,
+            description: "إلزامي: لكل منصة تُبنى لها الفكرة نوع النشر والمقاس بالنسبة فقط. فيديو 9:16 = facebook/instagram/tiktok/snapchat/youtube (Shorts) وx، فيديو 16:9 = linkedin/google، صورة 4:5 = facebook/instagram، صورة 9:16 = tiktok/snapchat، صورة 1:1 = linkedin/google، ويوتيوب بلا صور. الفيديو له مقاس واحد لكل المنصات؛ الصور قد يكون لها أكثر من مقاس.",
+            items: { type: "object", additionalProperties: false, required: ["platform", "postType", "ratio"], properties: {
+              platform: { type: "string", enum: ["facebook", "instagram", "tiktok", "snapchat", "x", "linkedin", "youtube", "google"] },
+              postType: { type: "string", description: "ريل، Shorts، Spotlight، فيديو، بوست صور، ستوري، بوست" },
+              ratio: { type: "string", enum: ["9:16", "16:9", "4:5", "1:1"] },
+            } },
+          },
         },
         required: ["type", "marketingCategory", "title"],
         additionalProperties: false,
@@ -336,6 +346,16 @@ AGENT_TOOLS.push({
     additionalProperties: false,
   },
   async run(input) { return createProposal(input); },
+});
+
+AGENT_TOOLS.push({
+  name: "platform_results",
+  mode: "read",
+  description: "نتائج المنشورات من نفس بيانات تبويب «النتائج» لكل منصة (منشورات، مشاهدات، وصول، تفاعل، حفظ، ليدات CRM ومبيعات) ومقارنة حسب المنصة ونوع النشر والتصنيف ويوم الأسبوع، وأفضل المنشورات، وقائمة بما هو غير متاح. قراءة فقط. لو منصة بلا بيانات يقول لك ذلك صراحة: لا تخمّن أرقامًا ولا تعتبرها أداءً ضعيفًا.",
+  input_schema: { type: "object", properties: { source_type: { type: "string", enum: ["agenda", "campaign"] }, source_id: { type: "string", description: "معرّف الأجندة أو الحملة (اختياري؛ بدونه آخر المصادر)" }, limit_sources: { type: "integer", minimum: 1, maximum: 6 } }, additionalProperties: false },
+  async run(input) {
+    return platformResults({ sourceType: input.source_type ? String(input.source_type) : undefined, sourceId: input.source_id ? String(input.source_id) : undefined, limitSources: Number(input.limit_sources) || 3 });
+  },
 });
 
 export function toolDefinitions() {

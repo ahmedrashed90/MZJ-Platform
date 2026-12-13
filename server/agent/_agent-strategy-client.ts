@@ -37,9 +37,13 @@ export async function strategyPushIdea(idea: AgentIdea): Promise<{ ok: boolean; 
   // Scene numbers belong to each system's stored representation, not the gateway input.
   // The strategy gateway validates unnumbered scenes and assigns numbers in array order.
   // Keep the approved proposal intact and translate only this outbound field.
-  const strategyIdea = idea.type === "video" && idea.scenes
-    ? { ...idea, scenes: idea.scenes.map(({ number: _number, ...scene }) => scene) }
-    : idea;
+  const { publishPlan, sizes: _sizes, ...rest } = idea;
+  // The strategy gateway does not know the platform/size fields: they travel inside the production notes as one plain line.
+  const planLine = publishPlan?.length ? `المنصة ونوع النشر والمقاس: ${publishPlan.map((p) => `${p.platform} · ${p.postType} · ${p.ratio}`).join(" | ")}` : "";
+  const base = planLine ? { ...rest, productionNotes: [rest.productionNotes, planLine].filter(Boolean).join("\n").slice(0, 5000) } : rest;
+  const strategyIdea = base.type === "video" && base.scenes
+    ? { ...base, scenes: base.scenes.map(({ number: _number, ...scene }) => scene) }
+    : base;
   const result = await strategyRead("push_idea", { idea: strategyIdea });
   return result as { ok: boolean; code?: string; approved?: boolean; error?: string };
 }

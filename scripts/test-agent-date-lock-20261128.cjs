@@ -129,6 +129,7 @@ async function testStrategyApprovalContract() {
     if (name === "./_agent-idea.js") return idea;
     if (name === "./_agent-strategy-client.js") return client;
     if (name === "./_agent-notify.js") return { notifyAgent: async () => null };
+    if (name === "./_agent-experience.js") return { appendExperienceNote: async () => ({ added: true }) };
     throw new Error(`Unexpected proposal dependency: ${name}`);
   });
   const gatewaySceneKeys = new Set(["title", "goal", "location", "visual", "voiceOver", "screenText", "camera", "sound", "transition", "startSecond", "endSecond"]);

@@ -3,12 +3,13 @@ import { getSql } from "../_db.js";
 import { assertWriteAllowed } from "./_agent-date-guard.js";
 import { sanitizeIdea } from "./_agent-idea.js";
 import { strategyPushIdea } from "./_agent-strategy-client.js";
+import { appendExperienceNote } from "./_agent-experience.js";
 
 /**
  * Approvals inbox. The agent can only ADD a suggestion here; the owner approves / rejects / marks it done.
  * Nothing in this file touches any marketing business table, and no suggestion carries a date field.
  */
-export const PROPOSAL_KINDS = ["review_note", "caption_suggestion", "overdue_alert", "platform_suggestion", "idea_suggestion", "stock_alert", "publish_fix", "other"] as const;
+export const PROPOSAL_KINDS = ["review_note", "caption_suggestion", "overdue_alert", "platform_suggestion", "idea_suggestion", "stock_alert", "publish_fix", "experience_suggestion", "other"] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 export type ProposalStatus = "pending" | "approved" | "rejected" | "done";
 
@@ -39,13 +40,17 @@ export function ensureProposalSchema() {
 }
 
 export async function createProposal(input: Record<string, unknown>) {
-  const kind = (PROPOSAL_KINDS as readonly string[]).includes(String(input.kind)) ? String(input.kind) : "other";
+  // An experience note is built only by the weekly rules code (never typed by the model): without that flag it is just a plain suggestion.
+  const experienceNote = input.kind === "experience_suggestion" && input.__rulesBuilt === true && typeof input.experienceNote === "string" && input.experienceNote.trim() ? { text: input.experienceNote.trim().slice(0, 400) } : null;
+  const kind = String(input.kind) === "experience_suggestion" && !experienceNote ? "other" : (PROPOSAL_KINDS as readonly string[]).includes(String(input.kind)) ? String(input.kind) : "other";
   const title = String(input.title ?? "").trim().slice(0, 160);
   const body = String(input.body ?? "").trim().slice(0, 2000);
   const targetRef = String(input.target_ref ?? "").trim().slice(0, 80) || null;
   if (!title) throw new Error("عنوان الاقتراح مطلوب");
   // Idea suggestions carry a structured idea so that approving it can add it to the strategy idea bank.
   const idea = kind === "idea_suggestion" ? sanitizeIdea(input.idea) : null;
+  // A NEW idea must say which platform, publish type and size it is built for (older saved proposals are re-validated without this).
+  if (idea && !idea.publishPlan?.length) throw new Error("الفكرة تحتاج publishPlan: المنصة ونوع النشر والمقاس (بالنسبة) لكل منصة بُنيت لها");
   if (idea) assertWriteAllowed({ action: "create_proposal", payload: idea });
   // Platform suggestions carry the rule-based plan (entry ids, codes and platform groups only: never a date).
   const platformPlan = kind === "platform_suggestion" && input.platformPlan && typeof input.platformPlan === "object" ? input.platformPlan : null;
@@ -65,9 +70,9 @@ export async function createProposal(input: Record<string, unknown>) {
   const [{ n }] = await sql<{ n: string }[]>`select count(*)::text as n from marketing.agent_proposals where status='pending'`;
   if (Number(n) >= 50) throw new Error("صندوق الموافقات ممتلئ (50 اقتراح معلّق). على المالك المراجعة أولًا");
   const [row] = await sql<{ id: string }[]>`
-    insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : platformPlan ? JSON.stringify({ platformPlan }) : captionPlan ? JSON.stringify({ captionPlan }) : fixPlan ? JSON.stringify({ fixPlan }) : taskDraft ? JSON.stringify({ taskDraft }) : null}::text::jsonb) returning id`;
+    insert into marketing.agent_proposals(kind,title,body,target_ref,payload) values(${kind},${title},${body},${targetRef},${idea ? JSON.stringify({ idea }) : experienceNote ? JSON.stringify({ experienceNote }) : platformPlan ? JSON.stringify({ platformPlan }) : captionPlan ? JSON.stringify({ captionPlan }) : fixPlan ? JSON.stringify({ fixPlan }) : taskDraft ? JSON.stringify({ taskDraft }) : null}::text::jsonb) returning id`;
   if (!taskDraft) {
-    const label = kind === "idea_suggestion" ? "اقتراح فكرة جديدة" : kind === "platform_suggestion" ? "اقتراح منصات" : kind === "caption_suggestion" ? "اقتراح كابشن" : kind === "publish_fix" ? "إصلاح نشر" : "اقتراح جديد";
+    const label = kind === "idea_suggestion" ? "اقتراح فكرة جديدة" : kind === "platform_suggestion" ? "اقتراح منصات" : kind === "caption_suggestion" ? "اقتراح كابشن" : kind === "publish_fix" ? "إصلاح نشر" : kind === "experience_suggestion" ? "اقتراح خبرة جديدة" : "اقتراح جديد";
     await notifyAgent({ eventType: "agent_proposal_created", title: `${label}: ${title}`, body: "في صندوق الموافقات بانتظار قرارك.", severity: "info", entityType: "agent_proposal", entityId: row.id, dedupeScope: "agent-proposal", dedupeId: row.id, metadata: { kind } });
   }
   return { id: row.id, status: "pending" as const };
@@ -81,12 +86,12 @@ export async function pendingCount() {
 }
 
 /** Older rows were stored as a JSON string inside jsonb; unwrap them so payload.idea is always an object. */
-export function normalizePayload(raw: unknown): { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown>; captionPlan?: Record<string, unknown>; fixPlan?: Record<string, unknown>; taskDraft?: unknown } | null {
+export function normalizePayload(raw: unknown): { idea?: Record<string, unknown>; experienceNote?: { text: string }; platformPlan?: Record<string, unknown>; captionPlan?: Record<string, unknown>; fixPlan?: Record<string, unknown>; taskDraft?: unknown } | null {
   let value: unknown = raw;
   for (let i = 0; i < 2 && typeof value === "string"; i++) {
     try { value = JSON.parse(value); } catch { return null; }
   }
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as { idea?: Record<string, unknown>; platformPlan?: Record<string, unknown>; captionPlan?: Record<string, unknown>; fixPlan?: Record<string, unknown>; taskDraft?: unknown }) : null;
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as { idea?: Record<string, unknown>; experienceNote?: { text: string }; platformPlan?: Record<string, unknown>; captionPlan?: Record<string, unknown>; fixPlan?: Record<string, unknown>; taskDraft?: unknown }) : null;
 }
 
 export async function listProposals(status: string, limit = 60) {
@@ -134,6 +139,19 @@ export async function approveProposal(id: string, userId: string | null) {
     where id=${id}::uuid and status='pending' returning id,kind,payload`;
   if (!claimed.length) throw new Error("الاقتراح غير موجود أو تم البت فيه");
   const row = claimed[0];
+  if (row.kind === "experience_suggestion") {
+    const text = normalizePayload(row.payload)?.experienceNote?.text;
+    if (!text) return { status: "approved" as const, note: null as string | null, code: null as string | null };
+    try {
+      const out = await appendExperienceNote(text, userId);
+      const note = out.added ? "أُضيفت الملاحظة إلى دليل الخبرة" : "الملاحظة موجودة في دليل الخبرة";
+      await sql`update marketing.agent_proposals set status='done', decision_note=${note} where id=${id}::uuid`;
+      return { status: "done" as const, note, code: null as string | null };
+    } catch (error) {
+      await sql`update marketing.agent_proposals set status='pending', decided_by=null, decided_at=null where id=${id}::uuid`;
+      throw error;
+    }
+  }
   const idea = row.kind === "idea_suggestion" ? normalizePayload(row.payload)?.idea : null;
   if (!idea) return { status: "approved" as const, note: null as string | null, code: null as string | null };
   try {

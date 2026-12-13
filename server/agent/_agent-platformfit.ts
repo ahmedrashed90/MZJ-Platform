@@ -1,19 +1,24 @@
 import { publishPlatformGroup } from "../../shared/marketing-publish-kinds.js";
+import { FIT_RATIOS, ratioFits, type FitRatio } from "./_agent-idea.js";
+export { FIT_RATIOS, ratioFits };
 
 /**
- * Platform selection for an agenda draft, by the owner's rules (skill «اختيار المنصات وأنواع النشر»). Pure, no Claude, no I/O.
- *  - Facebook, Instagram, TikTok, Snapchat: every idea, one post per platform (video = reel/Spotlight..., image = photo post/story).
- *  - LinkedIn, YouTube, Google, X: 2 posts a week (up to 3) on the fitting ideas, about a third of the agenda:
- *    LinkedIn = institutional ideas (brand, website, specs) first, any media; Google = video or image; YouTube = Shorts, VIDEO ONLY (owner: no images on YouTube).
- * Publish days are read for ORDER and gap statistics only: nothing here returns or changes a date.
+ * Platform selection for an agenda draft, by the owner's rules. Pure, no Claude, no I/O.
+ * Sizes are ratio + orientation only (never pixels):
+ *   video 9:16 = Facebook, Instagram, TikTok, Snapchat, YouTube Shorts (+ X daily) | video 16:9 = LinkedIn, Google (YouTube HD is rare and manual: never auto-marked)
+ *   image 4:5 = Facebook, Instagram | image 9:16 = TikTok, Snapchat | image 1:1 = LinkedIn, Google | YouTube has no images.
+ *  - Daily group: Facebook, Instagram, TikTok, Snapchat, X: every idea whose size fits that platform (a gap is REPORTED, never filled with a wrong size).
+ *  - YouTube: vertical 9:16 video ideas only, 2 a week at least where the agenda has them (up to 3).
+ *  - LinkedIn, Google: only 16:9 video or 1:1 image ideas; they are few, no forced 2/week: weeks below 2 are reported.
+ * An idea with no known size is placed on the daily group only and reported. Publish days are read for ORDER and gap statistics only: nothing here returns or changes a date.
  */
 export type FitGroup = "facebook" | "instagram" | "tiktok" | "snapchat" | "linkedin" | "youtube" | "google" | "x";
-export const DAILY_GROUPS: FitGroup[] = ["facebook", "instagram", "tiktok", "snapchat"];
-export const EXTRA_GROUPS: FitGroup[] = ["linkedin", "youtube", "google", "x"];
+export const DAILY_GROUPS: FitGroup[] = ["facebook", "instagram", "tiktok", "snapchat", "x"];
+export const EXTRA_GROUPS: FitGroup[] = ["linkedin", "youtube", "google"];
 export const GROUP_LABEL: Record<FitGroup, string> = { facebook: "فيسبوك", instagram: "إنستجرام", tiktok: "تيك توك", snapchat: "سناب شات", linkedin: "لينكد إن", youtube: "يوتيوب", google: "جوجل", x: "X (تويتر)" };
-const VIDEO_ONLY = new Set<FitGroup>(["youtube"]);
+export type { FitRatio };
 
-export type FitIdea = { entryId: string; code: string; title: string; kind: "video" | "image"; category: string; day: string };
+export type FitIdea = { entryId: string; code: string; title: string; kind: "video" | "image"; category: string; day: string; ratios?: FitRatio[] };
 export type FitCatalog = Partial<Record<FitGroup, { video: boolean; image: boolean }>>;
 export type FitItem = { entryId: string; code: string; groups: FitGroup[]; reason: string };
 export type FitStats = { perGroup: Record<string, number>; weeks: number; minPerWeek: Record<string, number>; maxGapDays: Record<string, number> };
@@ -21,30 +26,23 @@ export type FitStats = { perGroup: Record<string, number>; weeks: number; minPer
 const MS_DAY = 86400000;
 const dayNumber = (iso: string) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / MS_DAY);
 
-/** Which categories each extra platform prefers (first tier), by words in the category name. */
-const PREFERS: Record<"linkedin" | "youtube" | "google" | "x", RegExp> = {
-  linkedin: /براند|الموقع|ويب|مواصفات/i,
-  youtube: /مواصفات|ويب|الموقع|براند/i,
-  google: /بيعي|مواصفات/i,
-  x: /بيعي|براند|مواصفات|ويب|الموقع/i,
-};
-
 export function groupOfCode(code: unknown): FitGroup | null {
   const g = publishPlatformGroup(code);
   return (DAILY_GROUPS as string[]).includes(g) || (EXTRA_GROUPS as string[]).includes(g) ? (g as FitGroup) : null;
 }
-
-export function extraTarget(total: number) { return total >= 30 ? Math.min(12, Math.max(10, Math.round(total / 3))) : Math.max(2, Math.round(total / 3)); }
 
 export function planPlatforms(ideas: FitIdea[], catalog: FitCatalog) {
   const ordered = [...ideas].sort((a, b) => a.day.localeCompare(b.day) || a.code.localeCompare(b.code));
   const issues: string[] = [];
   const chosen = new Map<string, Set<FitGroup>>(ordered.map((i) => [i.entryId, new Set<FitGroup>()]));
   const supports = (g: FitGroup, kind: "video" | "image") => Boolean(catalog[g]?.[kind]);
+  const known = (i: FitIdea) => (i.ratios || []).length > 0;
+  for (const idea of ordered) if (!known(idea)) issues.push(`${idea.code}: مقاس الفكرة غير محدد، وُضعت على المنصات اليومية فقط`);
 
   for (const g of DAILY_GROUPS) {
     if (!catalog[g]) { issues.push(`منصة ${GROUP_LABEL[g]} غير موجودة في المنصات النشطة`); continue; }
     for (const idea of ordered) {
+      if (known(idea) && !ratioFits(g, idea.kind, idea.ratios!)) { issues.push(`${idea.code}: مقاس الفكرة (${idea.ratios!.join(" / ")}) لا يناسب ${GROUP_LABEL[g]}، فلن يُنشر عليها`); continue; }
       if (supports(g, idea.kind)) chosen.get(idea.entryId)!.add(g);
       else issues.push(`${idea.code}: لا يوجد نوع نشر ${idea.kind === "video" ? "فيديو" : "صورة"} على ${GROUP_LABEL[g]}`);
     }
@@ -53,32 +51,26 @@ export function planPlatforms(ideas: FitIdea[], catalog: FitCatalog) {
   const first = ordered.length ? dayNumber(ordered[0].day) : 0;
   const weekOf = (idea: FitIdea) => Math.floor((dayNumber(idea.day) - first) / 7);
   const weeks = ordered.length ? weekOf(ordered[ordered.length - 1]) + 1 : 0;
-  const target = extraTarget(ordered.length);
-  const usedByExtras = new Map<string, number>();
   for (const g of EXTRA_GROUPS) {
     if (!catalog[g]) { issues.push(`منصة ${GROUP_LABEL[g]} غير موجودة في المنصات النشطة`); continue; }
-    const pool = ordered.filter((i) => (!VIDEO_ONLY.has(g) || i.kind === "video") && supports(g, i.kind));
-    const perWeek = Array.from({ length: weeks }, (_, w) => pool.filter((i) => weekOf(i) === w));
-    const take = new Map<number, number>();
-    for (let w = 0; w < weeks; w++) take.set(w, Math.min(2, perWeek[w].length));
-    let total = [...take.values()].reduce((n, v) => n + v, 0);
-    for (let w = 0; w < weeks && total < target; w++) if ((take.get(w) || 0) < Math.min(3, perWeek[w].length)) { take.set(w, (take.get(w) || 0) + 1); total++; }
-    const picked: FitIdea[] = [];
-    for (let w = 0; w < weeks; w++) {
-      const q = take.get(w) || 0;
-      if (q < 2 && ordered.some((i) => weekOf(i) === w)) issues.push(`${GROUP_LABEL[g]}: الأسبوع ${w + 1} فيه ${q} فقط من الأفكار المناسبة والمطلوب 2`);
-      const rank = (i: FitIdea) => [PREFERS[g as keyof typeof PREFERS].test(i.category) ? 0 : 1, usedByExtras.get(i.entryId) || 0];
-      const pickedWeek = [...perWeek[w]].sort((a, b) => { const ra = rank(a), rb = rank(b); return ra[0] - rb[0] || ra[1] - rb[1] || a.day.localeCompare(b.day); }).slice(0, q);
-      picked.push(...pickedWeek);
-    }
-    for (const idea of picked) { chosen.get(idea.entryId)!.add(g); usedByExtras.set(idea.entryId, (usedByExtras.get(idea.entryId) || 0) + 1); }
+    const pool = ordered.filter((i) => known(i) && supports(g, i.kind) && ratioFits(g, i.kind, i.ratios!));
+    const picked = g === "youtube"
+      // Shorts: at least 2 a week where vertical video ideas exist, up to 3.
+      ? Array.from({ length: weeks }, (_, w) => pool.filter((i) => weekOf(i) === w).slice(0, 3)).flat()
+      // LinkedIn / Google: every fitting idea (few), no forced weekly minimum.
+      : pool;
+    for (const idea of picked) chosen.get(idea.entryId)!.add(g);
+    if (g === "youtube") for (let w = 0; w < weeks; w++) { const n = pool.filter((i) => weekOf(i) === w).length; if (n < 2 && ordered.some((i) => weekOf(i) === w)) issues.push(`${GROUP_LABEL[g]}: الأسبوع ${w + 1} فيه ${n} فيديو رأسي 9:16 فقط والمطلوب 2`); }
+    if (g !== "youtube") for (let w = 0; w < weeks; w++) { const n = picked.filter((i) => weekOf(i) === w).length; if (n < 2 && ordered.some((i) => weekOf(i) === w)) issues.push(`${GROUP_LABEL[g]}: الأسبوع ${w + 1} فيه ${n} من الأفكار المناسبة لمقاسه (فيديو 16:9 أو صورة 1:1)`); }
   }
 
+  const label = (g: FitGroup) => (g === "youtube" ? "يوتيوب Shorts: فيديو رأسي 9:16" : g === "linkedin" ? "لينكد إن: فيديو 16:9 أو صورة 1:1" : g === "google" ? "جوجل: فيديو 16:9 أو صورة 1:1" : GROUP_LABEL[g]);
   const items: FitItem[] = ordered.map((idea) => {
     const groups = [...chosen.get(idea.entryId)!];
-    const extras = groups.filter((g) => EXTRA_GROUPS.includes(g));
-    const why = [`الأربع منصات اليومية (${idea.kind === "video" ? "فيديو" : "صورة"})`, ...extras.map((g) => g === "linkedin" ? "لينكد إن: مؤسسي وثقة" : g === "youtube" ? "يوتيوب Shorts: فيديو تعريفي" : g === "x" ? "X: منشور عام يناسب مقاس الفكرة" : "جوجل")];
-    return { entryId: idea.entryId, code: idea.code, groups, reason: why.join(" + ") };
+    const daily = groups.filter((g) => DAILY_GROUPS.includes(g)).map((g) => GROUP_LABEL[g]);
+    const extras = groups.filter((g) => EXTRA_GROUPS.includes(g)).map(label);
+    const size = known(idea) ? ` (${idea.kind === "video" ? "فيديو" : "صورة"} ${idea.ratios!.join(" / ")})` : "";
+    return { entryId: idea.entryId, code: idea.code, groups, reason: [`${daily.join("، ") || "—"}${size}`, ...extras].join(" + ") };
   });
 
   const stats: FitStats = { perGroup: {}, weeks, minPerWeek: {}, maxGapDays: {} };
@@ -92,7 +84,6 @@ export function planPlatforms(ideas: FitIdea[], catalog: FitCatalog) {
     for (let k = 1; k < days.length; k++) gap = Math.max(gap, days[k] - days[k - 1] - 1);
     stats.maxGapDays[g] = gap;
   }
-  for (const g of EXTRA_GROUPS) if (catalog[g] && stats.minPerWeek[g] < 2) issues.push(`${GROUP_LABEL[g]}: أقل أسبوع فيه ${stats.minPerWeek[g]} منشور (المطلوب 2 على الأقل)`);
   return { items, stats, issues };
 }
 
