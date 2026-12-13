@@ -32,9 +32,9 @@ const FAIL_LIMIT = 3;
 export type Slot = { type: "video" | "image"; kind: "v916" | "v169" | "imgV" | "img11"; rule: string };
 const SLOT_RULES: Record<Slot["kind"], { type: "video" | "image"; rule: string }> = {
   v916: { type: "video", rule: "فيديو رأسي 9:16. publishPlan بمقاس 9:16 فقط على: facebook (ريل)، instagram (ريل)، tiktok (ريل)، snapchat (Spotlight)، x (فيديو)، ويمكن إضافة youtube (Shorts) لو الفكرة تناسبه. الفيديو له مقاس واحد." },
-  v169: { type: "video", rule: "فيديو أفقي 16:9. publishPlan بمقاس 16:9 فقط على: linkedin (فيديو)، google (فيديو)، x (فيديو). لا تضع فيسبوك ولا إنستجرام ولا تيك توك ولا سناب." },
+  v169: { type: "video", rule: "فيديو أفقي 16:9. publishPlan بمقاس 16:9 فقط على: linkedin (فيديو)، google (فيديو) فقط. لا تضع فيسبوك ولا إنستجرام ولا تيك توك ولا سناب ولا x." },
   imgV: { type: "image", rule: "صور رأسية. publishPlan: facebook وinstagram (بوست صور) بمقاس 4:5، وtiktok (ستوري صور) وsnapchat (Story) بمقاس 9:16، وx (بوست صور) بمقاس 4:5. لا يوتيوب." },
-  img11: { type: "image", rule: "صورة مربعة 1:1 (فكرة مؤسسية/ثقة تناسب لينكد إن). publishPlan بمقاس 1:1 على: linkedin (بوست)، google (بوست)، x (بوست صور). لا يوتيوب." },
+  img11: { type: "image", rule: "صورة مربعة 1:1 (فكرة مؤسسية/ثقة تناسب لينكد إن). publishPlan بمقاس 1:1 على: linkedin (بوست)، google (بوست) فقط. لا يوتيوب ولا x." },
 };
 /** Order of a 9-idea batch (interleaved so consecutive ideas differ): 3 × 9:16 video, 1 × 16:9 video, 4 × vertical image, 1 × 1:1 image. */
 const NINE: Slot["kind"][] = ["v916", "imgV", "v916", "imgV", "v916", "imgV", "v169", "imgV", "img11"];

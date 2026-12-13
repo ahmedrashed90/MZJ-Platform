@@ -13,7 +13,7 @@ const ISO_DATE_INSIDE = /\d{4}-\d{2}-\d{2}/;
 export type SizeGroup = "facebook" | "instagram" | "tiktok" | "snapchat" | "linkedin" | "youtube" | "google" | "x";
 export type FitRatio = "9:16" | "16:9" | "4:5" | "1:1";
 export const FIT_RATIOS: FitRatio[] = ["9:16", "16:9", "4:5", "1:1"];
-/** Which ratios each platform takes, per media kind. X's size is not decided yet: it takes any known size. */
+/** Which ratios each platform takes, per media kind. X takes the same sizes as Facebook/Instagram (owner decision 2026-12-13): video 9:16, image 4:5. */
 export const SIZE_RULES: Record<SizeGroup, { video: FitRatio[]; image: FitRatio[] }> = {
   facebook: { video: ["9:16"], image: ["4:5"] },
   instagram: { video: ["9:16"], image: ["4:5"] },
@@ -22,7 +22,7 @@ export const SIZE_RULES: Record<SizeGroup, { video: FitRatio[]; image: FitRatio[
   youtube: { video: ["9:16"], image: [] },
   linkedin: { video: ["16:9"], image: ["1:1"] },
   google: { video: ["16:9"], image: ["1:1"] },
-  x: { video: FIT_RATIOS, image: FIT_RATIOS },
+  x: { video: ["9:16"], image: ["4:5"] },
 };
 export function ratioFits(group: SizeGroup, kind: "video" | "image", ratios: FitRatio[]) {
   return ratios.some((r) => SIZE_RULES[group][kind].includes(r));

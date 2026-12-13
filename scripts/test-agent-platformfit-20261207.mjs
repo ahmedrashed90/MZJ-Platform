@@ -32,7 +32,7 @@ assert.deepEqual(EXTRA_GROUPS, ["linkedin", "youtube", "google"]);
 assert.equal(plan.items.length, 36);
 for (const it of plan.items) {
   const idea = by.get(it.code), r = idea.ratios;
-  assert.ok(it.groups.includes("x"), "X gets every idea");
+  assert.equal(it.groups.includes("x"), (idea.kind === "video" && r.includes("9:16")) || (idea.kind === "image" && r.includes("4:5")), "X takes the same sizes as Facebook/Instagram: video 9:16, image 4:5");
   if (it.groups.includes("youtube")) { assert.equal(idea.kind, "video"); assert.ok(r.includes("9:16"), "YouTube Shorts only on vertical video"); }
   if (it.groups.includes("linkedin") || it.groups.includes("google")) assert.ok((idea.kind === "video" && r.includes("16:9")) || (idea.kind === "image" && r.includes("1:1")), "LinkedIn/Google only on 16:9 video or 1:1 image");
   if (idea.kind === "video" && r.includes("16:9")) for (const g of ["facebook", "instagram", "tiktok", "snapchat", "youtube"]) assert.ok(!it.groups.includes(g), `${g} never takes a horizontal video`);
@@ -40,7 +40,7 @@ for (const it of plan.items) {
   if (idea.kind === "image" && r.length === 1 && r[0] === "4:5") { assert.ok(it.groups.includes("facebook") && it.groups.includes("instagram")); assert.ok(!it.groups.includes("tiktok") && !it.groups.includes("snapchat")); }
   if (idea.kind === "image" && r.length === 1 && r[0] === "9:16") { assert.ok(it.groups.includes("tiktok") && it.groups.includes("snapchat")); assert.ok(!it.groups.includes("facebook")); }
 }
-assert.equal(plan.stats.perGroup.x, 36);
+assert.equal(plan.stats.perGroup.x, 24, "X = every idea whose size is 9:16 video or 4:5 image");
 assert.ok(plan.stats.perGroup.youtube >= 8, `YouTube Shorts on vertical videos (${plan.stats.perGroup.youtube})`);
 assert.equal(plan.stats.perGroup.linkedin, 8, "LinkedIn = the 4 horizontal videos + 4 square images");
 assert.equal(plan.stats.perGroup.google, 8);

@@ -331,7 +331,7 @@ AGENT_TOOLS.push({
           platforms: { type: "array", items: { type: "string", enum: ["facebook", "instagram", "tiktok", "snapchat"] } },
           publishPlan: {
             type: "array", minItems: 1, maxItems: 8,
-            description: "إلزامي: لكل منصة تُبنى لها الفكرة نوع النشر والمقاس بالنسبة فقط. فيديو 9:16 = facebook/instagram/tiktok/snapchat/youtube (Shorts) وx، فيديو 16:9 = linkedin/google، صورة 4:5 = facebook/instagram، صورة 9:16 = tiktok/snapchat، صورة 1:1 = linkedin/google، ويوتيوب بلا صور. الفيديو له مقاس واحد لكل المنصات؛ الصور قد يكون لها أكثر من مقاس.",
+            description: "إلزامي: لكل منصة تُبنى لها الفكرة نوع النشر والمقاس بالنسبة فقط. فيديو 9:16 = facebook/instagram/tiktok/snapchat/youtube (Shorts) وx، فيديو 16:9 = linkedin/google، صورة 4:5 = facebook/instagram/x، صورة 9:16 = tiktok/snapchat، صورة 1:1 = linkedin/google، ويوتيوب بلا صور. الفيديو له مقاس واحد لكل المنصات؛ الصور قد يكون لها أكثر من مقاس.",
             items: { type: "object", additionalProperties: false, required: ["platform", "postType", "ratio"], properties: {
               platform: { type: "string", enum: ["facebook", "instagram", "tiktok", "snapchat", "x", "linkedin", "youtube", "google"] },
               postType: { type: "string", description: "ريل، Shorts، Spotlight، فيديو، بوست صور، ستوري، بوست" },
