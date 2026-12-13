@@ -23,6 +23,7 @@ import { StrategyCampaignLinkModal, StrategyLineCopyModal, StrategyDraftCard, St
 import { planProductReadiness, type PlanProductsData } from '../workflow/StrategyProductsTable';
 import { isPublishContentPrepared, publishContentMissingLabel } from '../../../shared/marketing-publish-preparation';
 import type { WorkCapabilities, WorkPlanLine, WorkTask } from '../../../shared/marketing-workflow';
+import { campaignPreparationLines, campaignPreparationPlatform, hasCompleteCampaignLink } from '../../../shared/marketing-campaign-link-order';
 import { publishTypeFullLabel } from '../../../shared/marketing-publish-kinds';
 
 
@@ -65,14 +66,14 @@ export function MarketingDashboardPage() {
       return next;
     });
   }
-  const query = useWorkQuery<{ tasks: WorkTask[]; lines: WorkPlanLine[]; capabilities: WorkCapabilities; canReviewPlans: boolean; userId: string }>('dashboard');
+  const query = useWorkQuery<{ tasks: WorkTask[]; lines: WorkPlanLine[]; capabilities: WorkCapabilities; canReviewPlans: boolean; canExceptCampaignLinkTiming?: boolean; userId: string }>('dashboard');
   const schema = useWorkQuery<{ ready: boolean; baseReady: boolean; performanceReady: boolean; publishSettingsReady?: boolean; planReviewersReady?: boolean; campaignGoalsReady?: boolean; strategyDraftsReady?: boolean; executorDatesReady?: boolean; draftReviewNotesReady?: boolean; canUpgrade: boolean }>('schema_status');
   const publishSettings = useWorkQuery<{ enabled: boolean }>('publish_button_settings');
   // Strategy flow: agenda/campaign drafts filled from «إنشاء التكليفات».
   const strategyDrafts = useWorkQuery<{ ready: boolean; drafts: StrategyDraft[] }>('strategy_drafts');
   const [copyLine, setCopyLine] = useState<WorkPlanLine | null>(null);
   const [draftOpenId, setDraftOpenId] = useState(''), [draftReportId, setDraftReportId] = useState(''), [linkPlanId, setLinkPlanId] = useState('');
-  const [linkPlatformLines, setLinkPlatformLines] = useState<WorkPlanLine[] | null>(null);
+  const [linkPlatformKey, setLinkPlatformKey] = useState<string | null>(null);
   const drafts = strategyDrafts.data?.drafts || [];
   const [schemaUpgrading, setSchemaUpgrading] = useState(false), [schemaError, setSchemaError] = useState('');
 
@@ -130,9 +131,10 @@ export function MarketingDashboardPage() {
   const chooserSourceLines = groups.get(selectPlan) || [];
   // Requirement readiness per product for the printable compact schedule.
   const chooserProducts = useWorkQuery<PlanProductsData>('plan_products', { planId: selectPlan }, Boolean(selectPlan));
-  const chooserLines = useMemo(() => preparationLinesByMissingLink(chooserSourceLines), [chooserSourceLines]);
-  const chooserIsCampaign = chooserLines[0]?.kind === 'campaign';
-  const missingLinkCount = chooserLines.filter(line => !hasPreparationPostLink(line)).length;
+  const chooserIsCampaign = chooserSourceLines[0]?.kind === 'campaign';
+  const chooserLines = useMemo(() => chooserIsCampaign ? campaignPreparationLines(chooserSourceLines) : preparationLinesByMissingLink(chooserSourceLines), [chooserSourceLines,chooserIsCampaign]);
+  const chooserLinked = chooserIsCampaign ? hasCompleteCampaignLink : hasPreparationPostLink;
+  const missingLinkCount = chooserLines.filter(line => !chooserLinked(line)).length;
 
   function openChooserLine(line: WorkPlanLine, event: MouseEvent<HTMLButtonElement>) {
     const content = chooserContentRef.current;
@@ -142,7 +144,7 @@ export function MarketingDashboardPage() {
       const index = chooserLines.findIndex(entry => entry.id === line.id);
       const table = content.querySelector<HTMLElement>('.mkw-publishing-chooser-table');
       reviewPosition.current = {
-        id: line.id, day: String(line.scheduled_on || '').slice(0, 10), linked: hasPreparationPostLink(line),
+        id: line.id, day: String(line.scheduled_on || '').slice(0, 10), linked: chooserLinked(line),
         nearbyIds: [...chooserLines.slice(index + 1), ...chooserLines.slice(0, index).reverse()].map(entry => entry.id),
         top: body.scrollTop, left: table?.scrollLeft || 0,
         offset: row.getBoundingClientRect().top - body.getBoundingClientRect().top,
@@ -161,7 +163,7 @@ export function MarketingDashboardPage() {
     const content = chooserContentRef.current;
     const body = content?.closest<HTMLElement>('.mzj-modal-body');
     if (!content || !body) return;
-    const anchor = preparationReturnAnchor(chooserLines, position);
+    const anchor = preparationReturnAnchor(chooserLines, position, chooserLinked);
     const row = Array.from(content.querySelectorAll<HTMLElement>('[data-preparation-line]'))
       .find(entry => entry.dataset.preparationLine === anchor);
     body.scrollTop = row
@@ -253,6 +255,7 @@ export function MarketingDashboardPage() {
             const distinctProducts = new Set(group.map(line => line.product_id)).size;
             const days = summarizePublishingDays(group);
             const onTimePosts = days.reduce((total, day) => total + day.onTimeCount, 0);
+            const excusedPosts = days.reduce((total,day)=>total+day.excusedCount,0);
             const latePosts = days.reduce((total, day) => total + day.lateCount, 0);
             const productsOpen = expandedPlanIds.has(id);
             return <article className={`mkw-dashboard-publish-card mkw-plan-${visualStatus}`} key={id}>
@@ -291,9 +294,10 @@ export function MarketingDashboardPage() {
                 </div>
               </div>
 
-              {(onTimePosts > 0 || latePosts > 0) &&
+              {(onTimePosts > 0 || latePosts > 0 || excusedPosts > 0) &&
                 <div className="mkw-dashboard-plan-timing mkw-delivery-summary" aria-label="الالتزام بمواعيد النشر">
                   {onTimePosts > 0 && <div className="mkw-delivery-summary-card is-on-time"><span>نشر في الموعد</span><strong>{onTimePosts}</strong></div>}
+                  {excusedPosts > 0 && <div className="mkw-delivery-summary-card"><span>استثناء تأخر الربط</span><strong>{excusedPosts}</strong></div>}
                   {latePosts > 0 && <div className="mkw-delivery-summary-card is-late"><span>تأخر في النشر</span><strong>{latePosts}</strong></div>}
                 </div>}
 
@@ -309,6 +313,7 @@ export function MarketingDashboardPage() {
                       {day.publishedLateCount > 0 && <span className="mkw-publish-timing is-late">نُشر متأخرًا: {day.publishedLateCount}</span>}
                       {day.overdueCount > 0 && <span className="mkw-publish-timing is-late">متأخر ولم يُنشر: {day.overdueCount}</span>}
                       {day.pendingCount > 0 && <span className="mkw-publish-timing is-pending">بانتظار النشر: {day.pendingCount}</span>}
+                      {day.excusedCount > 0 && <span className="mkw-publish-timing is-undated">استثناء تأخر الربط: {day.excusedCount}</span>}
                       {day.undatedCount > 0 && <span className="mkw-publish-timing is-undated">تاريخ النشر غير مسجل: {day.undatedCount}</span>}
                     </div>
                   </article>)}
@@ -378,26 +383,35 @@ export function MarketingDashboardPage() {
       {!chooserIsCampaign && !!chooserSourceLines.length && <section className="mkw-agenda-window-overview mkw-summary" aria-label="فترة نشر الأجندة">
         <div><small>تاريخ نشر الأجندة من</small><strong>{showDate(chooserSourceLines[0]?.agenda_from)}</strong></div>
         <div><small>تاريخ نشر الأجندة إلى</small><strong>{showDate(chooserSourceLines[0]?.agenda_to)}</strong></div>
-      </section>}<div className="mkw-table-wrap mkw-publishing-chooser-table"><table><thead><tr><th>{W.selectProduct}</th><th>الفكرة (فكرة المطلوب)</th><th>{chooserIsCampaign ? 'تاريخ النشر المخطط' : W.publishDate}</th><th>المنصة</th><th>نوع النشر</th>{chooserIsCampaign && <th>الميزانية (ر.س)</th>}<th>حالة الكابشن والهاشتاج</th><th>رابط المنشور</th><th>{W.prepare}</th></tr></thead><tbody>{chooserLines.map((line, index) => <Fragment key={line.id}>{(index === 0 || hasPreparationPostLink(chooserLines[index - 1]) !== hasPreparationPostLink(line)) && <tr className="mkw-platform-row-heading"><th colSpan={chooserIsCampaign ? 9 : 8}>{hasPreparationPostLink(line) ? `تم حفظ رابط المنشور (${chooserLines.length - missingLinkCount})` : `ناقص رابط المنشور (${missingLinkCount})`}</th></tr>}{chooserIsCampaign && (index === 0 || hasPreparationPostLink(chooserLines[index - 1]) !== hasPreparationPostLink(line) || chooserLines[index - 1]?.platform_name !== line.platform_name) &&
-      <tr className="mkw-platform-row-heading" key={`platform-${line.platform_code || line.platform_name}-${index}`}><th colSpan={9}><div className="mkw-platform-head-row"><span>{line.platform_name || 'منصة غير محددة'}</span>{chooserIsCampaign && (() => {
-        const platformLines = chooserLines.filter(row => (row.platform_code || row.platform_name) === (line.platform_code || line.platform_name));
-        const approved = ['publishing','published'].includes(chooserSourceLines[0]?.review_status || '');
-        const linkedCount = platformLines.filter(row => row.strategy_campaign_link).length;
-        return <button type="button" className="secondary mkw-platform-link-btn" disabled={!approved}
-          title={approved ? 'اختر الحملة الإعلانية من النشر المباشر لهذه المنصة' : 'متاح بعد اعتماد الحملة'}
-          onClick={() => setLinkPlatformLines(platformLines)}><LinkSimple size={15}/>{linkedCount === platformLines.length && platformLines.length ? 'تغيير الحملة المرتبطة' : linkedCount ? `اختيار الحملة (${linkedCount}/${platformLines.length} مرتبط)` : 'اختيار الحملة'}</button>;
-      })()}</div></th></tr>}
-      <tr key={line.id} data-preparation-line={line.id}><td><strong>{line.idea_name}</strong><small className="mkw-muted" style={{ display: 'block' }}>{line.task_no} · {line.task_name}</small></td><td className="mkw-plan-idea-cell">{line.product_idea || '—'}</td><td>{showDate(line.scheduled_on)}{line.strategy_funding_on && <small className="mkw-muted" style={{ display: 'block' }}>تاريخ التمويل: {showDate(line.strategy_funding_on)}{line.strategy_campaign_link ? ` · مرتبطة بـ ${line.strategy_campaign_link.campaignName}` : ''}</small>}</td><td>{line.platform_name || '—'}</td><td>{(line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : '—')}</td>{chooserIsCampaign && <td className="mkw-budget-value">{Number(line.budget_amount || 0).toLocaleString('ar-SA-u-nu-latn', { minimumFractionDigits: 2 })}</td>}<td>{line.strategy_draft_id
-        ? <button type="button" className={`mkw-publish-draft-state mkw-copy-state-button ${isPublishContentPrepared(line) ? 'is-ready' : ''}`}
-            title="كتابة الكابشن والهاشتاج ورابط المنشور"
-            onClick={event => openChooserLine(line, event)}>
-            {isPublishContentPrepared(line) ? <><CheckCircle size={16} weight="fill"/>تم تجهيز المطلوب</> : publishContentMissingLabel(line)}</button>
-        : <span className={`mkw-publish-draft-state ${isPublishContentPrepared(line) ? 'is-ready' : ''}`}>{isPublishContentPrepared(line) ? <><CheckCircle size={16} weight="fill"/>تم تجهيز المطلوب</> : publishContentMissingLabel(line)}</span>}</td><td><span className={`mkw-publish-timing ${hasPreparationPostLink(line) ? 'is-on-time' : 'is-pending'}`}>{hasPreparationPostLink(line) ? 'الرابط موجود' : 'ناقص الرابط'}</span></td><td>{line.strategy_product_pending ? <span className="mkw-publish-timing is-pending" title="يتاح التجهيز بعد تنفيذ المنتج واعتماد ملفاته النهائية">بانتظار تسليم الملفات النهائية</span> : <button type="button" className="secondary" onClick={event => openChooserLine(line, event)}>فتح</button>}</td></tr></Fragment>)}</tbody></table></div></div></Modal>}
+      </section>}
+      <div className="mkw-table-wrap mkw-publishing-chooser-table"><table>
+        <thead><tr><th>{W.selectProduct}</th><th>الفكرة (فكرة المطلوب)</th><th>{chooserIsCampaign ? 'تاريخ النشر المخطط' : W.publishDate}</th><th>المنصة</th><th>نوع النشر</th>{chooserIsCampaign && <th>الميزانية (ر.س)</th>}{chooserIsCampaign ? <th>حالة الربط</th> : <><th>حالة الكابشن والهاشتاج</th><th>رابط المنشور</th></>}<th>{W.prepare}</th></tr></thead>
+        <tbody>{chooserLines.map((line,index)=>{
+          const linked=chooserLinked(line),previous=chooserLines[index-1];
+          const sectionStart=!previous||chooserLinked(previous)!==linked;
+          const platformKey=campaignPreparationPlatform(line);
+          const platformStart=chooserIsCampaign&&(sectionStart||campaignPreparationPlatform(previous)!==platformKey);
+          const platformLines=chooserSourceLines.filter(row=>campaignPreparationPlatform(row)===platformKey);
+          const linkedCount=platformLines.filter(hasCompleteCampaignLink).length;
+          const approved=['publishing','published'].includes(chooserSourceLines[0]?.review_status||'');
+          return <Fragment key={line.id}>
+            {sectionStart&&<tr className="mkw-platform-row-heading"><th colSpan={8}>{chooserIsCampaign ? (linked ? `المنتجات المرتبطة بالحملات (${chooserLines.length-missingLinkCount})` : `المنتجات غير المرتبطة بالحملات (${missingLinkCount})`) : (linked ? `تم حفظ رابط المنشور (${chooserLines.length-missingLinkCount})` : `ناقص رابط المنشور (${missingLinkCount})`)}</th></tr>}
+            {platformStart&&<tr className="mkw-platform-row-heading"><th colSpan={8}><div className="mkw-platform-head-row"><span>{line.platform_name||'منصة غير محددة'}</span><button type="button" className="secondary mkw-platform-link-btn" disabled={!approved} title={approved?'اختر الحملة الإعلانية من النشر المباشر لهذه المنصة':'متاح بعد اعتماد الحملة'} onClick={()=>setLinkPlatformKey(platformKey)}><LinkSimple size={15}/>{linkedCount===platformLines.length?'تغيير الحملة المرتبطة':`اختيار الحملة (${linkedCount}/${platformLines.length} مرتبط)`}</button></div></th></tr>}
+            <tr data-preparation-line={line.id}>
+              <td><strong>{line.idea_name}</strong><small className="mkw-muted" style={{display:'block'}}>{line.task_no} · {line.task_name}</small></td><td className="mkw-plan-idea-cell">{line.product_idea||'—'}</td>
+              <td>{showDate(line.scheduled_on)}{line.strategy_funding_on&&<small className="mkw-muted" style={{display:'block'}}>تاريخ التمويل: {showDate(line.strategy_funding_on)}</small>}</td>
+              <td>{line.platform_name||'—'}</td><td>{line.post_type_name?publishTypeFullLabel(line.post_type_name,line.media_kind):'—'}</td>
+              {chooserIsCampaign?<><td className="mkw-budget-value">{Number(line.budget_amount||0).toLocaleString('ar-SA-u-nu-latn',{minimumFractionDigits:2})}</td><td><span className={`mkw-publish-timing ${linked?'is-on-time':'is-pending'}`}>{linked?line.strategy_campaign_link?.campaignName:line.strategy_campaign_link?'ربط غير مكتمل':'غير مرتبطة'}</span>{line.publication_timing==='excused'&&<small className="mkw-muted" style={{display:'block'}}>استثناء تأخر الربط</small>}</td></>:<>
+                <td>{line.strategy_draft_id?<button type="button" className={`mkw-publish-draft-state mkw-copy-state-button ${isPublishContentPrepared(line)?'is-ready':''}`} onClick={event => openChooserLine(line, event)}>{isPublishContentPrepared(line) ? <><CheckCircle size={16} weight="fill"/>تم تجهيز المطلوب</>:publishContentMissingLabel(line)}</button>:<span className={`mkw-publish-draft-state ${isPublishContentPrepared(line)?'is-ready':''}`}>{isPublishContentPrepared(line) ? <><CheckCircle size={16} weight="fill"/>تم تجهيز المطلوب</>:publishContentMissingLabel(line)}</span>}</td><td><span className={`mkw-publish-timing ${hasPreparationPostLink(line)?'is-on-time':'is-pending'}`}>{hasPreparationPostLink(line)?'الرابط موجود':'ناقص الرابط'}</span></td></>}
+              <td>{line.strategy_product_pending&&!chooserIsCampaign?<span className="mkw-publish-timing is-pending" title="يتاح التجهيز بعد تنفيذ المنتج واعتماد ملفاته النهائية">بانتظار تسليم الملفات النهائية</span>:<button type="button" className="secondary" title={line.strategy_product_pending?'كتابة الكابشن والهاشتاج — بانتظار الملفات النهائية':undefined} onClick={event => openChooserLine(line, event)}>فتح</button>}</td>
+            </tr>
+          </Fragment>;
+        })}</tbody></table></div></div></Modal>}
     {draftOpenId && <StrategyDraftEditor id={draftOpenId} onClose={() => setDraftOpenId('')} onChanged={() => { void strategyDrafts.reload(); void query.reload(); }}/>}
     {draftReportId && <StrategyDraftReport draftId={draftReportId} onClose={() => setDraftReportId('')}/>}
     {copyLine && <StrategyLineCopyModal line={copyLine} onClose={() => setCopyLine(null)} onChanged={async () => { await query.reload(); }}/>}
-    {linkPlanId && <StrategyCampaignLinkModal lines={groups.get(linkPlanId) || []} onClose={() => setLinkPlanId('')} onChanged={() => void query.reload()}/>}
-    {linkPlatformLines && <StrategyCampaignLinkModal lines={linkPlatformLines} onClose={() => setLinkPlatformLines(null)} onChanged={() => { void query.reload(); }}/>}
+    {linkPlanId && <StrategyCampaignLinkModal canExceptTiming={!!query.data?.canExceptCampaignLinkTiming} lines={groups.get(linkPlanId) || []} onClose={() => setLinkPlanId('')} onChanged={() => void query.reload()}/>}
+    {linkPlatformKey !== null && <StrategyCampaignLinkModal canExceptTiming={!!query.data?.canExceptCampaignLinkTiming} lines={chooserSourceLines.filter(line=>campaignPreparationPlatform(line)===linkPlatformKey)} onClose={() => setLinkPlatformKey(null)} onChanged={() => { void query.reload(); }}/> }
     {prepareId && <PreparationModal id={prepareId} level={selectPlan ? 1 : 0} onClose={() => setPrepareId('')} onChanged={async () => { await query.reload(); }}/>}  
   </div>;
 }

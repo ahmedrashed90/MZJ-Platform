@@ -38,6 +38,8 @@ async function testIncrementalLinkButton(){
  const select=(id,group,ad)=>{find(n=>n.type==='select'&&n.props['aria-label']===`المجموعة الإعلانية للبوست ${id}`).props.onChange({target:{value:group}});render();find(n=>n.type==='select'&&n.props['aria-label']===`الكرييتيف للبوست ${id}`).props.onChange({target:{value:ad}});render();};
  const flush=()=>new Promise(resolve=>setImmediate(resolve));
  render();assert(button().props.disabled);await flush();render();find(n=>n.type==='input'&&n.props.type==='radio').props.onChange();render();await flush();render();
+ assert(!checkbox('old'),'linked posts are collapsed by default');
+ find(n=>n.type==='button'&&text(n).startsWith('عرض المنشورات المرتبطة')).props.onClick();render();
  assert(!checkbox('old').props.checked);assert(checkbox('legacy').props.checked);assert(checkbox('new16').props.checked);assert(!button().props.disabled,'button stays open even with incomplete selections');
  button().props.onClick();await flush();render();assert.equal(posts.length,0,'no invalid submission');
  select('new1','G1','A1');select('new2','G1','A2');select('new3','G1','A2');select('new4','G1','OLD');select('new16','G2','A3');

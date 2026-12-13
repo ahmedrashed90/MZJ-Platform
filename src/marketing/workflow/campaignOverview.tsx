@@ -109,9 +109,9 @@ export function preparationLinesByMissingLink<T extends WorkPlanLine>(lines: T[]
 
 /** Preserve the review position when the edited post moves to the completed
  * group. Prefer the same date and group, then the next remaining row. */
-export function preparationReturnAnchor<T extends WorkPlanLine>(lines: T[], original: { id: string; day: string; linked: boolean; nearbyIds: string[] }): string {
+export function preparationReturnAnchor<T extends WorkPlanLine>(lines: T[], original: { id: string; day: string; linked: boolean; nearbyIds: string[] }, isLinked: (line:T)=>boolean = hasPreparationPostLink): string {
   const day = (line: WorkPlanLine) => String(line.scheduled_on || '').slice(0, 10);
-  const inGroup = lines.filter(line => hasPreparationPostLink(line) === original.linked);
+  const inGroup = lines.filter(line => isLinked(line) === original.linked);
   const current = inGroup.find(line => line.id === original.id);
   if (current && day(current) === original.day) return current.id;
   const near = new Map(inGroup.map(line => [line.id, line]));

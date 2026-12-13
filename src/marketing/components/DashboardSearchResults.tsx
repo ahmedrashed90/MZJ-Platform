@@ -14,6 +14,7 @@ type Limits = Record<Section, number>;
 const defaultLimits: Limits = { tasks: PAGE_SIZE, publications: PAGE_SIZE, agendas: PAGE_SIZE, campaigns: PAGE_SIZE };
 
 function publicationStatus(line: WorkPlanLine): string {
+  if (line.publication_timing === 'excused') return 'استثناء تأخر الربط';
   if (line.published_ready) return line.publication_timing === 'late' ? 'نُشر متأخرًا' : 'تم النشر';
   return line.publication_timing === 'overdue' ? 'متأخر ولم يُنشر' : 'بانتظار النشر';
 }

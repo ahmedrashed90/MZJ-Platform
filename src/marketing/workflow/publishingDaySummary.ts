@@ -13,6 +13,7 @@ export type PublishingDaySummary = {
   lateCount: number;
   publishedLateCount: number;
   overdueCount: number;
+  excusedCount: number;
   pendingCount: number;
   undatedCount: number;
 };
@@ -34,6 +35,7 @@ export function summarizePublishingDays(lines: WorkPlanLine[]): PublishingDaySum
     const onTimeCount = dayLines.filter(line => line.published_ready && line.publication_timing === 'on_time').length;
     const publishedLateCount = dayLines.filter(line => line.published_ready && line.publication_timing === 'late').length;
     const overdueCount = dayLines.filter(line => !line.published_ready && line.publication_timing === 'overdue').length;
+    const excusedCount = dayLines.filter(line => line.published_ready && line.publication_timing === 'excused').length;
     const lateCount = publishedLateCount + overdueCount;
     return {
       date,
@@ -46,8 +48,9 @@ export function summarizePublishingDays(lines: WorkPlanLine[]): PublishingDaySum
       lateCount,
       publishedLateCount,
       overdueCount,
+      excusedCount,
       pendingCount: dayLines.length - publishedCount - overdueCount,
-      undatedCount: publishedCount - onTimeCount - publishedLateCount,
+      undatedCount: publishedCount - onTimeCount - publishedLateCount - excusedCount,
     };
   });
 }

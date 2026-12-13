@@ -160,6 +160,7 @@ function publicationTexts(line: WorkPlanLine): unknown[] {
     line.platform_name, line.platform_code, platformAliases(line.platform_code),
     line.post_type_name, line.caption, line.hashtags, line.status, planStatusTerms(line.review_status),
     line.published_ready ? 'تم النشر منشور' : 'لم ينشر بانتظار النشر',
+    line.publication_timing === 'excused' ? 'استثناء تأخر الربط' :
     line.publication_timing === 'overdue' ? 'متأخر ولم ينشر' :
       line.publication_timing === 'late' ? 'نشر متأخر' :
       line.publication_timing === 'on_time' ? 'نشر في الموعد' : ''];

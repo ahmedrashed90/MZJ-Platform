@@ -139,9 +139,9 @@ export function buildWindsorDetails(hierarchy:Row[], stats:Row[], groupMetadata:
 }
 // Broad discovery uses only the already-tested nine-field hierarchy query. Its
 // reporting metrics are deliberately discarded, and it never builds an overview.
-export async function windsorDirectCatalog90():Promise<AccountCatalog>{
+export async function windsorDirectCatalog90(fresh=false):Promise<AccountCatalog>{
   const period=windsorDirectPeriod({datePreset:'last_90d'});
-  const verified=verifiedWindsorHierarchy(await read(WINDSOR_DIRECT_FIELDS.hierarchy,period));
+  const verified=verifiedWindsorHierarchy(await read(WINDSOR_DIRECT_FIELDS.hierarchy,period,fresh));
   const items=new Map<string,CatalogItem>();
   for(const [k,r] of indexWindsorRows(verified.rows,campaignKey,['campaign'])){
     const [accountId,campaignId]=JSON.parse(k) as string[];

@@ -1,3 +1,4 @@
+import { campaignLinkExceptionReason, recordCampaignLinkExceptions, campaignLinkExceptions } from './campaign-link-exception.js';
 /**
  * Strategy flow (second flow) for agendas and campaigns.
  *
@@ -677,6 +678,7 @@ export async function submitStrategyDraft(sql: Sql, user: SessionUser, body: Row
 /* ------------------------------------------------------------------ */
 export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Row, deps: StrategyDraftDeps) {
   await requireReady(sql);
+  const exceptionReason=campaignLinkExceptionReason(user,body.timingExceptionReason);
   const planId = id(body.planId);
   const lineIds = [...new Set(list(body.lineIds).map(id))];
   const platform = text(body.platform, 40).toLowerCase(), accountId = text(body.accountId, 180), campaignId = text(body.campaignId, 180);
@@ -721,8 +723,9 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
           ad_group_id=excluded.ad_group_id,ad_group_name=excluded.ad_group_name,
           ad_id=excluded.ad_id,ad_name=excluded.ad_name,creative_id=excluded.creative_id,updated_at=now()`;
     }
+    const excusedLineIds=await recordCampaignLinkExceptions(tx,user,exceptionReason,planId,{platform,accountId,campaignId},lineIds,true);
     await tx`update marketing.work_plan_items set updated_at=now() where id=any(${lineIds}::uuid[])`;
-    return { ok: true, id: planId, linkedOn: today, message: 'تم ربط الحملة بالنشر المباشر' };
+    return { ok: true, id: planId, linkedOn: today, excusedLineIds, message: 'تم ربط الحملة بالنشر المباشر' };
   });
 }
 
@@ -749,6 +752,7 @@ export async function decorateStrategyPlanLines<T extends Row>(sql: Sql, rows: T
   const pendingItems = await strategyItemsPendingFiles(sql, [...new Set(rows.filter(row => strategyPlanIds.has(String(row.plan_id))).map(row => String(row.product_id)))]);
   const fundingByLine = new Map(meta.map(row => [row.line_id, day(row.funding_on)]));
   const linkByLine = new Map(links.map(row => [row.line_id, row]));
+  const exceptions=await campaignLinkExceptions(sql,links.map(row=>row.line_id));
   const draftByPlan = new Map(drafts.map(row => [row.work_plan_id, row.id]));
   const today = saudiCalendarDay();
   return rows.map(row => {
@@ -760,12 +764,14 @@ export async function decorateStrategyPlanLines<T extends Row>(sql: Sql, rows: T
     const link = linkByLine.get(String(row.id)) || null;
     const linkedOn = link ? day(link.linked_on) : null;
     const publishedReady = Boolean(row.published_ready) || Boolean(link);
+    const timing=classifyWorkPublicationTiming(fundingOn || row.scheduled_on,Boolean(link),linkedOn,today);
+    const exceptionReason=timing==='late'?exceptions.get(String(row.id)):undefined;
     return { ...row, strategy_draft_id: draftId, strategy_product_pending, strategy_funding_on: fundingOn,
       strategy_campaign_link: link ? { platform: link.platform, accountId: link.account_id, campaignId: link.campaign_id,
         campaignName: link.campaign_name, adGroupId: link.ad_group_id || null, adGroupName: link.ad_group_name || null, adId:link.ad_id||null, adName:link.ad_name||null, creativeId:link.creative_id||null, linkedOn } : null,
       published_ready: publishedReady,
       published_on: link ? linkedOn : row.published_on,
-      publication_timing: classifyWorkPublicationTiming(fundingOn || row.scheduled_on, Boolean(link), linkedOn, today),
+      publication_timing: exceptionReason ? 'excused' : timing, campaign_link_exception_reason:exceptionReason||null,
       status: row.review_status === 'publishing' && publishedReady ? 'published' : row.status };
   });
 }

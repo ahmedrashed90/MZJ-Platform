@@ -30,6 +30,7 @@ export function planStatusName(status: string) { return planStateLabels[status a
 export function PublicationTiming({ line }: { line: WorkPlanLine }) {
   if (!line.published_ready && line.publication_timing === 'overdue') return <span className="mkw-publish-timing is-late">متأخر ولم يُنشر</span>;
   if (!line.published_ready) return <span className="mkw-publish-timing is-pending">بانتظار النشر</span>;
+  if (line.publication_timing === 'excused') return <span className="mkw-publish-timing is-undated" title={line.campaign_link_exception_reason||undefined}>استثناء تأخر الربط</span>;
   if (line.publication_timing === 'on_time') return <span className="mkw-publish-timing is-on-time">نشر في الموعد</span>;
   if (line.publication_timing === 'late') return <span className="mkw-publish-timing is-late">تأخر في النشر</span>;
   return <span className="mkw-publish-timing is-undated">تاريخ النشر غير مسجل</span>;

@@ -1,3 +1,4 @@
+import { campaignLinkExceptionReason, recordCampaignLinkExceptions, campaignLinkExceptions } from './campaign-link-exception.js';
 import { getPlanExecutorDates, savePlanExecutorDates, planExecutorDatesSchemaReady } from './plan-executor-dates.js';
 import { applyApprovedPlanExecutorDates } from './approved-executor-dates.js';
 import { getBulkPublishSettings, bulkPublishSettingFor, bulkPublishAtTimeCodes, defaultPublishTimeFor, publishSettingFor, getAutoActivationSettings } from '../_marketing-bulkpublish-settings.js';
@@ -7,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { strategyRead } from '../agent/_agent-strategy-client.js';
 import { getSql, withDatabaseAdvisoryLock } from '../_db.js';
 import { loadUserProfile, type SessionUser } from '../_auth.js';
-import { hasPermission } from '../../shared/system-access.js';
+import { hasPermission, isPlatformAdmin } from '../../shared/system-access.js';
 import { sizeMixSlot, sizeMixProblems } from '../../shared/marketing-size-mix.js';
 import { getSystemAccess } from '../_access-control.js';
 import { assertMarketingWorkflowReady, marketingPlanScheduleSchemaStatus, marketingWorkflowStructureStatus, ensureMarketingWorkflowSchema } from '../_marketing-workflow-schema.js';
@@ -2011,6 +2012,7 @@ async function savePlanPostUrl(sql: Sql, user: SessionUser, body: Row) {
  * same day or earlier = on time, later = late. Re-linking keeps that day and
  * only corrects the campaign identity. Requires the plan to be approved. */
 async function savePrepCampaignLink(sql: Sql, user: SessionUser, body: Row) {
+  const exceptionReason=campaignLinkExceptionReason(user,body.timingExceptionReason);
   const planId = id(body.planId);
   const lineIds = [...new Set(list(body.lineIds).map(id))];
   const platform = text(body.platform, 40).toLowerCase();
@@ -2056,8 +2058,9 @@ async function savePrepCampaignLink(sql: Sql, user: SessionUser, body: Row) {
           ad_group_id=excluded.ad_group_id,ad_group_name=excluded.ad_group_name,
           ad_id=excluded.ad_id,ad_name=excluded.ad_name,creative_id=excluded.creative_id,updated_at=now()`;
     }
+    const excusedLineIds=await recordCampaignLinkExceptions(tx,user,exceptionReason,planId,{platform,accountId,campaignId},lineIds,false);
     await tx`update marketing.work_plan_items set updated_at=now() where id=any(${lineIds}::uuid[])`;
-    return { ok: true, message: 'تم ربط الحملة بالنشر المباشر' };
+    return { ok: true, excusedLineIds, message: 'تم ربط الحملة بالنشر المباشر' };
   });
 }
 
@@ -2561,18 +2564,21 @@ async function decorateNativeCampaignLinks(sql: Sql, rows: any[], today: string)
       : await sql<any[]>`select line_id::text,platform,account_id,campaign_id,campaign_name,null::text as ad_group_id,null::text as ad_group_name,null::text as ad_id,null::text as ad_name,null::text as creative_id,linked_on::text
           from marketing.strategy_campaign_links where line_id=any(${nativeIds}::uuid[])`;
   if (!links.length) return rows;
+  const exceptions=await campaignLinkExceptions(sql,links.map(row=>row.line_id));
   const byLine = new Map(links.map(row => [row.line_id, row]));
   return rows.map(row => {
     const link = byLine.get(String(row.id));
     if (!link) return row;
     const linkedOn = String(link.linked_on || '').slice(0, 10) || null;
+    const timing=classifyWorkPublicationTiming(workDate(row.scheduled_on),true,linkedOn,today);
+    const exceptionReason=timing==='late'?exceptions.get(String(row.id)):undefined;
     return { ...row,
       strategy_campaign_link: { platform: link.platform, accountId: link.account_id,
         campaignId: link.campaign_id, campaignName: link.campaign_name,
         adGroupId: link.ad_group_id || null, adGroupName: link.ad_group_name || null, adId:link.ad_id||null, adName:link.ad_name||null, creativeId:link.creative_id||null, linkedOn },
       published_ready: true,
       published_on: linkedOn,
-      publication_timing: classifyWorkPublicationTiming(workDate(row.scheduled_on), true, linkedOn, today),
+      publication_timing: exceptionReason ? 'excused' : timing,campaign_link_exception_reason:exceptionReason||null,
       status: row.review_status === 'publishing' ? 'published' : row.status };
   });
 }
@@ -3752,7 +3758,7 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
       result = { ok: true, ...(await publishControlSettings(sql)), canManage: canManagePublishControls(user) };
     } else if (resource === 'work_dashboard') {
       if (!hasPermission(user,'marketing.dashboard.view') && !(await canReviewPlan(sql,user))) throw new Error(W.denied);
-      result = { ok: true, tasks: await taskList(sql, user), lines: await planLines(sql, user), capabilities: workflowCapabilities(user), canReviewPlans:await canReviewPlan(sql,user), userId:user.id };
+      result = { ok: true, tasks: await taskList(sql, user), lines: await planLines(sql, user), capabilities: workflowCapabilities(user), canReviewPlans:await canReviewPlan(sql,user), canExceptCampaignLinkTiming:isPlatformAdmin(user), userId:user.id };
     } else if (resource === 'work_publish_campaign_catalog') {
       // Same authorized dashboard/preparation audience; the catalog read stays
       // inside the existing read-only workflow transaction.
@@ -3864,6 +3870,11 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
     else if (action === 'work_strategy_save_draft') result = await saveStrategyDraftSettings(sql, user, body);
     else if (action === 'work_strategy_delete_draft') result = await deleteStrategyDraft(sql, user, body);
     else if (action === 'work_strategy_submit_draft') result = await submitStrategyDraft(sql, user, body, strategyDraftDeps);
+    else if (action === 'work_refresh_snapchat_link_catalog') {
+      if (!hasPermission(user,'marketing.publish_prep.manage') && !(await canReviewPlan(sql,user))) throw new Error(W.denied);
+      const {refreshSnapchatLinkCatalog}=await import('./refresh-snapchat-link-catalog.js');
+      result=await refreshSnapchatLinkCatalog(sql,body.accountId,body.campaignId);
+    }
     else if (action === 'work_strategy_link_campaign') result = await linkStrategyCampaign(sql, user, body, strategyDraftDeps);
     else if (action === 'work_save_item_copy') result = await saveItemCopy(sql, body, user);
     else if (action === 'work_approve_plan_executor_dates') result = await approvePlanExecutorDateChanges(sql, user, body);
