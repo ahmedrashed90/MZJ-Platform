@@ -30,16 +30,17 @@ assert.match(css,/\.mkw-plan-report-copy\s*\{[^}]*white-space:nowrap;[^}]*text-o
 assert.match(report,/className="mkw-plan-report-copy" title=\{line.caption/);
 assert.match(report,/className="mkw-plan-report-copy" title=\{line.hashtags/);
 check('Both report copy columns are one line with full-text title and without scrolling cells');
-assert.match(dashboard,/\(onTimePosts > 0 \|\| latePosts > 0\)/);
+assert.match(dashboard,/\(onTimePosts > 0 \|\| latePosts > 0 \|\| excusedPosts > 0\)/);
 assert.match(dashboard,/mkw-dashboard-plan-timing mkw-delivery-summary/);
-assert.match(dashboard,/نشر في الموعد/);assert.match(dashboard,/تأخر في النشر/);
-check('Agenda and campaign cards show compact on-time/late counts, keeping day rows intact');
+assert.match(dashboard,/نشر في الموعد/);assert.match(dashboard,/تأخر في النشر/);assert.match(dashboard,/استثناء تأخر الربط/);
+check('Agenda and campaign cards show compact on-time/late/excused counts, keeping day rows intact');
 const days=summarizePublishingDays([
   {scheduled_on:'2026-11-02',published_ready:true,publication_timing:'on_time'},
   {scheduled_on:'2026-11-02',published_ready:true,publication_timing:'late'},
+  {scheduled_on:'2026-11-02',published_ready:true,publication_timing:'excused'},
   {scheduled_on:'2026-11-02',published_ready:false,publication_timing:null},
 ]);
-assert.equal(days[0].onTimeCount,1);assert.equal(days[0].lateCount,1);assert.equal(days[0].pendingCount,1);
+assert.equal(days[0].onTimeCount,1);assert.equal(days[0].lateCount,1);assert.equal(days[0].excusedCount,1);assert.equal(days[0].pendingCount,1);
 check('Timing counts include only published lines with verified publication dates');
 assert.match(prep,/data\.canCorrectPublishedDate && linkFinalized/);
 assert.match(prep,/onClick=\{\(\) => void correctPublishedDate\(\)\}/);

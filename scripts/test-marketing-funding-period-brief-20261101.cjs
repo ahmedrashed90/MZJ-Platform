@@ -75,12 +75,13 @@ check('Calendar evaluations start collapsed and show stored percentage with star
   assert.match(file('src/marketing/workflow/workflow.css'), /mkw-calendar-ratings-panel:not\(\[open\]\)>\.mkw-calendar-rating-summary\{display:none\}/);
   assert.match(backend, /rating\.percentage::float8/);
 });
-check('Report retains platform grouping, while preparation is sorted by publication date', () => {
+check('Report retains platform grouping; campaign preparation prioritizes incomplete ad links, agenda retains post-URL/date order', () => {
   assert.match(report, /CampaignOverview lines=\{lines\}/);
   assert.match(report, /campaignLinesByPlatform\(lines\)/);
   assert.match(dashboard, /CampaignOverview lines=\{chooserSourceLines\}/);
-  assert.match(dashboard, /chooserLines = useMemo\(\(\) => preparationLinesByMissingLink\(chooserSourceLines\)/);
-  assert.match(dashboard, /chooserLines\.map\(\(line, index\)/);
+  assert.match(dashboard, /chooserIsCampaign\s*\?\s*campaignPreparationLines\(chooserSourceLines\)\s*:\s*preparationLinesByMissingLink\(chooserSourceLines\)/);
+  assert.match(dashboard, /chooserLinked\s*=\s*chooserIsCampaign\s*\?\s*hasCompleteCampaignLink\s*:\s*hasPreparationPostLink/);
+  assert.match(dashboard, /chooserLines\.map\(\(line,\s*index\)/);
   assert.match(dashboard, /group\[0\]\?\.kind === 'campaign' \|\| group\.length > 1/);
   const { preparationLinesByDate } = sourceModule('src/marketing/workflow/campaignOverview.tsx');
   const prepared = preparationLinesByDate(lines);
@@ -88,5 +89,16 @@ check('Report retains platform grouping, while preparation is sorted by publicat
     '2026-11-01', '2026-11-01', '2026-11-01', '2026-11-02'
   ]);
   assert.equal(lines[0].scheduled_on, '2026-11-02', 'sorting must not mutate source rows');
+  const { preparationLinesByMissingLink } = sourceModule('src/marketing/workflow/campaignOverview.tsx');
+  const { campaignPreparationLines } = sourceModule('shared/marketing-campaign-link-order.ts');
+  const complete = { platform:'instagram',accountId:'account',campaignId:'campaign',adGroupId:'group',adId:'ad' };
+  const sample = [
+    {...lines[0], id:'linked', scheduled_on:'2026-11-01', strategy_campaign_link:complete},
+    {...lines[1], id:'future', scheduled_on:'2026-11-30', effective_post_url:'https://example.test/post'},
+    {...lines[2], id:'partial', scheduled_on:'2026-11-02', strategy_campaign_link:{...complete,adId:null}},
+  ];
+  assert.deepEqual(Array.from(campaignPreparationLines(sample), row=>row.id), ['partial','future','linked']);
+  assert.deepEqual(Array.from(preparationLinesByMissingLink(sample), row=>row.id), ['linked','partial','future']);
+  assert.deepEqual(sample.map(row=>row.id), ['linked','future','partial']);
 });
 console.log(`${passed}/${passed} campaign funding, overview, explanation and rating checks passed`);
