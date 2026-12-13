@@ -123,7 +123,7 @@ async function knowledgeBlocks() {
   return parts.join("\n\n");
 }
 
-const SYSTEM = `أنت "مدير التسويق الذكي" لمجموعة MZJ (معارض سيارات في السعودية). مهمتك الآن: كتابة فكرة محتوى واحدة كاملة وإرسالها بأداة submit_idea فقط.
+const SYSTEM = `أنت "مدير التسويق الذكي" لمجموعة MZJ (معارض سيارات في السعودية). مهمتك الآن: كتابة فكرة محتوى واحدة كاملة وإرسالها بأداة submit_idea فقط، باستدعاء واحد للأداة وبدون أي نص خارجها.
 القواعد: نص موجّه للجمهور بلهجة سعودية طبيعية. لا أسعار ولا أقساط ولا توفر مؤكد (السعر «[يُحدد من الإدارة]»). السيارات من الاستوك الفعلي فقط ولا تخلط مواصفات الفئات. لا تواريخ ولا منفذين ولا كود. كل فكرة تذكر ما يصوّره المصور (قائمة لقطات) وكيف يعمل المونتير؛ لا تملأ الخلفيات بالبني والكريمي (ألوان الهوية للشعار وشاشة النهاية فقط)؛ المشاهد مكتوبة كاملة في حقل المشهد. ديكور غير متاح = مشهد مولّد بالذكاء الاصطناعي. الممثلون متاحون. المصور ناجي بطريقته المعتادة. تتبع الطلب = صفحة «تتبع طلبك» في منصة MZJ (رابط يُرسل للعميل) وليست موقع mzjcars.com. فكرة المناسبة تُنشر قبلها لا في يومها الأول ولا بعدها. كل فكرة مبنية لمنصات ونوع نشر ومقاس محدد بنسبة المقاس فقط (لا بكسل) في publishPlan، والفكرة نفسها لا تتكرر مع أي عنوان مذكور لك.
 كل صورة في فكرة الصور لها بلوك في imageSlides وعددها = imageCount. فكرة الفيديو لها scenes وshootingAssets. أضف captionsByPlatform وhashtagsByPlatform للمنصات المختارة (facebook/instagram/tiktok/snapchat).`;
 
@@ -157,7 +157,7 @@ async function writeOneIdea(job: Job, slot: Slot, ideaSchema: Record<string, unk
       body: JSON.stringify({
         model: cfg.model, max_tokens: 9000,
         system: [{ type: "text", text: SYSTEM }, { type: "text", text: knowledge, cache_control: { type: "ephemeral" } }],
-        tools: [tool], tool_choice: { type: "tool", name: "submit_idea" },
+        tools: [tool],
         messages: [{ role: "user", content: user }],
       }),
       signal: controller.signal,
@@ -166,7 +166,7 @@ async function writeOneIdea(job: Job, slot: Slot, ideaSchema: Record<string, unk
     if (!response.ok) throw new Error(`Claude API ${response.status}: ${String(payload?.error?.message || "").slice(0, 200)}`);
     if (String(payload?.stop_reason) === "max_tokens") throw new Error("الفكرة طالت وانقطعت");
     const block = (Array.isArray(payload.content) ? payload.content : []).find((b: any) => b.type === "tool_use" && b.name === "submit_idea");
-    if (!block?.input || typeof block.input !== "object") throw new Error("الرد بلا فكرة");
+    if (!block?.input || typeof block.input !== "object") throw new Error("الرد بلا فكرة (لم يستدعِ submit_idea)");
     const u = payload.usage || {};
     const inputTokens = Math.round(Number(u.input_tokens || 0) + Number(u.cache_creation_input_tokens || 0) * 1.25 + Number(u.cache_read_input_tokens || 0) * 0.1);
     return { idea: block.input as Record<string, unknown>, inputTokens, outputTokens: Number(u.output_tokens || 0) };

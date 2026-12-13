@@ -33,7 +33,9 @@ assert.equal(defaultYear(1, new Date("2026-12-31T22:00:00Z")), 2027, "Riyadh is 
 // wiring
 assert.match(src, /for update skip locked/, "two ticks never take the same job");
 assert.match(src, /lock_until/, "lock");
-assert.match(src, /tool_choice: \{ type: "tool", name: "submit_idea" \}/, "one idea per call, forced structured output");
+assert.doesNotMatch(src, /tool_choice/, "the current model rejects forced tool_choice (400): the single tool is requested in the prompt instead");
+assert.match(src, /name: "submit_idea"/, "one idea per call through one structured tool");
+assert.match(src, /find\(\(b: any\) => b\.type === "tool_use" && b\.name === "submit_idea"\)/, "reads the tool_use block");
 assert.match(src, /createProposal\(\{\s*kind: "idea_suggestion"/, "goes through the normal inbox validation (date lock, publishPlan, sizes)");
 assert.match(src, /FAIL_LIMIT/, "stops after repeated failures and tells the owner");
 assert.match(src, /INBOX_LIMIT/, "waits when the inbox is almost full");
