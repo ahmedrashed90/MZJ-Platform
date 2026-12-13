@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');const path=require('node:path');const ts=require('typescript');
 const {createLoader,scriptedSql}=require('./marketing-workflow-test-support.cjs');
 const root=path.resolve(__dirname,'..');
-const load=createLoader(root,{'./_marketing-workflow-schema.js':{marketingStrategyCampaignAdGroupLinksReady:async()=>true,marketingStrategyCampaignCreativeLinksReady:async()=>true}});
+const load=createLoader(root,{'./_marketing-workflow-schema.js':{marketingStrategyCampaignAdGroupLinksReady:async()=>true,marketingStrategyCampaignCreativeLinksReady:async()=>true,marketingStrategyCampaignSharedAdsReady:async()=>true}});
 const {projectPublishCatalog,listPublishCatalog,publishCatalogDetails,verifyPublishCatalogAssignments,assertPublishCatalogLinePlatforms}=load('server/_publish-campaign-catalog.ts');
 const {publishCatalogProvider}=load('shared/publish-campaign-catalog.ts');
 const row=(group='',ad='',extra={})=>({campaign_name:'Official campaign',group_id:group,group_name:group&&`Group ${group}`,ad_id:ad,ad_name:ad&&`Ad ${ad}`,creative_id:ad&&`Creative ${ad}`,objective:'LEADS',group_conflict:false,ad_conflict:false,...extra});
@@ -14,18 +14,17 @@ async function testIncrementalLinkButton(){
  const {campaignLinkBatch}=load('src/marketing/workflow/campaignLinkBatch.ts');
  const groups=[{groupId:'G1',groupName:'Group 1'},{groupId:'G2',groupName:'Group 2'}];
  const ads=[['OLD','G1'],['A1','G1'],['A2','G1'],['A3','G2'],['A4','G1']].map(([adId,groupId])=>({adId,groupId,groupName:groups.find(g=>g.groupId===groupId).groupName,name:adId,kind:'unknown',creativeId:`C-${adId}`,mediaUrls:[],thumbnailUrl:'',videoUrl:'',variantCount:1}));
- const common={groups,ads,owners:[{lineId:'old',adId:'OLD'}]};
+ const common={groups,ads};
  const result=campaignLinkBatch({...common,lineIds:['ok','empty','wrong','dup1','dup2','occupied'],groupByLine:{ok:'G1',wrong:'G2',dup1:'G1',dup2:'G1',occupied:'G1'},creativeByLine:{ok:'A1',wrong:'A1',dup1:'A2',dup2:'A2',occupied:'OLD'}});
- assert.deepEqual(result.ready,[{lineId:'ok',adGroupId:'G1',adId:'A1'}]);assert.equal(result.remainingCount,5);assert.equal(result.duplicateCount,2);assert.equal(result.occupiedCount,1);
- // Swapping two explicitly selected valid existing links is still allowed.
- const swap=campaignLinkBatch({...common,lineIds:['old','another'],groupByLine:{old:'G1',another:'G1'},creativeByLine:{old:'A1',another:'OLD'},owners:[{lineId:'old',adId:'OLD'},{lineId:'another',adId:'A1'}]});assert.equal(swap.ready.length,2);
- // A pending existing owner cannot release its ad; cascade to any dependent row.
- const cascade=campaignLinkBatch({...common,lineIds:['another','third'],groupByLine:{another:'G1',third:'G1'},creativeByLine:{another:'OLD',third:'A1'},owners:[{lineId:'old',adId:'OLD'},{lineId:'another',adId:'A1'}]});assert.equal(cascade.ready.length,0);assert.equal(cascade.occupiedCount,2);
+ assert.deepEqual(result.ready,[{lineId:'ok',adGroupId:'G1',adId:'A1'},{lineId:'dup1',adGroupId:'G1',adId:'A2'},{lineId:'dup2',adGroupId:'G1',adId:'A2'},{lineId:'occupied',adGroupId:'G1',adId:'OLD'}]);assert.equal(result.remainingCount,2);assert.equal(result.missingGroupCount,1);assert.equal(result.missingCreativeCount,2);
+ // Even the same provider ad can be assigned to every different selected post.
+ const ids=Array.from({length:6},(_,i)=>`shared-${i}`);
+ const shared=campaignLinkBatch({...common,lineIds:[...ids,ids[0]],groupByLine:Object.fromEntries(ids.map(id=>[id,'G1'])),creativeByLine:Object.fromEntries(ids.map(id=>[id,'OLD']))});assert.equal(shared.ready.length,6);assert.equal(shared.remainingCount,0);
  const slots=[],effects=[],posts=[];let cursor=0,tree,changed=0,failNext=false;
  const jsx=(type,props)=>({type,props:props||{}});
  const hooks={useState(initial){const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v}];},useEffect(fn,deps){const i=cursor++;const prev=slots[i];if(!prev||deps.some((v,j)=>!Object.is(v,prev.deps[j])))effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()};});}};
  const campaign={key:'meta:account:campaign',platform:'meta',platformName:'Meta',accountId:'account',accountName:'Account',campaignId:'campaign',campaignName:'Official campaign',refreshedAt:'2026-12-13T10:00:00Z'};
- const details={...campaign,groups,ads,schemaReady:true,creativeSchemaReady:true,warnings:[]};
+ const details={...campaign,groups,ads,schemaReady:true,creativeSchemaReady:true,sharedAdsReady:true,warnings:[]};
  const oldLink={platform:'meta',accountId:'account',campaignId:'campaign',campaignName:'Official campaign',adGroupId:'G1',adGroupName:'Group 1',adId:'OLD',adName:'OLD',linkedOn:'2026-12-02'};
  const makeLine=(id,day,link=null)=>({id,idea_name:id,platform_code:'instagram',platform_name:'Instagram',plan_id:'plan',strategy_draft_id:'draft',strategy_funding_on:day,task_no:'TSK-1',task_name:'Task',media_kind:'image',strategy_campaign_link:link});
  const lines=[makeLine('old','2026-12-02',oldLink),makeLine('legacy','2026-12-02',{...oldLink,adGroupId:null,adId:null}),...Array.from({length:16},(_,i)=>makeLine(`new${i+1}`,i<8?'2026-12-13':'2026-12-16'))];
@@ -42,12 +41,15 @@ async function testIncrementalLinkButton(){
  assert(!checkbox('old').props.checked);assert(checkbox('legacy').props.checked);assert(checkbox('new16').props.checked);assert(!button().props.disabled,'button stays open even with incomplete selections');
  button().props.onClick();await flush();render();assert.equal(posts.length,0,'no invalid submission');
  select('new1','G1','A1');select('new2','G1','A2');select('new3','G1','A2');select('new4','G1','OLD');select('new16','G2','A3');
- assert(!button().props.disabled);assert.match(text(button()),/ربط 2 منشور/);button().props.onClick();await flush();render();
- assert.equal(posts.length,1);assert.equal(posts[0].action,'strategy_link_campaign');assert.deepEqual(posts[0].payload.lineIds,['new1','new16']);assert.deepEqual(posts[0].payload.lineAssignments,[{lineId:'new1',adGroupId:'G1',adId:'A1'},{lineId:'new16',adGroupId:'G2',adId:'A3'}]);assert.equal(changed,1);
- assert(!checkbox('new1').props.checked&&!checkbox('new16').props.checked);assert(checkbox('new2').props.checked&&checkbox('legacy').props.checked);assert(!checkbox('old').props.checked);assert.equal(lines[0].strategy_campaign_link.linkedOn,'2026-12-02');
- // A failed request keeps selections; a retry binds only the newly ready posts.
- select('new3','G1','A4');assert.match(text(button()),/ربط 2 منشور/);failNext=true;button().props.onClick();await flush();render();assert.equal(changed,1);assert(checkbox('new2').props.checked&&checkbox('new3').props.checked);button().props.onClick();await flush();render();assert.equal(changed,2);assert.deepEqual(posts.at(-1).payload.lineIds,['new2','new3']);assert(!checkbox('new2').props.checked&&!checkbox('new3').props.checked);assert(checkbox('new4').props.checked);
- console.log('PASS link button: 18 posts across funding dates, valid subset saved, incomplete/duplicate/occupied rows retained, old links preserved, retry, atomic swap.');
+ assert(!button().props.disabled);assert.match(text(button()),/ربط 5 منشور/);button().props.onClick();await flush();render();
+ assert.equal(posts.length,1);assert.equal(posts[0].action,'strategy_link_campaign');assert.deepEqual(posts[0].payload.lineIds,['new1','new2','new3','new4','new16']);assert.deepEqual(posts[0].payload.lineAssignments,[{lineId:'new1',adGroupId:'G1',adId:'A1'},{lineId:'new2',adGroupId:'G1',adId:'A2'},{lineId:'new3',adGroupId:'G1',adId:'A2'},{lineId:'new4',adGroupId:'G1',adId:'OLD'},{lineId:'new16',adGroupId:'G2',adId:'A3'}]);assert.equal(changed,1);
+ for(const id of posts[0].payload.lineIds)assert(!checkbox(id).props.checked);
+ assert(checkbox('legacy').props.checked);assert(!checkbox('old').props.checked);assert.deepEqual(lines[0].strategy_campaign_link,oldLink);
+ // Same ad reused again on a later funding date, with retry and other rows left intact.
+ select('new5','G1','OLD');select('new12','G1','OLD');assert.match(text(button()),/ربط 2 منشور/);failNext=true;button().props.onClick();await flush();render();assert.equal(changed,1);assert(checkbox('new5').props.checked&&checkbox('new12').props.checked);button().props.onClick();await flush();render();assert.equal(changed,2);assert.deepEqual(posts.at(-1).payload.lineIds,['new5','new12']);assert(!checkbox('new5').props.checked&&!checkbox('new12').props.checked);assert(checkbox('new6').props.checked);
+ // The migration guard must explain why a database with the old unique index cannot save yet.
+ details.sharedAdsReady=false;render();assert(button().props.disabled);details.sharedAdsReady=true;render();assert(!button().props.disabled);
+ console.log('PASS link button: 18 posts across funding dates, repeated/previously linked ads accepted, incomplete rows retained, old links preserved, retry and migration guard.');
 }
 (async()=>{
  for(const [code,name,provider] of [['facebook','', 'meta'],['instagram','','meta'],['tiktok','','tiktok'],['snapchat','','snapchat'],['google_ads','','google'],['youtube','','google'],['custom','سناب شات','snapchat']])assert.equal(publishCatalogProvider(code,name),provider);
@@ -56,14 +58,14 @@ async function testIncrementalLinkButton(){
  const listDb=scriptedSql([{match:"to_regclass('marketing.ad_tracking_catalog')",rows:[{ready:true}]},{match:'select distinct on (provider,account_id,campaign_id)',check:v=>assert.deepEqual(v,['meta','meta']),rows:[{provider:'meta',account_id:'account',campaign_id:'campaign',campaign_name:'Same Name',objective:'LEADS',refreshed_at:'2026-12-09T20:00:00Z'},{provider:'meta',account_id:'account2',campaign_id:'campaign2',campaign_name:'Same Name',objective:'LEADS',refreshed_at:'2026-12-09T20:00:00Z'}]},{match:"to_regclass('marketing.ad_tracking_sync_state')",rows:[{ready:true}]},{match:"overview->'accounts'",rows:[{provider:'meta',accounts:[{id:'account',name:'Account one'}],campaigns:[{id:'campaign',accountId:'act_account',startTime:'2026-11-01T12:00:00Z'},{id:'campaign2',accountId:'account2',startTime:'2026-10-31T12:00:00Z'}]}]}]);
  const list=await listPublishCatalog(listDb,'meta');listDb.assertDone();assert.equal(list.rows.length,2);assert.notEqual(list.rows[0].key,list.rows[1].key);assert.equal(list.rows[0].accountName,'Account one');assert.equal(list.rows[1].accountName,'account2');assert.equal(list.rows[0].startDate,'2026-11-01');assert.equal(list.rows[1].startDate,'2026-10-31');
  for(const provider of ['meta','tiktok','snapchat','google']){
-   const db=campaignDb(provider);const detail=await publishCatalogDetails(db,provider,'account','campaign');db.assertDone();assert.equal(detail.ads.length,3);assert(detail.schemaReady&&detail.creativeSchemaReady);
+   const db=campaignDb(provider);const detail=await publishCatalogDetails(db,provider,'account','campaign');db.assertDone();assert.equal(detail.ads.length,3);assert(detail.schemaReady&&detail.creativeSchemaReady&&detail.sharedAdsReady);
    const verifyDb=campaignDb(provider);const verified=await verifyPublishCatalogAssignments(verifyDb,provider,'account','campaign',[{lineId:'line1',adGroupId:'G1',adId:'A1',adName:'FORGED',adGroupName:'FORGED'}]);verifyDb.assertDone();assert.deepEqual(verified,{campaignName:'Official campaign',assignments:[{lineId:'line1',adGroupId:'G1',adGroupName:'Group G1',adId:'A1',adName:'Ad A1',creativeId:'Creative A1'}]});
  }
  const assignment={lineId:'line1',adGroupId:'G1',adId:'A1'};
  await assert.rejects(verifyPublishCatalogAssignments(campaignDb(),'meta','account','campaign',[{...assignment,adGroupId:'G2'}]),/لا يتبع/);
  await assert.rejects(verifyPublishCatalogAssignments(campaignDb(),'meta','account','campaign',[{...assignment,adGroupId:'G2',adId:'BAD'}]),/لا يتبع/);
- await assert.rejects(verifyPublishCatalogAssignments(campaignDb(),'meta','account','campaign',[assignment,{...assignment,lineId:'line2'}]),/أكثر من منشور/);
- await assert.rejects(verifyPublishCatalogAssignments(campaignDb(),'meta','account','campaign',[assignment,{...assignment,adId:'A2'}]),/أكثر من منشور/);
+ const repeated=await verifyPublishCatalogAssignments(campaignDb(),'meta','account','campaign',[assignment,{...assignment,lineId:'line2'}]);assert.deepEqual(repeated.assignments.map(a=>[a.lineId,a.adId]),[['line1','A1'],['line2','A1']]);
+ await assert.rejects(verifyPublishCatalogAssignments(campaignDb(),'meta','account','campaign',[assignment,{...assignment,adId:'A2'}]),/تكرار نفس المنشور/);
  await assert.rejects(verifyPublishCatalogAssignments(campaignDb('google',[row('','',{objective:'PERFORMANCE_MAX'})]),'google','account','campaign',[assignment]),/لا يتبع/);
  await assert.rejects(publishCatalogDetails(campaignDb('meta',[]),'meta','account','campaign'),/غير موجودة/);
  assertPublishCatalogLinePlatforms('meta',[{platform_code:'facebook'},{platform_code:'instagram'}]);assertPublishCatalogLinePlatforms('google',[{platform_code:'youtube'},{platform_code:'google_ads'}]);
@@ -72,7 +74,7 @@ async function testIncrementalLinkButton(){
  const modal=read('src/marketing/workflow/StrategyDrafts.tsx');assert(modal.includes("workGet<PublishCatalogList>('publish_campaign_catalog'"));assert(modal.includes("workGet<PublishCatalogDetails>('publish_campaign_catalog'"));assert(!modal.includes('/api/campaign-insights'));assert(!modal.includes("resource: 'campaign_report'"));assert(modal.includes('previewAds.find(item=>item.adId===ad.adId&&item.groupId===ad.groupId)'));
  for(const [file,fn] of [['server/marketing/workflow.ts','async function savePrepCampaignLink'],['server/marketing/strategy-drafts.ts','export async function linkStrategyCampaign']]){
   const source=read(file);const segment=source.slice(source.indexOf(fn),source.indexOf('\n}\n',source.indexOf(fn)));
-  assert(segment.includes('verifyPublishCatalogAssignments'));assert(segment.includes('assertPublishCatalogLinePlatforms(platform,valid)'));assert(!segment.includes('_campaign-ad-choices'));assert(!segment.includes('body.campaignName'));assert(segment.includes('line_id<>all(${lineIds}::uuid[])'));assert(!segment.includes('linked_on=excluded.linked_on'));assert(segment.includes('on conflict(line_id) do update'));assert(segment.includes("['publishing', 'published']"));
+  assert(segment.includes('verifyPublishCatalogAssignments'));assert(segment.includes('assertPublishCatalogLinePlatforms(platform,valid)'));assert(!segment.includes('_campaign-ad-choices'));assert(!segment.includes('body.campaignName'));assert(!segment.includes('line_id<>all(${lineIds}::uuid[])'));assert(!segment.includes('set ad_id=null'));assert(segment.includes('marketingStrategyCampaignSharedAdsReady(sql)'));assert(!segment.includes('linked_on=excluded.linked_on'));assert(segment.includes('on conflict(line_id) do update'));assert(segment.includes("['publishing', 'published']"));
  }
  assert(!/\b(?:insert into|update|delete from|alter table)\s+marketing\./i.test(read('server/_publish-campaign-catalog.ts')));
  await testIncrementalLinkButton();
@@ -80,5 +82,5 @@ async function testIncrementalLinkButton(){
  const res=ts.transpileModule(read(f),{fileName:f,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}});
  assert.equal((res.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0,`${f} syntax`);
  }
- console.log('PASS Direct Publish catalog selection and save validation for all four providers; exact IDs, conflicts, no reporting range, historical identities, approval and original link date retained');
+ console.log('PASS Direct Publish catalog selection and save validation for all four providers; exact IDs, shared ads, no reporting range, historical identities, approval and original link date retained');
 })().catch(e=>{console.error(e);process.exitCode=1});

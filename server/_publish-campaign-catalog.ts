@@ -6,7 +6,7 @@ import type {getSql} from './_db.js';
 import {isPublishCatalogProvider, PUBLISH_CATALOG_LABELS, publishCatalogProvider,
   type PublishCatalogCampaign,type PublishCatalogDetails,type PublishCatalogProvider} from '../shared/publish-campaign-catalog.js';
 import type {CampaignAdChoice,CampaignAdGroup} from '../shared/campaign-ad-details.js';
-import {marketingStrategyCampaignAdGroupLinksReady,marketingStrategyCampaignCreativeLinksReady} from './_marketing-workflow-schema.js';
+import {marketingStrategyCampaignAdGroupLinksReady,marketingStrategyCampaignCreativeLinksReady,marketingStrategyCampaignSharedAdsReady} from './_marketing-workflow-schema.js';
 type Sql=ReturnType<typeof getSql>;
 const clean=(value:unknown)=>typeof value==='string'?value.trim():'';
 export function publishCatalogIdentity(platform:unknown,accountId:unknown,campaignId:unknown){
@@ -98,19 +98,20 @@ export async function publishCatalogDetails(sql:Sql,platform:unknown,accountId:u
   const data=await readPublishCampaign(sql,platform,accountId,campaignId);
   const schemaReady=await marketingStrategyCampaignAdGroupLinksReady(sql);
   const creativeSchemaReady=schemaReady&&await marketingStrategyCampaignCreativeLinksReady(sql);
-  return {ok:true,...data,schemaReady,creativeSchemaReady};
+  const sharedAdsReady=creativeSchemaReady&&await marketingStrategyCampaignSharedAdsReady(sql);
+  return {ok:true,...data,schemaReady,creativeSchemaReady,sharedAdsReady};
 }
 export async function verifyPublishCatalogAssignments(sql:Sql,platform:unknown,accountId:unknown,campaignId:unknown,
   assignments:Array<{lineId:string;adGroupId:string;adId:string}>){
   const data=await readPublishCampaign(sql,platform,accountId,campaignId);
   const byId=new Map(data.ads.map(ad=>[ad.adId,ad]));
-  const seenAds=new Set<string>(),seenLines=new Set<string>();
+  const seenLines=new Set<string>();
   if(!assignments.length)throw new Error('اختر إعلانًا لكل منشور محدد.');
   const verified=assignments.map(item=>{
     const ad=byId.get(item.adId);
     if(!ad||ad.groupId!==item.adGroupId)throw new Error('الإعلان المختار لا يتبع المجموعة والحملة والحساب في مرجع النشر المباشر.');
-    if(!item.lineId||seenLines.has(item.lineId)||seenAds.has(ad.adId))throw new Error('لا يمكن ربط الإعلان نفسه بأكثر من منشور داخل نفس الحملة.');
-    seenLines.add(item.lineId);seenAds.add(ad.adId);
+    if(!item.lineId||seenLines.has(item.lineId))throw new Error('لا يمكن تكرار نفس المنشور في طلب الربط.');
+    seenLines.add(item.lineId);
     return {lineId:item.lineId,adGroupId:ad.groupId,adGroupName:ad.groupName,adId:ad.adId,adName:ad.name,creativeId:ad.creativeId};
   });
   return {campaignName:data.campaignName,assignments:verified};

@@ -15,7 +15,7 @@ import { finalCoverage, isWorkDate, supportsWorkMediaOn, workItemReadiness, type
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { canonicalPostTypeId, type PublishKind } from '../../shared/marketing-publish-kinds.js';
 import { classifyWorkPublicationTiming, saudiCalendarDay } from '../../shared/marketing-publication-timing.js';
-import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady } from '../_marketing-workflow-schema.js';
+import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady, marketingStrategyCampaignSharedAdsReady } from '../_marketing-workflow-schema.js';
 import type { getSql } from '../_db.js';
 
 type Sql = ReturnType<typeof getSql>;
@@ -688,6 +688,7 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
   if (!(await marketingStrategyDraftsReady(sql))) throw new Error(STRATEGY_DRAFT_MIGRATION_MESSAGE);
   if (!(await marketingStrategyCampaignAdGroupLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-25 لتفعيل ربط مجموعات الإعلانات.');
   if (!(await marketingStrategyCampaignCreativeLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-26 لتفعيل ربط الكرييتيف بالمنشورات.');
+  if (!(await marketingStrategyCampaignSharedAdsReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-28 للسماح بربط الإعلان بأكثر من منشور.');
   const {verifyPublishCatalogAssignments,assertPublishCatalogLinePlatforms}=await import('../_publish-campaign-catalog.js');
   const {campaignName,assignments:verifiedAssignments}=await verifyPublishCatalogAssignments(sql,platform,accountId,campaignId,rawAssignments);
   const assignmentByLine=new Map(verifiedAssignments.map(row=>[row.lineId,row]));
@@ -705,16 +706,8 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
     assertPublishCatalogLinePlatforms(platform,valid);
     const pendingIds = await strategyItemsPendingFiles(tx as unknown as Sql, (await tx<any[]>`select distinct product_id::text from marketing.work_plan_items where id=any(${lineIds}::uuid[])`).map(row => row.product_id));
     if (pendingIds.size) throw new Error('بعض المنشورات المختارة لم يُسلَّم منتجها النهائي بعد — لا يمكن ربطها بالنشر المباشر قبل التنفيذ والاعتماد');
-    // One live provider ad belongs to one post within this campaign. Reject cross-post
-    // conflicts, then clear only the selected posts inside the same transaction so
-    // switching two existing creatives cannot violate the unique provider-ad index.
-    const adIds=verifiedAssignments.map(item=>item.adId);
-    const conflicts=await tx<any[]>`select line_id::text from marketing.strategy_campaign_links
-      where platform=${platform} and account_id=${accountId} and campaign_id=${campaignId}
-        and ad_id=any(${adIds}::text[]) and line_id<>all(${lineIds}::uuid[]) for update`;
-    if(conflicts.length) throw new Error('إحدى الكرييتيفات مرتبطة بالفعل بمنشور آخر داخل نفس الحملة. اختر الكرييتيف الصحيح.');
-    await tx`update marketing.strategy_campaign_links set ad_id=null,ad_name=null,creative_id=null
-      where line_id=any(${lineIds}::uuid[])`;
+    // Ad identity may be shared by multiple lines. Upsert only the selected
+    // line IDs; other posts referencing the same ad are never touched.
     // The original first link date is intentionally preserved on conflict.
     for (const lineId of lineIds) {
       const ad=assignmentByLine.get(lineId)!;

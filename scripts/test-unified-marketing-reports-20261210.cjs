@@ -61,6 +61,11 @@ const mig='database/migrations/20261210_marketing_report_merges.sql';
  const r=buildUnifiedReport(base,metrics);
  assert.deepEqual(r.total,{spend:300,interactions:100,customers:4,unqualified:1,qualified:2,sold:1,other:0,products:2,cpl:75,quality:25});
  assert.equal(qualityLevel(r.total.quality),'متوسط');assert.equal(r.sections.reduce((n,x)=>n+x.summary.customers,0),4);assert.equal(r.sections.reduce((n,x)=>n+x.summary.spend,0),300);
+ // Shared provider ad on multiple different products: spend/customer rows stay unique.
+ const sharedProducts=[...base.products,{...base.products[0],lineId:'p3a',productId:'p3',name:'Product 3'},{...base.products[0],lineId:'p3b',productId:'p3',name:'Product 3'}];
+ const sharedReport=buildUnifiedReport({...base,products:sharedProducts},metrics);
+ assert.equal(sharedReport.total.spend,r.total.spend);assert.equal(sharedReport.total.customers,r.total.customers);assert.equal(sharedReport.total.products,3);
+ const sharedFb=sharedReport.sections.find(x=>x.platform==='facebook');assert.equal(sharedFb.ads.length,1);assert.equal(sharedFb.ads[0].spend,60);assert.equal(sharedFb.ads[0].customers,1);assert.deepEqual(sharedFb.ads[0].productNames,['Product 1','Product 3']);
  const s=r.sections.find(x=>x.platform==='snapchat');assert.equal(s.groups.reduce((n,x)=>n+x.customers,0),2);assert.equal(s.ads.reduce((n,x)=>n+x.customers,0),2);assert(s.groups.some(x=>x.name.includes('بدون مجموعة')));assert(s.ads.some(x=>x.name.includes('بدون إعلان')));
  assert.equal(buildUnifiedReport(base,[metrics[0]]).total.spend,null);assert.equal(buildUnifiedReport(base,[metrics[0],{...metrics[1],total:emptyMetrics()}]).total.interactions,null);
  const mergedOnly={...base,products:[],crm:[],campaigns:[base.campaigns[0]]};assert.equal(buildUnifiedReport(mergedOnly,[{...metrics[0],rows:[]}]).sections[0].summary.spend,100);

@@ -105,6 +105,7 @@ const schema = load('server/_marketing-workflow-schema.ts');
       const query = parts.join('?').replace(/\s+/g,' ');
       if (query.includes("to_regclass('marketing.workflow_migrations')::text as relation"))
         return [{ relation:'marketing.workflow_migrations' }];
+      if (query.includes("to_regclass('marketing.strategy_campaign_links_one_post_per_ad_idx')")) return [{ready:appliedCodes.has('schema-28')}];
       if (query.includes('from marketing.workflow_migrations where code in'))
         return [...appliedCodes].map(code => ({code}));
       if (query.includes("to_regclass('marketing.work_plan_unique_entry')"))
@@ -144,8 +145,14 @@ const schema = load('server/_marketing-workflow-schema.ts');
             : script.includes("values('schema-24')") ? 'schema-24'
             : script.includes("values('schema-25')") ? 'schema-25'
             : script.includes("values('schema-26')") ? 'schema-26'
-            : script.includes("values('schema-27')") ? 'schema-27' : 'unexpected';
+            : script.includes("values('schema-27')") ? 'schema-27'
+            : script.includes("values('schema-28')") ? 'schema-28' : 'unexpected';
           assert.notEqual(code,'unexpected','Only additive workflow migrations are needed');
+          if(code==='schema-28') {
+            assert(script.includes('drop index if exists marketing.strategy_campaign_links_one_post_per_ad_idx'));
+            assert(script.includes('create index if not exists strategy_campaign_links_ad_lookup_idx'));
+            assert(!/\b(?:update|delete from|truncate|alter table)\s+marketing\./i.test(script));
+          }
           executed.push(code); appliedCodes.add(code);
           if(code==='schema-8') reviewingReady=true;
           if(code==='schema-9') terminalReady=true;
@@ -165,8 +172,8 @@ const schema = load('server/_marketing-workflow-schema.ts');
     await loaded.ensureMarketingWorkflowSchema();
     return executed;
   }
-  assert.deepEqual(await reviewUpgradeFixture(false), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24','schema-25','schema-26','schema-27']);
-  console.log('PASS: schema-7 to schema-27 safely upgrades once without touching old records');
-  assert.deepEqual(await reviewUpgradeFixture(true), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24','schema-25','schema-26','schema-27']);
+  assert.deepEqual(await reviewUpgradeFixture(false), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24','schema-25','schema-26','schema-27','schema-28']);
+  console.log('PASS: schema-7 to schema-28 safely upgrades once without touching old records');
+  assert.deepEqual(await reviewUpgradeFixture(true), ['schema-8','schema-9','schema-10','schema-11','schema-12','schema-13','schema-14','schema-15','schema-16','schema-17','schema-18','schema-19','schema-20','schema-21','schema-22','schema-23','schema-24','schema-25','schema-26','schema-27','schema-28']);
   console.log('PASS: present migration markers with missing review structures are repaired');
 })().catch(error => { console.error(error); process.exitCode = 1; });

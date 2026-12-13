@@ -26,7 +26,7 @@ import { buildCalendarPlanEvents, type CalendarPlanRow } from '../../shared/mark
 import { evaluationSettings, manageEvaluationSetting, saveItemRating, manageItemReviewNote, ratingsReport, canGradeWorkItem, saveRejectedItemRating } from './evaluations.js';
 import { decorateStrategyPlanLines, decorateStrategyProducts, strategyPendingProduct, strategyPlanProducts, saveStrategyLineCopy, strategyDraftsForDashboard, strategyDraftDetail, strategyPlanReport, strategyProducts,
   saveStrategyDraftEntry, saveStrategyDraftEntryDates, saveStrategyDraftSettings, deleteStrategyDraft, submitStrategyDraft, linkStrategyCampaign, type StrategyDraftDeps } from './strategy-drafts.js';
-import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady } from '../_marketing-workflow-schema.js';
+import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady, marketingStrategyCampaignSharedAdsReady } from '../_marketing-workflow-schema.js';
 import { strategyCodeMap, calculateIdeaTracking, type StrategyAssignedItem, type StrategyMarker } from '../../shared/marketing-idea-identity.js';
 import { sendAgendaPublicationSnapshot } from './agenda-publication-sync.js';
 import { getAgendaIdeaSchedule, saveAgendaIdeaSchedule } from './agenda-idea-schedule.js';
@@ -2024,6 +2024,7 @@ async function savePrepCampaignLink(sql: Sql, user: SessionUser, body: Row) {
   if (!(await marketingStrategyDraftsReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق لتفعيل ربط النشر المباشر.');
   if (!(await marketingStrategyCampaignAdGroupLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-25 لتفعيل ربط مجموعات الإعلانات.');
   if (!(await marketingStrategyCampaignCreativeLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-26 لتفعيل ربط الكرييتيف بالمنشورات.');
+  if (!(await marketingStrategyCampaignSharedAdsReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-28 للسماح بربط الإعلان بأكثر من منشور.');
   const {verifyPublishCatalogAssignments,assertPublishCatalogLinePlatforms}=await import('../_publish-campaign-catalog.js');
   const {campaignName,assignments:verifiedAssignments}=await verifyPublishCatalogAssignments(sql,platform,accountId,campaignId,rawAssignments);
   const assignmentByLine=new Map(verifiedAssignments.map(row=>[row.lineId,row]));
@@ -2040,16 +2041,8 @@ async function savePrepCampaignLink(sql: Sql, user: SessionUser, body: Row) {
       where l.plan_id=${planId}::uuid and l.is_deleted=false and l.id=any(${lineIds}::uuid[])`;
     if (valid.length !== lineIds.length) throw new Error(W.invalid);
     assertPublishCatalogLinePlatforms(platform,valid);
-    // One live provider ad belongs to one post within this campaign. Reject cross-post
-    // conflicts, then clear only the selected posts inside the same transaction so
-    // switching two existing creatives cannot violate the unique provider-ad index.
-    const adIds=verifiedAssignments.map(item=>item.adId);
-    const conflicts=await tx<any[]>`select line_id::text from marketing.strategy_campaign_links
-      where platform=${platform} and account_id=${accountId} and campaign_id=${campaignId}
-        and ad_id=any(${adIds}::text[]) and line_id<>all(${lineIds}::uuid[]) for update`;
-    if(conflicts.length) throw new Error('إحدى الكرييتيفات مرتبطة بالفعل بمنشور آخر داخل نفس الحملة. اختر الكرييتيف الصحيح.');
-    await tx`update marketing.strategy_campaign_links set ad_id=null,ad_name=null,creative_id=null
-      where line_id=any(${lineIds}::uuid[])`;
+    // Ad identity may be shared by multiple lines. Upsert only the selected
+    // line IDs; other posts referencing the same ad are never touched.
     // The original first link date is intentionally preserved on conflict.
     for (const lineId of lineIds) {
       const ad=assignmentByLine.get(lineId)!;

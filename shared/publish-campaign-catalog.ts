@@ -27,4 +27,4 @@ export type PublishCatalogCampaign = {
 export type PublishCatalogList = {ok:true; rows:PublishCatalogCampaign[]};
 export type PublishCatalogDetails = {ok:true; platform:PublishCatalogProvider; accountId:string; campaignId:string;
   campaignName:string; groups:CampaignAdGroup[]; ads:CampaignAdChoice[]; warnings:string[];
-  schemaReady:boolean; creativeSchemaReady:boolean};
+  schemaReady:boolean; creativeSchemaReady:boolean; sharedAdsReady:boolean};
