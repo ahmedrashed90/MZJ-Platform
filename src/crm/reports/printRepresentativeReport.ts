@@ -13,8 +13,15 @@ html,body{margin:0;padding:0;background:white;color:#4a211c;font-family:Tajawal,
 .rc-campaign-detail-header{break-after:avoid;page-break-after:avoid}
 .rc-campaign-detail .rc-table-wrap,.rc-table-wrap{overflow:visible;max-height:none}
 .rc-table{min-width:0;width:100%}
-.rc-customer-summaries{grid-template-columns:repeat(3,minmax(0,1fr));break-inside:avoid;page-break-inside:avoid}
+.rc-result-header{padding:12px 18px}
+.rc-campaign-names{padding:8px 14px}
+.rc-customer-summaries{grid-template-columns:minmax(0,1fr);gap:8px;margin-top:12px;break-inside:avoid;page-break-inside:avoid}
 .rc-customer-summary{break-inside:avoid;page-break-inside:avoid}
+.rc-result .rc-customer-summary h4{padding:5px 12px}
+.rc-customer-summary dl{grid-template-columns:repeat(4,minmax(0,1fr))}
+.rc-customer-summary dl>div:nth-child(n){padding:6px 12px;border-bottom:0;border-inline-end:1px solid var(--rc-line)}
+.rc-customer-summary dl>div:last-child{border-inline-end:0}
+.rc-print-summary .rc-note{margin-top:8px;line-height:1.5}
 .rc-result-scores{display:flex;flex-direction:row;width:auto}
 .rc-result-scores .rc-quality{width:auto;min-width:0;border-top:0;border-right:1px solid #815b50;padding-top:0}
 .rc-result-header,.rc-customer-summaries,.rc-campaign-names,.rc-print-context{break-inside:avoid}

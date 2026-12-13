@@ -11,12 +11,12 @@ const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'nu
 const number=(n:number)=>n.toLocaleString('en-US');
 
 
-function CustomerSummary({title,stat}:{title:string;stat:ReportStat}){
-  return <section className="rc-customer-summary"><h4>{title}</h4><dl>
-    <div><dt>إجمالي العملاء</dt><dd>{number(stat.customers)}</dd></div>
-    <div><dt>غير مؤهل</dt><dd>{number(stat.unqualified)}</dd></div>
-    <div><dt>مؤهل</dt><dd>{number(stat.qualified)}</dd></div>
-    <div><dt>تم البيع</dt><dd className="rc-sold">{number(stat.sold)}</dd></div>
+function CustomerSummary({title,stat,overall=false}:{title:string;stat:ReportStat;overall?:boolean}){
+  return <section className={`rc-customer-summary${overall?' rc-customer-summary-overall':''}`}><h4>{title}</h4><dl>
+    <div><dt>{overall?'إجمالي العملاء خلال الفترة':'إجمالي العملاء'}</dt><dd>{number(stat.customers)}</dd></div>
+    <div><dt>{overall?'عدد العملاء غير مؤهل':'غير مؤهل'}</dt><dd>{number(stat.unqualified)}</dd></div>
+    <div><dt>{overall?'عدد العملاء مؤهل':'مؤهل'}</dt><dd>{number(stat.qualified)}</dd></div>
+    <div><dt>{overall?'عدد العملاء تم البيع':'تم البيع'}</dt><dd className="rc-sold">{number(stat.sold)}</dd></div>
   </dl></section>;
 }
 
@@ -86,6 +86,7 @@ export function RepresentativeCampaignReport(){
       <header className="rc-result-header"><div><small>تقرير المندوب</small><h3>{report.agent.name}</h3><p dir="ltr">{report.from} — {report.to}</p></div><div className="rc-result-scores"><div className="rc-quality"><span>نسبة KPI</span><strong>{report.kpiRate==null?'—':`${report.kpiRate}%`}</strong></div><div className="rc-quality"><span>نسبة جودة المندوب</span><strong>{report.quality===null?'—':`${report.quality.toFixed(1)}%`}</strong><small>{qualityLevel(report.quality)}</small></div></div></header>
       <div className="rc-campaign-names"><span>{report.campaigns.length} حملة إعلانية مختارة</span></div>
       <div className="rc-customer-summaries">
+        <CustomerSummary title="الإجمالي" stat={report.overallCustomers} overall/>
         <CustomerSummary title="عملاء خلال الفرع" stat={report.branchCustomers}/>
         <CustomerSummary title="عملاء التسويق" stat={report.marketingCustomers}/>
         <CustomerSummary title="عملاء الحملات" stat={report.total}/>
@@ -97,7 +98,7 @@ export function RepresentativeCampaignReport(){
           {c.platforms.length?c.platforms.map(p=><tr key={p.platform} data-platform={p.platform}><th scope="row"><span className="rc-platform-dot"/>{p.label}</th><td>{number(p.customers)}</td><td>{number(p.unqualified)}</td><td>{number(p.qualified)}</td><td className="rc-sold">{number(p.sold)}</td></tr>):<tr><td colSpan={5}>لا توجد نتائج للمندوب في هذه الحملة خلال الفترة المحددة.</td></tr>}
         </tbody><tfoot><tr><th scope="row">إجمالي الحملة</th><td>{number(c.total.customers)}</td><td>{number(c.total.unqualified)}</td><td>{number(c.total.qualified)}</td><td>{number(c.total.sold)}</td></tr></tfoot></table></div>
       </section>)}
-      <p className="rc-note">نسبة جودة المندوب = تم البيع ÷ إجمالي العملاء خلال الفترة × 100. تُحتسب فترة تسجيل العميل داخل الفترة المشتركة بين تاريخ التقرير وفترة تمويل كل حملة. الحالة والمندوب حسب بيانات CRM الحالية. المؤهل يشمل كل الحالات باستثناء غير مؤهل وتم البيع. لا يتكرر العميل بين الحملات المحددة. ملخصا الفرع والتسويق مستقلان عن الحملات ويعتمدان على مصدر العميل المسجل خلال كامل الفترة.</p>
+      <p className="rc-note">نسبة جودة المندوب = تم البيع ضمن الحملات المحددة ÷ إجمالي عملاء الحملات المحددة × 100. تُحتسب فترة تسجيل العميل داخل الفترة المشتركة بين تاريخ التقرير وفترة تمويل كل حملة. الحالة والمندوب حسب بيانات CRM الحالية. المؤهل يشمل كل الحالات باستثناء غير مؤهل وتم البيع. لا يتكرر العميل بين الحملات المحددة. الإجمالي العام يحسب كل عميل للمندوب مرة واحدة من CRM خلال كامل الفترة، بجميع المصادر، ولا يتأثر باختيار الحملات. ملخصا الفرع والتسويق مستقلان عن الحملات ويعتمدان على مصدر العميل المسجل خلال كامل الفترة؛ قد يتداخلان مع عملاء الحملات.</p>
     </div>}
   </section>;
 }
