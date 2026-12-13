@@ -9,6 +9,46 @@ const {publishCatalogProvider}=load('shared/publish-campaign-catalog.ts');
 const row=(group='',ad='',extra={})=>({campaign_name:'Official campaign',group_id:group,group_name:group&&`Group ${group}`,ad_id:ad,ad_name:ad&&`Ad ${ad}`,creative_id:ad&&`Creative ${ad}`,objective:'LEADS',group_conflict:false,ad_conflict:false,...extra});
 const rows=[row(),row('G1'),row('G2'),row('G1','A1'),row('G1','A2'),row('G2','A3'),row('G2','BAD',{ad_conflict:true}),row('G3','A4',{group_conflict:true})];
 const campaignDb=(provider='meta',data=rows)=>scriptedSql([{match:"to_regclass('marketing.ad_tracking_catalog')",rows:[{ready:true}]},{match:'from marketing.ad_tracking_catalog c where c.provider=',check:v=>assert.deepEqual(v,[provider,'account','campaign']),rows:data}]);
+// Exercise the real modal handlers without a production API or database.
+async function testIncrementalLinkButton(){
+ const {campaignLinkBatch}=load('src/marketing/workflow/campaignLinkBatch.ts');
+ const groups=[{groupId:'G1',groupName:'Group 1'},{groupId:'G2',groupName:'Group 2'}];
+ const ads=[['OLD','G1'],['A1','G1'],['A2','G1'],['A3','G2'],['A4','G1']].map(([adId,groupId])=>({adId,groupId,groupName:groups.find(g=>g.groupId===groupId).groupName,name:adId,kind:'unknown',creativeId:`C-${adId}`,mediaUrls:[],thumbnailUrl:'',videoUrl:'',variantCount:1}));
+ const common={groups,ads,owners:[{lineId:'old',adId:'OLD'}]};
+ const result=campaignLinkBatch({...common,lineIds:['ok','empty','wrong','dup1','dup2','occupied'],groupByLine:{ok:'G1',wrong:'G2',dup1:'G1',dup2:'G1',occupied:'G1'},creativeByLine:{ok:'A1',wrong:'A1',dup1:'A2',dup2:'A2',occupied:'OLD'}});
+ assert.deepEqual(result.ready,[{lineId:'ok',adGroupId:'G1',adId:'A1'}]);assert.equal(result.remainingCount,5);assert.equal(result.duplicateCount,2);assert.equal(result.occupiedCount,1);
+ // Swapping two explicitly selected valid existing links is still allowed.
+ const swap=campaignLinkBatch({...common,lineIds:['old','another'],groupByLine:{old:'G1',another:'G1'},creativeByLine:{old:'A1',another:'OLD'},owners:[{lineId:'old',adId:'OLD'},{lineId:'another',adId:'A1'}]});assert.equal(swap.ready.length,2);
+ // A pending existing owner cannot release its ad; cascade to any dependent row.
+ const cascade=campaignLinkBatch({...common,lineIds:['another','third'],groupByLine:{another:'G1',third:'G1'},creativeByLine:{another:'OLD',third:'A1'},owners:[{lineId:'old',adId:'OLD'},{lineId:'another',adId:'A1'}]});assert.equal(cascade.ready.length,0);assert.equal(cascade.occupiedCount,2);
+ const slots=[],effects=[],posts=[];let cursor=0,tree,changed=0,failNext=false;
+ const jsx=(type,props)=>({type,props:props||{}});
+ const hooks={useState(initial){const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v}];},useEffect(fn,deps){const i=cursor++;const prev=slots[i];if(!prev||deps.some((v,j)=>!Object.is(v,prev.deps[j])))effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()};});}};
+ const campaign={key:'meta:account:campaign',platform:'meta',platformName:'Meta',accountId:'account',accountName:'Account',campaignId:'campaign',campaignName:'Official campaign',refreshedAt:'2026-12-13T10:00:00Z'};
+ const details={...campaign,groups,ads,schemaReady:true,creativeSchemaReady:true,warnings:[]};
+ const oldLink={platform:'meta',accountId:'account',campaignId:'campaign',campaignName:'Official campaign',adGroupId:'G1',adGroupName:'Group 1',adId:'OLD',adName:'OLD',linkedOn:'2026-12-02'};
+ const makeLine=(id,day,link=null)=>({id,idea_name:id,platform_code:'instagram',platform_name:'Instagram',plan_id:'plan',strategy_draft_id:'draft',strategy_funding_on:day,task_no:'TSK-1',task_name:'Task',media_kind:'image',strategy_campaign_link:link});
+ const lines=[makeLine('old','2026-12-02',oldLink),makeLine('legacy','2026-12-02',{...oldLink,adGroupId:null,adId:null}),...Array.from({length:16},(_,i)=>makeLine(`new${i+1}`,i<8?'2026-12-13':'2026-12-16'))];
+ const component=createLoader(root,{'react/jsx-runtime':{jsx,jsxs:jsx},react:hooks,'@phosphor-icons/react':{},'../../components/Modal':{Modal:'Modal'},'./components':{Empty:'Empty',WorkAlert:'WorkAlert',W:{invalid:'Invalid'}},'./api':{showDate:v=>v,workGet:async(_action,params)=>params.campaignId?details:{rows:[campaign]},workPost:async(action,payload)=>{posts.push({action,payload});if(failNext){failNext=false;throw new Error('Server rejected');}}},'../api':{},'./PlanExecutorDates':{},'./TaskDetail':{},'./StrategyProductsTable':{},'./strategyDrafts.css':{}})('src/marketing/workflow/StrategyDrafts.tsx').StrategyCampaignLinkModal;
+ const render=()=>{cursor=0;tree=component({lines,onClose:()=>{},onChanged:()=>{changed++;}});for(const effect of effects.splice(0))effect();};
+ const nodes=n=>Array.isArray(n)?n.flatMap(nodes):n&&typeof n==='object'?[n,...nodes(n.props?.children)]:[];
+ const find=fn=>nodes(tree).find(fn);
+ const text=n=>Array.isArray(n)?n.map(text).join(''):typeof n==='string'||typeof n==='number'?String(n):n&&typeof n==='object'?text(n.props?.children):'';
+ const button=()=>find(n=>n.type==='button'&&n.props.className==='primary'&&text(n).startsWith('ربط'));
+ const checkbox=id=>find(n=>n.type==='input'&&n.props['aria-label']===`اختيار ${id}`);
+ const select=(id,group,ad)=>{find(n=>n.type==='select'&&n.props['aria-label']===`المجموعة الإعلانية للبوست ${id}`).props.onChange({target:{value:group}});render();find(n=>n.type==='select'&&n.props['aria-label']===`الكرييتيف للبوست ${id}`).props.onChange({target:{value:ad}});render();};
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ render();assert(button().props.disabled);await flush();render();find(n=>n.type==='input'&&n.props.type==='radio').props.onChange();render();await flush();render();
+ assert(!checkbox('old').props.checked);assert(checkbox('legacy').props.checked);assert(checkbox('new16').props.checked);assert(!button().props.disabled,'button stays open even with incomplete selections');
+ button().props.onClick();await flush();render();assert.equal(posts.length,0,'no invalid submission');
+ select('new1','G1','A1');select('new2','G1','A2');select('new3','G1','A2');select('new4','G1','OLD');select('new16','G2','A3');
+ assert(!button().props.disabled);assert.match(text(button()),/ربط 2 منشور/);button().props.onClick();await flush();render();
+ assert.equal(posts.length,1);assert.equal(posts[0].action,'strategy_link_campaign');assert.deepEqual(posts[0].payload.lineIds,['new1','new16']);assert.deepEqual(posts[0].payload.lineAssignments,[{lineId:'new1',adGroupId:'G1',adId:'A1'},{lineId:'new16',adGroupId:'G2',adId:'A3'}]);assert.equal(changed,1);
+ assert(!checkbox('new1').props.checked&&!checkbox('new16').props.checked);assert(checkbox('new2').props.checked&&checkbox('legacy').props.checked);assert(!checkbox('old').props.checked);assert.equal(lines[0].strategy_campaign_link.linkedOn,'2026-12-02');
+ // A failed request keeps selections; a retry binds only the newly ready posts.
+ select('new3','G1','A4');assert.match(text(button()),/ربط 2 منشور/);failNext=true;button().props.onClick();await flush();render();assert.equal(changed,1);assert(checkbox('new2').props.checked&&checkbox('new3').props.checked);button().props.onClick();await flush();render();assert.equal(changed,2);assert.deepEqual(posts.at(-1).payload.lineIds,['new2','new3']);assert(!checkbox('new2').props.checked&&!checkbox('new3').props.checked);assert(checkbox('new4').props.checked);
+ console.log('PASS link button: 18 posts across funding dates, valid subset saved, incomplete/duplicate/occupied rows retained, old links preserved, retry, atomic swap.');
+}
 (async()=>{
  for(const [code,name,provider] of [['facebook','', 'meta'],['instagram','','meta'],['tiktok','','tiktok'],['snapchat','','snapchat'],['google_ads','','google'],['youtube','','google'],['custom','سناب شات','snapchat']])assert.equal(publishCatalogProvider(code,name),provider);
  assert.equal(publishCatalogProvider('whatsapp',''),'');
@@ -35,7 +75,8 @@ const campaignDb=(provider='meta',data=rows)=>scriptedSql([{match:"to_regclass('
   assert(segment.includes('verifyPublishCatalogAssignments'));assert(segment.includes('assertPublishCatalogLinePlatforms(platform,valid)'));assert(!segment.includes('_campaign-ad-choices'));assert(!segment.includes('body.campaignName'));assert(segment.includes('line_id<>all(${lineIds}::uuid[])'));assert(!segment.includes('linked_on=excluded.linked_on'));assert(segment.includes('on conflict(line_id) do update'));assert(segment.includes("['publishing', 'published']"));
  }
  assert(!/\b(?:insert into|update|delete from|alter table)\s+marketing\./i.test(read('server/_publish-campaign-catalog.ts')));
- for(const f of ['shared/publish-campaign-catalog.ts','server/_publish-campaign-catalog.ts','server/marketing/workflow.ts','server/marketing/strategy-drafts.ts','src/marketing/workflow/StrategyDrafts.tsx','src/marketing/pages/MarketingDashboardPage.tsx']){
+ await testIncrementalLinkButton();
+ for(const f of ['src/marketing/workflow/campaignLinkBatch.ts','shared/publish-campaign-catalog.ts','server/_publish-campaign-catalog.ts','server/marketing/workflow.ts','server/marketing/strategy-drafts.ts','src/marketing/workflow/StrategyDrafts.tsx','src/marketing/pages/MarketingDashboardPage.tsx']){
  const res=ts.transpileModule(read(f),{fileName:f,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}});
  assert.equal((res.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0,`${f} syntax`);
  }

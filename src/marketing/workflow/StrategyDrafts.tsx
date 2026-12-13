@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { sortProductsByPublishDate } from './strategyProductOrder';
+import { campaignLinkBatch } from './campaignLinkBatch';
 import { CalendarBlank, CaretLeft, CaretRight, CheckCircle, FolderOpen, LinkSimple, MagnifyingGlass, PaperPlaneTilt, Trash, WarningCircle } from '@phosphor-icons/react';
 import { Modal } from '../../components/Modal';
 import { Empty, Readiness, Status, W, WorkAlert } from './components';
@@ -512,31 +513,43 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
   }
   const selectedGroup=adGroups.find(group=>group.groupId===bulkGroupId)||null;
   const selectedGroupCreatives=creativeChoices.filter(ad=>ad.groupId===bulkGroupId);
-  const missingGroupCount=lineIds.filter(lineId=>!adGroups.some(group=>group.groupId===groupByLine[lineId])).length;
-  const missingCreativeCount=lineIds.filter(lineId=>!creativeChoices.some(ad=>ad.adId===creativeByLine[lineId]&&ad.groupId===groupByLine[lineId])).length;
-  const duplicateCreatives=lineIds.map(lineId=>creativeByLine[lineId]).filter(Boolean);
+  const owners=selected?lines.flatMap(line=>{
+    const link=previousLinkFor(line);
+    return link?.adId&&link.platform===selected.platform&&link.accountId===selected.accountId&&link.campaignId===selected.campaignId
+      ? [{lineId:line.id,adId:link.adId}]:[];
+  }):[];
+  const {ready:lineAssignments,missingGroupCount,missingCreativeCount,duplicateCount,occupiedCount,remainingCount}=campaignLinkBatch({
+    lineIds,groupByLine,creativeByLine,groups:adGroups,ads:creativeChoices,owners
+  });
+  const readyCount=lineAssignments.length;
+  const pendingReasons=[missingGroupCount?`بدون مجموعة صحيحة: ${missingGroupCount}`:'',
+    missingCreativeCount?`بدون كرييتيف صحيح: ${missingCreativeCount}`:'',
+    duplicateCount?`كرييتيف مكرر بين المنشورات المحددة: ${duplicateCount}`:'',
+    occupiedCount?`كرييتيف مرتبط بمنشور آخر: ${occupiedCount}`:''].filter(Boolean).join(' · ');
   function applyGroupToSelected(){
     if(!selectedGroup||!lineIds.length||busy)return;
     setGroupByLine(current=>({...current,...Object.fromEntries(lineIds.map(lineId=>[lineId,selectedGroup.groupId]))}));
     setCreativeByLine(current=>({...current,...Object.fromEntries(lineIds.filter(lineId=>groupByLine[lineId]!==selectedGroup.groupId).map(lineId=>[lineId,'']))}));
   }
   async function save(){
-    if(!selected||!activeDetails||!lineIds.length||busy||loading||adGroupsLoading)return;
-    if(missingGroupCount||missingCreativeCount){setError('اختر المجموعة والإعلان الصحيح لكل منشور محدد.');return;}
+    if(!selected||!activeDetails||!lineIds.length||busy||loading||adGroupsLoading||adGroupsError)return;
     if(!creativeSchemaReady||!adGroupsSchemaReady){setError('يلزم تحديث قاعدة بيانات التسويق إلى schema-26 قبل حفظ الربط.');return;}
-    if(new Set(duplicateCreatives).size!==duplicateCreatives.length){setError('لا تربط نفس الإعلان بأكثر من بوست.');return;}
     if(lineIds.some(lineId=>!visibleLines.some(line=>line.id===lineId))){setError('راجع منصة المنشورات المختارة.');return;}
-    const lineAssignments=lineIds.map(lineId=>({lineId,adGroupId:groupByLine[lineId],adId:creativeByLine[lineId]}));
+    if(!readyCount){setError(`لا توجد منشورات جاهزة للربط. ${pendingReasons || 'اختر المجموعة والإعلان الصحيح لكل منشور.'}`);return;}
+    const batchLineIds=lineAssignments.map(item=>item.lineId);
     setBusy(true);setError('');setMessage('');
     try{
       const action=lines[0]?.strategy_draft_id?'strategy_link_campaign':'save_prep_campaign_link';
-      await workPost(action,{planId:lines[0].plan_id,lineIds,lineAssignments,platform:selected.platform,accountId:selected.accountId,campaignId:selected.campaignId});
+      await workPost(action,{planId:lines[0].plan_id,lineIds:batchLineIds,lineAssignments,platform:selected.platform,accountId:selected.accountId,campaignId:selected.campaignId});
       setSavedByLine(current=>({...current,...Object.fromEntries(lineAssignments.map(item=>{
         const ad=creativeChoices.find(ad=>ad.adId===item.adId&&ad.groupId===item.adGroupId)!;
         return [item.lineId,{platform:selected.platform,accountId:selected.accountId,campaignId:selected.campaignId,campaignName:activeDetails.campaignName,
           adGroupId:ad.groupId,adGroupName:ad.groupName,adId:ad.adId,adName:ad.name,creativeId:ad.creativeId,linkedOn:previousLinkFor(lines.find(line=>line.id===item.lineId)!)?.linkedOn||null}];
       }))}));
-      setMessage(`تم ربط ${lineIds.length} منشور بالحملة والمجموعة والإعلان الفعلي لكل بوست`);setLineIds([]);onChanged();
+      const savedIds=new Set(batchLineIds);
+      setLineIds(current=>current.filter(lineId=>!savedIds.has(lineId)));
+      setMessage(`تم ربط ${batchLineIds.length} منشور بالحملة والمجموعة والإعلان الفعلي لكل بوست${remainingCount?` · متبقي ${remainingCount} منشور لاستكمال الربط`:''}`);
+      onChanged();
     }catch(failure){setError(failure instanceof Error?failure.message:W.invalid);}
     finally{setBusy(false);}
   }
@@ -605,7 +618,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
         </>}
       </section>:null}
       <section className="mkw-campaign-link-lines">
-        <div className="mkw-campaign-link-lines-head"><div><strong>المنشورات المطلوب ربطها</strong><small>اختر المجموعة والكرييتيف الصحيح لكل منشور بشكل مستقل</small></div><span>{lineIds.length} محدد · {missingGroupCount} بدون مجموعة · {missingCreativeCount} بدون كرييتيف</span></div>
+        <div className="mkw-campaign-link-lines-head"><div><strong>المنشورات المطلوب ربطها</strong><small>اختر المجموعة والكرييتيف الصحيح لكل منشور بشكل مستقل</small></div><span>{lineIds.length} محدد · {readyCount} جاهز للربط · {remainingCount} يحتاج استكمال</span></div>
         <div className="mkw-table-wrap"><table>
           <thead><tr><th>اختيار</th><th>الفكرة / البوست</th><th>المنصة · نوع النشر</th><th>تاريخ التمويل</th><th>المجموعة الإعلانية</th><th>الكرييتيف / الإعلان</th><th>الحالة</th></tr></thead>
           <tbody>{visibleLines.map(line => {
@@ -639,10 +652,12 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged }: { lines
           })}</tbody>
         </table></div>
       </section>
+      {selected&&activeDetails&&!adGroupsLoading&&lineIds.length>0&&remainingCount>0&&<p className="mkw-muted" role="status">
+        {readyCount?`سيتم ربط ${readyCount} منشور جاهز فقط، ويظل ${remainingCount} منشور محدد لاستكمال الربط.`:'لا توجد منشورات جاهزة للربط حاليًا.'} {pendingReasons}
+      </p>}
       <div className="mkw-actions">
-        <button type="button" className="primary" disabled={busy || loading || !selected || !lineIds.length || adGroupsLoading || !adGroupsSchemaReady || !creativeSchemaReady || !adGroups.length || missingGroupCount>0 || missingCreativeCount>0 || !!adGroupsError || new Set(duplicateCreatives).size!==duplicateCreatives.length}
-          title={missingGroupCount?`حدد المجموعة لكل منشور. المتبقي ${missingGroupCount}`:missingCreativeCount?`حدد الكرييتيف لكل منشور. المتبقي ${missingCreativeCount}`:''}
-          onClick={() => void save()}><LinkSimple size={17}/>ربط {lineIds.length} منشور بالحملة والمجموعة والكرييتيف</button>
+        <button type="button" className="primary" disabled={busy || loading || !selected || !activeDetails || !lineIds.length || adGroupsLoading || !adGroupsSchemaReady || !creativeSchemaReady || !adGroups.length || !!adGroupsError}
+          onClick={() => void save()}><LinkSimple size={17}/>{readyCount?`ربط ${readyCount} منشور بالحملة والمجموعة والكرييتيف`:'ربط المنشورات المحددة بالحملة والمجموعة والكرييتيف'}</button>
       </div>
     </div>
   </Modal>;
