@@ -1002,6 +1002,14 @@ button.mkw-plan-approval-tag{cursor:pointer}button.mkw-plan-approval-tag:hover{b
 .mkw-plan-report-product { min-width:170px; max-width:260px; }
 .mkw-plan-report-product strong { display:block; }
 .mkw-plan-report-product small { display:block; color:var(--muted); margin-top:5px; font-size:11px; }
+.mkw .mkw-report-product-link{display:inline;padding:0;border:0;background:transparent;box-shadow:none;color:#4a211c;text-align:right;font:inherit;font-weight:750;white-space:normal;text-decoration:underline;text-underline-offset:3px;cursor:pointer;overflow-wrap:anywhere;min-height:0}
+.mkw .mkw-report-product-link:hover{color:#895747;background:transparent}
+.mkw .mkw-report-product-link:focus-visible{outline:2px solid #895747;outline-offset:4px}
+.mzj-modal-card.mkw-report-product-preview{width:min(850px,calc(100vw - 28px));max-width:850px;max-height:92dvh}
+.mkw-report-product-ids{display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap;padding:12px;margin-bottom:14px;background:#f3e8dc;border-radius:10px;color:#4a211c;font-size:13px}
+.mkw-report-product-ids span{display:flex;align-items:center;gap:8px}
+.mkw-report-product-preview .mkp-media-stage{height:min(60vh,580px)}
+
 .mkw-plan-report-copy { min-width:160px; max-width:250px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:1.8; font-size:12px; font-weight:500; direction:rtl; }
 .mkw-plan-report-link { display:inline-block; white-space:nowrap; color:var(--brand); text-decoration:underline; text-underline-offset:3px; }
 .mkw-plan-report .mkw-plan-history { min-width:0; }

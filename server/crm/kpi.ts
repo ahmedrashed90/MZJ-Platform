@@ -197,21 +197,10 @@ async function resolveKpiAccess(sql: ReturnType<typeof getSql>, user: any) {
   };
 }
 
-export default async function handler(request: VercelRequest, response: VercelResponse) {
-  const user = await requireCrmUser(request, response);
-  if (!user) return;
-  const sql = getSql();
+/** Canonical read path for the KPI table and the read-only representative report. */
+export async function readKpiEvaluationData(sql: ReturnType<typeof getSql>, user: NonNullable<Awaited<ReturnType<typeof requireCrmUser>>>, from: string, to: string, agent: string, branch: string) {
   const scope = userScope(user);
-  const permissions = await resolveKpiAccess(sql, user);
   const kpiScopeAll = !scope.branchRestricted && (scope.all || hasPermission(user, "crm.kpi.rate_all"));
-  // Sales-department lateral selection is equivalent to requiring primary_department.code in ('cash_sales','finance_sales'), while still finding a valid sales department when another CRM department is marked primary.
-
-  if (request.method === "GET") {
-    const from = clean(request.query.from);
-    const to = clean(request.query.to);
-    const agent = clean(request.query.agent);
-    const branch = clean(request.query.branch);
-
     const rows = await sql<any[]>`
       select
         e.*,
@@ -305,6 +294,26 @@ export default async function handler(request: VercelRequest, response: VercelRe
         and (${kpiScopeAll}::boolean or not ${scope.branchRestricted}::boolean or primary_branch.code=any(${scope.branchCodes}::text[]))
       order by primary_branch.sort_order,u.full_name
     `;
+
+  return { rows, agents };
+}
+
+export default async function handler(request: VercelRequest, response: VercelResponse) {
+  const user = await requireCrmUser(request, response);
+  if (!user) return;
+  const sql = getSql();
+  const scope = userScope(user);
+  const permissions = await resolveKpiAccess(sql, user);
+  const kpiScopeAll = !scope.branchRestricted && (scope.all || hasPermission(user, "crm.kpi.rate_all"));
+  // Sales-department lateral selection is equivalent to requiring primary_department.code in ('cash_sales','finance_sales'), while still finding a valid sales department when another CRM department is marked primary.
+
+  if (request.method === "GET") {
+    const from = clean(request.query.from);
+    const to = clean(request.query.to);
+    const agent = clean(request.query.agent);
+    const branch = clean(request.query.branch);
+
+    const { rows, agents } = await readKpiEvaluationData(sql, user, from, to, agent, branch);
 
     return response.status(200).json({ ok: true, rows, agents, permissions });
   }

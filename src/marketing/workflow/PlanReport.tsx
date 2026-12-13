@@ -8,8 +8,9 @@ import { PlanStatusBadges, planDisplayState } from './PlanStatus';
 import { parseReviewNote } from '../../../shared/marketing-review-note-format';
 import { CampaignOverview, agendaPublicationSummary, agendaReportLinesByPlatform, campaignLinesByPlatform } from './campaignOverview';
 import { agendaPublicationRange, exportCampaignSummaryPdf, exportPlanSummaryPdf, inclusivePlanDays, planApprovalLabel } from './campaignPdfExport';
-import type { WorkPlanLine } from '../../../shared/marketing-workflow';
+import type { WorkPlanLine, WorkProduct } from '../../../shared/marketing-workflow';
 import { ProductReference } from './ProductReference';
+import { PublishMediaPreview } from './PublishMediaPreview';
 import { AgendaIdeaDateEditor } from './AgendaIdeaDateEditor';
 import { PlanProductsSection, planProductReadiness, type PlanProductsData } from './StrategyProductsTable';
 import type { CampaignPlatformGoals } from '../../../shared/marketing-campaign-goals';
@@ -28,11 +29,23 @@ type ReportData = { plan: ReportPlan; lines: WorkPlanLine[]; history: ReportHist
 
 /** Publication report for an approved agenda or campaign. The plan report is
  * read-only except for the separately permission-gated agenda idea-date editor. */
+function ReportProductPreview({line,onClose}:{line:WorkPlanLine;onClose:()=>void}){
+  const query=useWorkQuery<{product:WorkProduct}>('product',{id:line.product_id});
+  return <Modal open title="معاينة المنتج" onClose={onClose} level={2} className="mkw-report-product-preview">
+    <div className="mkw" dir="rtl">
+      <div className="mkw-report-product-ids"><span>رقم التاسك <b dir="ltr">{line.task_no||'—'}</b></span><span>رقم المطلوب <b dir="ltr">{line.requirement_number||'—'}</b></span></div>
+      <WorkAlert>{query.error}</WorkAlert>
+      {query.data?<PublishMediaPreview product={query.data.product} formatId={line.post_type_id} postTypeName={line.post_type_name}/>:query.loading?<Empty>جاري تحميل المنتج...</Empty>:!query.error?<Empty>لا توجد معاينة متاحة</Empty>:null}
+    </div>
+  </Modal>;
+}
+
 export function PlanReport({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged?: () => void }) {
   const query = useWorkQuery<ReportData>('plan', { id });
   // «بيانات المنتجات» for every agenda/campaign, strategy or marketing.
   const products = useWorkQuery<PlanProductsData>('plan_products', { planId: id });
   const [pdfError, setPdfError] = useState('');
+  const [previewLine,setPreviewLine]=useState<WorkPlanLine|null>(null);
   const plan = query.data?.plan;
   const lines = query.data?.lines || [];
   const displayLines = plan?.kind === 'campaign' ? campaignLinesByPlatform(lines) : agendaReportLinesByPlatform(lines);
@@ -151,7 +164,7 @@ export function PlanReport({ id, onClose, onChanged }: { id: string; onClose: ()
               <tr className="mkw-platform-row-heading" key={`platform-${index}`}><th scope="rowgroup" colSpan={11}>{line.platform_name || 'منصة غير محددة'}</th></tr>}
               <tr key={line.id}>
               <td>{showDate(line.scheduled_on)}{line.strategy_funding_on && <small className="mkw-muted" style={{ display: 'block' }}>تاريخ التمويل: {showDate(line.strategy_funding_on)}</small>}</td>
-              <td className="mkw-plan-report-product"><ProductReference title={line.idea_name} details={line}/></td>
+              <td className="mkw-plan-report-product">{isCampaign&&['publishing','published'].includes(plan.review_status)?<button type="button" className="mkw-report-product-link" onClick={()=>setPreviewLine(line)}>{line.idea_name||'—'}</button>:<ProductReference title={line.idea_name} details={line}/>}</td>
               <td className="mkw-plan-idea-cell">{line.product_idea || '—'}</td>
               <td>{line.platform_name || '—'}</td>
               <td>{(line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : '—')}</td>
@@ -169,6 +182,7 @@ export function PlanReport({ id, onClose, onChanged }: { id: string; onClose: ()
           </table></div>
         </section>
       </>}
+      {previewLine&&<ReportProductPreview line={previewLine} onClose={()=>setPreviewLine(null)}/>}
     </div>
   </Modal>;
 }

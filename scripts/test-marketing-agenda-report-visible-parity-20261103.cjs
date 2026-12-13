@@ -31,6 +31,7 @@ const stubs = {
   'react/jsx-runtime': {jsx, jsxs:jsx, Fragment:'Fragment'},
   '../../components/Modal': {Modal:'Modal'},
   './components': {Empty:'Empty', WorkAlert:'WorkAlert'},
+  './PublishMediaPreview': {PublishMediaPreview:'PublishMediaPreview'},
   './PlanStatus': {PlanStatusBadges:'PlanStatusBadges', planDisplayState: (_status, published, total) => published === total ? 'published' : 'publishing'},
   './PlanDetail': {PublicationTiming:'PublicationTiming', planStatusName: name => ({publishing:'جاري النشر',published:'تم النشر'})[name] || name},
   './AgendaIdeaDateEditor': {AgendaIdeaDateEditor: 'AgendaIdeaDateEditor'},
@@ -165,6 +166,23 @@ check('Campaign report stays unchanged: no agenda-only summary in campaign',()=>
   assert.equal(byClass(campaignView,'mkw-agenda-report-overview').length,0);
   assert.equal(byClass(campaignView,'mkw-agenda-platform-table').length,0);
   data.plan=original;
+});
+check('Approved campaign product link opens its own scoped media popup with the task and requirement IDs',()=>{
+  const original=data.plan;data.plan={...original,kind:'campaign',plan_no:'CMP-001'};
+  const slots=[];let pos=0;const calls=[];
+  const line=data.lines[0],originalLine={...line};Object.assign(line,{product_id:'product-1',task_no:'TSK-000001',requirement_number:3,post_type_id:'format-1'});
+  try {
+    const previewProduct={id:'product-1',idea_name:'product',formats:[],files:[],media_kind:'image'};
+    const local=createLoader(process.cwd(),{...stubs,react:{useState(initial){const i=pos++;if(!(i in slots))slots[i]=initial;return [slots[i],value=>{slots[i]=value}];}},'./api':{...stubs['./api'],useWorkQuery(resource,params){calls.push([resource,params]);return {data:resource==='product'?{product:previewProduct}:data,loading:false,error:''};}}});
+    const report=local('src/marketing/workflow/PlanReport.tsx').PlanReport;
+    const render=()=>{pos=0;return report({id:'campaign-1',onClose:()=>{}})};
+    const initial=render(),links=byClass(initial,'mkw-report-product-link');assert.equal(links.length,data.lines.length);links[0].props.onClick();
+    const next=render();let preview=null;traverse(next,n=>{if(n?.type?.name==='ReportProductPreview')preview=n;});assert(preview);assert.equal(preview.props.line.product_id,'product-1');
+    const modal=preview.type(preview.props);assert.equal(modal.type,'Modal');assert.equal(modal.props.level,2);assert(getText(modal).includes('TSK-000001'));assert(getText(modal).includes('رقم المطلوب'));assert(getText(modal).includes('3'));
+    let media;traverse(modal,n=>{if(n?.type==='PublishMediaPreview')media=n;});assert.equal(media.props.product,previewProduct);assert.equal(media.props.formatId,'format-1');assert(calls.some(([resource,params])=>resource==='product'&&params.id==='product-1'));
+    modal.props.onClose();let closed=false;traverse(render(),n=>{if(n?.type?.name==='ReportProductPreview')closed=true;});assert.equal(closed,false);
+    const modalSource=read('src/components/Modal.tsx'),escape=read('src/components/useEscapeToClose.ts');assert(modalSource.includes('useEscapeToClose(open, onClose)'));assert(escape.includes('event.key !== "Escape"'));assert(escape.includes('openOverlayStack.at(-1) !== id'));
+  } finally {data.plan=original;Object.assign(line,originalLine);delete line.product_id;delete line.task_no;delete line.requirement_number;delete line.post_type_id;}
 });
 check('Campaign on-screen report displays approver, Riyadh approval timestamp, and the PDF-matching funding duration',()=>{
   const original=data.plan;

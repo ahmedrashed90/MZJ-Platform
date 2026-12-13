@@ -13,8 +13,11 @@ html,body{margin:0;padding:0;background:white;color:#4a211c;font-family:Tajawal,
 .rc-campaign-detail-header{break-after:avoid;page-break-after:avoid}
 .rc-campaign-detail .rc-table-wrap,.rc-table-wrap{overflow:visible;max-height:none}
 .rc-table{min-width:0;width:100%}
-.rc-totals{grid-template-columns:repeat(4,minmax(0,1fr))}
-.rc-result-header,.rc-totals,.rc-campaign-names,.rc-print-context{break-inside:avoid}
+.rc-customer-summaries{grid-template-columns:repeat(3,minmax(0,1fr));break-inside:avoid;page-break-inside:avoid}
+.rc-customer-summary{break-inside:avoid;page-break-inside:avoid}
+.rc-result-scores{display:flex;flex-direction:row;width:auto}
+.rc-result-scores .rc-quality{width:auto;min-width:0;border-top:0;border-right:1px solid #815b50;padding-top:0}
+.rc-result-header,.rc-customer-summaries,.rc-campaign-names,.rc-print-context{break-inside:avoid}
 .rc-table thead{display:table-header-group}
 .rc-table tfoot{display:table-row-group}
 .rc-table tr{break-inside:avoid;page-break-inside:avoid}

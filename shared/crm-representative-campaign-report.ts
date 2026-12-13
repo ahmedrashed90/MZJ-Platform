@@ -1,9 +1,9 @@
 /** Same reporting identity and status rules as Marketing, with a scoped registration period. */
-import {aggregateReportCustomers,selectReportCustomers,sumStats,reportPlatformLabels,REPORT_CAMPAIGN_START,reportStartDay,type RawReportCustomer,type ReportStat} from './marketing-unified-report.js';
+import {aggregateReportCustomers,selectReportCustomers,sumStats,emptyStat,reportPlatformLabels,REPORT_CAMPAIGN_START,reportStartDay,type RawReportCustomer,type ReportStat} from './marketing-unified-report.js';
 export type RepresentativeCampaignOption={id:string;name:string;detail:string;from?:string;to?:string;linked?:boolean};
 export type RepresentativeAgent={id:string;name:string};
 export type RepresentativeOptions={ok:true;users:RepresentativeAgent[];campaigns:RepresentativeCampaignOption[];from:string;to:string};
-export type RepresentativeReport={ok:true;agent:RepresentativeAgent;from:string;to:string;campaigns:RepresentativeCampaignOption[];total:ReportStat;platforms:Array<ReportStat&{platform:string;label:string}>;quality:number|null;details:RepresentativeCampaignDetail[]};
+export type RepresentativeReport={ok:true;agent:RepresentativeAgent;from:string;to:string;campaigns:RepresentativeCampaignOption[];total:ReportStat;platforms:Array<ReportStat&{platform:string;label:string}>;quality:number|null;branchCustomers:ReportStat;marketingCustomers:ReportStat;kpiRate:number|null;details:RepresentativeCampaignDetail[]};
 export type RepresentativeCampaignDetail=RepresentativeCampaignOption & ReturnType<typeof summarizeRepresentativeCustomers>;
 export function representativeReportPeriod(from:string,to:string,today:string){
   if(!reportStartDay(from)||!reportStartDay(to)||from<REPORT_CAMPAIGN_START||to<from||to>today)throw new Error('اختر فترة صحيحة من 1 نوفمبر 2026 حتى اليوم.');
@@ -27,4 +27,21 @@ export function summarizeRepresentativeCampaigns(records:Array<{campaign:Represe
     consumed.add(c.leadId);return true;
   }))}));
   return {...summarizeRepresentativeCustomers([...winners]),details};
+}
+
+/** Exact CRM source codes. Do not include *_lead, post, or other unselected sources. */
+export const REPRESENTATIVE_MARKETING_SOURCES = ['whatsapp','installment_calculator','open_market','tiktok','instagram','facebook','website','next_erp','other_website','haraj','friend'] as const;
+const marketingSourceCodes = new Set<string>(REPRESENTATIVE_MARKETING_SOURCES);
+export function summarizeRepresentativeSources(rows:ReadonlyArray<{leadId:string;sourceCode:string|null;status:string|null}>) {
+  const branchCustomers=emptyStat(),marketingCustomers=emptyStat(),seen=new Set<string>();
+  for(const row of rows){
+    if(!row.leadId||seen.has(row.leadId))continue;
+    seen.add(row.leadId);
+    const code=String(row.sourceCode||'').trim().toLowerCase();
+    const stat=code==='branch'?branchCustomers:marketingSourceCodes.has(code)?marketingCustomers:null;
+    if(!stat)continue;
+    stat.customers++;
+    if(row.status==='تم البيع')stat.sold++;else if(row.status==='غير مؤهل')stat.unqualified++;else stat.qualified++;
+  }
+  return {branchCustomers,marketingCustomers};
 }

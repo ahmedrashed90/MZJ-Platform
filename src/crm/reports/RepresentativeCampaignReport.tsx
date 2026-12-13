@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CaretDown, ChartBar, FilePdf, MagnifyingGlass, X } from '@phosphor-icons/react';
 import { crmFetch } from '../api';
-import { REPORT_CAMPAIGN_START, qualityLevel } from '../../../shared/marketing-unified-report';
+import { REPORT_CAMPAIGN_START, qualityLevel, type ReportStat } from '../../../shared/marketing-unified-report';
 import { representativeReportPeriod, type RepresentativeOptions, type RepresentativeReport } from '../../../shared/crm-representative-campaign-report';
 import { printRepresentativeReport } from './printRepresentativeReport';
 import './representativeCampaignReport.css';
@@ -10,6 +10,15 @@ const API='/api/crm/representative-campaign-report';
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const number=(n:number)=>n.toLocaleString('en-US');
 
+
+function CustomerSummary({title,stat}:{title:string;stat:ReportStat}){
+  return <section className="rc-customer-summary"><h4>{title}</h4><dl>
+    <div><dt>إجمالي العملاء</dt><dd>{number(stat.customers)}</dd></div>
+    <div><dt>غير مؤهل</dt><dd>{number(stat.unqualified)}</dd></div>
+    <div><dt>مؤهل</dt><dd>{number(stat.qualified)}</dd></div>
+    <div><dt>تم البيع</dt><dd className="rc-sold">{number(stat.sold)}</dd></div>
+  </dl></section>;
+}
 
 export function RepresentativeCampaignReport(){
   const [from,setFrom]=useState(REPORT_CAMPAIGN_START),[to,setTo]=useState(today),[agent,setAgent]=useState('');
@@ -43,7 +52,7 @@ export function RepresentativeCampaignReport(){
   // campaign edits until the picker closes; date and representative changes
   // refresh automatically. Abort superseded requests and ignore stale replies.
   const targets=selected.filter(id=>campaigns.some(c=>c.id===id));
-  const targetQuery=currentOptions&&!optionsLoading&&targets.length
+  const targetQuery=currentOptions&&!optionsLoading
     ? (targets.length===campaigns.length?'all':JSON.stringify(targets)) : '';
   useEffect(()=>{
     if(!targetQuery||!agent||picker){setLoading(false);return;}
@@ -74,13 +83,12 @@ export function RepresentativeCampaignReport(){
     {(optionsLoading||loading)&&<p role="status" className="rc-loading">{optionsLoading?'جاري تحميل الحملات…':'جاري إعداد تقرير المندوب…'}</p>}
     {!error&&!optionsLoading&&currentOptions&&!campaigns.length&&<p className="rc-empty">لا توجد حملات معتمدة تتداخل فترة تمويلها مع الفترة المحددة.</p>}
     {report&&<div ref={printRef} className="rc-result">
-      <header className="rc-result-header"><div><small>تقرير المندوب</small><h3>{report.agent.name}</h3><p dir="ltr">{report.from} — {report.to}</p></div><div className="rc-quality"><span>نسبة جودة المندوب</span><strong>{report.quality===null?'—':`${report.quality.toFixed(1)}%`}</strong><small>{qualityLevel(report.quality)}</small></div></header>
+      <header className="rc-result-header"><div><small>تقرير المندوب</small><h3>{report.agent.name}</h3><p dir="ltr">{report.from} — {report.to}</p></div><div className="rc-result-scores"><div className="rc-quality"><span>نسبة KPI</span><strong>{report.kpiRate==null?'—':`${report.kpiRate}%`}</strong></div><div className="rc-quality"><span>نسبة جودة المندوب</span><strong>{report.quality===null?'—':`${report.quality.toFixed(1)}%`}</strong><small>{qualityLevel(report.quality)}</small></div></div></header>
       <div className="rc-campaign-names"><span>{report.campaigns.length} حملة إعلانية مختارة</span></div>
-      <h4>إجمالي جميع الحملات</h4><div className="rc-totals">
-        <div><span>إجمالي العملاء خلال الفترة</span><strong>{number(report.total.customers)}</strong></div>
-        <div><span>عدد العملاء - غير مؤهل</span><strong>{number(report.total.unqualified)}</strong></div>
-        <div><span>عدد العملاء - مؤهل</span><strong>{number(report.total.qualified)}</strong></div>
-        <div><span>عدد العملاء - تم البيع</span><strong className="rc-sold">{number(report.total.sold)}</strong></div>
+      <div className="rc-customer-summaries">
+        <CustomerSummary title="عملاء خلال الفرع" stat={report.branchCustomers}/>
+        <CustomerSummary title="عملاء التسويق" stat={report.marketingCustomers}/>
+        <CustomerSummary title="عملاء الحملات" stat={report.total}/>
       </div>
       <h4>تفاصيل الحملات</h4>
       {report.details.map(c=><section key={c.id} className="rc-campaign-detail">
@@ -89,7 +97,7 @@ export function RepresentativeCampaignReport(){
           {c.platforms.length?c.platforms.map(p=><tr key={p.platform} data-platform={p.platform}><th scope="row"><span className="rc-platform-dot"/>{p.label}</th><td>{number(p.customers)}</td><td>{number(p.unqualified)}</td><td>{number(p.qualified)}</td><td className="rc-sold">{number(p.sold)}</td></tr>):<tr><td colSpan={5}>لا توجد نتائج للمندوب في هذه الحملة خلال الفترة المحددة.</td></tr>}
         </tbody><tfoot><tr><th scope="row">إجمالي الحملة</th><td>{number(c.total.customers)}</td><td>{number(c.total.unqualified)}</td><td>{number(c.total.qualified)}</td><td>{number(c.total.sold)}</td></tr></tfoot></table></div>
       </section>)}
-      <p className="rc-note">نسبة جودة المندوب = تم البيع ÷ إجمالي العملاء خلال الفترة × 100. تُحتسب فترة تسجيل العميل داخل الفترة المشتركة بين تاريخ التقرير وفترة تمويل كل حملة. الحالة والمندوب حسب بيانات CRM الحالية. المؤهل يشمل كل الحالات باستثناء غير مؤهل وتم البيع. لا يتكرر العميل بين الحملات المحددة.</p>
+      <p className="rc-note">نسبة جودة المندوب = تم البيع ÷ إجمالي العملاء خلال الفترة × 100. تُحتسب فترة تسجيل العميل داخل الفترة المشتركة بين تاريخ التقرير وفترة تمويل كل حملة. الحالة والمندوب حسب بيانات CRM الحالية. المؤهل يشمل كل الحالات باستثناء غير مؤهل وتم البيع. لا يتكرر العميل بين الحملات المحددة. ملخصا الفرع والتسويق مستقلان عن الحملات ويعتمدان على مصدر العميل المسجل خلال كامل الفترة.</p>
     </div>}
   </section>;
 }
