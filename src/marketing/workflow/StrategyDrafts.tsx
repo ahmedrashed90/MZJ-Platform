@@ -264,7 +264,6 @@ export function StrategyDraftEditor({ id, onClose, onChanged }: { id: string; on
     <div className="mkw mkw-strategy-draft-editor">
       {!draft ? <Empty>{query.loading ? W.loading : query.error || W.noData}</Empty> : <>
         {!!draft.revisionNote && <section className="mkw-plan-review-note" aria-label="ملاحظة المراجع"><strong>مطلوب تعديل</strong><p style={{ whiteSpace: 'pre-wrap' }}>{draft.revisionNote}</p></section>}
-        <LifecycleTimeline entries={draft.timeline || []} />
         <section className="mkw-sd-hero">
           <div className="mkw-sd-hero-title">
             <span className="mkw-code">{draft.planNo || 'الكود يُحدد عند الإرسال للمراجعة'}</span>
@@ -404,6 +403,7 @@ export function StrategyDraftEditor({ id, onClose, onChanged }: { id: string; on
           </section>
         </div>
 
+        <LifecycleTimeline entries={draft.timeline || []} />
       </>}
     </div>
   </Modal>;

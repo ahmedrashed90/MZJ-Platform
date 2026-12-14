@@ -196,7 +196,6 @@ export function PlanDetail({ id, onClose, onChanged, onOpenDraft }: { id: string
         <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(current => !current)}>{editing ? 'إلغاء تعديل المنتجات' : 'تعديل المنتجات والجدول'}</button>
         {plan!.review_status === 'in_progress' && <button type="button" className="primary" disabled={busy || editing} onClick={() => void review('submitted')}>إرسال للمراجعة</button>}
       </div>}
-      <LifecycleTimeline entries={query.data.timeline || []} open={editing || plan!.review_status === 'revision'} />
       {editing && plan!.canEdit ? <section className="mkw-plan-edit-lines"><div className="mkw-table-wrap"><table><thead><tr><th>التاريخ</th><th>المنتج</th><th>الفكرة (فكرة المطلوب)</th><th>المنصة ونوع النشر</th>{plan!.kind === 'campaign' && <th>الميزانية</th>}<th>حذف</th></tr></thead><tbody>
         {rows.map((row, index) => { const product = products.find(item => item.id === row.productId); const types = meta?.postTypes.filter(type => product && availablePlanPostTypes(meta.postTypes, product.media_kind, type.platform_id, row.date).some(format => format.id === type.id)) || [];
           return <tr key={row.id || `new-${index}`}><td><input type="date" value={row.date} onChange={e => changeRow(index, { date: e.target.value })} /></td>
@@ -211,6 +210,7 @@ export function PlanDetail({ id, onClose, onChanged, onOpenDraft }: { id: string
         <td>{showDate(line.scheduled_on)}</td><td>{showDate(line.published_on)}</td><td><ProductReference title={line.idea_name} details={line}/></td><td className="mkw-plan-idea-cell">{line.product_idea || '—'}</td><td>{line.platform_name || '—'}</td><td>{(line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : '—')}</td>{plan!.kind === 'campaign' && <td className="mkw-budget-value">{Number(line.budget_amount || 0).toLocaleString('ar-SA-u-nu-latn', { minimumFractionDigits: 2 })}</td>}<td><PublicationTiming line={line} /></td><td>{line.published_ready ? 'تم النشر' : planStatusName(plan!.status)}</td>
         <td>{line.effective_post_url ? <a href={line.effective_post_url} target="_blank" rel="noopener noreferrer">فتح المنشور</a> : 'لم يُنشر بعد'}</td>
       </tr>)}</tbody></table></div></section>
+      <LifecycleTimeline entries={query.data.timeline || []} open={editing || plan!.review_status === 'revision'} />
     </>}
   </div></Modal>;
 }
