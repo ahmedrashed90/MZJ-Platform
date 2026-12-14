@@ -86,8 +86,8 @@ check('Export button is offered both in report and campaign preparation',()=>{
   assert.match(dashboard,/تصدير PDF — ملخص الحملة/);assert.match(report,/تصدير PDF — ملخص الحملة/);
 });
 check('Preparation chooser and individual post editor both display in full screen',()=>{
-  assert.match(dashboard,/className="mkw-fullscreen mkw-publishing-chooser-fullscreen"/);
-  assert.match(prep,/className="mkw-fullscreen mkw-preparation-fullscreen"/);
+  assert.match(dashboard,/className="mkw-fullscreen mkw-publishing-chooser-fullscreen mzp-workspace"/);
+  assert.match(prep,/className="mkw-fullscreen mkw-preparation-fullscreen mzp-workspace"/);
   assert.match(read('src/marketing/workflow/workflow.css'),/\.mzj-modal-card\.mkw-fullscreen/);
 });
 check('Campaign creator information is available on both report and preparation export',()=>{

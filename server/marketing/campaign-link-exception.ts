@@ -33,7 +33,9 @@ export async function recordCampaignLinkExceptions(tx:any,user:SessionUser,reaso
       values(${user.id}::uuid,'marketing',${ACTION},'marketing_work_plan_item',${row.id},${tx.json({planId,...identity,linkedOn:row.linked_on,plannedOn,reason,actorName:user.fullName})})`;
     excused.push(row.id);
   }
-  if(!excused.length)throw new Error('لا يوجد منشور متأخر ضمن المنشورات الجاهزة المحددة لتطبيق الاستثناء. ألغِ الاستثناء لإتمام الربط العادي.');
+  // A concurrently refreshed first-link date can leave no late lines. A valid
+  // link still succeeds, without an audit entry or invented exception.
+  // Administrator authorization and nonempty reason are checked before writes.
   return excused;
 }
 /** Audit entries are scoped to the exact saved ad campaign and its original link

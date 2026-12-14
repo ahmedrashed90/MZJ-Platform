@@ -3,7 +3,7 @@ import { campaignPreparationLines, hasCompleteCampaignLink } from '../../../shar
 import { classifyWorkPublicationTiming, saudiCalendarDay } from '../../../shared/marketing-publication-timing';
 import { sortProductsByPublishDate } from './strategyProductOrder';
 import { campaignLinkBatch } from './campaignLinkBatch';
-import { CalendarBlank, CaretLeft, CaretRight, CheckCircle, FolderOpen, LinkSimple, MagnifyingGlass, PaperPlaneTilt, Trash, WarningCircle } from '@phosphor-icons/react';
+import { CalendarBlank, CaretDown, CaretLeft, CaretRight, CheckCircle, FolderOpen, LinkSimple, MagnifyingGlass, PaperPlaneTilt, Trash, WarningCircle, Stack, ShieldCheck, ArrowsClockwise, ImageSquare } from '@phosphor-icons/react';
 import { Modal } from '../../components/Modal';
 import { Empty, Readiness, Status, W, WorkAlert } from './components';
 import { showDate, useWorkQuery, workGet, workPost } from './api';
@@ -16,6 +16,7 @@ import { PlanExecutorDates } from './PlanExecutorDates';
 import { TaskDetail, RatingStars } from './TaskDetail';
 import { groupDraftIdeas, ideaTaskCategory } from './strategyIdeaCategories';
 import './strategyDrafts.css';
+import { PublishingPlatformIcon, PublishingProductLabel } from './PublishingWorkspace';
 
 /** Strategy flow (second flow). Native agenda/campaign screens are unchanged;
  * these components only render drafts created from «إنشاء التكليفات». */
@@ -442,6 +443,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
   const [search,setSearch]=useState(''),[selectedKey,setSelectedKey]=useState('');
   const [platformFilter,setPlatformFilter]=useState('all'),[accountFilter,setAccountFilter]=useState('all');
   const [visibleCount,setVisibleCount]=useState(25);
+  const [campaignListOpen,setCampaignListOpen]=useState(true);
   const [lineIds,setLineIds]=useState<string[]>([]);
   const [adGroupsLoading,setAdGroupsLoading]=useState(false),[adGroupsError,setAdGroupsError]=useState('');
   const [groupByLine,setGroupByLine]=useState<Record<string,string>>({});
@@ -488,7 +490,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
   const visibleLines=campaignPreparationLines(selected?lines.filter(line=>adapterFor(line)===selected.platform):lines.filter(line=>platformFilter==='all'||adapterFor(line)===platformFilter),isLinked);
   const linkedLines=visibleLines.filter(isLinked),pendingLines=visibleLines.filter(line=>!isLinked(line));
   function chooseCampaign(row:PublishCatalogCampaign|null){
-    setSelectedKey(row?.key||'');setDetails(null);setGroupByLine({});setCreativeByLine({});setBulkGroupId('');
+    setSelectedKey(row?.key||'');setCampaignListOpen(!row);setDetails(null);setGroupByLine({});setCreativeByLine({});setBulkGroupId('');
     setAdGroupsError('');setPreview(null);setPreviewError('');setMessage('');setError('');setRefreshError('');
     setExceptTiming(false);setExceptionReason('');
     const platformLines=row?lines.filter(line=>adapterFor(line)===row.platform):[];
@@ -528,7 +530,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     if(!selected||previewLoadingKey)return;
     const key=selected.key;setPreviewLoadingKey(key);setPreviewError('');
     try{
-      const payload=await marketingFetch<{ads:CampaignAdDetail[]}>('/api/marketing/direct-publish',{method:'POST',body:JSON.stringify({action:'ads_details',provider:selected.platform==='google'?'youtube':selected.platform,adAccountId:selected.accountId,campaignId:selected.campaignId,datePreset:'last_30d'})});
+      const payload=await marketingFetch<{ads:CampaignAdDetail[]}>('/api/marketing/direct-publish',{method:'POST',body:JSON.stringify({action:'ads_details',provider:selected.platform==='google'?'youtube':selected.platform,adAccountId:selected.accountId,campaignId:selected.campaignId,datePreset:selected.platform==='snapchat'?'last_90d':'last_30d',forceRefresh:true})});
       setPreview({key,ads:payload.ads||[]});
       // ads_details may add verified identities to the catalog. Re-read without
       // clearing any selected posts, groups, or creatives.
@@ -545,7 +547,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
       const updated=await workPost<PublishCatalogDetails>('refresh_snapchat_link_catalog',{accountId:selected.accountId,campaignId:selected.campaignId});
       setDetails(current=>current&&current.platform===updated.platform&&current.accountId===updated.accountId&&current.campaignId===updated.campaignId?updated:current);
       if(updated.groups.length===1){const group=updated.groups[0].groupId;setBulkGroupId(current=>current||group);setGroupByLine(current=>({...current,...Object.fromEntries(lineIds.filter(id=>!current[id]).map(id=>[id,group]))}));}
-      if(!updated.ads.length)setRefreshError('تم التحديث ولكن لم يرجع المصدر أي إعلان موثق. تحقق من اتصال الحساب الإعلاني.');
+      if(!updated.ads.length)setRefreshError('تم التحديث ولكن لم يرجع المصدر أي إعلان موثق. راجع حالة مصدر بيانات سناب أدناه.');
     }catch(failure){setRefreshError(failure instanceof Error?failure.message:'تعذر تحديث معرفات سناب شات');}
     finally{setRefreshingKey('');}
   }
@@ -559,6 +561,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     lineIds,groupByLine,creativeByLine,groups:adGroups,ads:creativeChoices
   });
   const readyCount=lineAssignments.length;
+  const readyIds=new Set(lineAssignments.map(item=>item.lineId));
   const lateReadyCount=visibleLines.filter(line=>lineAssignments.some(item=>item.lineId===line.id)&&isLateLink(line)).length;
   const pendingReasons=[missingGroupCount?`بدون مجموعة صحيحة: ${missingGroupCount}`:'',
     missingCreativeCount?`بدون كرييتيف صحيح: ${missingCreativeCount}`:''].filter(Boolean).join(' · ');
@@ -573,12 +576,13 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     if(!sharedAdsReady){setError('يلزم تحديث قاعدة بيانات التسويق إلى schema-28 للسماح بربط الإعلان بأكثر من منشور.');return;}
     if(lineIds.some(lineId=>!visibleLines.some(line=>line.id===lineId))){setError('راجع منصة المنشورات المختارة.');return;}
     if(!readyCount){setError(`لا توجد منشورات جاهزة للربط. ${pendingReasons || 'اختر المجموعة والإعلان الصحيح لكل منشور.'}`);return;}
-    if(exceptTiming&&(!canExceptTiming||!lateReadyCount||exceptionReason.trim().length<5)){setError('حدد منشورًا متأخرًا جاهزًا واكتب سبب الاستثناء (5 أحرف على الأقل).');return;}
+    const useTimingException=canExceptTiming&&exceptTiming&&lateReadyCount>0;
+    if(useTimingException&&exceptionReason.trim().length<5){setError('اكتب سبب الاستثناء (5 أحرف على الأقل).');return;}
     const batchLineIds=lineAssignments.map(item=>item.lineId);
     setBusy(true);setError('');setMessage('');
     try{
       const action=lines[0]?.strategy_draft_id?'strategy_link_campaign':'save_prep_campaign_link';
-      const result=await workPost<{ok:boolean;excusedLineIds?:string[]}>(action,{planId:lines[0].plan_id,lineIds:batchLineIds,lineAssignments,platform:selected.platform,accountId:selected.accountId,campaignId:selected.campaignId,...(exceptTiming?{timingExceptionReason:exceptionReason.trim()}:{})});
+      const result=await workPost<{ok:boolean;excusedLineIds?:string[]}>(action,{planId:lines[0].plan_id,lineIds:batchLineIds,lineAssignments,platform:selected.platform,accountId:selected.accountId,campaignId:selected.campaignId,...(useTimingException?{timingExceptionReason:exceptionReason.trim()}:{})});
       setSavedExceptions(current=>{const next={...current};for(const id of batchLineIds){const prior=previousLinkFor(lines.find(line=>line.id===id)!);if(prior?.platform!==selected.platform||prior?.accountId!==selected.accountId||prior?.campaignId!==selected.campaignId)delete next[id];}for(const id of result?.excusedLineIds||[])next[id]=exceptionReason.trim();return next;});
       setSavedByLine(current=>({...current,...Object.fromEntries(lineAssignments.map(item=>{
         const ad=creativeChoices.find(ad=>ad.adId===item.adId&&ad.groupId===item.adGroupId)!;
@@ -593,10 +597,11 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     }catch(failure){setError(failure instanceof Error?failure.message:W.invalid);}
     finally{setBusy(false);}
   }
-  return <Modal open level={1} title={singlePlatform ? `ربط الحملة بالنشر المباشر — ${platformLabel}` : 'ربط الحملة بالنشر المباشر'} onClose={onClose} className="mkw-fullscreen mkw-strategy-link-modal">
-    <div className="mkw mkw-strategy-link">
+  return <Modal open level={1} title={singlePlatform ? `ربط الحملة بالنشر المباشر — ${platformLabel}` : 'ربط الحملة بالنشر المباشر'} onClose={onClose} className="mkw-fullscreen mkw-strategy-link-modal mzp-workspace">
+    <div className="mkw mkw-strategy-link mzp-link-workspace">
       <WorkAlert>{error}</WorkAlert><WorkAlert success>{message}</WorkAlert>
-      <p className="mkw-muted">اختَر الحملة أولًا، ثم المجموعة الإعلانية المناسبة، وبعدها اربطها بكل منشور. الحملات مأخوذة من «النشر المباشر — المرجع الإعلاني المتزامن»{singlePlatform ? ` الخاصة بمنصة ${platformLabel}` : ''}. يوم الربط يُقارن بتاريخ النشر المخطط: في نفس اليوم أو قبله = نشر في الموعد، بعده = تأخر في النشر.</p>
+      <div className="mzp-link-steps"><span className="is-current"><span>1</span>اختيار الحملة</span><span className={selected?'is-current':''}><span>2</span>المجموعة والكرييتيف</span><span className={readyCount?'is-current':''}><span>3</span>ربط المنشورات</span></div>
+      <p className="mkw-muted mzp-link-instructions">اختَر الحملة أولًا، ثم المجموعة الإعلانية المناسبة، وبعدها اربطها بكل منشور. الحملات مأخوذة من «النشر المباشر — المرجع الإعلاني المتزامن»{singlePlatform ? ` الخاصة بمنصة ${platformLabel}` : ''}. يوم الربط يُقارن بتاريخ النشر المخطط: في نفس اليوم أو قبله = نشر في الموعد، بعده = تأخر في النشر.</p>
       <div className="mkw-campaign-quick-filters">
         {!singlePlatform&&platforms.length>1?<select aria-label="منصة الحملة" value={platformFilter} disabled={busy||!!refreshingKey||!!previewLoadingKey} onChange={event=>{chooseCampaign(null);setPlatformFilter(event.target.value);setAccountFilter('all')}}>
           <option value="all">كل المنصات</option>{platforms.map(code=><option key={code} value={code}>{available.find(row=>row.platform===code)?.platformName||code}</option>)}
@@ -606,11 +611,11 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
         </select>:null}
         <label className="mkw-search"><MagnifyingGlass size={17}/><input type="search" placeholder="ابحث باسم الحملة..." value={search} onChange={event => setSearch(event.target.value)}/></label>
       </div>
-      {selected?<p className="mkw-campaign-current-choice"><strong>الحملة المختارة:</strong> {selected.campaignName} <small>{selected.platformName} · {selected.accountName} · <bdi dir="ltr">{selected.campaignId}</bdi></small></p>:null}
+      {selected?<div className="mkw-campaign-current-choice"><PublishingPlatformIcon code={selected.platform}/><div><small>الحملة المختارة</small><strong>{selected.campaignName}</strong><small>{selected.platformName} · {selected.accountName} · <bdi dir="ltr">{selected.campaignId}</bdi></small></div><button type="button" className="secondary" onClick={()=>setCampaignListOpen(v=>!v)} aria-expanded={campaignListOpen}><CaretDown size={16}/>{campaignListOpen?'طي الحملات':'تغيير الحملة'}</button></div>:null}
       <p className="mkw-muted">{rows.length} حملة مطابقة · آخر المعرفات المحفوظة من المزامنة التلقائية، دون فلتر فترة التقارير.</p>
-      <div className="mkw-actions"><button type="button" className="secondary" disabled={loading||busy||!!refreshingKey||!!previewLoadingKey} onClick={()=>setReloadKey(n=>n+1)}>إعادة قراءة المرجع الإعلاني</button></div>
+      <div className="mkw-actions"><button type="button" className="secondary" disabled={loading||busy||!!refreshingKey||!!previewLoadingKey} onClick={()=>setReloadKey(n=>n+1)}><ArrowsClockwise size={17}/>إعادة قراءة المرجع الإعلاني</button></div>
       {!platformCodes.length?<WorkAlert>لا توجد منصة مدعومة ضمن المنشورات المحددة.</WorkAlert>:null}
-      {loading ? <Empty>جاري قراءة مرجع النشر المباشر…</Empty> : <div className="mkw-strategy-link-list" role="radiogroup" aria-label="حملات النشر المباشر">
+      {loading ? <Empty>جاري قراءة مرجع النشر المباشر…</Empty> : campaignListOpen && <div className="mkw-strategy-link-list" role="radiogroup" aria-label="حملات النشر المباشر">
         {rows.slice(0,visibleCount).map(row => <label key={row.key} className={row.key === selectedKey ? 'is-checked' : ''}>
           <input type="radio" name="strategy-campaign" checked={row.key === selectedKey} disabled={busy||loading||!!refreshingKey||!!previewLoadingKey} onChange={() => chooseCampaign(row)}/>
           <span className="mkw-strategy-campaign-card-main"><strong>{row.campaignName}</strong><small>{row.platformName} · {row.accountName}</small><small>معرّف الحملة: <bdi dir="ltr">{row.campaignId}</bdi>{row.objective?` · ${row.objective}`:''}</small></span>
@@ -618,28 +623,28 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
         </label>)}
         {!rows.length && <Empty>{singlePlatform ? `لا توجد حملات لمنصة ${platformLabel} في مرجع النشر المباشر.` : 'لا توجد حملات في مرجع النشر المباشر.'}</Empty>}
       </div>}
-      {rows.length>visibleCount?<button type="button" className="secondary mkw-campaign-show-more" onClick={()=>setVisibleCount(count=>count+25)}>
+      {campaignListOpen&&rows.length>visibleCount?<button type="button" className="secondary mkw-campaign-show-more" onClick={()=>setVisibleCount(count=>count+25)}>
         عرض {Math.min(25,rows.length-visibleCount)} حملة إضافية
       </button>:null}
       {selected?<section className="mkw-campaign-adgroups-panel">
         <div className="mkw-campaign-adgroups-head"><div><strong>مجموعات الإعلانات داخل الحملة</strong><small>{selected.campaignName} · اختر المجموعة ثم الكرييتيف الخاص بكل بوست من الإعلانات الموجودة داخلها.</small></div><span>{adGroups.length} مجموعة</span></div>
         {adGroupsLoading?<Empty>جاري تحميل مجموعات الإعلانات من المرجع…</Empty>:null}
         {adGroupsError?<WorkAlert>{adGroupsError}</WorkAlert>:null}
-        {selected.platform==='snapchat'&&<div className="mkw-actions"><button type="button" className="secondary" disabled={!!refreshingKey||busy||adGroupsLoading||!!previewLoadingKey} onClick={()=>void refreshSnapchatIdentities()}>{refreshingKey?'جاري تحديث معرفات سناب شات…':'تحديث المجموعات والإعلانات من سناب شات'}</button></div>}
+        {selected.platform==='snapchat'&&<div className="mkw-actions"><button type="button" className="secondary" disabled={!!refreshingKey||busy||adGroupsLoading||!!previewLoadingKey} onClick={()=>void refreshSnapchatIdentities()}><ArrowsClockwise size={17}/>{refreshingKey?'جاري تحديث معرفات سناب شات…':'تحديث المجموعات والإعلانات من سناب شات'}</button></div>}
         {refreshError&&<WorkAlert>{refreshError}</WorkAlert>}
         {activeDetails&&!adGroupsSchemaReady&&!adGroupsLoading?<WorkAlert>يلزم تحديث قاعدة بيانات التسويق إلى schema-25 من لوحة الإدارة قبل حفظ ربط المجموعات الإعلانية.</WorkAlert>:null}
         {activeDetails&&!creativeSchemaReady&&!adGroupsLoading?<WorkAlert>يلزم تحديث قاعدة بيانات التسويق إلى schema-26 قبل حفظ ربط الكرييتيف بالبوست.</WorkAlert>:null}
         {activeDetails&&creativeSchemaReady&&!sharedAdsReady&&!adGroupsLoading?<WorkAlert>يلزم تحديث قاعدة بيانات التسويق إلى schema-28 للسماح بربط الإعلان بأكثر من منشور.</WorkAlert>:null}
         {!adGroupsLoading&&!adGroupsError&&!adGroups.length?<WorkAlert>لا توجد مجموعات إعلانية بمعرّفات موثقة لهذه الحملة؛ لن يتم حفظ ربط غير موثق.</WorkAlert>:null}
         {adGroupsWarnings.map((warning,index)=><small className="mkw-muted" key={`${warning}-${index}`}>{warning}</small>)}
-        {!!adGroups.length&&<>
-          <div className="mkw-campaign-adgroups-grid">{adGroups.map(group=><button type="button" key={group.groupId}
+        {!!adGroups.length&&<div className="mzp-ad-choose-grid">
+          <div className="mzp-ad-groups"><div className="mkw-campaign-adgroups-grid">{adGroups.map(group=><button type="button" key={group.groupId}
             className={`mkw-campaign-adgroup-card ${bulkGroupId===group.groupId?'is-selected':''}`} disabled={busy||loading} onClick={()=>setBulkGroupId(group.groupId)}>
-            <strong>{group.groupName}</strong><small>معرّف المجموعة: <bdi dir="ltr">{group.groupId}</bdi></small>{group.status&&<span>{group.status}</span>}
+            <strong><Stack size={17}/>{group.groupName}</strong><small>معرّف المجموعة: <bdi dir="ltr">{group.groupId}</bdi></small>{group.status&&<span>{group.status}</span>}
           </button>)}</div>
           <div className="mkw-campaign-adgroups-apply"><label>المجموعة المختارة<select value={bulkGroupId} disabled={busy||loading} onChange={event=>setBulkGroupId(event.target.value)}><option value="">اختر مجموعة إعلانية</option>{adGroups.map(group=><option key={group.groupId} value={group.groupId}>{group.groupName} · {group.groupId}</option>)}</select></label>
             <button type="button" className="secondary" disabled={busy||loading||!!refreshingKey||!selectedGroup||!lineIds.length} onClick={applyGroupToSelected}>تطبيق على {lineIds.length} منشور محدد</button>
-          </div>
+          </div></div>
           {bulkGroupId?<div className="mkw-campaign-creatives-panel">
             <div className="mkw-campaign-adgroups-head"><div><strong>الكرييتيف داخل المجموعة المحددة</strong>
               <small>{selectedGroup?.groupName} · كل بطاقة تمثل إعلانًا حقيقيًا من المنصة، وليس ملفًا مخزنًا في MZJ.</small></div>
@@ -648,20 +653,23 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
             {previewError?<WorkAlert>{previewError} — الربط بالمعرفات متاح دون المعاينة.</WorkAlert>:null}
             {!selectedGroupCreatives.length&&!refreshingKey?<WorkAlert>لا توجد إعلانات موثقة قابلة للربط داخل هذه المجموعة. {selected.platform==='snapchat'?'حدّث معرفات سناب شات من الزر أعلاه.':''}</WorkAlert>:null}
             <div className="mkw-campaign-creatives-grid">{selectedGroupCreatives.map(ad=><button key={ad.adId} type="button" disabled={busy||loading}
-              className={`mkw-campaign-creative-card ${lineIds.length===1&&creativeByLine[lineIds[0]]===ad.adId?'is-selected':''}`}
-              onClick={()=>{if(lineIds.length!==1){setError('حدد بوستًا واحدًا لاختيار الكرييتيف من البطاقة، أو استخدم القائمة بجانب كل بوست.');return;}
-                setError('');setGroupByLine(current=>({...current,[lineIds[0]]:ad.groupId}));setCreativeByLine(current=>({...current,[lineIds[0]]:ad.adId}));}}>
+              className={`mkw-campaign-creative-card ${lineIds.length>0&&lineIds.every(id=>creativeByLine[id]===ad.adId&&groupByLine[id]===ad.groupId)?'is-selected':''}`}
+              title={lineIds.length>1?`تطبيق الإعلان على ${lineIds.length} منشور محدد`:'اختيار الإعلان للمنشور المحدد'}
+              onClick={()=>{if(!lineIds.length){setError('حدد المنشورات أولًا لاختيار الكرييتيف.');return;}
+                if(lineIds.length>1&&!window.confirm(`تطبيق الإعلان «${ad.name}» على ${lineIds.length} منشور محدد؟`))return;
+                setError('');setGroupByLine(current=>({...current,...Object.fromEntries(lineIds.map(id=>[id,ad.groupId]))}));setCreativeByLine(current=>({...current,...Object.fromEntries(lineIds.map(id=>[id,ad.adId]))}));}}>
               <span className="mkw-campaign-creative-media">{ad.thumbnailUrl||ad.mediaUrls[0]
                 ? <img src={ad.thumbnailUrl||ad.mediaUrls[0]} alt={`معاينة ${ad.name}`} loading="lazy" referrerPolicy="no-referrer"/>
-                : <span>المعاينة غير متاحة</span>}{ad.kind==='video'?<em>فيديو</em>:null}</span>
+                : <span><ImageSquare size={28}/>المعاينة غير متاحة</span>}{ad.kind==='video'?<em>فيديو</em>:null}</span>
               <strong>{ad.name}</strong><small>{ad.kind==='video'?'فيديو':ad.kind==='carousel'?'كاروسيل':ad.kind==='image'?'صورة':'محتوى غير محدد'} · Ad ID: <bdi dir="ltr">{ad.adId}</bdi></small>
               {ad.variantCount>1?<small>{ad.variantCount} نسخ لنفس الإعلان</small>:null}
             </button>)}</div>
-          </div>:null}
-        </>}
+          </div>:<div className="mzp-empty-creatives"><ImageSquare size={32}/><span>اختر المجموعة الإعلانية لعرض الكرييتيفات.</span></div>}
+        </div>}
       </section>:null}
       <section className="mkw-campaign-link-lines">
         <div className="mkw-campaign-link-lines-head"><div><strong>المنشورات المطلوب ربطها</strong><small>غير المرتبطة أولًا بما فيها التواريخ القادمة. اختر المجموعة والكرييتيف الصحيح لكل منشور.</small></div><span>{lineIds.length} محدد · {readyCount} جاهز للربط · {remainingCount} يحتاج استكمال</span></div>
+        {selected&&<div className="mzp-selection-actions"><button type="button" className="secondary" disabled={busy||adGroupsLoading||!!refreshingKey} onClick={()=>{const ids=pendingLines.filter(line=>!line.strategy_product_pending).map(line=>line.id);setLineIds(ids);if(adGroups.length===1)setGroupByLine(current=>({...current,...Object.fromEntries(ids.filter(id=>!current[id]).map(id=>[id,adGroups[0].groupId]))}));}}>تحديد المنشورات المتبقية</button><button type="button" className="secondary" disabled={busy||!lineIds.length} onClick={()=>setLineIds([])}>إلغاء التحديد</button></div>}
         <div className="mkw-table-wrap"><table>
           <thead><tr><th>اختيار</th><th>الفكرة / البوست</th><th>المنصة · نوع النشر</th><th>تاريخ التمويل</th><th>المجموعة الإعلانية</th><th>الكرييتيف / الإعلان</th><th>الحالة</th></tr></thead>
           <tbody><tr className="mkw-platform-row-heading"><th colSpan={7}>المنشورات غير المرتبطة ({pendingLines.length})</th></tr>
@@ -674,8 +682,8 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
               {firstLinked&&<tr className="mkw-platform-row-heading"><th colSpan={7}><button className="secondary" type="button" onClick={()=>setShowLinked(current=>!current)} aria-expanded={showLinked}>{showLinked?'طي':'عرض'} المنشورات المرتبطة ({linkedLines.length})</button></th></tr>}
               {(!linked||showLinked||checked)&&<tr>
               <td><input type="checkbox" aria-label={`اختيار ${line.idea_name}`} checked={checked} disabled={!selected||busy||loading||adGroupsLoading||!!refreshingKey||!!line.strategy_product_pending} onChange={event => {if(event.target.checked&&adGroups.length===1&&!groupByLine[line.id])setGroupByLine(current=>({...current,[line.id]:adGroups[0].groupId}));setLineIds(current => event.target.checked ? [...current, line.id] : current.filter(value => value !== line.id));}}/></td>
-              <td><strong>{line.idea_name}</strong><small className="mkw-muted" style={{display:'block'}}>{line.task_no} · {line.task_name}</small></td>
-              <td>{line.platform_name || '—'} · {(line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : '—')}</td>
+              <td><PublishingProductLabel line={line}/></td>
+              <td><span className="mzp-platform-cell"><PublishingPlatformIcon code={line.platform_code} name={line.platform_name}/>{line.platform_name || '—'}</span> · {(line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : '—')}</td>
               <td>{showDate(line.strategy_funding_on || line.scheduled_on)}{plannedDay(line)>today&&<small className="mkw-muted" style={{display:'block'}}>موعد قادم</small>}</td>
               <td><select aria-label={`المجموعة الإعلانية للبوست ${line.idea_name}`} value={groupByLine[line.id] || ''}
                 disabled={busy||loading||!checked || !selected || adGroupsLoading || !!refreshingKey || !adGroups.length}
@@ -695,7 +703,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
                   {ad.name} · {ad.kind==='video'?'فيديو':ad.kind==='image'?'صورة':ad.kind==='carousel'?'كاروسيل':'محتوى'} · {ad.adId}
                 </option>)}
               </select></td>
-              <td>{previousLink ? <span className={`mkw-publish-timing ${linked?'is-on-time':'is-pending'}`}>{linked?'مرتبطة:':'ربط غير مكتمل:'} {previousLink.campaignName}{previousLink.adGroupName ? ` · ${previousLink.adGroupName}` : ' · مجموعة غير محددة'}{previousLink.adName ? ` · ${previousLink.adName}` : ' · كرييتيف غير محدد'}</span> : <span className="mkw-publish-timing is-pending">غير مرتبطة</span>}{line.strategy_product_pending&&<small className="mkw-muted" style={{display:'block'}}>بانتظار اعتماد الملفات النهائية</small>}{exceptionFor(line)&&<small className="mkw-muted" style={{display:'block'}} title={exceptionFor(line)||undefined}>استثناء تأخر الربط</small>}</td>
+              <td>{checked&&readyIds.has(line.id)?<span className="mkw-publish-timing is-on-time"><CheckCircle size={15}/>جاهز للربط</span>:previousLink ? <span className={`mkw-publish-timing ${linked?'is-on-time':'is-pending'}`}>{linked?'مرتبطة:':'ربط غير مكتمل:'} {previousLink.campaignName}{previousLink.adGroupName ? ` · ${previousLink.adGroupName}` : ' · مجموعة غير محددة'}{previousLink.adName ? ` · ${previousLink.adName}` : ' · كرييتيف غير محدد'}</span> : <span className="mkw-publish-timing is-pending">غير مرتبطة</span>}{line.strategy_product_pending&&<small className="mkw-muted" style={{display:'block'}}>بانتظار اعتماد الملفات النهائية</small>}{exceptionFor(line)&&<small className="mkw-muted" style={{display:'block'}} title={exceptionFor(line)||undefined}>استثناء تأخر الربط</small>}</td>
             </tr>}</Fragment>;
           })}</tbody>
         </table></div>
@@ -703,16 +711,17 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
       {selected&&activeDetails&&!adGroupsLoading&&lineIds.length>0&&remainingCount>0&&<p className="mkw-muted" role="status">
         {readyCount?`سيتم ربط ${readyCount} منشور جاهز فقط، ويظل ${remainingCount} منشور محدد لاستكمال الربط.`:'لا توجد منشورات جاهزة للربط حاليًا.'} {pendingReasons}
       </p>}
+      <div className="mzp-link-footer">
       {canExceptTiming&&selected&&<section className="mkw-campaign-link-exception">
-        <strong>استثناء تأخر الربط — مدير النظام</strong>
+        <strong><ShieldCheck size={21}/>استثناء تأخر الربط — مدير النظام</strong>
         <label><input type="checkbox" checked={exceptTiming} disabled={busy||!!refreshingKey} onChange={event=>setExceptTiming(event.target.checked)}/> استثناء المنشورات المتأخرة المحددة</label>
-        <small className="mkw-muted">{lateReadyCount} منشور متأخر جاهز للربط. الاستثناء لا يغير تاريخ النشر أو يوم الربط الحقيقي ولا يتجاوز التحقق من معرفات الإعلانات.</small>
-        {exceptTiming&&<label>سبب الاستثناء<textarea rows={2} maxLength={500} value={exceptionReason} disabled={busy} placeholder="مثال: تأخر المزامنة من منصة سناب شات" onChange={event=>setExceptionReason(event.target.value)}/></label>}
+        <small className="mkw-muted">{lateReadyCount} منشور متأخر جاهز للربط. {lateReadyCount?'الاستثناء لا يغير تاريخ النشر أو يوم الربط الحقيقي.':'لا يوجد تأخر محسوب حسب تاريخ الربط الأول؛ سيتم الربط العادي دون تسجيل استثناء.'} لا يتجاوز التحقق من معرفات الإعلانات.</small>
+        {exceptTiming&&lateReadyCount>0&&<label>سبب الاستثناء<textarea rows={2} maxLength={500} value={exceptionReason} disabled={busy} placeholder="مثال: تأخر المزامنة من منصة سناب شات" onChange={event=>setExceptionReason(event.target.value)}/></label>}
       </section>}
       <div className="mkw-actions">
-        <button type="button" className="primary" disabled={busy || loading || !selected || !activeDetails || !lineIds.length || adGroupsLoading || !adGroupsSchemaReady || !creativeSchemaReady || !sharedAdsReady || !adGroups.length || !!adGroupsError || !!refreshingKey || (exceptTiming&&(!lateReadyCount||exceptionReason.trim().length<5))}
+        <button type="button" className="primary" disabled={busy || loading || !selected || !activeDetails || !readyCount || adGroupsLoading || !adGroupsSchemaReady || !creativeSchemaReady || !sharedAdsReady || !adGroups.length || !!adGroupsError || !!refreshingKey || (exceptTiming&&canExceptTiming&&lateReadyCount>0&&exceptionReason.trim().length<5)}
           onClick={() => void save()}><LinkSimple size={17}/>{readyCount?`ربط ${readyCount} منشور بالحملة والمجموعة والكرييتيف`:'ربط المنشورات المحددة بالحملة والمجموعة والكرييتيف'}</button>
-      </div>
+      </div></div>
     </div>
   </Modal>;
 }

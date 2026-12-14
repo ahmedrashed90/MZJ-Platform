@@ -81,7 +81,7 @@ check('Report retains platform grouping; campaign preparation prioritizes incomp
   assert.match(dashboard, /CampaignOverview lines=\{chooserSourceLines\}/);
   assert.match(dashboard, /chooserIsCampaign\s*\?\s*campaignPreparationLines\(chooserSourceLines\)\s*:\s*preparationLinesByMissingLink\(chooserSourceLines\)/);
   assert.match(dashboard, /chooserLinked\s*=\s*chooserIsCampaign\s*\?\s*hasCompleteCampaignLink\s*:\s*hasPreparationPostLink/);
-  assert.match(dashboard, /chooserLines\.map\(\(line,\s*index\)/);
+  assert.match(dashboard, /displayedChooserLines\.map\(\(line,\s*index\)/);
   assert.match(dashboard, /group\[0\]\?\.kind === 'campaign' \|\| group\.length > 1/);
   const { preparationLinesByDate } = sourceModule('src/marketing/workflow/campaignOverview.tsx');
   const prepared = preparationLinesByDate(lines);

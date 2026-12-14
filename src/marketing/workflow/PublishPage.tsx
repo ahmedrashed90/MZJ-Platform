@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CaretDown, CheckCircle, PaperPlaneTilt } from '@phosphor-icons/react';
+import { CaretDown, CheckCircle, PaperPlaneTilt, CalendarBlank, ImageSquare, PencilSimple } from '@phosphor-icons/react';
 import { Modal } from '../../components/Modal';
 import { YouTubeOptionsFields } from '../components/YouTubeOptionsFields';
 import { marketingFetch, marketingQuery } from '../api';
@@ -9,6 +9,7 @@ import { fileUrl, showDate, useWorkQuery, workPost } from './api';
 import { AgendaSyncButton } from './AgendaSyncButton';
 import { ProductReference } from './ProductReference';
 import { PublishMediaPreview } from './PublishMediaPreview';
+import { PublishingPlatformIcon } from './PublishingWorkspace';
 import { publishTypeFullLabel, publishTargetFullLabel } from '../../../shared/marketing-publish-kinds';
 import type { WorkCapabilities, WorkPlanLine, WorkProduct, WorkFormat } from '../../../shared/marketing-workflow';
 import { workPlatformUsesBulkPublish, workPlatformPublishable, workManualOnlyPublish, matchingWorkflowPublishFiles, fallbackWorkPublishFiles } from '../../../shared/marketing-workflow';
@@ -158,7 +159,7 @@ export function PreparationModal({ id, onClose, onChanged, level = 0 }: { id: st
   const query = useWorkQuery<PrepData>('prep', { id });
   const [correctionNotice, setCorrectionNotice] = useState('');
   async function refresh() { await query.reload(); await onChanged(); }
-  return <Modal open level={level} title={W.prepare} onClose={onClose} className="mkw-fullscreen mkw-preparation-fullscreen"><div className="mkw mkw-preparation-full-content"><WorkAlert>{query.error}</WorkAlert><WorkAlert success>{correctionNotice}</WorkAlert>{query.data?.line.kind === 'agenda' && <AgendaSyncButton planId={query.data.line.plan_id} canSync={Boolean(query.data.capabilities.prepare)}/>}{!query.data ? <Empty>{query.loading ? W.loading : W.noData}</Empty> : <PreparationEditor key={`${query.data.line.version}:${query.data.targets.map(t => t.status).join(',')}`} data={query.data} refresh={refresh} onDateCorrected={() => setCorrectionNotice('تم حفظ تاريخ النشر المصحح وتسجيل السبب في سجل التدقيق.')} />}</div></Modal>;
+  return <Modal open level={level} title={W.prepare} onClose={onClose} className="mkw-fullscreen mkw-preparation-fullscreen mzp-workspace"><div className="mkw mkw-preparation-full-content"><WorkAlert>{query.error}</WorkAlert><WorkAlert success>{correctionNotice}</WorkAlert>{query.data?.line.kind === 'agenda' && <AgendaSyncButton planId={query.data.line.plan_id} canSync={Boolean(query.data.capabilities.prepare)}/>}{!query.data ? <Empty>{query.loading ? W.loading : W.noData}</Empty> : <PreparationEditor key={`${query.data.line.version}:${query.data.targets.map(t => t.status).join(',')}`} data={query.data} refresh={refresh} onDateCorrected={() => setCorrectionNotice('تم حفظ تاريخ النشر المصحح وتسجيل السبب في سجل التدقيق.')} />}</div></Modal>;
 }
 function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData; refresh: () => Promise<void>; onDateCorrected: () => void }) {
   const plannedIds = data.line.post_type_id ? [data.line.post_type_id] : [];
@@ -351,7 +352,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
         <small>{data.line.kind === 'agenda' ? W.agenda : W.campaign} · {data.line.name}</small>
         <h2>{data.product.idea_name}</h2>
         <div className="mkp-chips">
-          <span className="mkp-chip is-strong">{data.line.platform_name || '—'}</span>
+          <span className="mkp-chip is-strong"><PublishingPlatformIcon code={data.line.platform_code} name={data.line.platform_name}/>{data.line.platform_name || '—'}</span>
           <span className="mkp-chip">{typeLabel}</span>
           <span className="mkp-chip">{dateLabel}: {showDate(data.line.scheduled_on)}</span>
           <span className="mkp-chip mkp-code">{data.product.task_no}</span>
@@ -365,13 +366,13 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     <div className="mkp-grid">
       <div className="mkp-editor-fields">
       <section className="mkp-card mkp-copy" aria-label="الكابشن والهاشتاج">
-        <div className="mkp-card-title"><h3>النص المنشور</h3><span className={`mkp-state ${copyReady && captionSaved && hashtagsSaved ? 'is-ok' : ''}`}>{copyReady && captionSaved && hashtagsSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : 'بانتظار الحفظ'}</span></div>
+        <div className="mkp-card-title"><h3><PencilSimple size={21}/>النص المنشور</h3><span className={`mkp-state ${copyReady && captionSaved && hashtagsSaved ? 'is-ok' : ''}`}>{copyReady && captionSaved && hashtagsSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : 'بانتظار الحفظ'}</span></div>
         <div className="mkw-publish-copy-field"><div className="mkw-publish-field-state"><strong>{W.caption}</strong><span className={captionSaved ? 'is-saved' : ''}>{captionSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : caption.trim() ? 'غير محفوظ' : 'لم يُكتب'}</span></div><Field label={W.caption}><textarea value={caption} rows={6} maxLength={10000} readOnly={!data.capabilities.prepare || locked} disabled={busy} onChange={event => setCaption(event.target.value)} /></Field><small className="mkp-count">{caption.length.toLocaleString('en-US')} / 10,000</small></div>
         <div className="mkw-publish-copy-field"><div className="mkw-publish-field-state"><strong>{W.hashtags}</strong><span className={hashtagsSaved ? 'is-saved' : ''}>{hashtagsSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : hashtags.trim() ? 'غير محفوظ' : 'لم يُكتب'}</span></div><Field label={W.hashtags}><textarea value={hashtags} rows={3} maxLength={3000} readOnly={!data.capabilities.prepare || locked} disabled={busy} onChange={event => setHashtags(event.target.value)} /></Field><small className="mkp-count">{hashtags.length.toLocaleString('en-US')} / 3,000</small></div>
         {data.capabilities.prepare && !locked && <footer className="mkp-card-footer"><button type="submit" className="primary" disabled={busy}>{busy ? W.loading : W.save}</button></footer>}
       </section>
       <section className="mkp-card mkp-publish" aria-label="النشر">
-        <div className="mkp-card-title"><h3>النشر</h3></div>
+        <div className="mkp-card-title"><h3><CalendarBlank size={21}/>النشر</h3></div>
         <dl className="mkp-facts">
           <div><dt>{dateLabel}</dt><dd>{showDate(data.line.scheduled_on)}</dd></div>
           <div><dt>الساعة (السعودية)</dt><dd dir="ltr">{formatPublishTime12Hour(scheduleTime)}</dd></div>
@@ -418,7 +419,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
 <select aria-label="صباحًا أو مساءً" disabled={busy} value={Number(rescheduleTime.split(":")[0])>=12?"PM":"AM"} onChange={event=>setRescheduleTime(value=>changeTime12Part(value,"period",event.target.value))}><option value="AM">AM</option><option value="PM">PM</option></select></span></Field><button type="button" className="secondary" disabled={busy || (rescheduleDate === String(data.line.scheduled_on).slice(0,10) && rescheduleTime === (target.publish_options?.publishTime || '20:00'))} onClick={() => void updateTikTokSchedule(target)}>تحديث الموعد دون تكرار</button></div>}</div>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'published' && !!target.publish_result?.url && <a href={target.publish_result.url} target="_blank" rel="noreferrer">فتح المنشور</a>}{workPlatformUsesBulkPublish(target.platform_code) && target.status === 'published' && data.capabilities.publish && data.capabilities.prepare && <button type="button" className="secondary" disabled={busy} onClick={() => void republishAfterDelete(target)}>حذفته من المنصة — إعادة النشر</button>}{data.capabilities.publish && data.capabilities.prepare && (target.status === 'verification_required' || (target.status === 'processing' && !!target.updated_at && Date.now() - new Date(target.updated_at).getTime() > 900000)) && <button type="button" className="secondary" disabled={busy} onClick={() => void resetAfterCheck(target)}>{W.resetAfterCheck}</button>}</article>)}</div>
       </section>
       </div>
-      <aside className="mkp-media-side"><PublishMediaPreview product={data.product} formatId={data.plannedFormat?.id || data.line.post_type_id} postTypeName={data.line.post_type_name}/></aside>
+      <aside className="mkp-media-side"><div className="mzp-media-heading"><ImageSquare size={20}/><strong>معاينة المنتج</strong></div><PublishMediaPreview product={data.product} formatId={data.plannedFormat?.id || data.line.post_type_id} postTypeName={data.line.post_type_name}/></aside>
     </div>
     <section className="mkp-card mkw-post-link-entry mkp-link" aria-label="بيانات النشر الفعلي">
       <div className="mkp-card-title"><h3>رابط المنشور وتاريخ النشر الفعلي</h3>{linkFinalized && <span className="mkp-state is-ok"><CheckCircle size={16} weight="fill"/> تم النشر</span>}</div>

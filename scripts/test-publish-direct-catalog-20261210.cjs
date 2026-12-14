@@ -28,8 +28,8 @@ async function testIncrementalLinkButton(){
  const oldLink={platform:'meta',accountId:'account',campaignId:'campaign',campaignName:'Official campaign',adGroupId:'G1',adGroupName:'Group 1',adId:'OLD',adName:'OLD',linkedOn:'2026-12-02'};
  const makeLine=(id,day,link=null)=>({id,idea_name:id,platform_code:'instagram',platform_name:'Instagram',plan_id:'plan',strategy_draft_id:'draft',strategy_funding_on:day,task_no:'TSK-1',task_name:'Task',media_kind:'image',strategy_campaign_link:link});
  const lines=[makeLine('old','2026-12-02',oldLink),makeLine('legacy','2026-12-02',{...oldLink,adGroupId:null,adId:null}),...Array.from({length:16},(_,i)=>makeLine(`new${i+1}`,i<8?'2026-12-13':'2026-12-16'))];
- const component=createLoader(root,{'react/jsx-runtime':{jsx,jsxs:jsx},react:hooks,'@phosphor-icons/react':{},'../../components/Modal':{Modal:'Modal'},'./components':{Empty:'Empty',WorkAlert:'WorkAlert',W:{invalid:'Invalid'}},'./api':{showDate:v=>v,workGet:async(_action,params)=>params.campaignId?details:{rows:[campaign]},workPost:async(action,payload)=>{posts.push({action,payload});if(failNext){failNext=false;throw new Error('Server rejected');}}},'../api':{},'./PlanExecutorDates':{},'./TaskDetail':{},'./StrategyProductsTable':{},'./strategyDrafts.css':{}})('src/marketing/workflow/StrategyDrafts.tsx').StrategyCampaignLinkModal;
- const render=()=>{cursor=0;tree=component({lines,onClose:()=>{},onChanged:()=>{changed++;}});for(const effect of effects.splice(0))effect();};
+ const component=createLoader(root,{'react/jsx-runtime':{jsx,jsxs:jsx},react:hooks,'@phosphor-icons/react':{},'../../components/Modal':{Modal:'Modal'},'./components':{Empty:'Empty',WorkAlert:'WorkAlert',W:{invalid:'Invalid'}},'./api':{showDate:v=>v,workGet:async(_action,params)=>params.campaignId?details:{rows:[campaign]},workPost:async(action,payload)=>{posts.push({action,payload});if(failNext){failNext=false;throw new Error('Server rejected');}}},'../api':{},'./PlanExecutorDates':{},'./TaskDetail':{},'./StrategyProductsTable':{},'./strategyDrafts.css':{},'./PublishingWorkspace':{PublishingProductLabel:'PublishingProductLabel',PublishingPlatformIcon:'PublishingPlatformIcon'}})('src/marketing/workflow/StrategyDrafts.tsx').StrategyCampaignLinkModal;
+ const render=()=>{cursor=0;tree=component({lines,canExceptTiming:true,onClose:()=>{},onChanged:()=>{changed++;}});for(const effect of effects.splice(0))effect();};
  const nodes=n=>Array.isArray(n)?n.flatMap(nodes):n&&typeof n==='object'?[n,...nodes(n.props?.children)]:[];
  const find=fn=>nodes(tree).find(fn);
  const text=n=>Array.isArray(n)?n.map(text).join(''):typeof n==='string'||typeof n==='number'?String(n):n&&typeof n==='object'?text(n.props?.children):'';
@@ -40,7 +40,7 @@ async function testIncrementalLinkButton(){
  render();assert(button().props.disabled);await flush();render();find(n=>n.type==='input'&&n.props.type==='radio').props.onChange();render();await flush();render();
  assert(!checkbox('old'),'linked posts are collapsed by default');
  find(n=>n.type==='button'&&text(n).startsWith('عرض المنشورات المرتبطة')).props.onClick();render();
- assert(!checkbox('old').props.checked);assert(checkbox('legacy').props.checked);assert(checkbox('new16').props.checked);assert(!button().props.disabled,'button stays open even with incomplete selections');
+ assert(!checkbox('old').props.checked);assert(checkbox('legacy').props.checked);assert(checkbox('new16').props.checked);assert(button().props.disabled,'no valid assignments: explicit disabled state, not a silent save failure');
  button().props.onClick();await flush();render();assert.equal(posts.length,0,'no invalid submission');
  select('new1','G1','A1');select('new2','G1','A2');select('new3','G1','A2');select('new4','G1','OLD');select('new16','G2','A3');
  assert(!button().props.disabled);assert.match(text(button()),/ربط 5 منشور/);button().props.onClick();await flush();render();
@@ -49,8 +49,12 @@ async function testIncrementalLinkButton(){
  assert(checkbox('legacy').props.checked);assert(!checkbox('old').props.checked);assert.deepEqual(lines[0].strategy_campaign_link,oldLink);
  // Same ad reused again on a later funding date, with retry and other rows left intact.
  select('new5','G1','OLD');select('new12','G1','OLD');assert.match(text(button()),/ربط 2 منشور/);failNext=true;button().props.onClick();await flush();render();assert.equal(changed,1);assert(checkbox('new5').props.checked&&checkbox('new12').props.checked);button().props.onClick();await flush();render();assert.equal(changed,2);assert.deepEqual(posts.at(-1).payload.lineIds,['new5','new12']);assert(!checkbox('new5').props.checked&&!checkbox('new12').props.checked);assert(checkbox('new6').props.checked);
- // The migration guard must explain why a database with the old unique index cannot save yet.
+ // A legacy partial link may have an on-time original first link date. Selecting
+ // a waiver must not block completion or invent a late exception.
+ select('legacy','G1','A1');const waiver=find(n=>n.type==='input'&&n.props.type==='checkbox'&&!n.props['aria-label']);assert(waiver);waiver.props.onChange({target:{checked:true}});render();assert(!button().props.disabled);
+ // The migration guard still blocks incomplete schema, independently of waiver.
  details.sharedAdsReady=false;render();assert(button().props.disabled);details.sharedAdsReady=true;render();assert(!button().props.disabled);
+ button().props.onClick();await flush();render();assert.deepEqual(posts.at(-1).payload.lineIds,['legacy']);assert(!('timingExceptionReason' in posts.at(-1).payload));assert.equal(changed,3);assert.equal(lines[1].strategy_campaign_link.linkedOn,'2026-12-02');
  console.log('PASS link button: 18 posts across funding dates, repeated/previously linked ads accepted, incomplete rows retained, old links preserved, retry and migration guard.');
 }
 (async()=>{

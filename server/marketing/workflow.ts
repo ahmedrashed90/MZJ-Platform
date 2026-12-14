@@ -2485,6 +2485,14 @@ async function planLines(sql: Sql, user: SessionUser, planId = '') {
       where final_attachment.item_id=l.product_id
         and final_attachment.category='final' and media.status='ready'
     ) as final_file_ready,
+    -- A single authorized, real product image for the compact preparation table.
+    -- Prefer the selected format; never fetch a different product's asset.
+    (select media.id::text from marketing.work_item_files attachment
+      join marketing.files media on media.id=attachment.file_id
+      where attachment.item_id=l.product_id and attachment.category='final'
+        and media.status='ready' and media.mime_type like 'image/%' and i.media_kind<>'video'
+      order by (attachment.format_id=coalesce(l.post_type_id::text,'')) desc,attachment.order_index,attachment.created_at,attachment.id
+      limit 1) as preview_file_id,
     (select count(*)::int from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status='published') as published_count,
     (select count(*)::int from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status='scheduled') as scheduled_count,
     (select s.publish_result->>'url' from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id

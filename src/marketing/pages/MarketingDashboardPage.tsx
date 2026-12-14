@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CaretDown, CaretLeft, ClipboardText, Eye, PaperPlaneTilt, Plus, CalendarBlank, Gear, CheckCircle, MagnifyingGlass, X, LinkSimple } from '@phosphor-icons/react';
+import { CaretDown, CaretLeft, ClipboardText, Eye, PaperPlaneTilt, Plus, CalendarBlank, Gear, CheckCircle, MagnifyingGlass, X, LinkSimple, DownloadSimple, ArrowSquareOut, Stack } from '@phosphor-icons/react';
 import { Modal } from '../../components/Modal';
 import { W, Empty, Readiness, WorkAlert, WorkHeader } from '../workflow/components';
 import { showDate, showRange, useWorkQuery, workPost } from '../workflow/api';
@@ -25,6 +25,7 @@ import { isPublishContentPrepared, publishContentMissingLabel } from '../../../s
 import type { WorkCapabilities, WorkPlanLine, WorkTask } from '../../../shared/marketing-workflow';
 import { campaignPreparationLines, campaignPreparationPlatform, hasCompleteCampaignLink } from '../../../shared/marketing-campaign-link-order';
 import { publishTypeFullLabel } from '../../../shared/marketing-publish-kinds';
+import { PublishingSummary, PublishingPlatformIcon, PublishingProductLabel, type PublishingView } from '../workflow/PublishingWorkspace';
 
 
 type ReviewState = 'in_progress' | 'revision' | 'submitted' | 'publishing' | 'published';
@@ -55,6 +56,11 @@ export function MarketingDashboardPage() {
   const [pdfError, setPdfError] = useState('');
   const [selectPlan, setSelectPlan] = useState(''), [prepareId, setPrepareId] = useState('');
   const chooserContentRef = useRef<HTMLDivElement>(null);
+  const [prepView,setPrepView]=useState<PublishingView>('all');
+  const [prepPlatform,setPrepPlatform]=useState('all'),[prepSearch,setPrepSearch]=useState(''),[prepContent,setPrepContent]=useState('all');
+  const [collapsedPrep,setCollapsedPrep]=useState<Set<string>>(()=>new Set());
+  function resetPrepFilters(){setPrepView('all');setPrepPlatform('all');setPrepSearch('');setPrepContent('all');setCollapsedPrep(new Set());}
+  function togglePrepGroup(key:string){setCollapsedPrep(current=>{const next=new Set(current);if(next.has(key))next.delete(key);else next.add(key);return next;});}
   const reviewPosition = useRef<{ id: string; day: string; linked: boolean; nearbyIds: string[]; top: number; left: number; offset: number } | null>(null);
   const [publishingOpen, setPublishingOpen] = useState(true);
   const [expandedPlanIds, setExpandedPlanIds] = useState<Set<string>>(() => new Set());
@@ -122,6 +128,7 @@ export function MarketingDashboardPage() {
   }
   function openPreparation(group: WorkPlanLine[]) {
     setPdfError('');
+    resetPrepFilters();
     // Campaigns always show the complete funding/creative budget overview,
     // even if the campaign currently contains only one publish line.
     if (group[0]?.kind === 'campaign' || group.length > 1 || group[0]?.strategy_draft_id) setSelectPlan(group[0].plan_id);
@@ -134,8 +141,15 @@ export function MarketingDashboardPage() {
   const chooserIsCampaign = chooserSourceLines[0]?.kind === 'campaign';
   const chooserLines = useMemo(() => chooserIsCampaign ? campaignPreparationLines(chooserSourceLines) : preparationLinesByMissingLink(chooserSourceLines), [chooserSourceLines,chooserIsCampaign]);
   const chooserLinked = chooserIsCampaign ? hasCompleteCampaignLink : hasPreparationPostLink;
-  const missingLinkCount = chooserLines.filter(line => !chooserLinked(line)).length;
+    const displayedChooserLines=chooserLines.filter(line=>{
+    const linked=chooserLinked(line),term=prepSearch.trim().toLocaleLowerCase('ar');
+    return (prepView==='all'||(prepView==='linked' ? linked : !linked))&&
+      (prepPlatform==='all'||campaignPreparationPlatform(line)===prepPlatform)&&
+      (chooserIsCampaign||prepContent==='all'||(prepContent==='prepared')===isPublishContentPrepared(line))&&
+      (!term||`${line.idea_name} ${line.product_idea||''} ${line.task_no} ${line.task_name} ${line.strategy_campaign_link?.campaignName||''}`.toLocaleLowerCase('ar').includes(term));
+  });
 
+  const visibleMissingLinkCount=displayedChooserLines.filter(line=>!chooserLinked(line)).length;
   function openChooserLine(line: WorkPlanLine, event: MouseEvent<HTMLButtonElement>) {
     const content = chooserContentRef.current;
     const body = content?.closest<HTMLElement>('.mzj-modal-body');
@@ -341,9 +355,9 @@ export function MarketingDashboardPage() {
       onClose={() => { setParams({}); setDeliveryFilter(''); setCaptureOnly(false); setSearchTaskAssignees([]); setSearchRequirement(undefined); }} onChanged={() => void query.reload()}/>}
     {planId && <PlanDetail id={planId} onClose={() => setParams({})} onChanged={() => void query.reload()}/>}    
     {tableId && <PlanReport id={tableId} onClose={() => setTableId('')} onChanged={() => void query.reload()}/>}    
-    {selectPlan && <Modal open title={`${W.prepare} — ${chooserSourceLines[0]?.name || ''}`} onClose={() => { reviewPosition.current = null; setSelectPlan(''); }} className="mkw-fullscreen mkw-publishing-chooser-fullscreen"><div ref={chooserContentRef} className="mkw mkw-publishing-chooser-content">
+    {selectPlan && <Modal open title={`${W.prepare} — ${chooserSourceLines[0]?.name || ''}`} onClose={() => { reviewPosition.current = null; setSelectPlan(''); }} className="mkw-fullscreen mkw-publishing-chooser-fullscreen mzp-workspace"><div ref={chooserContentRef} className="mkw mkw-publishing-chooser-content">
       {!!chooserSourceLines.length && <div className="mkw-campaign-chooser-toolbar">
-        <strong>{chooserIsCampaign ? 'ملخص الحملة وجدول تجهيز المنشورات' : 'ملخص الأجندة وجدول تجهيز المنشورات'}</strong>
+        <strong className="mzp-section-label"><Stack size={23}/>{chooserIsCampaign ? 'ملخص الحملة وجدول تجهيز المنشورات' : 'ملخص الأجندة وجدول تجهيز المنشورات'}</strong>
         {!chooserIsCampaign && <AgendaSyncButton planId={selectPlan} canSync={Boolean(query.data?.capabilities.prepare || query.data?.canReviewPlans)}/>} 
         <button type="button" className="secondary mkw-campaign-export-pdf" title="اختر حفظ كـ PDF من نافذة الطباعة" disabled={chooserProducts.loading && !chooserProducts.data} onClick={() => {
           const first = chooserSourceLines[0];
@@ -360,10 +374,10 @@ export function MarketingDashboardPage() {
             if (chooserIsCampaign) exportCampaignSummaryPdf(options);
             else exportPlanSummaryPdf({ ...options, kind: 'agenda', agendaFrom: first.agenda_from, agendaTo: first.agenda_to });
           } catch (error) { setPdfError(error instanceof Error ? error.message : 'تعذر تجهيز ملف PDF'); }
-        }}>{chooserIsCampaign ? 'تصدير PDF — ملخص الحملة' : 'تصدير PDF — ملخص الأجندة'}</button>
+        }}><DownloadSimple size={17}/>{chooserIsCampaign ? 'تصدير PDF — ملخص الحملة' : 'تصدير PDF — ملخص الأجندة'}</button>
         {chooserIsCampaign && chooserSourceLines[0]?.strategy_draft_id && <button type="button" className="primary" disabled={!['publishing','published'].includes(chooserSourceLines[0]?.review_status || '')}
           title={['publishing','published'].includes(chooserSourceLines[0]?.review_status || '') ? '' : 'متاح بعد اعتماد الحملة'}
-          onClick={() => setLinkPlanId(chooserSourceLines[0].plan_id)}>ربط الحملة بالنشر المباشر</button>}
+          onClick={() => setLinkPlanId(chooserSourceLines[0].plan_id)}><LinkSimple size={17}/>ربط الحملة بالنشر المباشر</button>}
       </div>}
       <WorkAlert>{pdfError}</WorkAlert>
       {!chooserIsCampaign && !!chooserSourceLines.length &&
@@ -384,26 +398,30 @@ export function MarketingDashboardPage() {
         <div><small>تاريخ نشر الأجندة من</small><strong>{showDate(chooserSourceLines[0]?.agenda_from)}</strong></div>
         <div><small>تاريخ نشر الأجندة إلى</small><strong>{showDate(chooserSourceLines[0]?.agenda_to)}</strong></div>
       </section>}
+      <PublishingSummary lines={chooserSourceLines} isCampaign={chooserIsCampaign} isLinked={chooserLinked} view={prepView} onView={setPrepView} platform={prepPlatform} onPlatform={setPrepPlatform} search={prepSearch} onSearch={setPrepSearch} content={prepContent} onContent={setPrepContent}/>
+      <div className="mzp-list-heading"><strong>جدول تجهيز المنشورات ({displayedChooserLines.length})</strong><small>غير المكتملة أولًا · حسب تاريخ النشر</small></div>
       <div className="mkw-table-wrap mkw-publishing-chooser-table"><table>
         <thead><tr><th>{W.selectProduct}</th><th>الفكرة (فكرة المطلوب)</th><th>{chooserIsCampaign ? 'تاريخ النشر المخطط' : W.publishDate}</th><th>المنصة</th><th>نوع النشر</th>{chooserIsCampaign && <th>الميزانية (ر.س)</th>}{chooserIsCampaign ? <th>حالة الربط</th> : <><th>حالة الكابشن والهاشتاج</th><th>رابط المنشور</th></>}<th>{W.prepare}</th></tr></thead>
-        <tbody>{chooserLines.map((line,index)=>{
-          const linked=chooserLinked(line),previous=chooserLines[index-1];
+        <tbody>{!displayedChooserLines.length&&<tr><td colSpan={8}><Empty>لا توجد منشورات تطابق عوامل التصفية.</Empty></td></tr>}{displayedChooserLines.map((line,index)=>{
+          const linked=chooserLinked(line),previous=displayedChooserLines[index-1];
           const sectionStart=!previous||chooserLinked(previous)!==linked;
           const platformKey=campaignPreparationPlatform(line);
           const platformStart=chooserIsCampaign&&(sectionStart||campaignPreparationPlatform(previous)!==platformKey);
           const platformLines=chooserSourceLines.filter(row=>campaignPreparationPlatform(row)===platformKey);
           const linkedCount=platformLines.filter(hasCompleteCampaignLink).length;
           const approved=['publishing','published'].includes(chooserSourceLines[0]?.review_status||'');
+          const groupKey=`${linked?'linked':'pending'}:${platformKey}`;
+          const collapsed=chooserIsCampaign&&collapsedPrep.has(groupKey);
           return <Fragment key={line.id}>
-            {sectionStart&&<tr className="mkw-platform-row-heading"><th colSpan={8}>{chooserIsCampaign ? (linked ? `المنتجات المرتبطة بالحملات (${chooserLines.length-missingLinkCount})` : `المنتجات غير المرتبطة بالحملات (${missingLinkCount})`) : (linked ? `تم حفظ رابط المنشور (${chooserLines.length-missingLinkCount})` : `ناقص رابط المنشور (${missingLinkCount})`)}</th></tr>}
-            {platformStart&&<tr className="mkw-platform-row-heading"><th colSpan={8}><div className="mkw-platform-head-row"><span>{line.platform_name||'منصة غير محددة'}</span><button type="button" className="secondary mkw-platform-link-btn" disabled={!approved} title={approved?'اختر الحملة الإعلانية من النشر المباشر لهذه المنصة':'متاح بعد اعتماد الحملة'} onClick={()=>setLinkPlatformKey(platformKey)}><LinkSimple size={15}/>{linkedCount===platformLines.length?'تغيير الحملة المرتبطة':`اختيار الحملة (${linkedCount}/${platformLines.length} مرتبط)`}</button></div></th></tr>}
-            <tr data-preparation-line={line.id}>
-              <td><strong>{line.idea_name}</strong><small className="mkw-muted" style={{display:'block'}}>{line.task_no} · {line.task_name}</small></td><td className="mkw-plan-idea-cell">{line.product_idea||'—'}</td>
+            {sectionStart&&<tr className="mkw-platform-row-heading"><th colSpan={8}>{chooserIsCampaign ? (linked ? `المنتجات المرتبطة بالحملات (${displayedChooserLines.length-visibleMissingLinkCount})` : `المنتجات غير المرتبطة بالحملات (${visibleMissingLinkCount})`) : (linked ? `تم حفظ رابط المنشور (${displayedChooserLines.length-visibleMissingLinkCount})` : `ناقص رابط المنشور (${visibleMissingLinkCount})`)}</th></tr>}
+            {platformStart&&<tr className="mkw-platform-row-heading"><th colSpan={8}><div className="mkw-platform-head-row"><button type="button" className="mzp-platform-toggle" aria-expanded={!collapsed} onClick={()=>togglePrepGroup(groupKey)}><PublishingPlatformIcon code={line.platform_code} name={line.platform_name}/>{line.platform_name||'منصة غير محددة'} <small>{linked?linkedCount:platformLines.length-linkedCount} منشور</small><CaretDown size={16} className={collapsed?'is-collapsed':''}/></button><button type="button" className="secondary mkw-platform-link-btn" disabled={!approved} title={approved?'اختر الحملة الإعلانية من النشر المباشر لهذه المنصة':'متاح بعد اعتماد الحملة'} onClick={()=>setLinkPlatformKey(platformKey)}><LinkSimple size={15}/>{linkedCount===platformLines.length?'تغيير الحملة المرتبطة':`اختيار الحملة (${linkedCount}/${platformLines.length} مرتبط)`}</button></div></th></tr>}
+            <tr data-preparation-line={line.id} hidden={collapsed}>
+              <td><PublishingProductLabel line={line}/></td><td className="mkw-plan-idea-cell"><details className="mzp-brief"><summary>{line.product_idea||'—'}</summary>{line.product_idea&&<p>{line.product_idea}</p>}</details></td>
               <td>{showDate(line.scheduled_on)}{line.strategy_funding_on&&<small className="mkw-muted" style={{display:'block'}}>تاريخ التمويل: {showDate(line.strategy_funding_on)}</small>}</td>
-              <td>{line.platform_name||'—'}</td><td>{line.post_type_name?publishTypeFullLabel(line.post_type_name,line.media_kind):'—'}</td>
+              <td><span className="mzp-platform-cell"><PublishingPlatformIcon code={line.platform_code} name={line.platform_name}/>{line.platform_name||'—'}</span></td><td>{line.post_type_name?publishTypeFullLabel(line.post_type_name,line.media_kind):'—'}</td>
               {chooserIsCampaign?<><td className="mkw-budget-value">{Number(line.budget_amount||0).toLocaleString('ar-SA-u-nu-latn',{minimumFractionDigits:2})}</td><td><span className={`mkw-publish-timing ${linked?'is-on-time':'is-pending'}`}>{linked?line.strategy_campaign_link?.campaignName:line.strategy_campaign_link?'ربط غير مكتمل':'غير مرتبطة'}</span>{line.publication_timing==='excused'&&<small className="mkw-muted" style={{display:'block'}}>استثناء تأخر الربط</small>}</td></>:<>
                 <td>{line.strategy_draft_id?<button type="button" className={`mkw-publish-draft-state mkw-copy-state-button ${isPublishContentPrepared(line)?'is-ready':''}`} onClick={event => openChooserLine(line, event)}>{isPublishContentPrepared(line) ? <><CheckCircle size={16} weight="fill"/>تم تجهيز المطلوب</>:publishContentMissingLabel(line)}</button>:<span className={`mkw-publish-draft-state ${isPublishContentPrepared(line)?'is-ready':''}`}>{isPublishContentPrepared(line) ? <><CheckCircle size={16} weight="fill"/>تم تجهيز المطلوب</>:publishContentMissingLabel(line)}</span>}</td><td><span className={`mkw-publish-timing ${hasPreparationPostLink(line)?'is-on-time':'is-pending'}`}>{hasPreparationPostLink(line)?'الرابط موجود':'ناقص الرابط'}</span></td></>}
-              <td>{line.strategy_product_pending&&!chooserIsCampaign?<span className="mkw-publish-timing is-pending" title="يتاح التجهيز بعد تنفيذ المنتج واعتماد ملفاته النهائية">بانتظار تسليم الملفات النهائية</span>:<button type="button" className="secondary" title={line.strategy_product_pending?'كتابة الكابشن والهاشتاج — بانتظار الملفات النهائية':undefined} onClick={event => openChooserLine(line, event)}>فتح</button>}</td>
+              <td>{line.strategy_product_pending&&!chooserIsCampaign?<span className="mkw-publish-timing is-pending" title="يتاح التجهيز بعد تنفيذ المنتج واعتماد ملفاته النهائية">بانتظار تسليم الملفات النهائية</span>:<button type="button" className="secondary" title={line.strategy_product_pending?'كتابة الكابشن والهاشتاج — بانتظار الملفات النهائية':undefined} onClick={event => openChooserLine(line, event)}><ArrowSquareOut size={15}/>فتح</button>}</td>
             </tr>
           </Fragment>;
         })}</tbody></table></div></div></Modal>}

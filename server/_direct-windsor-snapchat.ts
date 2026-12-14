@@ -20,6 +20,8 @@ const adKey=(r:Row)=>groupKey(r)&&id(r.ad_id)?key(id(r.account_id),id(r.campaign
 const cleanCurrency=(v:unknown)=>/^[A-Z]{3}$/.test(str(v).toUpperCase())?str(v).toUpperCase():'';
 export const WINDSOR_DIRECT_FIELDS = {
   hierarchy:['account_id','campaign','campaign_id','ad_squad_name','ad_squad_id','ad_name','ad_id','native_leads','spend'],
+  identities:['account_id','campaign_id','campaign','ad_squad_id','ad_squad_name','ad_id','ad_name'],
+  adIdentities:['account_id','campaign_id','ad_squad_id','ad_id','creative_id'],
   campaign:['account_id','campaign_id','campaign','account_name','currency','spend','native_leads','impressions','clicks'],
   metadata:['account_id','campaign_id','campaign_status','objective','campaign_start_date','campaign_end_date','video_views'],
   adStats:['account_id','campaign_id','ad_squad_id','ad_id','clicks','impressions','video_views'],
@@ -120,16 +122,20 @@ async function snapshot(period:Period,fresh:boolean){
 }
 export function buildWindsorDetails(hierarchy:Row[], stats:Row[], groupMetadata:Row[], media:Row[], campaign:ReturnType<typeof buildWindsorSnapshot>['campaigns'][number], warnings:string[]){
   const subset=(r:Row)=>id(r.account_id)===campaign.accountId&&id(r.campaign_id)===campaign.id;
-  const rows=hierarchy.filter(subset),gRows=groupMetadata.filter(subset);
-  const groupsIndex=indexWindsorRows([...rows,...gRows],groupKey,['ad_squad_name']);
+  const verified=verifiedWindsorHierarchy([...hierarchy,...stats,...groupMetadata,...media]);
+  const identityRows=verified.rows.filter(subset),rows=hierarchy.filter(subset),gRows=groupMetadata.filter(subset);
+  if(verified.omitted)warnings.push('تم استبعاد علاقات إعلانية متعارضة من تفاصيل الحملة.');
+  const groupsIndex=indexWindsorRows(identityRows,groupKey,['ad_squad_name']);
   const groupInfo=indexWindsorRows(gRows,groupKey,WINDSOR_DIRECT_FIELDS.groups);
-  const adIndex=indexWindsorRows(rows,adKey,WINDSOR_DIRECT_FIELDS.hierarchy);
+  const adIndex=indexWindsorRows(identityRows,adKey,['ad_name']);
+  const hierarchyMetrics=indexWindsorRows(rows,adKey,WINDSOR_DIRECT_FIELDS.hierarchy);
   const adStats=indexWindsorRows(stats.filter(subset),adKey,WINDSOR_DIRECT_FIELDS.adStats);
   const adMedia=indexWindsorRows(media.filter(subset),adKey,WINDSOR_DIRECT_FIELDS.media);
   const ads=[...adIndex].map(([k,r])=>{
     const [,,groupId,adId]=JSON.parse(k) as string[];
     const g=groupsIndex.get(key(campaign.accountId,campaign.id,groupId))||{},s=adStats.get(k)||{},m=adMedia.get(k)||{};
-    const spend=nativeMoney(r.spend,campaign.currency),leads=adMetric(r.native_leads),clicks=adMetric(s.clicks),impressions=adMetric(s.impressions),videoViews=adMetric(s.video_views);
+    const metrics=hierarchyMetrics.get(k)||{};
+    const spend=nativeMoney(metrics.spend,campaign.currency),leads=adMetric(metrics.native_leads),clicks=adMetric(s.clicks),impressions=adMetric(s.impressions),videoViews=adMetric(s.video_views);
     const url=adMediaUrl(m.creative_media_url),thumb=adMediaUrl(m.thumbnail_url),video=/\.(mp4|mov|m3u8)(?:\?|$)/i.test(url),image=/\.(jpe?g|png|webp|gif)(?:\?|$)/i.test(url);
     return {adId,name:str(r.ad_name)||adId,groupId,groupName:str(g.ad_squad_name)||groupId,status:'',creativeId:id(m.creative_id),kind:video?'video':image?'image':'unknown',thumbnailUrl:thumb||(image?url:''),mediaUrls:video?(thumb?[thumb]:[]):image?[url]:thumb?[thumb]:[],videoUrl:video?url:'',spend,impressions,clicks,reach:null,leads,results:leads,resultLabel:'عملاء محتملون (Native Leads)',videoViews,interactions:null,ctr:ratio(clicks,impressions,100),costPerResult:ratio(spend,leads)};
   });
@@ -157,6 +163,35 @@ export async function windsorDirectCatalog90(fresh=false):Promise<AccountCatalog
     if(group)item!.ads.push({...group,adId,name:str(r.ad_name)});
   }
   return {items:[...items.values()],incomplete:verified.omitted>0};
+}
+/** Independent identity-only query for the selected campaign. Never require a
+ * leads/spend metric or a creative URL to discover an actual ad ID. The three
+ * exact parent dimensions must be present on every accepted ad row. */
+export function buildWindsorLinkCatalog(raw:Row[],accountId:string,campaignId:string):AccountCatalog {
+  const verified=verifiedWindsorHierarchy(raw);
+  const rows=verified.rows.filter(r=>id(r.account_id)===accountId&&id(r.campaign_id)===campaignId);
+  if(!rows.length)return {items:[],incomplete:verified.omitted>0};
+  const campaign=indexWindsorRows(rows,campaignKey,['campaign']).get(key(accountId,campaignId))||{};
+  const groups=[...indexWindsorRows(rows,groupKey,['ad_squad_name'])].map(([k,r])=>({campaignId,groupId:(JSON.parse(k) as string[])[2],groupName:str(r.ad_squad_name)}));
+  const byGroup=new Map(groups.map(g=>[g.groupId,g]));
+  const ads=[...indexWindsorRows(rows,adKey,['ad_name','creative_id'])].flatMap(([k,r])=>{
+    const [,,groupId,adId]=JSON.parse(k) as string[],group=byGroup.get(groupId);
+    return group?[{...group,adId,name:str(r.ad_name),creativeId:id(r.creative_id)}]:[];
+  });
+  return {items:[{campaign:{accountId,id:campaignId,name:str(campaign.campaign),objective:''},groups,ads}],incomplete:verified.omitted>0};
+}
+export async function windsorCampaignLinkCatalog(accountId:string,campaignId:string,fresh=true):Promise<AccountCatalog> {
+  const period=windsorDirectPeriod({datePreset:'last_90d'});
+  // Names and creative identifiers are separate dimensions; both reads can
+  // produce exact ad membership, even if the other connector query omits it.
+  const results=await Promise.allSettled([
+    read(WINDSOR_DIRECT_FIELDS.identities,period,fresh),
+    read(WINDSOR_DIRECT_FIELDS.adIdentities,period,fresh),
+  ]);
+  const raw=results.flatMap(result=>result.status==='fulfilled'?result.value:[]);
+  if(results.every(result=>result.status==='rejected'))throw new Error('تعذر قراءة معرفات إعلانات Windsor.ai');
+  const catalog=buildWindsorLinkCatalog(raw,accountId,campaignId);
+  return {...catalog,incomplete:catalog.incomplete||results.some(result=>result.status==='rejected')};
 }
 export async function windsorDirectOverview(query:Query){
   const period=windsorDirectPeriod(query), data=await snapshot(period,Boolean(query.fresh));

@@ -455,30 +455,56 @@ export async function disconnectSnapchat(sql: Sql, user: SessionUser) {
 export async function snapchatAdsCampaignDetails(sql:Sql, query:{accountId:string;campaignId:string;identityOnly?:boolean}) {
   const accountId=clean(query.accountId),campaignId=clean(query.campaignId);
   if(!/^[a-zA-Z0-9-]{8,80}$/.test(accountId)||!/^[a-zA-Z0-9-]{8,80}$/.test(campaignId))throw new Error('معرف حملة سناب غير صالح');
-  const {accessToken}=await snapAccess(sql), organizationId=await adsOrganizationId(accessToken);
-  const accountPayload=await snapGet(ADS_API,`/v1/organizations/${encodeURIComponent(organizationId)}/adaccounts`,accessToken);
-  const account=array(accountPayload?.adaccounts).map(item=>object(item?.adaccount)).find(item=>clean(item.id)===accountId);
-  if(!account)throw new Error('الحساب الإعلاني غير مصرح به');
+  const {accessToken}=await snapAccess(sql);
+  // Verify the chosen campaign directly. The public-profile connection may
+  // expose several organizations or shared-in accounts; selecting the first
+  // organization can incorrectly reject a permitted advertising account.
   const parentPayload=await snapGet(ADS_API,`/v1/campaigns/${encodeURIComponent(campaignId)}`,accessToken);
-  const parent=object(object(array(parentPayload?.campaigns)[0]).campaign);
-  if(clean(parent.id)!==campaignId||clean(parent.ad_account_id)!==accountId)throw new Error('الحملة لا تتبع الحساب الإعلاني المحدد');
+  const parent=object(object(array(parentPayload?.campaigns)[0]).campaign||parentPayload?.campaign);
+  if(clean(parent.id)!==campaignId||clean(parent.ad_account_id)!==accountId)throw new Error('الحملة لا تتبع الحساب الإعلاني المحدد أو الحساب غير مصرح به');
+  let account:Record<string,any>={};
   let incomplete=false;const warnings:string[]=[];
+  if(!query.identityOnly){
+    try{const accountPayload=await snapGet(ADS_API,`/v1/adaccounts/${encodeURIComponent(accountId)}`,accessToken);
+      const found=object(object(array(accountPayload?.adaccounts)[0]).adaccount||accountPayload?.adaccount);
+      if(clean(found.id)===accountId)account=found;else incomplete=true;
+    }catch{incomplete=true;}
+  }
   async function pages(path:string,key:string,entity:string){
     const result:any[]=[];let next=path;
     for(let page=0;page<5&&next;page++){
       const payload=await snapGet(ADS_API,next,accessToken);
-      result.push(...array(payload?.[key]).map(item=>object(item?.[entity])).filter(item=>clean(item.id)));
+      if(!Array.isArray(payload?.[key]))throw new Error('سناب شات لم يرجع قائمة معرفات صالحة');
+      for(const item of array(payload[key])){
+        const status=clean(item?.sub_request_status).toUpperCase();
+        if(status&&status!=='SUCCESS'){incomplete=true;continue;}
+        const value=object(item?.[entity]);if(clean(value.id))result.push(value);
+      }
       const link=clean(payload?.paging?.next_link||payload?.next_link);
       if(!link){next='';break;}
       try{const url=new URL(link,ADS_API);if(url.origin!==ADS_API)throw new Error('invalid paging origin');next=url.href;}catch{incomplete=true;next='';}
     }
     if(next){incomplete=true;warnings.push('لم يتم تحميل جميع صفحات سناب شات.');}return result;
   }
-  const squads=await pages(`/v1/campaigns/${encodeURIComponent(campaignId)}/adsquads`,'adsquads','adsquad');
+  const squads=(await pages(`/v1/campaigns/${encodeURIComponent(campaignId)}/adsquads`,'adsquads','adsquad'))
+    .filter(g=>!clean(g.campaign_id)||clean(g.campaign_id)===campaignId);
   const adRows:any[]=[];
   for(let i=0;i<squads.length;i+=5){
-    const batch=await Promise.allSettled(squads.slice(i,i+5).map(g=>pages(`/v1/adsquads/${encodeURIComponent(clean(g.id))}/ads`,'ads','ad')));
+    const batch=await Promise.allSettled(squads.slice(i,i+5).map(async g=>{
+      const gid=clean(g.id);
+      const rows=await pages(`/v1/adsquads/${encodeURIComponent(gid)}/ads`,'ads','ad');
+      // The scoped endpoint itself establishes the parent if Snap omits the
+      // redundant field. Reject an explicit contradictory parent.
+      return rows.flatMap(ad=>{if(clean(ad.ad_squad_id)&&clean(ad.ad_squad_id)!==gid){incomplete=true;return [];}return [{...ad,ad_squad_id:gid}];});
+    }));
     for(const r of batch){if(r.status==='fulfilled')adRows.push(...r.value);else incomplete=true;}
+  }
+  // Some accessible campaigns expose ads via campaign-wide listing even
+  // when an individual group read is incomplete. Require the exact group.
+  if(squads.some(g=>!adRows.some(ad=>clean(ad.ad_squad_id)===clean(g.id)))){
+    try{const rows=await pages(`/v1/campaigns/${encodeURIComponent(campaignId)}/ads`,'ads','ad');
+      for(const ad of rows)if(squads.some(g=>clean(g.id)===clean(ad.ad_squad_id))&&!adRows.some(old=>clean(old.id)===clean(ad.id)&&clean(old.ad_squad_id)===clean(ad.ad_squad_id)))adRows.push(ad);
+    }catch{incomplete=true;}
   }
   const groups=squads.map(g=>({groupId:clean(g.id),groupName:clean(g.name)||clean(g.id),status:clean(g.status),adCount:0}));
   const groupById=new Map(groups.map(g=>[g.groupId,g]));
