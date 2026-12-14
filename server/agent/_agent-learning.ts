@@ -7,7 +7,7 @@ import { platformResults } from "./_agent-results.js";
 import { writeAudit } from "./_agent-audit.js";
 
 /**
- * Weekly self-learning loop. Once a week (Sunday, Riyadh) the manager looks at what the owner corrected, how posts performed and what the idea stock looks like,
+ * Weekly self-learning loop. Once a week (Saturday 16:00 Riyadh, owner decision 2026-12-14) the manager looks at what the owner corrected, how posts performed and what the idea stock looks like,
  * and ADDS suggestions to the approvals inbox. Propose-only: nothing is applied until the owner approves, and an approved note only adds one line to the experience guide.
  * Rejected suggestions are read back next week so they are not repeated. Text only: no dates, no names.
  * Cost: one Claude call a week (about 6-10k input tokens + under 1k output, roughly $0.02-0.04 at the configured price).
@@ -19,7 +19,8 @@ const riyadhParts = (now: Date) => {
   const get = (t: string) => f.find((p) => p.type === t)?.value || "";
   return { day: `${get("year")}-${get("month")}-${get("day")}`, weekday: get("weekday") };
 };
-/** One key per Riyadh week (week starts on the Sunday run day), so the job runs once even though the tick is hourly. */
+const riyadhHour = (now: Date) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Riyadh", hour: "2-digit", hour12: false }).format(now)) % 24;
+/** One key per Riyadh week (the run day is Saturday), so the job runs once even though the tick is hourly. */
 export const weekKey = (day: string) => {
   const [y] = day.split("-").map(Number);
   const week = Math.floor((Date.parse(`${day}T00:00:00Z`) - Date.UTC(y, 0, 1)) / 86400000 / 7) + 1;
@@ -39,7 +40,7 @@ export function parseSuggestions(raw: string): { title: string; text: string }[]
 
 const SYSTEM = `أنت محلل لمدير تسويق ذكي في MZJ (معارض سيارات في السعودية). أمامك ملخص آخر أسبوع: تعديلات ومراجعات طلبها المالك، نتائج المنشورات، رصيد الأفكار، وما سبق اقتراحه (المقبول والمرفوض).
 المطلوب: اقترح حتى 3 ملاحظات خبرة قصيرة وعملية تُضاف لدليل الخبرة وتحسّن الأفكار القادمة (أي نوع أفكار أو منصة أو نوع نشر أو تصنيف يستحق تركيزًا أكبر أو أقل، أي نمط تعديل يتكرر ويمكن تفاديه من البداية).
-القواعد: لا تستنتج إلا مما في الملخص ولا تخمّن أرقامًا. لو بيانات منصة ناقصة فلا تبنِ عليها. لا تكرر ما سبق اقتراحه أو رفضه أو ما في الدليل. لا تذكر تواريخ ولا أسماء أشخاص. لا تقترح تغيير تواريخ ولا نشر ولا جدولة. المقاسات بالنسبة فقط.
+القواعد: لا تستنتج إلا مما في الملخص ولا تخمّن أرقامًا. لو بيانات منصة ناقصة فلا تبنِ عليها. سناب شات بلا نتائج حاليًا: احسب عدد منشوراته وتوزيعها ضمن التحليل لكن لا تحكم على أدائه ولا تعتبره صفرًا. لا تكرر ما سبق اقتراحه أو رفضه أو ما في الدليل. لا تذكر تواريخ ولا أسماء أشخاص. لا تقترح تغيير تواريخ ولا نشر ولا جدولة. المقاسات بالنسبة فقط.
 لو لا يوجد ما يستحق فأعد [].
 الرد: مصفوفة JSON فقط: [{"title":"عنوان قصير","text":"الملاحظة في جملتين كحد أقصى"}]`;
 
@@ -51,12 +52,12 @@ async function weeklyDigest() {
     sql<{ title: string; body: string }[]>`select title,body from marketing.agent_proposals where kind='experience_suggestion' and status='rejected' and created_at > now() - interval '90 days' order by created_at desc limit 15`,
     sql<{ title: string }[]>`select title from marketing.agent_proposals where kind='experience_suggestion' and status in ('approved','done') and created_at > now() - interval '90 days' order by created_at desc limit 15`,
   ]);
-  const results = await platformResults({ limitSources: 2 }).catch(() => null);
+  const results = await platformResults({ limitSources: 2, agendaMonths: [11, 12] }).catch(() => null);
   const snap = await liveSnapshot().catch(() => null);
   const parts: string[] = [];
   parts.push(`## ملاحظات المراجعة هذا الأسبوع (${reviews.length})\n${reviews.map((r) => `- [${r.category}] ${r.note}`).join("\n") || "لا شيء"}`);
   parts.push(`## طلبات التعديل حسب التصنيف\n${revisions.map((r) => `- ${r.category}: ${r.n}`).join("\n") || "لا شيء"}`);
-  if (results) parts.push(`## نتائج المنشورات (من تبويب النتائج)\n${JSON.stringify(results.sources.map((s) => ({ source: s.source, platforms: s.platforms.map((p) => ({ platform: p.platform, data: p.dataStatus, posts: p.posts, views: p.views, engagements: p.engagements, leads: p.crmLeads })), byPostType: s.byPostType, byCategory: s.byCategory, byWeekday: s.byWeekday }))).slice(0, 6000)}\nغير متاح: ${results.notAvailable.join("؛ ")}`);
+  if (results) parts.push(`## نتائج المنشورات (أجندتا شهر 11 و12، من تبويب النتائج)\n${JSON.stringify(results.sources.map((s) => ({ source: s.source, platforms: s.platforms.map((p) => ({ platform: p.platform, data: p.dataStatus, posts: p.posts, views: p.views, engagements: p.engagements, leads: p.crmLeads })), byPostType: s.byPostType, byCategory: s.byCategory, byWeekday: s.byWeekday }))).slice(0, 6000)}\nغير متاح: ${results.notAvailable.join("؛ ")}`);
   if (snap?.ideaStock?.rows) parts.push(`## رصيد الأفكار\n${snap.ideaStock.rows.map((r) => `- ${r.label}: ${r.video} فيديو، ${r.image} صور (${r.enough ? "كافٍ" : "ناقص"})`).join("\n")}`);
   parts.push(`## اقتراحات خبرة سبق قبولها\n${accepted.map((r) => `- ${r.title}`).join("\n") || "لا شيء"}`);
   parts.push(`## اقتراحات خبرة سبق رفضها (لا تكررها)\n${rejected.map((r) => `- ${r.title}: ${r.body.slice(0, 120)}`).join("\n") || "لا شيء"}`);
@@ -65,7 +66,8 @@ async function weeklyDigest() {
 
 export async function runWeeklyLearning(now = new Date()) {
   const { day, weekday } = riyadhParts(now);
-  if (weekday !== "Sun") return { skipped: "not-run-day", created: 0 };
+  if (weekday !== "Sat") return { skipped: "not-run-day", created: 0 };
+  if (riyadhHour(now) < 16) return { skipped: "before-run-hour", created: 0 }; // hourly tick: first tick at/after 16:00 Riyadh runs it, the weekly key stops a second run
   const cfg = agentConfig();
   if (!cfg.configured) return { skipped: "no-claude-key", created: 0 };
   await ensureProposalSchema();
