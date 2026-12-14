@@ -143,11 +143,11 @@ export function buildWindsorDetails(hierarchy:Row[], stats:Row[], groupMetadata:
   if(!ads.length)warnings.push('لم يرجع Windsor إعلانات ذات معرفات مؤكدة لهذه الحملة في الفترة.');
   return {groups,ads};
 }
-// Broad discovery uses only the already-tested nine-field hierarchy query. Its
-// reporting metrics are deliberately discarded, and it never builds an overview.
+// Broad discovery uses identities only, independent of the reporting range.
+// It never requests delivery metrics or builds an overview.
 export async function windsorDirectCatalog90(fresh=false):Promise<AccountCatalog>{
   const period=windsorDirectPeriod({datePreset:'last_90d'});
-  const verified=verifiedWindsorHierarchy(await read(WINDSOR_DIRECT_FIELDS.hierarchy,period,fresh));
+  const verified=verifiedWindsorHierarchy(await read(WINDSOR_DIRECT_FIELDS.identities,period,fresh));
   const items=new Map<string,CatalogItem>();
   for(const [k,r] of indexWindsorRows(verified.rows,campaignKey,['campaign'])){
     const [accountId,campaignId]=JSON.parse(k) as string[];
@@ -204,14 +204,16 @@ export async function windsorDirectOverview(query:Query){
   const catalog=campaigns.map(c=>({campaign:c,...buildWindsorDetails(data.hierarchy,[],[],[],c,[])}));
   return {payload:{ok:true,source:'windsor',accounts,selectedAccountId,campaigns,period,warnings:data.warnings,accountErrors:[]},catalog};
 }
-export async function windsorDirectCampaignDetails(query:Query&{campaignId:string}){
+export async function windsorDirectCampaignDetails(query:Query&{campaignId:string;knownCampaign?:{name:string}}){
   const period=windsorDirectPeriod(query),fresh=Boolean(query.fresh),warnings:string[]=[];
   const [data,stats,groups,media]=await Promise.all([
     snapshot(period,fresh),optional(WINDSOR_DIRECT_FIELDS.adStats,period,fresh,warnings,'إحصائيات الإعلانات'),
     optional(WINDSOR_DIRECT_FIELDS.groups,period,fresh,warnings,'حالات المجموعات'),optional(WINDSOR_DIRECT_FIELDS.media,period,fresh,warnings,'معاينات الكرييتيفات'),
   ]);
-  const campaign=data.campaigns.find(c=>c.accountId===query.accountId&&c.id===query.campaignId);
+  const liveCampaign=data.campaigns.find(c=>c.accountId===query.accountId&&c.id===query.campaignId);
+  const campaign=liveCampaign|| (query.knownCampaign&&query.accountId?buildWindsorSnapshot([{account_id:query.accountId,campaign_id:query.campaignId,campaign:query.knownCampaign.name}],[],[],[]).campaigns[0]:undefined);
   if(!campaign)throw new Error('الحملة غير متاحة للحساب المحدد في الفترة المختارة');
+  if(!liveCampaign)warnings.push('الحملة موجودة في المرجع المحفوظ، ولا توجد نتائج متاحة لها في الفترة المحددة.');
   const details=buildWindsorDetails(data.hierarchy,stats,groups,media,campaign,warnings);
   return {ok:true,source:'windsor',platform:'snapchat',accountId:campaign.accountId,campaignId:campaign.id,campaignName:campaign.name,objective:campaign.objective,currency:campaign.currency,period,...details,campaignMetrics:campaign,warnings:[...data.warnings,...warnings],incomplete:data.incomplete};
 }

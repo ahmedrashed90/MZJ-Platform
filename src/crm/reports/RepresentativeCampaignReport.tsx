@@ -89,7 +89,7 @@ export function RepresentativeCampaignReport(){
         <CustomerSummary title="الإجمالي" stat={report.overallCustomers} overall/>
         <CustomerSummary title="عملاء خلال الفرع" stat={report.branchCustomers}/>
         <CustomerSummary title="عملاء التسويق" stat={report.marketingCustomers}/>
-        <CustomerSummary title="عملاء الحملات" stat={report.total}/>
+        <CustomerSummary title="عملاء الحملات" stat={report.campaignCustomers}/>
       </div>
       <h4>تفاصيل الحملات</h4>
       {report.details.map(c=><section key={c.id} className="rc-campaign-detail">
@@ -98,7 +98,7 @@ export function RepresentativeCampaignReport(){
           {c.platforms.length?c.platforms.map(p=><tr key={p.platform} data-platform={p.platform}><th scope="row"><span className="rc-platform-dot"/>{p.label}</th><td>{number(p.customers)}</td><td>{number(p.unqualified)}</td><td>{number(p.qualified)}</td><td className="rc-sold">{number(p.sold)}</td></tr>):<tr><td colSpan={5}>لا توجد نتائج للمندوب في هذه الحملة خلال الفترة المحددة.</td></tr>}
         </tbody><tfoot><tr><th scope="row">إجمالي الحملة</th><td>{number(c.total.customers)}</td><td>{number(c.total.unqualified)}</td><td>{number(c.total.qualified)}</td><td>{number(c.total.sold)}</td></tr></tfoot></table></div>
       </section>)}
-      <p className="rc-note">نسبة جودة المندوب = تم البيع ضمن الحملات المحددة ÷ إجمالي عملاء الحملات المحددة × 100. تُحتسب فترة تسجيل العميل داخل الفترة المشتركة بين تاريخ التقرير وفترة تمويل كل حملة. الحالة والمندوب حسب بيانات CRM الحالية. المؤهل يشمل كل الحالات باستثناء غير مؤهل وتم البيع. لا يتكرر العميل بين الحملات المحددة. الإجمالي العام يحسب كل عميل للمندوب مرة واحدة من CRM خلال كامل الفترة، بجميع المصادر، ولا يتأثر باختيار الحملات. ملخصا الفرع والتسويق مستقلان عن الحملات ويعتمدان على مصدر العميل المسجل خلال كامل الفترة؛ قد يتداخلان مع عملاء الحملات.</p>
+      <p className="rc-note">نسبة جودة المندوب = تم البيع ضمن الحملات المحددة ÷ إجمالي عملاء الحملات المحددة × 100. تُحتسب فترة تسجيل العميل داخل الفترة المشتركة بين تاريخ التقرير وفترة تمويل كل حملة. الحالة والمندوب حسب بيانات CRM الحالية. المؤهل يشمل كل الحالات باستثناء غير مؤهل وتم البيع. لا يتكرر العميل بين الحملات المحددة. الإجمالي العام يحسب كل عميل للمندوب مرة واحدة من CRM خلال كامل الفترة، بجميع المصادر، ولا يتأثر باختيار الحملات. ملخصات الفرع والتسويق والحملات تعتمد على مصدر العميل المسجل خلال كامل الفترة، دون تكرار، ولا تتأثر باختيار الحملات. المصادر الأخرى تدخل في الإجمالي فقط. تفاصيل الحملات ونسبة الجودة تعتمدان على الارتباط بالحملات المحددة.</p>
     </div>}
   </section>;
 }

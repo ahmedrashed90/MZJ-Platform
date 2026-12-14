@@ -148,10 +148,10 @@ export function windsorWideDue(state:any,key:string,now=new Date()){
   const attempt=Date.parse(toIso(state.wide_last_attempt_at));
   return !Number.isFinite(attempt)||now.getTime()-attempt>=WIDE_RETRY_MS;
 }
-async function syncWindsorWideIfDue(sql:Sql,key:string){
+async function syncWindsorWideIfDue(sql:Sql,key:string,force=false){
   // Independent status: a failed 90-day lookup does not poison 30-day reports.
   const [prior]=await sql<any[]>`select wide_connection_key,wide_catalog_at,wide_last_attempt_at,wide_catalog_status from marketing.ad_tracking_sync_state where provider='snapchat' and connection_key=${key}`;
-  if(!prior||!windsorWideDue(prior,key))return {status:'skipped'};
+  if(!prior||(!force&&!windsorWideDue(prior,key)))return {status:'skipped'};
   await sql`update marketing.ad_tracking_sync_state set
     wide_catalog_at=case when wide_connection_key=${key} then wide_catalog_at else null end,
     wide_last_attempt_at=now(),wide_catalog_status='running',wide_connection_key=${key}
@@ -159,7 +159,7 @@ async function syncWindsorWideIfDue(sql:Sql,key:string){
   const counts={campaigns:0,groups:0,ads:0};
   let status='success';
   try{
-    const broad=await windsorDirectCatalog90();
+    const broad=await windsorDirectCatalog90(force);
     if(key!==await connectionKey(sql,'snapchat'))throw new Error('connection changed');
     const known=await sql<KnownWindsorIdentity[]>`select account_id,campaign_id,group_id,ad_id from marketing.ad_tracking_catalog where provider='snapchat' and group_id<>''`;
     const safe=excludeConflictingWideParents(broad,known);
@@ -175,6 +175,18 @@ async function syncWindsorWideIfDue(sql:Sql,key:string){
     wide_catalog_status=${status},wide_campaign_count=${counts.campaigns},wide_group_count=${counts.groups},wide_ad_count=${counts.ads}
     where provider='snapchat' and connection_key=${key} and wide_connection_key=${key}`;
   return {status,...counts};
+}
+/** Reuse the scheduled discovery, including its persisted daily freshness and
+ * lock. A new direct session can initialize the catalog even on a short period. */
+export async function refreshWindsorCatalogForDirect(sql:Sql,force=false){
+  if(!windsorDirectEnabled()||!await autoSyncReady(sql)||!await trackingStart(sql))return {status:'unavailable'};
+  const key=await connectionKey(sql,'snapchat');if(!key)return {status:'unavailable'};
+  const lock=await tryWithDatabaseAdvisoryLock(lockKey('snapchat'),()=>withAdSyncDeadline(32_000,async()=>{
+    // A custom-period request may be the first request after connecting.
+    await sql`insert into marketing.ad_tracking_sync_state(provider,connection_key) values('snapchat',${key}) on conflict(provider) do nothing`;
+    return syncWindsorWideIfDue(sql,key,force);
+  }));
+  return lock.acquired?lock.result:{status:'running'};
 }
 export async function runAdTrackingSync(sql:Sql,request:VercelRequest,p:Provider){
   if(process.env.AD_TRACKING_AUTO_SYNC_ENABLED==='false')return {ok:true,provider:p,skipped:'disabled'};

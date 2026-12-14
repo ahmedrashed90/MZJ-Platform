@@ -26,7 +26,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { hasPermission } from "../../systemAccess";
 import { marketingDate, marketingFetch } from "../api";
 import { MarketingAlert, MarketingPage } from "../components/MarketingPage";
-import { creativeCountsByGroup, visibleCreativeAds } from "./direct-campaign-display";
+import { creativeCountsByGroup } from "./direct-campaign-display";
 import "./direct-publish.css";
 
 type Provider = "tiktok" | "snapchat" | "meta" | "youtube";
@@ -1017,7 +1017,7 @@ type AdCampaign = {
   dailyBudget: number | null; lifetimeBudget: number | null; startTime: string; stopTime: string; updatedTime: string;
   impressions: number | null; reach: number | null; frequency: number | null; clicks: number | null; linkClicks: number | null; spend: number | null; ctr: number | null; cpm: number | null; cpc: number | null;
   leads: number | null; messages: number | null; videoViews: number | null; engagement: number | null; purchases: number | null; conversions?: number | null;
-  resultLabel: string; results: number | null; costPerResult: number | null; hasDelivery: boolean;
+  resultLabel: string; results: number | null; costPerResult: number | null; hasDelivery: boolean; catalogOnly?: boolean;
   conversionBreakdown?: Array<{ name: string; value: number }>;
 };
 
@@ -1142,7 +1142,7 @@ type DirectAdCreative = {
   destinationUrl?: string; createdAt?: string; updatedAt?: string;
   spend: number | null; impressions: number | null; clicks: number | null; reach?: number | null;
   leads: number | null; results: number | null; resultLabel: string; videoViews: number | null;
-  interactions: number | null; ctr?: number | null; costPerResult: number | null;
+  interactions: number | null; ctr?: number | null; costPerResult: number | null; catalogOnly?: boolean;
 };
 type DirectCampaignDetails = {
   ok: true; campaignId: string; accountId: string; currency: string;
@@ -1275,13 +1275,9 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
 
   const groups = details?.groups || [];
   const ads = details?.ads || [];
-  const visibleAds = useMemo(() => {
-    const all=details?.ads||[];const active=new Set(visibleCreativeAds(all).map(ad=>ad.adId));
-    return all.filter(ad=>active.has(ad.adId)||details?.crmTracking?.rows.some(r=>r.adId===ad.adId&&r.registrations>0));
-  },[details]);
+  const visibleAds = ads; // Verified identities remain visible regardless of period delivery.
   const groupCounts = useMemo(() => creativeCountsByGroup(visibleAds), [visibleAds]);
   const groupAds = selectedGroup ? visibleAds.filter((ad) => ad.groupId === selectedGroup) : visibleAds;
-  const hiddenCount = ads.length - visibleAds.length;
   const selected = groups.find((group) => group.groupId === selectedGroup);
   const selectedAd=ads.find(ad=>ad.adId===expandedAd);
   const crmRow=details?.crmTracking?.rows.find(r=>r.adId===(selectedAd?.adId||'')&&r.groupId===(selectedAd?.groupId||selectedGroup||''));
@@ -1360,7 +1356,7 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
               {selected.endTime ? <small>النهاية: {marketingDate(selected.endTime)}</small> : null}
             </div>
           ) : null}
-          <div className="dp-drill-section-title"><h5>الإعلانات والكرييتيفات</h5><small>{number(groupAds.length)} إعلان{hiddenCount ? ` · ${number(hiddenCount)} بدون نشاط مخفي في الحملة` : ""}</small></div>
+          <div className="dp-drill-section-title"><h5>الإعلانات والكرييتيفات</h5><small>{number(groupAds.length)} إعلان</small></div>
           {groupAds.length ? (
             <div className="dp-drill-ad-list">
               {groupAds.map((ad) => {
@@ -1387,7 +1383,7 @@ function DirectCampaignHierarchy({ provider, campaign, period, since, until, onB
                 );
               })}
             </div>
-          ) : <div className="dp-empty">{(selectedGroup ? ads.some((ad) => ad.groupId === selectedGroup) : ads.length > 0) ? "لا توجد إعلانات بها نشاط معروض خلال الفترة المختارة." : `لا توجد إعلانات متاحة${details.incomplete ? " ضمن البيانات التي أرجعتها المنصة" : ""}.`}</div>}
+          ) : <div className="dp-empty">{`لا توجد إعلانات متاحة${details.incomplete ? " ضمن البيانات التي أرجعتها المنصة" : ""}.`}</div>}
         </>
       ) : null}
     </div>
@@ -1455,7 +1451,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
       row.campaigns += 1; if (campaign.status === "ACTIVE") row.active += 1;
       for (const key of ["spend", "impressions", "reach", "clicks", "linkClicks", "leads", "messages", "conversions", "videoViews", "results"]) {
         const value = (campaign as any)[key];
-        row[key] = windsor && (row[key] == null || value == null) ? null : Number(row[key]) + Number(value || 0);
+        row[key] = (row[key] == null || value == null && (windsor || campaign.catalogOnly)) ? null : Number(row[key]) + Number(value || 0);
       }
       map.set(campaign.currency, row);
     }
@@ -1583,7 +1579,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
       {!selectedCampaign && summary.map((row) => (
         <div key={row.currency} className="dp-kpis">
           <div><small>الحملات المعروضة{summary.length > 1 ? ` (${row.currency})` : ""}</small><b>{number(row.campaigns)}</b></div>
-          <div><small>النشطة</small><b>{windsor && filtered.some(c => c.currency === row.currency && c.status === "UNKNOWN") ? "—" : number(row.active)}</b></div>
+          <div><small>النشطة</small><b>{filtered.some(c => c.currency === row.currency && c.status === "UNKNOWN") ? "—" : number(row.active)}</b></div>
           <div><small>الصرف</small><b>{money(row.spend, row.currency)}</b></div>
           <div><small>الظهور</small><b>{number(row.impressions)}</b></div>
           {provider === "youtube" ? null : <div><small>الوصول (مجموع الحملات)</small><b>{number(row.reach)}</b></div>}
@@ -1625,7 +1621,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
                     ref={(element) => { const key = `${campaign.accountId}:${campaign.id}`; if (element) campaignButtons.current.set(key, element); else campaignButtons.current.delete(key); }}
                     onClick={() => setExpandedCampaign({ accountId: campaign.accountId, id: campaign.id })}>
                     <b dir="auto" title={campaign.name}>{campaign.name}</b><small className="dp-account-name" title={campaign.accountName}>{campaign.accountName}</small>
-                    <span>المجموعات والإعلانات <CaretDown size={12} /></span>
+                    <span>{campaign.catalogOnly ? "محفوظة · لا تتوفر نتائج للفترة" : "المجموعات والإعلانات"} <CaretDown size={12} /></span>
                   </button>
                 </td>
                 <td><span className={`dp-status dp-meta-${metaStatusGroup(campaign.status)}`}>{META_STATUS_LABELS[campaign.status] || campaign.status}</span></td>

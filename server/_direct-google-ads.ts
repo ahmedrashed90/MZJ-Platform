@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { adMetric } from "../shared/campaign-ad-details.js";
 import { catalogHierarchy, rotateCatalogWork, catalogId, type AccountCatalog } from "./_ad-catalog-normalize.js";
 import type { VercelRequest } from "@vercel/node";
 import type { SessionUser } from "./_auth.js";
@@ -236,11 +237,10 @@ function numeric(value: unknown) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+const campaignIdentityFields = "campaign.id, campaign.name, campaign.status, campaign.serving_status, campaign.advertising_channel_type, campaign.start_date_time, campaign.end_date_time, campaign_budget.amount_micros, campaign_budget.period";
 function campaignQuery(period: ReturnType<typeof resolveGoogleAdsPeriod>) {
   const dateFilter = period.lifetime ? "" : ` AND segments.date BETWEEN '${period.since}' AND '${period.until}'`;
-  return "SELECT campaign.id, campaign.name, campaign.status, campaign.serving_status, campaign.advertising_channel_type, campaign.start_date_time, campaign.end_date_time, "
-    + "campaign_budget.amount_micros, campaign_budget.period, "
-    + "metrics.impressions, metrics.clicks, metrics.ctr, metrics.cost_micros, metrics.average_cpm, metrics.average_cpc, metrics.conversions "
+  return "SELECT campaign.id, metrics.impressions, metrics.clicks, metrics.ctr, metrics.cost_micros, metrics.average_cpm, metrics.average_cpc, metrics.conversions "
     + `FROM campaign WHERE campaign.status != 'REMOVED'${dateFilter}`;
 }
 
@@ -284,12 +284,23 @@ export function normalizeGoogleCampaign(row: Record<string, any>, account: Pick<
 
 async function loadAccountCampaigns(accessToken: string, account: GoogleAdsAccount, query: GoogleAdsQuery) {
   const period = resolveGoogleAdsPeriod(query, account.timezone);
-  const { rows, incomplete } = await googleAdsSearch(accessToken, account.id, campaignQuery(period), account.loginId, CAMPAIGN_PAGES);
-  const campaigns = rows.map((row) => normalizeGoogleCampaign(row, account)).filter((item) => item.id);
+  const warnings: string[] = [];
+  const [identities, performance] = await Promise.all([
+    googleAdsSearch(accessToken,account.id,`SELECT ${campaignIdentityFields} FROM campaign WHERE campaign.status != 'REMOVED'`,account.loginId,CAMPAIGN_PAGES),
+    googleAdsSearch(accessToken,account.id,campaignQuery(period),account.loginId,CAMPAIGN_PAGES).catch(()=>null),
+  ]);
+  const incomplete=identities.incomplete||Boolean(performance?.incomplete);
+  if(!performance)warnings.push(`تعذر جلب نتائج الفترة لحساب ${account.name}؛ المعرفات متاحة والقيم الناقصة تعرض —.`);
+  const metricsById=new Map((performance?.rows||[]).map(row=>[clean(object(row.campaign).id),object(row.metrics)]));
+  const campaigns=identities.rows.map(row=>{
+    const metrics=metricsById.get(clean(object(row.campaign).id));
+    const campaign=normalizeGoogleCampaign({...row,metrics},account);
+    return metrics?{...campaign,catalogOnly:false}:{...campaign,catalogOnly:true,impressions:null,reach:null,frequency:null,clicks:null,linkClicks:null,spend:null,ctr:null,cpm:null,cpc:null,leads:null,messages:null,videoViews:null,engagement:null,purchases:null,conversions:null,results:null,costPerResult:null,hasDelivery:false};
+  }).filter(c=>c.id);
   try {
     const video = await googleAdsSearch(accessToken, account.id, videoViewsQuery(period), account.loginId, CAMPAIGN_PAGES);
     const views = new Map(video.rows.map((row) => [clean(object(row.campaign).id), numeric(object(row.metrics).videoTrueviewViews)]));
-    for (const campaign of campaigns) campaign.videoViews = views.get(campaign.id) || 0;
+    for (const campaign of campaigns) if(views.has(campaign.id))campaign.videoViews=views.get(campaign.id)!;
   } catch { /* video views stay 0 when the account rejects the metric */ }
   try {
     const actions = await googleAdsSearch(accessToken, account.id, conversionActionsQuery(period), account.loginId, CAMPAIGN_PAGES);
@@ -308,7 +319,7 @@ async function loadAccountCampaigns(accessToken: string, account: GoogleAdsAccou
         .map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
     }
   } catch { /* the breakdown stays empty when the account rejects the segment */ }
-  return { campaigns, period, incomplete };
+  return { campaigns, period, incomplete, warnings };
 }
 
 async function mapLimited<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>) {
@@ -352,6 +363,7 @@ export async function googleAdsOverview(sql: Sql, request: VercelRequest, query:
     try {
       const result = await loadAccountCampaigns(accessToken, account, query);
       period = period || result.period;
+      warnings.push(...result.warnings);
       if (result.incomplete) warnings.push(`حساب ${account.name} فيه حملات أكثر من حد القراءة؛ المعروض جزء منها.`);
       return { account, campaigns: result.campaigns };
     } catch (error: any) {
@@ -361,7 +373,7 @@ export async function googleAdsOverview(sql: Sql, request: VercelRequest, query:
   });
   const campaigns = loaded.flatMap((entry) => entry?.campaigns || []);
   const statusRank = (status: string) => (status === "ACTIVE" ? 0 : status === "PAUSED" ? 2 : status === "DELETED" ? 3 : 1);
-  campaigns.sort((a, b) => statusRank(a.status) - statusRank(b.status) || b.spend - a.spend || a.name.localeCompare(b.name));
+  campaigns.sort((a, b) => statusRank(a.status) - statusRank(b.status) || Number(b.spend??0) - Number(a.spend??0) || a.name.localeCompare(b.name));
   const counts = new Map<string, number>();
   for (const entry of loaded) if (entry) counts.set(entry.account.id, entry.campaigns.length);
   const accountsWithCounts = accounts
@@ -408,18 +420,21 @@ export async function googleAdsCampaignDetails(sql: Sql, query: { accountId: str
       if (id) groups.set(id, { groupId: id, groupName: clean(group.name) || id, status: groupStatus(clean(group.status)), adCount: 0 });
     }
   } catch { warnings.push("تعذر جلب المجموعات الإعلانية من Google؛ ستظهر المجموعات المرتبطة بالإعلانات فقط."); }
-  const adQuery = (withHeadlines: boolean) => "SELECT ad_group.id, ad_group.name, ad_group_ad.status, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, "
-    + (withHeadlines ? "ad_group_ad.ad.responsive_search_ad.headlines, " : "")
-    + "metrics.impressions, metrics.clicks, metrics.ctr, metrics.cost_micros, metrics.conversions "
+  // Ad membership must not depend on the date-filtered metrics query.
+  const adQuery = (withHeadlines: boolean) => "SELECT ad_group.id, ad_group.name, ad_group_ad.status, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, ad_group_ad.ad.final_urls"
+    + (withHeadlines ? ", ad_group_ad.ad.responsive_search_ad.headlines " : " ")
+    + `FROM ad_group_ad WHERE campaign.id = ${campaignId} AND ad_group_ad.status != 'REMOVED'`;
+  const periodQuery = "SELECT ad_group.id, ad_group_ad.ad.id, metrics.impressions, metrics.clicks, metrics.ctr, metrics.cost_micros, metrics.conversions "
     + `FROM ad_group_ad WHERE campaign.id = ${campaignId} AND ad_group_ad.status != 'REMOVED'${dateFilter}`;
-  let adRows: any[] = [];
-  try {
-    const read = await googleAdsSearch(accessToken, account.id, adQuery(true), account.loginId, CAMPAIGN_PAGES);
-    adRows = read.rows; incomplete ||= read.incomplete;
-  } catch {
-    const read = await googleAdsSearch(accessToken, account.id, adQuery(false), account.loginId, CAMPAIGN_PAGES);
-    adRows = read.rows; incomplete ||= read.incomplete;
-  }
+  const [identityRead,metricRead]=await Promise.all([
+    googleAdsSearch(accessToken,account.id,adQuery(true),account.loginId,CAMPAIGN_PAGES).catch(()=>googleAdsSearch(accessToken,account.id,adQuery(false),account.loginId,CAMPAIGN_PAGES)),
+    googleAdsSearch(accessToken,account.id,periodQuery,account.loginId,CAMPAIGN_PAGES).catch(()=>null),
+  ]);
+  incomplete||=identityRead.incomplete||Boolean(metricRead?.incomplete)||!metricRead;
+  if(!metricRead)warnings.push("تعذر قراءة نتائج الإعلانات للفترة؛ المعرفات محفوظة والقيم الناقصة تعرض —.");
+  const identityKey=(row:any)=>JSON.stringify([clean(object(row.adGroup).id),clean(object(object(row.adGroupAd).ad).id)]);
+  const metricsById=new Map((metricRead?.rows||[]).map(row=>[identityKey(row),object(row.metrics)]));
+  const adRows=[...new Map(identityRead.rows.map(row=>[identityKey(row),row])).values()].map(row=>({...row,metrics:metricsById.get(identityKey(row))}));
   const ads = adRows.map((row) => {
     const group = object(row.adGroup);
     const wrapper = object(row.adGroupAd);
@@ -432,16 +447,16 @@ export async function googleAdsCampaignDetails(sql: Sql, query: { accountId: str
     const headlines = (Array.isArray(object(ad.responsiveSearchAd).headlines) ? object(ad.responsiveSearchAd).headlines : [])
       .map((item: any) => clean(object(item).text)).filter(Boolean);
     const type = clean(ad.type);
-    const spend = money(metrics.costMicros);
-    const conversions = numeric(metrics.conversions);
+    const micros=adMetric(metrics.costMicros),spend=micros===null?null:micros/1_000_000;
+    const conversions=adMetric(metrics.conversions),ctr=adMetric(metrics.ctr);
     return {
       adId, name: clean(ad.name) || headlines[0] || GOOGLE_AD_TYPE_LABELS[type] || adId, groupId, groupName: groups.get(groupId)?.groupName || groupId,
       status: groupStatus(clean(wrapper.status)), creativeId: adId, kind: /VIDEO/.test(type) ? "video" : /IMAGE|DISPLAY|CAROUSEL/.test(type) ? "image" : "unknown",
       thumbnailUrl: "", mediaUrls: [] as string[], videoUrl: "", adText: headlines.slice(0, 3).join(" | "),
       destinationUrl: clean(Array.isArray(ad.finalUrls) ? ad.finalUrls[0] : ""),
-      spend, impressions: numeric(metrics.impressions), clicks: numeric(metrics.clicks), ctr: numeric(metrics.ctr) * 100,
+      spend, impressions:adMetric(metrics.impressions), clicks:adMetric(metrics.clicks), ctr:ctr===null?null:ctr*100,
       leads: null, results: conversions, resultLabel: "تحويلات", videoViews: null, interactions: null,
-      costPerResult: conversions > 0 ? spend / conversions : null,
+      costPerResult: conversions!==null&&conversions>0&&spend!==null?spend/conversions:null,
     };
   }).filter((item): item is NonNullable<typeof item> => Boolean(item));
   for (const ad of ads) { const group = groups.get(ad.groupId); if (group) group.adCount += 1; }
