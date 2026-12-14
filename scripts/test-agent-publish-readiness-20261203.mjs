@@ -1,0 +1,31 @@
+import fs from 'node:fs';
+const t=fs.readFileSync('server/agent/_agent-tools.ts','utf8');
+const c=fs.readFileSync('server/agent/_agent-claude.ts','utf8');
+const must=(x,m)=>{if(!x)throw new Error(m);};
+const b=fs.readFileSync('server/agent/_agent-publish-brief.ts','utf8');
+const ui=fs.readFileSync('src/marketing/agent/PublishBrief.tsx','utf8');
+const al=fs.readFileSync('server/agent/_agent-alerts.ts','utf8');
+const ix=fs.readFileSync('server/agent/index.ts','utf8');
+const i=t.indexOf('name: "publish_readiness"');must(i>0,'tool missing');
+const body=t.slice(i,t.indexOf('name: "strategy_overview"'));
+must(/mode: "read"/.test(body),'must be read-only');
+must(!/\b(insert into|update marketing|delete from|alter table)\b/i.test(body),'readiness tool must not write');
+must(/publishBrief/.test(body),'tool must use the shared brief');
+must(!/\b(insert into|update marketing|delete from|alter table)\b/i.test(b),'brief must be read-only');
+must(/p\.kind='agenda'/.test(b)&&/Asia\/Riyadh/.test(b),'agenda scope and Riyadh date');
+must(/PublishBrief/.test(fs.readFileSync('src/marketing/agent/AgentPage.tsx','utf8'))&&/brief=1/.test(ui),'brief panel wired');
+must(/brief === "1"/.test(ix),'brief endpoint missing');
+must(/publish-brief/.test(al)&&/dedupeKey/.test(al),'morning brief notification deduped per day');
+must(/publish_readiness/.test(c),'prompt must mention the tool');
+must(/link: BriefRow|timing: BriefRow/.test(b)&&/منشور لكن رابطه غير مسجّل/.test(b)&&/تأخر في النشر عن موعده/.test(b),'brief must verify link and lateness');
+const wf=fs.readFileSync('server/marketing/workflow.ts','utf8');
+must(/published_at > now\(\) - interval '48 hours'/.test(wf),'link retry window');
+must(/missingLinks/.test(al)&&/agent_missing_links/.test(al)&&/missing_links === "1"/.test(ix)&&/روابط ناقصة/.test(ui),'missing-link alerts wired');
+console.log('agent publish readiness ok');
+
+// An unprepared post still shows the hour it will get from «جدولة النشر», and its lateness is judged from that hour.
+must(/defaultPublishTimeFor\(hours, r\.platform_code, r\.post_type\)/.test(b),'expected hour from settings');
+must(/time_source: scheduledTime \? "scheduled" : expectedTime \? "expected" : null/.test(b),'time source');
+must(/minutesOf\(r\.scheduled_on, effectiveTime \|\| "20:00"\) \+ 30 < nowMinutes/.test(b),'lateness from the effective hour');
+must(/post_type: r\.post_type \? publishTypeFullLabel\(r\.post_type, r\.media_kind\)/.test(b),'kind and type in the brief');
+must(/time_source === "expected"/.test(ui),'expected hour shown in the panel');

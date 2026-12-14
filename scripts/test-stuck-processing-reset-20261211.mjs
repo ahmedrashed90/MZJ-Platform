@@ -1,0 +1,14 @@
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const wf = fs.readFileSync("server/marketing/workflow.ts", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const fn = wf.slice(wf.indexOf("export async function resetStuckProcessingPublications"), wf.indexOf("export async function runDueWorkflowPublications"));
+assert.match(wf, /STUCK_PROCESSING_MINUTES = 30/);
+assert.match(fn, /s\.status='processing'/);
+assert.match(fn, /s\.updated_at<now\(\)-make_interval/);
+assert.match(fn, /s\.publish_result->>'autoResetAt' is null/, "reset happens once per post");
+assert.match(fn, /set status='waiting'/);
+assert.doesNotMatch(fn, /verification_required/, "verification_required posts are left to a person");
+assert.match(fn, /work_publish_targets/);
+const run = wf.slice(wf.indexOf("export async function runDueWorkflowPublications"));
+assert.ok(run.indexOf("resetStuckProcessingPublications(sql)") > -1 && run.indexOf("resetStuckProcessingPublications(sql)") < run.indexOf("const due = await sql"), "reset runs before the due query");
+console.log("stuck processing reset test passed");

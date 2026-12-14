@@ -1,0 +1,11 @@
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const wf = fs.readFileSync("server/marketing/workflow.ts", "utf8");
+const fn = wf.slice(wf.indexOf("async function deleteWorkflowPlan"), wf.indexOf("async function planDetails"));
+const hard = fn.slice(fn.indexOf("Trial plans with no provider targets"));
+const draftDel = hard.indexOf("delete from marketing.strategy_plan_drafts where work_plan_id=");
+assert.ok(draftDel > -1, "the draft that created the plan is removed in the hard-delete path");
+assert.ok(draftDel < hard.indexOf("delete from marketing.work_plans where id="), "draft removed before the plan row");
+assert.doesNotMatch(fn.slice(0, fn.indexOf("Trial plans with no provider targets")), /delete from marketing\.strategy_plan_drafts/, "soft-delete path keeps the draft");
+assert.doesNotMatch(hard, /delete from marketing\.work_items|delete from marketing\.work_tasks/, "ideas and tasks are never deleted here");
+console.log("delete plan from draft test passed");
