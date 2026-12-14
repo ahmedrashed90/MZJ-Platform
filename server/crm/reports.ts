@@ -68,10 +68,11 @@ function canonicalReportSourceCode(value: unknown) {
   return code;
 }
 
-export default async function handler(request: VercelRequest, response: VercelResponse) {
-  if (request.method !== "GET") return response.status(405).json({ ok: false, error: "Method not allowed" });
-  const user = await requireCrmUser(request, response);
-  if (!user) return;
+/**
+ * The customers and sale transactions of a report period, inside the user's
+ * scope. Every report that shows a representative's totals reads this.
+ */
+export async function loadCrmReportDataset(user: any, query: VercelRequest["query"]) {
   await ensureErpNextSalesOrderSchema();
   const sql = getSql();
   const scope = userScope(user);
@@ -97,23 +98,23 @@ export default async function handler(request: VercelRequest, response: VercelRe
       else coalesce(st.source_code,l.source_code)
     end
   `;
-  const from = clean(request.query.from);
-  const to = clean(request.query.to);
-  const q = clean(request.query.q);
-  const department = clean(request.query.department);
-  const branch = clean(request.query.branch);
-  const selectedAgentIds = cleanList(request.query.agent);
+  const from = clean(query.from);
+  const to = clean(query.to);
+  const q = clean(query.q);
+  const department = clean(query.department);
+  const branch = clean(query.branch);
+  const selectedAgentIds = cleanList(query.agent);
   const agent = selectedAgentIds.join(",");
-  const callCenter = clean(request.query.callCenter);
-  const source = canonicalReportSourceCode(request.query.source);
-  const detailKind = clean(request.query.detailKind);
-  const detailValue = clean(request.query.detailValue);
-  const detailQ = clean(request.query.detailQ);
-  const detailStatus = clean(request.query.detailStatus);
-  const detailPage = boundedInt(request.query.detailPage, 1, 1, 100000);
-  const detailPageSize = boundedInt(request.query.detailPageSize, 100, 10, 200);
-  const summaryOnly = ["1", "true", "yes"].includes(clean(request.query.summaryOnly).toLowerCase());
-  const dashboardPeriod = ["1", "true", "yes"].includes(clean(request.query.dashboardPeriod).toLowerCase());
+  const callCenter = clean(query.callCenter);
+  const source = canonicalReportSourceCode(query.source);
+  const detailKind = clean(query.detailKind);
+  const detailValue = clean(query.detailValue);
+  const detailQ = clean(query.detailQ);
+  const detailStatus = clean(query.detailStatus);
+  const detailPage = boundedInt(query.detailPage, 1, 1, 100000);
+  const detailPageSize = boundedInt(query.detailPageSize, 100, 10, 200);
+  const summaryOnly = ["1", "true", "yes"].includes(clean(query.summaryOnly).toLowerCase());
+  const dashboardPeriod = ["1", "true", "yes"].includes(clean(query.dashboardPeriod).toLowerCase());
 
   /*
    * NEXT ERP sales use the salesperson's primary CRM department/branch as the
@@ -452,10 +453,6 @@ export default async function handler(request: VercelRequest, response: VercelRe
     and (${q || null}::text is null or concat_ws(' ',l.customer_name,l.phone,l.phone_normalized,l.car_name,l.source_name,l.source_code,l.status_label,l.notes,l.report_assigned_name,l.report_call_center_name,l.report_branch_name) ilike ${q ? `%${q}%` : null})
   `;
 
-  if (detailKind && !["source", "department_branch", "agent", "service"].includes(detailKind)) {
-    return response.status(400).json({ ok: false, error: "نوع تقرير العملاء غير صحيح" });
-  }
-
   const leads = await sql<any[]>`
     with effective_leads as (${effectiveLeads})
     select l.id::text,l.customer_name,l.phone,l.phone_normalized,l.source_code,l.source_name,
@@ -598,6 +595,22 @@ export default async function handler(request: VercelRequest, response: VercelRe
   // "إجمالي العملاء" or the source/agent breakdowns.
   const reportRows = periodCustomers;
   const reportFacts = periodFacts;
+  return {
+    sql, scope, from, to, q, department, branch, selectedAgentIds, agent, callCenter, source, detailKind, detailValue, detailQ, detailStatus, detailPage, detailPageSize, summaryOnly, leads, quality, notContactedStatuses, summaryCards, makeMetrics, reportRows, reportFacts,
+  };
+}
+
+export default async function handler(request: VercelRequest, response: VercelResponse) {
+  if (request.method !== "GET") return response.status(405).json({ ok: false, error: "Method not allowed" });
+  const user = await requireCrmUser(request, response);
+  if (!user) return;
+  const requestedDetailKind = clean(request.query.detailKind);
+  if (requestedDetailKind && !["source", "department_branch", "agent", "service"].includes(requestedDetailKind)) {
+    return response.status(400).json({ ok: false, error: "نوع تقرير العملاء غير صحيح" });
+  }
+  const {
+    sql, scope, from, to, q, department, branch, selectedAgentIds, agent, callCenter, source, detailKind, detailValue, detailQ, detailStatus, detailPage, detailPageSize, summaryOnly, leads, quality, notContactedStatuses, summaryCards, makeMetrics, reportRows, reportFacts,
+  } = await loadCrmReportDataset(user, request.query);
 
   if (detailKind) {
     const departmentBranchKey = (item: any) =>

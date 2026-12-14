@@ -821,7 +821,7 @@ export function DashboardPage() {
             {current?.connected && (crm?.representatives.length ?? 0) > 0 ? (
               <div className="conversation-list dashboard-representatives-list">
                 {crm?.representatives.map((rep) => (
-                  <button type="button" className="conversation-row" key={rep.id || `unassigned:${rep.branch}`} onClick={() => void openCrmList(`${rep.name} — ${rep.branch}`, "عملاء المندوب ضمن فترة الداش بورد", lead => rep.id ? lead.assigned_to === rep.id : !lead.assigned_to)}>
+                  <button type="button" className="conversation-row" key={rep.id || `unassigned:${rep.branch}`} onClick={() => void openCrmList(`${rep.name} — ${rep.branch}`, "عملاء المندوب ضمن فترة الداش بورد", lead => rep.id ? lead.assigned_to === rep.id : !lead.assigned_to && (lead.branch_code || "بدون فرع") === rep.branch)}>
                     <div className="conversation-avatar"><UserCircle size={27} weight="duotone" /></div>
                     <div className="conversation-copy"><strong>{rep.name}</strong><span>{rep.branch}</span></div>
                     <div className="conversation-meta"><strong>{numberFormatter.format(rep.customers)}</strong><span>عميل</span></div>

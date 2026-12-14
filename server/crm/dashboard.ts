@@ -35,6 +35,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
   const includeClosed = !["0", "false", "no"].includes(clean(request.query.includeClosed).toLowerCase());
   const dateBasis = clean(request.query.dateBasis);
   const registrationOnly = dateBasis === "registered" || dateBasis === "platform_dashboard";
+  // The platform dashboard counts a period buyer under the sale's department and
+  // representative; its customer lists must place the customer there too.
+  const platformDashboard = dateBasis === "platform_dashboard";
   // Dated sale drill-down deliberately includes existing customers who registered
   // in earlier months; it must not inherit the registration-month cohort.
   const salesInRange = clean(request.query.salesInRange) === "1";
@@ -54,7 +57,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
   const rows = await sql<any[]>`
     select
       l.id::text, l.legacy_id, l.customer_name, l.phone, l.phone_normalized, l.source_code, l.source_name,
-      l.platform_code, l.service_key, l.department_code, l.branch_code, l.status_code, l.status_label,
+      l.platform_code, l.service_key, coalesce(buyer.department_code,l.department_code) as department_code, l.branch_code, l.status_code, l.status_label,
       l.payment_type, l.car_name, l.car_category, l.location, l.age, l.salary, l.obligation, l.salary_bank,
       l.car_model, l.car_type, l.color, l.finance_type, l.follow_up_at, l.campaign_name, l.campaign_date,
       l.notes, l.status_note, l.extra_data, l.completion_percent, l.credit_limit, l.credit_qualified,
@@ -62,7 +65,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       l.last_message_direction, l.last_incoming_message_at, l.dashboard_message_read_at,
       l.created_at, l.updated_at, l.registered_at, coalesce(period_sale.sale_at,l.sold_at) as sold_at,
       src.name as catalog_source_name,
-      l.assigned_to::text, sales.full_name as assigned_name,
+      coalesce(buyer.assigned_to,l.assigned_to)::text as assigned_to, sales.full_name as assigned_name,
       l.call_center_assigned_to::text, cc.full_name as call_center_name,
       c.id::text as conversation_id, c.legacy_id as conversation_legacy_id,
       case when c.status='open' and c.closed_at is null and coalesce(c.classification_state,'')<>'closed' then 'open' else 'closed' end as conversation_status,
@@ -71,7 +74,16 @@ export default async function handler(request: VercelRequest, response: VercelRe
       greatest(l.last_message_at,c.last_message_at) as last_message_at
     from crm.leads l
     left join core.sources src on src.code = l.source_code
-    left join core.users sales on sales.id = l.assigned_to
+    left join lateral (
+      select st.department_code, st.assigned_to
+      from crm.sales_transactions st
+      where ${platformDashboard}::boolean and st.lead_id=l.id and coalesce(st.is_cancelled,false)=false
+        and (st.sale_at at time zone 'Asia/Riyadh')::date between ${from || null}::date and ${to || null}::date
+        and (not ${scope.branchManager}::boolean or coalesce(nullif(st.branch_code,''),nullif(l.branch_code,''),'')=any(${scope.branchCodes}::text[]))
+      order by st.sale_at desc
+      limit 1
+    ) buyer on true
+    left join core.users sales on sales.id = coalesce(buyer.assigned_to,l.assigned_to)
     left join core.users cc on cc.id = l.call_center_assigned_to
     left join lateral (
       select c.* from crm.conversations c
@@ -88,9 +100,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
     where l.is_deleted = false
       and ${leadScope}
       and (
-        (${department} = 'cash' and l.department_code in ('cash_sales','wholesale','wholesale_sales')) or
-        (${department} = 'finance' and l.department_code in ('finance_sales','call_center')) or
-        (${department} = 'service' and l.department_code = 'customer_service')
+        (${department} = 'cash' and coalesce(buyer.department_code,l.department_code) in ('cash_sales','wholesale','wholesale_sales')) or
+        (${department} = 'finance' and coalesce(buyer.department_code,l.department_code) in ('finance_sales','call_center')) or
+        (${department} = 'service' and coalesce(buyer.department_code,l.department_code) = 'customer_service')
       )
       and (
         ${includeClosed || showSoldStatus || registrationOnly || salesInRange}::boolean
@@ -122,7 +134,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
             between ${from || null}::date and ${to || null}::date
       ))
       and (${branch || null}::text is null or ${liveBranch} = ${branch || null})
-      and (${agent || null}::uuid is null or l.assigned_to = ${agent || null}::uuid)
+      and (${agent || null}::uuid is null or coalesce(buyer.assigned_to,l.assigned_to) = ${agent || null}::uuid)
       and (${status || null}::text is null or l.status_label = ${status || null})
       and (${q || null}::text is null or concat_ws(' ', l.customer_name, l.phone, l.phone_normalized, l.car_name, l.car_category, l.source_name, l.campaign_name) ilike ${q ? `%${q}%` : null})
     order by coalesce(greatest(l.last_message_at,c.last_message_at), l.updated_at, l.created_at) desc

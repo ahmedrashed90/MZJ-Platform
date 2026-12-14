@@ -54,7 +54,7 @@ check('New customer graph and interval total still use registration date', () =>
 });
 check('CRM completed customers stay included by default in every department', () => {
   assert.match(crm, /const includeClosed = !\["0", "false", "no"\]/);
-  assert.match(crm, /department} = 'service' and l.department_code = 'customer_service'/);
+  assert.match(crm, /department} = 'service' and coalesce\(buyer\.department_code,l\.department_code\) = 'customer_service'/);
   assert.match(crmUi, /dashboardPeriod: 1, summaryOnly: 1/);
 });
 check('Reports include service in headline, source, branch, and representative breakdowns', () => {

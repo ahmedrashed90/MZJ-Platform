@@ -3,7 +3,7 @@ import {aggregateReportCustomers,selectReportCustomers,sumStats,emptyStat,report
 export type RepresentativeCampaignOption={id:string;name:string;detail:string;from?:string;to?:string;linked?:boolean};
 export type RepresentativeAgent={id:string;name:string};
 export type RepresentativeOptions={ok:true;users:RepresentativeAgent[];campaigns:RepresentativeCampaignOption[];from:string;to:string};
-export type RepresentativeReport={ok:true;agent:RepresentativeAgent;from:string;to:string;campaigns:RepresentativeCampaignOption[];total:ReportStat;platforms:Array<ReportStat&{platform:string;label:string}>;quality:number|null;overallCustomers:ReportStat;branchCustomers:ReportStat;marketingCustomers:ReportStat;campaignCustomers:ReportStat;kpiRate:number|null;details:RepresentativeCampaignDetail[]};
+export type RepresentativeReport={ok:true;agent:RepresentativeAgent;from:string;to:string;campaigns:RepresentativeCampaignOption[];total:ReportStat;platforms:Array<ReportStat&{platform:string;label:string}>;quality:number|null;overallCustomers:RepresentativeStat;branchCustomers:RepresentativeStat;marketingCustomers:RepresentativeStat;campaignCustomers:RepresentativeStat;kpiRate:number|null;details:RepresentativeCampaignDetail[]};
 export type RepresentativeCampaignDetail=RepresentativeCampaignOption & ReturnType<typeof summarizeRepresentativeCustomers>;
 export function representativeReportPeriod(from:string,to:string,today:string){
   if(!reportStartDay(from)||!reportStartDay(to)||from<REPORT_CAMPAIGN_START||to<from||to>today)throw new Error('اختر فترة صحيحة من 1 نوفمبر 2026 حتى اليوم.');
@@ -29,29 +29,42 @@ export function summarizeRepresentativeCampaigns(records:Array<{campaign:Represe
   return {...summarizeRepresentativeCustomers([...winners]),details};
 }
 
-/** Mutually exclusive CRM source subtotals for the entire representative period.
- * These are independent of selected advertising campaigns and verified attribution. */
+export type RepresentativeStat = ReportStat & { buyers: number; notContacted: number; noAnswer: number };
+export type RepresentativeColumn = 'bought' | 'notQualified' | 'qualified' | 'notContacted' | 'noAnswer';
+
+/** Every source belongs to exactly one box, so the three boxes add up to the total. */
 export const REPRESENTATIVE_BRANCH_SOURCES = ['branch','friend','next_erp'] as const;
-export const REPRESENTATIVE_MARKETING_SOURCES = ['whatsapp','installment_calculator','haraj','open_market','other_website','tiktok','instagram','facebook'] as const;
-export const REPRESENTATIVE_CAMPAIGN_SOURCES = ['tiktok_lead','snapchat_lead','meta_lead','website'] as const;
+export const REPRESENTATIVE_CAMPAIGN_SOURCES = ['tiktok_lead','snapchat_lead','meta_lead','instagram_lead','facebook_lead','website'] as const;
 const branchSourceCodes = new Set<string>(REPRESENTATIVE_BRANCH_SOURCES);
-const marketingSourceCodes = new Set<string>(REPRESENTATIVE_MARKETING_SOURCES);
 const campaignSourceCodes = new Set<string>(REPRESENTATIVE_CAMPAIGN_SOURCES);
-export function summarizeRepresentativeSources(rows:ReadonlyArray<{leadId:string;sourceCode:string|null;status:string|null}>) {
-  const overallCustomers=emptyStat(),branchCustomers=emptyStat(),marketingCustomers=emptyStat(),campaignCustomers=emptyStat(),seen=new Set<string>();
-  const count=(stat:ReportStat,status:string|null)=>{
-    stat.customers++;
-    if(status==='تم البيع')stat.sold++;else if(status==='غير مؤهل')stat.unqualified++;else stat.qualified++;
+
+/**
+ * The representative's period, from the same customers and sale transactions as
+ * the CRM representatives table, independent of the selected campaigns.
+ * "تم البيع" counts vehicles; `buyers` counts the customers who bought them.
+ */
+export function summarizeRepresentativeSources(
+  customers: ReadonlyArray<{ sourceCode: string | null; column: RepresentativeColumn }>,
+  sales: ReadonlyArray<{ sourceCode: string | null; quantity: number }>,
+) {
+  const stat = (): RepresentativeStat => ({ ...emptyStat(), buyers: 0, notContacted: 0, noAnswer: 0 });
+  const overallCustomers = stat(), branchCustomers = stat(), marketingCustomers = stat(), campaignCustomers = stat();
+  const box = (sourceCode: string | null) => {
+    const code = String(sourceCode || '').trim().toLowerCase();
+    return branchSourceCodes.has(code) ? branchCustomers : campaignSourceCodes.has(code) ? campaignCustomers : marketingCustomers;
   };
-  for(const row of rows){
-    if(!row.leadId||seen.has(row.leadId))continue;
-    seen.add(row.leadId);
-    const code=String(row.sourceCode||'').trim().toLowerCase();
-    const stat=branchSourceCodes.has(code)?branchCustomers:marketingSourceCodes.has(code)?marketingCustomers:campaignSourceCodes.has(code)?campaignCustomers:null;
-    // The period-wide total includes every distinct scoped CRM customer, even
-    // with an unlisted source, and is independent of selected campaign IDs.
-    count(overallCustomers,row.status);
-    if(stat)count(stat,row.status);
+  for (const customer of customers) {
+    for (const target of [overallCustomers, box(customer.sourceCode)]) {
+      target.customers++;
+      if (customer.column === 'bought') target.buyers++;
+      else if (customer.column === 'notQualified') target.unqualified++;
+      else target[customer.column]++;
+    }
   }
-  return {overallCustomers,branchCustomers,marketingCustomers,campaignCustomers};
+  for (const sale of sales) {
+    const quantity = Math.max(1, Number(sale.quantity || 1));
+    overallCustomers.sold += quantity;
+    box(sale.sourceCode).sold += quantity;
+  }
+  return { overallCustomers, branchCustomers, marketingCustomers, campaignCustomers };
 }

@@ -197,6 +197,56 @@ async function resolveKpiAccess(sql: ReturnType<typeof getSql>, user: any) {
   };
 }
 
+/** Active CRM sales representatives inside the user's scope. */
+export async function readSalesAgents(sql: ReturnType<typeof getSql>, scope: ReturnType<typeof userScope>, kpiScopeAll: boolean) {
+  return sql<any[]>`
+      select
+        u.id::text,
+        u.full_name,
+        u.employee_no,
+        primary_department.code as department_code,
+        primary_department.name as department_name,
+        primary_branch.code as branch_code,
+        primary_branch.name as branch_name,
+        array[primary_department.name]::text[] as departments,
+        array[primary_branch.name]::text[] as branches,
+        array[primary_branch.code]::text[] as branch_codes
+      from core.users u
+      join lateral (
+        select d.code,d.name
+        from core.user_system_departments usd
+        join core.departments d on d.id=usd.department_id and d.system_code='crm' and d.is_active=true
+        where usd.user_id=u.id and usd.system_code='crm'
+          and d.code in ('cash_sales','finance_sales')
+        order by usd.is_primary desc,d.created_at,d.code
+        limit 1
+      ) primary_department on true
+      join lateral (
+        select b.code,b.name,b.sort_order
+        from core.user_system_branches usb
+        join core.branches b on b.id=usb.branch_id and b.is_active=true
+        where usb.user_id=u.id and usb.system_code='crm'
+        order by usb.is_primary desc,b.sort_order,b.name
+        limit 1
+      ) primary_branch on true
+      where u.is_active=true and coalesce(u.is_archived,false)=false
+        and (
+          u.can_receive_leads=true
+          or exists (
+            select 1 from core.user_systems us join core.roles r on r.id=us.role_id
+            where us.user_id=u.id and us.system_code='crm' and us.is_enabled=true and r.code='sales_user'
+          )
+          or exists (
+            select 1 from core.user_roles ur join core.roles r on r.id=ur.role_id
+            where ur.user_id=u.id and r.code='sales_user'
+          )
+        )
+        and (${kpiScopeAll}::boolean or primary_department.code=any(${scope.departmentCodes}::text[]))
+        and (${kpiScopeAll}::boolean or not ${scope.branchRestricted}::boolean or primary_branch.code=any(${scope.branchCodes}::text[]))
+      order by primary_branch.sort_order,u.full_name
+    `;
+}
+
 /** Canonical read path for the KPI table and the read-only representative report. */
 export async function readKpiEvaluationData(sql: ReturnType<typeof getSql>, user: NonNullable<Awaited<ReturnType<typeof requireCrmUser>>>, from: string, to: string, agent: string, branch: string) {
   const scope = userScope(user);
@@ -248,52 +298,7 @@ export async function readKpiEvaluationData(sql: ReturnType<typeof getSql>, user
       order by e.period_start desc,u.full_name
     `;
 
-    const agents = await sql<any[]>`
-      select
-        u.id::text,
-        u.full_name,
-        u.employee_no,
-        primary_department.code as department_code,
-        primary_department.name as department_name,
-        primary_branch.code as branch_code,
-        primary_branch.name as branch_name,
-        array[primary_department.name]::text[] as departments,
-        array[primary_branch.name]::text[] as branches,
-        array[primary_branch.code]::text[] as branch_codes
-      from core.users u
-      join lateral (
-        select d.code,d.name
-        from core.user_system_departments usd
-        join core.departments d on d.id=usd.department_id and d.system_code='crm' and d.is_active=true
-        where usd.user_id=u.id and usd.system_code='crm'
-          and d.code in ('cash_sales','finance_sales')
-        order by usd.is_primary desc,d.created_at,d.code
-        limit 1
-      ) primary_department on true
-      join lateral (
-        select b.code,b.name,b.sort_order
-        from core.user_system_branches usb
-        join core.branches b on b.id=usb.branch_id and b.is_active=true
-        where usb.user_id=u.id and usb.system_code='crm'
-        order by usb.is_primary desc,b.sort_order,b.name
-        limit 1
-      ) primary_branch on true
-      where u.is_active=true and coalesce(u.is_archived,false)=false
-        and (
-          u.can_receive_leads=true
-          or exists (
-            select 1 from core.user_systems us join core.roles r on r.id=us.role_id
-            where us.user_id=u.id and us.system_code='crm' and us.is_enabled=true and r.code='sales_user'
-          )
-          or exists (
-            select 1 from core.user_roles ur join core.roles r on r.id=ur.role_id
-            where ur.user_id=u.id and r.code='sales_user'
-          )
-        )
-        and (${kpiScopeAll}::boolean or primary_department.code=any(${scope.departmentCodes}::text[]))
-        and (${kpiScopeAll}::boolean or not ${scope.branchRestricted}::boolean or primary_branch.code=any(${scope.branchCodes}::text[]))
-      order by primary_branch.sort_order,u.full_name
-    `;
+    const agents = await readSalesAgents(sql, scope, kpiScopeAll);
 
   return { rows, agents };
 }

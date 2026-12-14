@@ -37,7 +37,7 @@ assert(crmPage.includes("queryString({ department, q, branch, agent, from:") && 
 assert(crmPage.includes("queryString({ department, q, branch, agent, from: activeDates.from, to: activeDates.to, dashboardPeriod: 1, summaryOnly: 1 })"), "CRM dashboard summary cards follow the representative filter");
 assert(crmPage.includes('<option value="">كل المناديب</option>'), "CRM dashboard renders the representatives dropdown next to branches");
 assert(crmDashboardApi.includes("const agent = clean(request.query.agent);"), "CRM dashboard API reads the representative filter");
-assert(crmDashboardApi.includes("l.assigned_to = ${agent || null}::uuid"), "CRM dashboard API filters customers by their assigned representative");
+assert(crmDashboardApi.includes("coalesce(buyer.assigned_to,l.assigned_to) = ${agent || null}::uuid"), "CRM dashboard API filters customers by their assigned representative");
 assert(!crmPage.includes("الكول سنتر:"), "Finance dashboard cards no longer show the call-center unassigned line");
 assert(styles.includes("grid-template-columns: minmax(300px,1fr) 190px 190px auto"), "CRM toolbar layout accommodates both branch and representative filters");
 

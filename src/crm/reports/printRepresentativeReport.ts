@@ -48,7 +48,7 @@ export function printRepresentativeReport(node:HTMLElement,agent:string){
   const summary=doc.createElement('section');summary.className='rc-print-page rc-print-summary';
   const pages:HTMLElement[]=[];
   const dateRange=report.querySelector('.rc-result-header p')?.textContent||'';
-  // Keep the summary (including the calculation note) on its own page.
+  // Keep the summary on its own page.
   // Every campaign begins a new page, without clipping a long table.
   for(const child of Array.from(report.children)){
     if(child.classList.contains('rc-campaign-detail')){
