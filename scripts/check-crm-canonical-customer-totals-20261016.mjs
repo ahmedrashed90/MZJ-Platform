@@ -58,10 +58,10 @@ check('CRM completed customers stay included by default in every department', ()
   assert.match(crmUi, /dashboardPeriod: 1, summaryOnly: 1/);
 });
 check('Reports include service in headline, source, branch, and representative breakdowns', () => {
-  assert.match(reports, /const reportRows = leads;/);
+  assert.match(reports, /const reportRows = periodCustomers;/);
   assert.match(reports, /const salesRows = reportRows;/);
   assert.match(reports, /const agentSalesRows = salesRows;/);
-  assert.match(reports, /const reportFacts = salesFacts;/);
+  assert.match(reports, /const reportFacts = periodFacts;/);
   assert.doesNotMatch(reports, /reportRows = leads.filter\(\(row\) => row.department_code !== "customer_service"\)/);
   assert.match(reports, /totals: makeMetrics\(reportRows, reportFacts\)/);
 });
@@ -69,15 +69,16 @@ check('Source groups are exhaustive: digital, direct or other', () => {
   assert.match(reports, /case when original_source.report_group in \('digital','direct'\) then original_source.report_group else 'other' end as source_report_group/);
   for(const group of ['digital','direct','other']) assert.ok(reports.includes(`sourceGroup("${group}")`));
 });
-check('Report headline does not invent extra customers for sold facts', () => {
-  assert.match(reports, /dashboardPeriod \? rowLeadIds.size/);
+check('Headline counts each period customer once, earlier buyers included', () => {
+  assert.match(reports, /const periodCustomers = mergeBuyersIntoPeriodCustomers\(\{/);
+  assert.match(reports, /const total = rows\.length;/);
   assert.match(reports, /const soldCount = facts.reduce\(/);
   assert.match(reports, /manualSaleDateSql/);
 });
 check('Customer/section popup uses same grouping as dashboard-period report', () => {
   assert.match(reports, /buildReportCustomerRows\(\{/);
-  assert.match(reports, /const rowCustomers = reportRows\.filter\(inRow\);/);
-  assert.match(reports, /const rowSales = reportFacts\.filter\(inRowSale\);/);
+  assert.match(reports, /rowCustomers: reportRows\.filter\(inRow\),/);
+  assert.match(reports, /rowSales: reportFacts\.filter\(inRowSale\),/);
   assert.match(reportUi, /dashboardPeriod: 1/);
 });
 check('Main dashboard drilldown matches the chosen registration cohort and keeps dated-sale drilldown separate', () => {
@@ -99,10 +100,10 @@ check('Observed Neon reference partitions are internally consistent without hard
   assert.doesNotMatch(root, /735|713|731/);
   assert.doesNotMatch(reports, /735|713|731/);
 });
-for(const file of ['server/_crm-customer-cohort.ts','server/_crm-report-customers.ts','server/_dashboard-data.ts','server/crm/dashboard.ts','server/crm/reports.ts','src/pages/DashboardPage.tsx','src/crm/pages/CrmAdminPage.tsx']) {
+for(const file of ['server/_crm-customer-cohort.ts','server/_crm-report-customers.ts','server/_crm-report-sources.ts','server/_dashboard-data.ts','server/crm/dashboard.ts','server/crm/reports.ts','src/pages/DashboardPage.tsx','src/crm/pages/CrmAdminPage.tsx']) {
   check(`${file}: parses as TypeScript`, () => {
     const ast = ts.createSourceFile(file,read(file),ts.ScriptTarget.Latest,true,file.endsWith('.tsx')?ts.ScriptKind.TSX:ts.ScriptKind.TS);
     assert.equal(ast.parseDiagnostics.length,0,ast.parseDiagnostics.map(x=>ts.flattenDiagnosticMessageText(x.messageText,' ')).join(', '));
   });
 }
-console.log(`Canonical CRM customer totals: ${passed}/19`);
+console.log(`Canonical CRM customer totals: ${passed}/20`);

@@ -102,7 +102,16 @@ export default async function handler(request: VercelRequest, response: VercelRe
       and (
         ${salesInRange}::boolean
         -- Dashboard drill-downs list the same customers as the dashboard totals.
-        or (${registrationOnly}::boolean and ${crmRegisteredCustomerCohortSql(sql, from || null, to || null)})
+        or (${registrationOnly}::boolean and (
+          ${crmRegisteredCustomerCohortSql(sql, from || null, to || null)}
+          -- Earlier customers who bought in the period belong to it as well.
+          or exists (
+            select 1 from crm.sales_transactions st
+            where st.lead_id=l.id and coalesce(st.is_cancelled,false)=false
+              and (${from || null}::date is null or (st.sale_at at time zone 'Asia/Riyadh')::date >= ${from || null}::date)
+              and (${to || null}::date is null or (st.sale_at at time zone 'Asia/Riyadh')::date <= ${to || null}::date)
+          )
+        ))
         -- The CRM working board keeps older open customers visible.
         or (not ${registrationOnly}::boolean and ${crmVisibleCustomerCohortSql(sql, from || null, to || null)})
       )

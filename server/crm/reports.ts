@@ -2,7 +2,8 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { clean, requireCrmUser, sourceLabel, userScope } from "../_crm-utils.js";
 import { getSql } from "../_db.js";
 import { crmRegisteredCustomerCohortSql } from "../_crm-customer-cohort.js";
-import { buildReportCustomerRows, isQualifiedCustomer } from "../_crm-report-customers.js";
+import { buildReportCustomerRows, mergeBuyersIntoPeriodCustomers, reportColumnOf } from "../_crm-report-customers.js";
+import { unifyReportSources } from "../_crm-report-sources.js";
 import { ensureErpNextSalesOrderSchema } from "../_erpnext-integration-schema.js";
 
 const DEFAULT_SUMMARY_CARDS = ["marketing", "total", "notContacted", "waste", "qualified", "potential", "sold", "sales"];
@@ -448,7 +449,6 @@ export default async function handler(request: VercelRequest, response: VercelRe
     and (${branch || null}::text is null or (case when ${dashboardPeriod}::boolean then ${currentLeadBranchCodeSql} else l.report_branch_code end)=${branch || null})
     and (${selectedAgentIds.length === 0}::boolean or l.current_assigned_to=any(${selectedAgentIds}::uuid[]))
     and (${callCenter || null}::uuid is null or l.call_center_assigned_to=${callCenter || null}::uuid)
-    and (${source || null}::text is null or (${leadReportSourceCodeSql})=${source || null})
     and (${q || null}::text is null or concat_ws(' ',l.customer_name,l.phone,l.phone_normalized,l.car_name,l.source_name,l.source_code,l.status_label,l.notes,l.report_assigned_name,l.report_call_center_name,l.report_branch_name) ilike ${q ? `%${q}%` : null})
   `;
 
@@ -474,9 +474,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
 
   for (const lead of leads) {
     lead.source_code = canonicalReportSourceCode(lead.source_code);
-    lead.source_name = sourceLabel(lead.source_code, lead.catalog_source_name || lead.source_name);
-    lead.sold_quantity = norm(lead.status_label) === norm("تم البيع") ? Math.max(1, Number(lead.sold_quantity || 1)) : null;
-    delete lead.catalog_source_name;
+    lead.sold_quantity = null;
   }
 
   /*
@@ -540,20 +538,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
       and (${branch || null}::text is null or (${transactionBranchCodeSql})=${branch || null})
       and (${selectedAgentIds.length === 0}::boolean or st.assigned_to=any(${selectedAgentIds}::uuid[]))
       and (${callCenter || null}::uuid is null or l.call_center_assigned_to=${callCenter || null}::uuid)
-      and (${source || null}::text is null or (${transactionReportSourceCodeSql})=${source || null})
       and (${q || null}::text is null or concat_ws(' ',st.source_reference,l.customer_name,l.phone,st.assigned_name,u.full_name,b.name,${transactionBranchCodeSql},${transactionDepartmentCodeSql},st.source_name,l.source_name) ilike ${q ? `%${q}%` : null})
   `;
-
-  // Customers who have a sale dated inside the period, whoever sold it.
-  const periodSaleLeads = await sql<{ lead_id: string }[]>`
-    select distinct st.lead_id::text as lead_id
-    from crm.sales_transactions st
-    where coalesce(st.is_cancelled,false)=false and st.lead_id is not null
-      and (${from || null}::date is null or ${manualSaleDateSql} >= ${from || null}::date)
-      and (${to || null}::date is null or ${manualSaleDateSql} <= ${to || null}::date)
-  `;
-  const periodSaleLeadIds = new Set(periodSaleLeads.map((row) => String(row.lead_id)));
-  const isEarlierCustomerSale = (fact: any) => Boolean(from && fact.lead_registered_date && fact.lead_registered_date < from);
 
   const [storedQuality] = await sql<any[]>`select * from crm.report_quality_settings where id='default'`;
   const quality = storedQuality || {};
@@ -562,45 +548,47 @@ export default async function handler(request: VercelRequest, response: VercelRe
   const notContactedStatuses = setOf(quality.not_contacted_statuses, ["عميل جديد"]);
   const summaryCards = (Array.isArray(quality.summary_cards) ? quality.summary_cards : DEFAULT_SUMMARY_CARDS).filter((value: unknown) => DEFAULT_SUMMARY_CARDS.concat(["delayed"]).includes(String(value)));
 
-  const makeMetrics = (rows: any[], allFacts: any[] = []) => {
-    const rowLeadIds = new Set(rows.map((lead) => String(lead.id || "")).filter(Boolean));
-    // Dashboard metrics use the same visible customer cohort as its status cards.
-    // Full reports keep every canonical transaction even if its lead no longer exists.
-    const facts = allFacts; // Canonical sales are filtered by sale_at and access scope, never by the current lead status/cohort.
-    const count = (set: Set<string>) => new Set(
-      rows.filter((lead) => set.has(norm(lead.status_label))).map((lead) => String(lead.id || "")).filter(Boolean),
-    ).size;
-    const factOnlyLeadIds = new Set(facts.map((fact) => String(fact.lead_id || "")).filter((id) => id && !rowLeadIds.has(id)));
-    const factOnlySoldCustomers = factOnlyLeadIds.size;
-    const statusCountWithFactOnlySales = (set: Set<string>) => count(set) + (set.has(norm("تم البيع")) ? factOnlySoldCustomers : 0);
-    const distinctCustomers = rowLeadIds.size + factOnlySoldCustomers;
-    const soldCount = facts.reduce(
-      (total, fact) => total + Math.max(1, Number(fact.quantity || 1)),
-      0,
-    );
-    // A customer of this period who bought outside it stays a qualified
-    // customer of this period; the recorded status is not changed.
-    const qualified = new Set(
-      rows.filter((lead) => lead.id && isQualifiedCustomer(lead, qualifiedStatuses, periodSaleLeadIds)).map((lead) => String(lead.id)),
-    ).size;
-    // A dashboard total must represent every visible unique customer, regardless
-    // of which statuses the reporting administrator selected for report quality.
-    // A period-specific customer count comes strictly from visible crm.leads.
-    // Dated sales transactions may add units/revenue, never synthetic customers.
-    const total = dashboardPeriod ? rowLeadIds.size : quality.total_mode === "statuses" ? statusCountWithFactOnlySales(totalStatuses) : distinctCustomers;
+  // Customers bought in this period but registered before it (or listed outside
+  // the current lead filters) still need their details.
+  const registeredIds = new Set(leads.map((lead) => String(lead.id)));
+  const earlierBuyerIds = [...new Set(salesFacts.map((fact) => String(fact.lead_id || "")).filter((id) => id && !registeredIds.has(id)))];
+  const earlierBuyers = earlierBuyerIds.length ? await sql<any[]>`
+    with effective_leads as (${effectiveLeads})
+    select l.id::text,l.customer_name,l.phone,l.phone_normalized,l.source_code,l.source_name,l.status_label,l.car_name,l.notes,l.status_note,
+      l.sold_at,l.registered_at,l.created_at,l.updated_at,l.call_center_assigned_to::text,l.report_call_center_name as call_center_name
+    from effective_leads l
+    where l.id=any(${earlierBuyerIds}::uuid[])
+  ` : [];
+
+  const sourceCatalog = await sql<any[]>`select code,name,report_group from core.sources`;
+  unifyReportSources([...leads, ...salesFacts], sourceCatalog, sourceLabel);
+  const selectedSourceName = source ? sourceLabel(source, sourceCatalog.find((item) => item.code === source)?.name || source) : "";
+  const inSelectedSource = (item: any) => !selectedSourceName || item.source_name === selectedSourceName;
+  const periodFacts = salesFacts.filter(inSelectedSource);
+  const periodCustomers = mergeBuyersIntoPeriodCustomers({
+    registered: leads.filter(inSelectedSource),
+    earlierBuyers,
+    facts: periodFacts,
+    from,
+  });
+
+  const makeMetrics = (rows: any[], facts: any[] = []) => {
+    const columns = { bought: 0, notContacted: 0, noAnswer: 0, notQualified: 0, qualified: 0 };
+    for (const row of rows) columns[reportColumnOf(row, notContactedStatuses)] += 1;
+    const total = rows.length;
+    const soldCount = facts.reduce((sum, fact) => sum + Math.max(1, Number(fact.quantity || 1)), 0);
     return {
       total,
-      notContacted: count(notContactedStatuses),
-      notQualified: rows.filter((lead) => norm(lead.status_label) === norm("غير مؤهل")).length,
-      qualified,
-      delayed: rows.filter((lead) => norm(lead.status_label) === norm("مؤجل")).length,
-      potential: rows.filter((lead) => norm(lead.status_label) === norm("لم يتم الرد")).length,
+      notContacted: columns.notContacted,
+      notQualified: columns.notQualified,
+      qualified: columns.qualified,
+      delayed: rows.filter((lead) => !lead.bought && norm(lead.status_label) === norm("مؤجل")).length,
+      potential: columns.noAnswer,
       sold: soldCount,
-      soldFromEarlier: facts.filter(isEarlierCustomerSale).reduce((sum, fact) => sum + Math.max(1, Number(fact.quantity || 1)), 0),
-      salesAmount: facts.reduce((total, fact) => total + Number(fact.total_amount || 0), 0),
-      // Marketing quality describes this period's customers only: those in a
-      // qualified status or already sold. Older customers' sales are excluded.
-      marketingQuality: percent(count(new Set([...qualifiedStatuses, norm("تم البيع")])), total),
+      buyers: columns.bought,
+      earlierBuyers: rows.filter((lead) => lead.from_earlier_period).length,
+      salesAmount: facts.reduce((sum, fact) => sum + Number(fact.total_amount || 0), 0),
+      marketingQuality: percent(columns.qualified + columns.bought, total),
       salesQuality: percent(soldCount, total),
     };
   };
@@ -608,47 +596,28 @@ export default async function handler(request: VercelRequest, response: VercelRe
   // Include service customers in all-source and all-department totals. Service
   // still has its independent operational widget below; it is not excluded from
   // "إجمالي العملاء" or the source/agent breakdowns.
-  const reportRows = leads;
-  const reportFacts = salesFacts;
+  const reportRows = periodCustomers;
+  const reportFacts = periodFacts;
 
   if (detailKind) {
     const departmentBranchKey = (item: any) =>
       `${departmentBranchDepartmentCode(item.department_code, item.branch_code) || "__none__"}|${item.branch_code || "__none__"}`;
     // These keys are the ones the report tables group by.
-    const inRow = (lead: any) => detailKind === "source" ? (lead.source_code || "__none__") === detailValue
+    const inRow = (lead: any) => detailKind === "source" ? (lead.source_name || "__none__") === detailValue
       : detailKind === "department_branch" ? departmentBranchKey(lead) === detailValue
       : detailKind === "agent" ? (lead.current_assigned_to || "__none__") === detailValue
       : lead.department_code === "customer_service";
-    const inRowSale = (fact: any) => detailKind === "source" ? (fact.source_code || "__none__") === detailValue
+    const inRowSale = (fact: any) => detailKind === "source" ? (fact.source_name || "__none__") === detailValue
       : detailKind === "department_branch" ? departmentBranchKey(fact) === detailValue
       : detailKind === "agent" ? (fact.assigned_to || "__none__") === detailValue
       : fact.department_code === "customer_service";
-    const rowCustomers = reportRows.filter(inRow);
-    const rowSales = reportFacts.filter(inRowSale);
-
-    // Buyers who are not among this row's customers (earlier registration, or
-    // counted under another row) are loaded so the list can show them.
-    const listed = new Set(rowCustomers.map((lead) => String(lead.id)));
-    const otherBuyerIds = [...new Set(rowSales.map((fact) => String(fact.lead_id || "")).filter((id) => id && !listed.has(id)))];
-    const otherBuyers = otherBuyerIds.length ? await sql<any[]>`
-      with effective_leads as (${effectiveLeads})
-      select l.id::text,l.customer_name,l.phone,l.phone_normalized,l.source_code,l.source_name,l.status_label,l.car_name,l.notes,l.status_note,
-        l.sold_at,l.registered_at,l.created_at,l.updated_at,l.report_assigned_to::text as assigned_to,l.call_center_assigned_to::text,
-        l.report_assigned_name as assigned_name,l.report_call_center_name as call_center_name,l.report_branch_name as branch_name,
-        l.catalog_source_name,l.source_report_group
-      from effective_leads l
-      where l.id=any(${otherBuyerIds}::uuid[])
-    ` : [];
-    for (const lead of otherBuyers) {
-      lead.source_code = canonicalReportSourceCode(lead.source_code);
-      lead.source_name = sourceLabel(lead.source_code, lead.catalog_source_name || lead.source_name);
-      delete lead.catalog_source_name;
-    }
 
     const result = buildReportCustomerRows({
-      rowCustomers, otherBuyers, rowSales, periodSaleLeadIds, qualifiedStatuses, from,
+      rowCustomers: reportRows.filter(inRow),
+      rowSales: reportFacts.filter(inRowSale),
+      customers: reportRows,
+      notContactedStatuses,
       status: detailStatus, search: detailQ, page: detailPage, pageSize: detailPageSize,
-      sourceName: (fact: any) => sourceLabel(canonicalReportSourceCode(fact.source_code), fact.source_name),
     });
     return response.status(200).json({ ok: true, ...result, page: detailPage, pageSize: detailPageSize });
   }
@@ -687,12 +656,12 @@ export default async function handler(request: VercelRequest, response: VercelRe
       .sort((a, b) => b.sold - a.sold || b.total - a.total || a.name.localeCompare(b.name, "ar"));
   };
 
-  const sourceRows = group(reportRows, reportFacts, "source", (row) => row.source_code || "__none__", (row) => sourceLabel(row.source_code, row.source_name), (fact) => fact.source_code || "__none__", (fact) => sourceLabel(fact.source_code, fact.source_name));
+  const sourceRows = group(reportRows, reportFacts, "source", (row) => row.source_name || "__none__", (row) => row.source_name, (fact) => fact.source_name || "__none__", (fact) => fact.source_name);
   const sourceGroup = (groupName: string) => {
     const groupRows = reportRows.filter((row) => row.source_report_group === groupName);
     const groupFacts = reportFacts.filter((fact) => fact.source_report_group === groupName);
     return {
-      rows: group(groupRows, groupFacts, "source", (row) => row.source_code || "__none__", (row) => sourceLabel(row.source_code, row.source_name), (fact) => fact.source_code || "__none__", (fact) => sourceLabel(fact.source_code, fact.source_name)),
+      rows: group(groupRows, groupFacts, "source", (row) => row.source_name || "__none__", (row) => row.source_name, (fact) => fact.source_name || "__none__", (fact) => fact.source_name),
       summary: makeMetrics(groupRows, groupFacts),
     };
   };
@@ -966,7 +935,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
     .sort((a, b) => Number(b.sold || 0) - Number(a.sold || 0) || Number(b.total || 0) - Number(a.total || 0) || a.name.localeCompare(b.name, "ar"));
 
   const serviceRows = leads.filter((row) => row.department_code === "customer_service");
-  const serviceFacts = salesFacts.filter((fact) => fact.department_code === "customer_service");
+  const serviceFacts = reportFacts.filter((fact) => fact.department_code === "customer_service");
   const serviceDone = serviceRows.filter((row) => [norm("تم الانتهاء"), norm("تم الإنتهاء")].includes(norm(row.status_label))).length;
   const service = {
     name: "خدمة العملاء",

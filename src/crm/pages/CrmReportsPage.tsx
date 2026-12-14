@@ -18,7 +18,8 @@ type ReportRow = {
   delayed: number;
   potential: number;
   sold: number;
-  soldFromEarlier?: number;
+  buyers?: number;
+  earlierBuyers?: number;
   marketingQuality: number;
   salesQuality: number;
   working?: number;
@@ -167,21 +168,17 @@ function reportExportRows(section: ReportSection) {
   });
 }
 
-type PopupResult = { ok: boolean; rows: any[]; total: number; customerTotal?: number; soldTotal?: number; otherBuyerTotal?: number };
+type PopupResult = { ok: boolean; rows: any[]; total: number; customerTotal?: number; soldTotal?: number };
 
 function popupCountsOf(result?: PopupResult) {
-  return {
-    customerTotal: Number(result?.customerTotal || 0),
-    soldTotal: Number(result?.soldTotal || 0),
-    otherBuyerTotal: Number(result?.otherBuyerTotal || 0),
-  };
+  return { customerTotal: Number(result?.customerTotal || 0), soldTotal: Number(result?.soldTotal || 0) };
 }
 
-/** The first number is the table row's "إجمالي العملاء", the second its "تم البيع". */
+/** The row's "إجمالي العملاء" and "تم البيع"; the list size only when it differs. */
 function popupSummary(total: number, counts: ReturnType<typeof popupCountsOf>) {
   const format = (value: number) => value.toLocaleString("ar-SA-u-nu-latn");
-  const extra = counts.otherBuyerTotal ? ` — ظاهر معهم ${format(counts.otherBuyerTotal)} مشترين من خارج إجمالي الصف` : "";
-  return `عدد النتائج: ${format(total)} — من إجمالي العملاء: ${format(counts.customerTotal)} — عدد المباع: ${format(counts.soldTotal)}${extra}`;
+  const listed = total === counts.customerTotal ? "" : ` — المعروض: ${format(total)}`;
+  return `إجمالي العملاء: ${format(counts.customerTotal)} — تم البيع: ${format(counts.soldTotal)}${listed}`;
 }
 
 function popupStatusLabel(status: string) {
@@ -189,10 +186,7 @@ function popupStatusLabel(status: string) {
 }
 
 function customerNote(row: any) {
-  if (row.from_earlier_period) return "من شهر سابق";
-  if (row.in_row_total === false) return "بيع محسوب هنا والعميل ضمن صف آخر";
-  if (row.sale_outside_period) return "البيع بتاريخ خارج الفترة";
-  return "";
+  return row.from_earlier_period ? "من شهر سابق" : "";
 }
 
 export function CrmReportsPage() {
@@ -214,7 +208,7 @@ export function CrmReportsPage() {
   const [popupStatus, setPopupStatus] = useState("");
   const [popupRows, setPopupRows] = useState<any[]>([]);
   const [popupTotal, setPopupTotal] = useState(0);
-  const [popupCounts, setPopupCounts] = useState({ customerTotal: 0, soldTotal: 0, otherBuyerTotal: 0 });
+  const [popupCounts, setPopupCounts] = useState({ customerTotal: 0, soldTotal: 0 });
   const [popupPage, setPopupPage] = useState(1);
   const [popupLoading, setPopupLoading] = useState(false);
   const [popupPdfLoading, setPopupPdfLoading] = useState(false);
@@ -425,7 +419,7 @@ export function CrmReportsPage() {
         </header>
         <div className="crm-report-filter-blocks">
           <section className="crm-report-filter-block">
-            <div className="crm-report-filter-block-head"><span><CalendarBlank size={19} /></span><div><strong>الفترة الزمنية</strong><small>كل عميل يُحسب في فترة تسجيله مهما تغيرت حالته بعدها، والمبيعات حسب تاريخ البيع</small></div></div>
+            <div className="crm-report-filter-block-head"><span><CalendarBlank size={19} /></span><div><strong>الفترة الزمنية</strong><small>عملاء الفترة هم المسجلون فيها ومن اشترى خلالها من شهور سابقة، والمبيعات حسب تاريخ البيع</small></div></div>
             <div className="crm-report-filter-fields three-columns">
               <label><span>اختيار شهر</span><input type="month" value={selectedMonth} onChange={(event) => setReportMonth(event.target.value)} /></label>
               <label><span>من تاريخ</span><input type="date" value={filters.from} onChange={(event) => setCustomReportDate("from", event.target.value)} /></label>
@@ -482,7 +476,7 @@ export function CrmReportsPage() {
                         if (column.key === "serial") return <td key={String(column.key)}>{index + 1}</td>;
                         if (column.key === "name") return <td key={String(column.key)}><strong className="crm-report-row-name">{row.name}</strong></td>;
                         if (column.percentage) return <td key={String(column.key)}><span className={`crm-quality-pill${column.key === "marketingQuality" ? "" : " sales"}`}>{row[column.key as keyof ReportRow] ?? 0}%</span></td>;
-                        if (column.key === "sold" && row.soldFromEarlier) return <td key="sold">{row.sold}<br /><small>منهم {row.soldFromEarlier} من عملاء شهور سابقة</small></td>;
+                        if (column.key === "sold" && (row.earlierBuyers || (row.buyers ?? row.sold) !== row.sold)) return <td key="sold">{row.sold}<br /><small>{row.buyers} عميل{row.earlierBuyers ? `، منهم ${row.earlierBuyers} من شهور سابقة` : ""}</small></td>;
                         return <td key={String(column.key)}>{row[column.key as keyof ReportRow] ?? 0}</td>;
                       })}
                     </tr>

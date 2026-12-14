@@ -39,7 +39,7 @@ expect('customer list sold_count reads transactions only',
 expect('representative customer report uses transaction rows only',
   salesFactsBlock.includes('from crm.sales_transactions st') &&
   !salesFactsBlock.includes('integrations.erpnext_sales_orders') &&
-  reports.includes('const rowSales = reportFacts.filter(inRowSale);'));
+  reports.includes('rowSales: reportFacts.filter(inRowSale),'));
 expect('representative detail does not fall back to lead sold_quantity',
   reportCustomers.includes('sold_quantity: latest ? sales.reduce(') &&
   !reportCustomers.includes('lead.sold_quantity'));

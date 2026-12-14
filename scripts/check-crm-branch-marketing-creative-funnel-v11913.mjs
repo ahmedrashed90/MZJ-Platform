@@ -39,7 +39,7 @@ check("representative branch comes from central CRM assignments", reports.includ
 check("sales display uses the effective transaction branch", salesFacts.includes("(${transactionBranchCodeSql}) as branch_code"));
 check("sales data scope enforces the CURRENT representative branch", salesFacts.includes("(${transactionAccessBranchSql})=any(${scope.branchCodes}::text[])") && reports.includes('scope.branchManager ? transactionBranchCodeSql : transactionCurrentBranchCodeSql') && reports.includes('const transactionCurrentBranchCodeSql = assignedRepBranch("base")'));
 check("explicit sales filters use transaction branch in dashboard and reports, while access uses current branch", (reports.match(/\(\$\{transactionBranchCodeSql\}\)=\$\{branch \|\| null\}/g) || []).length >= 1 && !reports.includes("then ${transactionCurrentBranchCodeSql} else (${transactionBranchCodeSql}) end") && salesFacts.includes("(${transactionAccessBranchSql})=any(${scope.branchCodes}::text[])") && reports.includes('scope.branchManager ? transactionBranchCodeSql : transactionCurrentBranchCodeSql'));
-check("agent sold drill-down joins the same representative branch", reports.includes("const rowSales = reportFacts.filter(inRowSale);") && reports.includes(") assigned_primary_branch on true"));
+check("agent sold drill-down joins the same representative branch", reports.includes("rowSales: reportFacts.filter(inRowSale),") && reports.includes(") assigned_primary_branch on true"));
 check("ERP orders are not added as a second sold metric", !salesFacts.includes("integrations.erpnext_sales_orders"));
 check("lead sold quantity is not added as a second sold metric", !salesFacts.includes("l.sold_quantity"));
 

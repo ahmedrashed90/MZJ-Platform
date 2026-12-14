@@ -61,14 +61,29 @@ export async function getDashboardData(user: SessionUser, range: { from: string;
       const visibleLeadScope = crmLeadScopeSql(sql, crmScope);
       // The platform month filter scopes the unique customer headline, open
       // conversations, unanswered status, representatives and department pie
-      // to customers REGISTERED in the selected period, the same period rule as
-      // the CRM reports.
+      // to the period's customers, the same rule as the CRM reports: registered
+      // in the period, plus earlier customers who bought inside it.
       // Sales are independent dated transactions, including older customers.
       const [row] = await sql<any[]>`
-        with scoped_input as (
-          select l.* from crm.leads l
+        with period_sales as (
+          -- Latest sale of each customer inside the period.
+          select distinct on (st.lead_id) st.lead_id,st.department_code,st.assigned_to
+          from crm.sales_transactions st
+          join crm.leads l on l.id=st.lead_id and l.is_deleted=false
+          where coalesce(st.is_cancelled,false)=false
+            and (st.sale_at at time zone 'Asia/Riyadh')::date between ${from}::date and ${to}::date
+            and ${visibleLeadScope}
+            and (not ${crmScope.branchManager}::boolean or coalesce(nullif(st.branch_code,''),nullif(l.branch_code,''),'')=any(${crmScope.branchCodes}::text[]))
+          order by st.lead_id,st.sale_at desc
+        ), scoped_input as (
+          select l.id,l.phone,l.phone_normalized,l.branch_code,l.status_label,l.registered_at,l.created_at,
+            coalesce(ps.department_code,l.department_code) as department_code,
+            coalesce(ps.assigned_to,l.assigned_to) as assigned_to,
+            ps.lead_id is not null as bought
+          from crm.leads l
+          left join period_sales ps on ps.lead_id=l.id
           where l.is_deleted=false
-            and ${crmRegisteredCustomerCohortSql(sql, from, to)}
+            and (ps.lead_id is not null or ${crmRegisteredCustomerCohortSql(sql, from, to)})
             and ${visibleLeadScope}
         ), scoped_leads as (
           select distinct on (coalesce(nullif(l.phone_normalized,''),nullif(regexp_replace(l.phone,'[^0-9]','','g'),''),l.id::text)) l.*
@@ -93,7 +108,7 @@ export async function getDashboardData(user: SessionUser, range: { from: string;
           group by l.department_code
         ), no_answer_counts as (
           select l.department_code,count(*)::int as event_count
-          from scoped_leads l where l.status_label='لم يتم الرد'
+          from scoped_leads l where not l.bought and l.status_label='لم يتم الرد'
           group by l.department_code
         ), sold_counts as (
           select department_code,sum(quantity)::int as event_count

@@ -27,8 +27,8 @@ check('CRM only nonqualified leads use last status-change timestamp',()=>{
 });
 check('CRM report summary counts physical visible leads in dashboard mode',()=>{
   assert.doesNotMatch(reportApi,/reportDateSql/);
-  assert.match(reportApi,/dashboardPeriod \? rowLeadIds\.size/);
-  assert.match(reportApi,/const facts = allFacts/);
+  assert.match(reportApi,/const total = rows\.length/);
+  assert.match(reportApi,/const reportFacts = periodFacts/);
 });
 check('CRM reports filter canonical sales by sale date in dashboard and reports',()=>{
   assert.match(reportApi,/and \(\$\{from \|\| null\}::date is null or \$\{manualSaleDateSql\}/);

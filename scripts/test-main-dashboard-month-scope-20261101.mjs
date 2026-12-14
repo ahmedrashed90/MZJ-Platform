@@ -14,7 +14,7 @@ function check(name, assertion) {
   passed++;
   console.log(`PASS: ${name}`);
 }
-const registrationSql = source.split('with scoped_input as (')[1]?.split('), scoped_leads as (')[0] || '';
+const registrationSql = source.split('), scoped_input as (')[1]?.split('), scoped_leads as (')[0] || '';
 const saleSql = source.split('), scoped_sold as (')[1]?.split('), open_counts as (')[0] || '';
 const cohorts = source.split('), scoped_leads as (')[1]?.split('), scoped_sold as (')[0] || '';
 
@@ -26,7 +26,7 @@ check('Main dashboard unique customer cohort is strictly registration-date scope
 });
 check('Conversations and unanswered counts only include scoped monthly leads', () => {
   assert.match(source, /join scoped_leads l on l\.id=c\.lead_id/);
-  assert.match(source, /from scoped_leads l where l\.status_label='لم يتم الرد'/);
+  assert.match(source, /from scoped_leads l where not l\.bought and l\.status_label='لم يتم الرد'/);
 });
 check('Department total and reps share the same monthly customer population', () => {
   assert.match(source, /from scoped_leads l\s+left join core\.users u/);
