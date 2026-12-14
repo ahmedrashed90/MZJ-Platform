@@ -6,10 +6,12 @@ import {
   ImageSquare,
   PlayCircle,
   VideoCamera,
+  XLogo,
   ChartBar,
   CheckCircle,
   FacebookLogo,
   InstagramLogo,
+  LinkedinLogo,
   LinkBreak,
   LinkSimple,
   Megaphone,
@@ -74,7 +76,8 @@ type ProviderState = {
   posts: DirectPost[];
 };
 
-type StatusPayload = { ok: true; storageConfigured: boolean; providers: Record<Provider, ProviderState> };
+type WindsorAdsTab = "x" | "linkedin";
+type StatusPayload = { ok: true; storageConfigured: boolean; providers: Record<Provider, ProviderState>; windsorAds?: Record<WindsorAdsTab, { configured: boolean }> };
 
 type CreatorInfo = {
   avatarUrl: string;
@@ -1644,6 +1647,99 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
   );
 }
 
+/* ---------------------------------------------------------------- Ads: X + LinkedIn (read-only, through Windsor.ai) */
+
+const WINDSOR_ADS_META: Record<WindsorAdsTab, { label: string; icon: ReactNode; keyEnv: string; leads: boolean; engagements: boolean; adLabel: string }> = {
+  x: { label: "X", icon: <XLogo size={20} weight="fill" />, keyEnv: "WINDSOR_TWITTER_API_KEY", leads: false, engagements: true, adLabel: "الإعلان" },
+  linkedin: { label: "LinkedIn", icon: <LinkedinLogo size={20} weight="fill" />, keyEnv: "WINDSOR_LINKEDIN_API_KEY", leads: true, engagements: false, adLabel: "الكرييتيف" },
+};
+const WINDSOR_ADS_PERIODS = ["last_7d", "last_14d", "last_30d", "last_90d", "this_month", "last_month", "this_year"];
+
+function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; configured: boolean }) {
+  const meta = WINDSOR_ADS_META[platform];
+  const [data, setData] = useState<any>(null);
+  const [account, setAccount] = useState("");
+  const [preset, setPreset] = useState("last_30d");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<any>(null);
+  const [details, setDetails] = useState<any>(null);
+  const [detailsError, setDetailsError] = useState("");
+  const [detailsLoading, setDetailsLoading] = useState(false);
+
+  const load = useCallback(async (adAccountId: string, datePreset: string, forceRefresh = false) => {
+    setLoading(true); setError(""); setOpen(null); setDetails(null);
+    try {
+      const result = await api<any>({ action: "windsor_ads", platform, adAccountId, datePreset, forceRefresh });
+      setData(result); setAccount(result.selectedAccountId || "");
+    } catch (failure: any) { setData(null); setError(failure?.message || "تعذر تحميل الحملات"); } finally { setLoading(false); }
+  }, [platform]);
+  useEffect(() => { setData(null); setAccount(""); void load("", preset); }, [platform]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function openCampaign(campaign: any) {
+    setOpen(campaign); setDetails(null); setDetailsError(""); setDetailsLoading(true);
+    try { setDetails(await api<any>({ action: "windsor_ads_details", platform, adAccountId: campaign.accountId, campaignId: campaign.id, datePreset: preset })); }
+    catch (failure: any) { setDetailsError(failure?.message || "تعذر تحميل الإعلانات"); } finally { setDetailsLoading(false); }
+  }
+  const currency = data?.currency || "";
+  return (
+    <section className="dp-card dp-campaigns">
+      <div className="dp-card-head">
+        <h3><Megaphone size={18} /> حملات {meta.label} <small className="dp-readonly">قراءة فقط · عبر Windsor.ai</small></h3>
+        <div className="dp-inline-controls">
+          {data?.accounts?.length ? (
+            <select aria-label="الحساب الإعلاني" value={account} onChange={(event) => { setAccount(event.target.value); void load(event.target.value, preset); }} disabled={loading}>
+              {data.accounts.map((item: any) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
+            </select>
+          ) : null}
+          <select aria-label="الفترة" value={preset} onChange={(event) => { setPreset(event.target.value); void load(account, event.target.value); }} disabled={loading}>
+            {WINDSOR_ADS_PERIODS.map((value) => <option key={value} value={value}>{META_PERIODS.find((item) => item.value === value)?.label || value}</option>)}
+          </select>
+          <button type="button" className="secondary compact-button" onClick={() => void load(account, preset, true)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button>
+        </div>
+      </div>
+      <p className="dp-muted">البيانات تُقرأ من اتصال Windsor.ai لحساب {meta.label} الإعلاني. لا إنشاء ولا تعديل ولا نشر من هنا.</p>
+      {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+      {data?.note ? <MarketingAlert>{data.note}</MarketingAlert> : null}
+      {!configured && !data ? <MarketingAlert>{`اضبط ${meta.keyEnv} في Vercel ثم أعد النشر.`}</MarketingAlert> : null}
+      {data?.warnings?.length ? <p className="dp-muted">{data.warnings.join(" · ")}</p> : null}
+      {loading && !data ? <p className="dp-muted"><SpinnerGap className="marketing-spin" size={16} /> جاري التحميل</p> : null}
+      {open ? (
+        <div>
+          <button type="button" className="secondary compact-button" onClick={() => { setOpen(null); setDetails(null); }}><ArrowRight size={16} /> رجوع للحملات</button>
+          <h4 dir="auto">{open.name}</h4>
+          {detailsLoading ? <p className="dp-muted"><SpinnerGap className="marketing-spin" size={16} /> جاري تحميل الإعلانات</p> : null}
+          {detailsError ? <MarketingAlert>{detailsError}</MarketingAlert> : null}
+          {details?.warnings?.length ? <p className="dp-muted">{details.warnings.join(" · ")}</p> : null}
+          {details?.ads?.length ? (
+            <div className="dp-table-wrap" tabIndex={0} aria-label={`جدول إعلانات ${meta.label}`}><table className="dp-table dp-snap-campaign-table">
+              <thead><tr><th>{meta.adLabel}</th><th>المجموعة</th><th>الظهور</th><th>النقرات</th>{meta.engagements ? <th>التفاعل</th> : null}{meta.leads ? <th>الليدز</th> : null}<th>الصرف</th></tr></thead>
+              <tbody>{details.ads.map((ad: any) => (
+                <tr key={ad.adId}>
+                  <td className="dp-text-cell" dir="auto">{ad.name}</td><td dir="auto">{ad.groupName || "—"}</td><td>{number(ad.impressions)}</td><td>{number(ad.clicks)}</td>
+                  {meta.engagements ? <td>{number(ad.engagements)}</td> : null}{meta.leads ? <td>{number(ad.leads)}</td> : null}<td>{money(ad.spend, details.currency)}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          ) : null}
+        </div>
+      ) : data?.campaigns?.length ? (
+        <div className="dp-table-wrap" tabIndex={0} aria-label={`جدول حملات ${meta.label}`}><table className="dp-table dp-snap-campaign-table">
+          <thead><tr><th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الظهور</th><th>النقرات</th>{meta.engagements ? <th>التفاعل</th> : null}{meta.leads ? <th>الليدز</th> : null}<th>الصرف</th></tr></thead>
+          <tbody>{data.campaigns.map((campaign: any) => (
+            <tr key={`${campaign.accountId}:${campaign.id}`}>
+              <td className="dp-text-cell"><button type="button" className="secondary compact-button" dir="auto" onClick={() => void openCampaign(campaign)}>{campaign.name}</button></td>
+              <td><DeliveryBadge status={String(campaign.status || "")} /></td><td dir="auto">{campaign.objective || "—"}</td><td>{number(campaign.impressions)}</td><td>{number(campaign.clicks)}</td>
+              {meta.engagements ? <td>{number(campaign.engagements)}</td> : null}{meta.leads ? <td>{number(campaign.leads)}</td> : null}
+              <td>{money(campaign.spend, campaign.currency || currency)}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      ) : data && !data.note ? <p className="dp-muted">لا توجد حملات في هذه الفترة.</p> : null}
+    </section>
+  );
+}
+
 /* ---------------------------------------------------------------- Page */
 
 export function DirectPublishPage() {
@@ -1653,6 +1749,10 @@ export function DirectPublishPage() {
   const [tab, setTab] = useState<Provider>(() => {
     const value = new URLSearchParams(window.location.search).get("tab");
     return value === "snapchat" || value === "meta" || value === "youtube" ? value : "tiktok";
+  });
+  const [adsTab, setAdsTab] = useState<WindsorAdsTab | null>(() => {
+    const value = new URLSearchParams(window.location.search).get("tab");
+    return value === "x" || value === "linkedin" ? value : null;
   });
   const [section, setSection] = useState<"publish" | "results" | "ads">("publish");
   const [status, setStatus] = useState<StatusPayload | null>(null);
@@ -1727,9 +1827,15 @@ export function DirectPublishPage() {
         </header>
         <nav className="dp-tabs" aria-label="المنصات">
           {(Object.keys(PROVIDER_META) as Provider[]).map((provider) => (
-            <button key={provider} type="button" className={tab === provider ? "active" : ""} aria-pressed={tab === provider} onClick={() => setTab(provider)}>
+            <button key={provider} type="button" className={!adsTab && tab === provider ? "active" : ""} aria-pressed={!adsTab && tab === provider} onClick={() => { setAdsTab(null); setTab(provider); }}>
               {PROVIDER_META[provider].icon}<span>{PROVIDER_META[provider].label}</span>
               {status?.providers?.[provider]?.connection.connected ? <CheckCircle size={14} weight="fill" className="dp-ok" /> : provider === "snapchat" && status?.providers?.[provider]?.windsorAdsConfigured ? <LinkSimple size={14} className="dp-muted" aria-label="Windsor.ai configured" /> : <XCircle size={14} className="dp-muted" />}
+            </button>
+          ))}
+          {(Object.keys(WINDSOR_ADS_META) as WindsorAdsTab[]).map((key) => (
+            <button key={key} type="button" className={adsTab === key ? "active" : ""} aria-pressed={adsTab === key} onClick={() => setAdsTab(key)}>
+              {WINDSOR_ADS_META[key].icon}<span>{WINDSOR_ADS_META[key].label}</span>
+              {status?.windsorAds?.[key]?.configured ? <LinkSimple size={14} className="dp-muted" aria-label="Windsor.ai configured" /> : <XCircle size={14} className="dp-muted" />}
             </button>
           ))}
         </nav>
@@ -1737,7 +1843,8 @@ export function DirectPublishPage() {
         {notice ? <MarketingAlert type={notice.type}>{notice.text}</MarketingAlert> : null}
         {status && !status.storageConfigured ? <MarketingAlert>تخزين R2 غير مضبوط؛ رفع الملفات للنشر المباشر غير متاح.</MarketingAlert> : null}
         {!status && !error ? <div className="dp-card dp-loading"><SpinnerGap className="marketing-spin" size={20} /> جاري التحميل</div> : null}
-        {state ? (
+        {adsTab ? <WindsorAdsPanel key={adsTab} platform={adsTab} configured={Boolean(status?.windsorAds?.[adsTab]?.configured)} /> : null}
+        {state && !adsTab ? (
           <>
             <ConnectionCard provider={tab} state={state} canManage={canManage} onConnect={() => void connect()} onDisconnect={() => void disconnect()} busy={busy}>
               {tab === "meta" ? <MetaPageSelector state={state} canManage={canManage} onChanged={() => void load()} /> : null}

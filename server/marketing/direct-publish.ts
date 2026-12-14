@@ -4,6 +4,7 @@ import { completeGoogleAdsCallback, disconnectGoogleAds, googleAdsCampaignDetail
 import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsCampaignDetails } from "../_direct-tiktok-ads.js";
 import { getSql } from "../_db.js";
 import { windsorDirectEnabled, windsorDirectCampaignDetails } from "../_direct-windsor-snapchat.js";
+import { windsorAdsConfigured, windsorAdsOverview, windsorAdsCampaignDetails } from "../_direct-windsor-ads.js";
 import { includeDirectCatalog,includeDirectCatalogDetails,readDirectCatalogDetails } from "../_direct-campaign-catalog.js";
 import { refreshSnapchatLinkCatalog } from "./refresh-snapchat-link-catalog.js";
 import { adCampaignOverview } from "../_ad-tracking-auto-sync.js";
@@ -70,7 +71,7 @@ async function status(sql: Sql, request: VercelRequest) {
       posts: await listPosts(sql, provider, 30),
     };
   }
-  return { ok: true, storageConfigured: mediaStorageConfigured(), providers };
+  return { ok: true, storageConfigured: mediaStorageConfigured(), providers, windsorAds: { x: { configured: windsorAdsConfigured("x") }, linkedin: { configured: windsorAdsConfigured("linkedin") } } };
 }
 
 async function prepareMedia(sql: Sql, user: SessionUser, provider: DirectProvider, body: Record<string, any>) {
@@ -185,6 +186,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const action = clean(body.action);
     const permission = requiredDirectPublishPermission("POST", action);
     if (!hasPermission(user, permission)) return response.status(403).json({ ok: false, error: "لا توجد صلاحية لتنفيذ هذا الإجراء" });
+    // X and LinkedIn Ads are read-only reports from Windsor.ai. They have no OAuth,
+    // publishing or database state, so they never go through the DirectProvider flow.
+    if (action === "windsor_ads" || action === "windsor_ads_details") {
+      const windsorQuery = {
+        platform: body.platform, accountId: clean(body.adAccountId), campaignId: clean(body.campaignId),
+        datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until), fresh: body.forceRefresh === true,
+      };
+      return response.status(200).json(action === "windsor_ads" ? await windsorAdsOverview(windsorQuery) : await windsorAdsCampaignDetails(windsorQuery));
+    }
     const provider = providerFrom(body.provider);
     const postId = clean(body.postId);
     // Campaign drill-down is a read-only operation under marketing.platforms.view.
