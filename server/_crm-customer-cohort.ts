@@ -1,15 +1,30 @@
 import { getSql } from "./_db.js";
 
 /**
- * Canonical CRM customer visibility for period-based dashboards and reports.
- * Existing customers remain visible in every status except "غير مؤهل";
- * that status is included only when its most recent transition falls in the
- * selected Riyadh-local date interval. A missing transition uses registration
- * as the legacy fallback, exactly as the CRM dashboard has done historically.
+ * Period rule for every CRM report and the platform dashboard: a customer
+ * belongs to the Riyadh-local date of registration and to no other period,
+ * whatever status the customer moves to later. Sales are not part of this
+ * rule; they are counted from crm.sales_transactions by sale date.
  *
  * The SQL fragment expects the CRM lead alias to be `l`, including when `l`
- * is an effective-lead report CTE. This function is read-only: it does not
- * update statuses, ownership, or historical transactions.
+ * is an effective-lead report CTE. Read-only.
+ */
+export function crmRegisteredCustomerCohortSql(
+  sql: ReturnType<typeof getSql>,
+  from: string | null,
+  to: string | null,
+) {
+  return sql`(
+    (${from}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date >= ${from}::date)
+    and (${to}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date <= ${to}::date)
+  )`;
+}
+
+/**
+ * The CRM working board only (the representatives' queue of customers), not a
+ * report: open customers from earlier periods stay on the board so their
+ * follow-up is not lost; "غير مؤهل" stays only when its latest transition is
+ * inside the selected Riyadh-local interval (registration as legacy fallback).
  */
 export function crmVisibleCustomerCohortSql(
   sql: ReturnType<typeof getSql>,
@@ -33,19 +48,4 @@ export function crmVisibleCustomerCohortSql(
       )
     )
   `;
-}
-
-
-/** Main platform dashboard: registration cohort for the selected Riyadh-local
- * month/range. This intentionally does not replace the historical CRM status
- * cohort used by CRM dashboard and reports. Dated sales remain independent. */
-export function crmRegisteredCustomerCohortSql(
-  sql: ReturnType<typeof getSql>,
-  from: string,
-  to: string,
-) {
-  return sql`(
-    (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date
-      between ${from}::date and ${to}::date
-  )`;
 }

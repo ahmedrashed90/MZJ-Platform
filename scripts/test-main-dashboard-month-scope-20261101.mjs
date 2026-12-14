@@ -20,7 +20,7 @@ const cohorts = source.split('), scoped_leads as (')[1]?.split('), scoped_sold a
 
 check('Main dashboard unique customer cohort is strictly registration-date scoped', () => {
   assert.match(registrationSql, /crmRegisteredCustomerCohortSql\(sql, from, to\)/);
-  assert.match(registrationSql, /crmVisibleCustomerCohortSql\(sql, from, to\)/);
+  assert.doesNotMatch(registrationSql, /crmVisibleCustomerCohortSql/);
   assert.match(registrationSql, /visibleLeadScope/);
   assert.match(cohorts, /distinct on \(coalesce\(nullif\(l\.phone_normalized/);
 });
@@ -60,7 +60,6 @@ check('Main dashboard customer drilldowns follow the same registration month coh
   assert.match(ui,/dateBasis: "platform_dashboard"/);
   assert.match(crmDetail,/dateBasis === "platform_dashboard"/);
   assert.match(crmDetail,/crmRegisteredCustomerCohortSql\(sql/);
-  assert.match(crmDetail,/crmVisibleCustomerCohortSql\(sql/);
 });
 check('Dated-sales detail includes prior-month customers with sales in selected month', () => {
   assert.match(ui,/salesInRange: "1"/);
@@ -68,7 +67,7 @@ check('Dated-sales detail includes prior-month customers with sales in selected 
   assert.match(crmDetail,/from crm\.sales_transactions range_sale/);
   assert.match(crmDetail,/range_sale\.sale_at at time zone 'Asia\/Riyadh'/);
 });
-check('Existing status-cohort logic remains intact for CRM-specific dashboards', () => {
+check('The CRM working board alone keeps older open customers visible', () => {
   assert.match(cohort,/l\.status_label is distinct from 'غير مؤهل'/);
   assert.match(crmDetail,/crmVisibleCustomerCohortSql\(sql, from \|\| null, to \|\| null\)/);
 });

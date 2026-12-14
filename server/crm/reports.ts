@@ -1,7 +1,8 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { clean, requireCrmUser, sourceLabel, userScope } from "../_crm-utils.js";
 import { getSql } from "../_db.js";
-import { crmVisibleCustomerCohortSql } from "../_crm-customer-cohort.js";
+import { crmRegisteredCustomerCohortSql } from "../_crm-customer-cohort.js";
+import { buildReportCustomerRows, isQualifiedCustomer } from "../_crm-report-customers.js";
 import { ensureErpNextSalesOrderSchema } from "../_erpnext-integration-schema.js";
 
 const DEFAULT_SUMMARY_CARDS = ["marketing", "total", "notContacted", "waste", "qualified", "potential", "sold", "sales"];
@@ -273,20 +274,6 @@ export default async function handler(request: VercelRequest, response: VercelRe
     )
   `;
 
-  const reportDateSql = sql`
-    (
-      case
-        when l.status_label='تم البيع' then (l.sold_at at time zone 'Asia/Riyadh')::date
-        when ${dashboardPeriod}::boolean and l.status_label='غير مؤهل' then (
-          coalesce((select max(e.created_at) from crm.lead_events e
-            where e.lead_id=l.id and e.new_status='غير مؤهل'
-              and e.event_type in ('status_change','department_transfer','manual_status_change')),
-            l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date
-        when ${dashboardPeriod}::boolean then (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date
-        else (coalesce(l.updated_at,l.created_at) at time zone 'Asia/Riyadh')::date
-      end
-    )
-  `;
   const salesOrderTimestampSql = sql`
     coalesce(
       (so.order_date::timestamp at time zone 'Asia/Riyadh'),
@@ -402,46 +389,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
   // access follows the CURRENT assigned representative from crm.leads.
   const transactionCurrentBranchCodeSql = assignedRepBranch("base");
 
-  const departmentBranchLeadDepartmentCodeSql = sql`
-    case
-      when lower(coalesce(l.report_branch_code,'')) in ('qadisiyah','hall','multaqa')
-        and lower(coalesce(l.report_department_code,'')) in ('cash_sales','finance_sales','call_center')
-      then 'cash_sales'
-      else l.report_department_code
-    end
-  `;
-
   // Managers' sales are authorized by the sale transaction's own branch,
   // not the customer's or representative's current CRM assignment.
   const transactionAccessBranchSql = scope.branchManager ? transactionBranchCodeSql : transactionCurrentBranchCodeSql;
-  // The open detail drawer must use the SAME department and current branch
-  // key as its report group. Otherwise the totals can reconcile but clicking
-  // a row shows a different cohort (or an empty table).
-  const dashboardLeadDepartmentBranchGroupSql = sql`
-    case
-      when lower(coalesce((${currentLeadBranchCodeSql}),'')) in ('qadisiyah','hall','multaqa')
-        and l.department_code in ('cash_sales','finance_sales','call_center')
-      then 'cash_sales'
-      else l.department_code
-    end
-  `;
-  const reportDetailDepartmentGroupSql = sql`
-    case when ${dashboardPeriod}::boolean then (${dashboardLeadDepartmentBranchGroupSql})
-         else (${departmentBranchLeadDepartmentCodeSql}) end
-  `;
-  const reportDetailBranchGroupSql = sql`
-    case when ${dashboardPeriod}::boolean then (${currentLeadBranchCodeSql})
-         else l.report_branch_code end
-  `;
-  const departmentBranchTransactionDepartmentCodeSql = sql`
-    case
-      when lower(coalesce((${transactionBranchCodeSql}),'')) in ('qadisiyah','hall','multaqa')
-        and lower(coalesce((${transactionDepartmentCodeSql}),'')) in ('cash_sales','finance_sales','call_center')
-      then 'cash_sales'
-      else (${transactionDepartmentCodeSql})
-    end
-  `;
-
   const leadDepartmentFilterSql = sql`
     (
       ${department || null}::text is null
@@ -492,12 +442,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
 
   const filtersSql = sql`
     ${scopeSql}
-    and (
-      (${dashboardPeriod}::boolean and ${crmVisibleCustomerCohortSql(sql, from || null, to || null)})
-      or (not ${dashboardPeriod}::boolean
-        and (${from || null}::date is null or ${reportDateSql} >= ${from || null}::date)
-        and (${to || null}::date is null or ${reportDateSql} <= ${to || null}::date))
-    )
+    and ${crmRegisteredCustomerCohortSql(sql, from || null, to || null)}
     and ((${dashboardPeriod}::boolean and ${currentLeadDepartmentFilterSql})
       or (not ${dashboardPeriod}::boolean and ${leadDepartmentFilterSql}))
     and (${branch || null}::text is null or (case when ${dashboardPeriod}::boolean then ${currentLeadBranchCodeSql} else l.report_branch_code end)=${branch || null})
@@ -507,372 +452,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
     and (${q || null}::text is null or concat_ws(' ',l.customer_name,l.phone,l.phone_normalized,l.car_name,l.source_name,l.source_code,l.status_label,l.notes,l.report_assigned_name,l.report_call_center_name,l.report_branch_name) ilike ${q ? `%${q}%` : null})
   `;
 
-  if (detailKind) {
-    if (!["source", "department_branch", "agent", "service"].includes(detailKind)) return response.status(400).json({ ok: false, error: "نوع تقرير العملاء غير صحيح" });
-    const detailOffset = (detailPage - 1) * detailPageSize;
-
-    const detailMatch = sql`
-      (
-        (${detailKind}='source' and coalesce((${leadReportSourceCodeSql}),'__none__')=${detailValue})
-        or (${detailKind}='department_branch' and (coalesce((${reportDetailDepartmentGroupSql}),'__none__') || '|' || coalesce((${reportDetailBranchGroupSql}),'__none__'))=${detailValue})
-        or (${detailKind}='agent' and coalesce(l.current_assigned_to::text,'__none__')=${detailValue})
-        or (${detailKind}='service' and (case when ${dashboardPeriod}::boolean then l.department_code else l.report_department_code end)='customer_service')
-      )
-    `;
-
-    /*
-     * The sold drill-down is transaction-based end to end. The selected month
-     * arrives as its first/last calendar day in `from`/`to`, so only sales whose
-     * canonical sale_at falls inside that exact period are returned. Source,
-     * department and branch attribution also come from the same sale transaction
-     * identity used by the report totals; the lead's current status/update date
-     * never decides whether a sold customer belongs to the selected month.
-     */
-    if (detailStatus === "تم البيع" && Boolean(from || to) && ["source", "department_branch"].includes(detailKind)) {
-      const soldDetailMatchSql = detailKind === "source"
-        ? sql`
-            coalesce((${transactionReportSourceCodeSql}),'__none__')=${detailValue}
-          `
-        : sql`
-            (coalesce((${departmentBranchTransactionDepartmentCodeSql}),'__none__') || '|' || coalesce((${transactionBranchCodeSql}),'__none__'))=${detailValue}
-          `;
-
-      const soldDetailRows = await sql<any[]>`
-        with effective_leads as (${effectiveLeads}),
-        matched_sales as (
-          select
-            st.id::text as transaction_id,
-            st.lead_id,
-            greatest(coalesce(st.quantity,1),1)::int as quantity,
-            st.sale_at,
-            st.source_reference,
-            st.car_name,
-            st.assigned_to::text as assigned_to,
-            coalesce(st.assigned_name,l.report_assigned_name,'غير موزع') as assigned_name,
-            (${transactionDepartmentCodeSql}) as department_code,
-            (${transactionBranchCodeSql}) as branch_code,
-            coalesce(transaction_branch.name,(${transactionBranchCodeSql}),'بدون فرع') as branch_name,
-            (${transactionReportSourceCodeSql}) as source_code,
-            coalesce(transaction_source.name,
-              case when (${transactionReportSourceCodeSql})=l.source_code then l.source_name else st.source_name end,
-              st.source_name,l.source_name) as source_name
-          from crm.sales_transactions st
-          join effective_leads l on l.id=st.lead_id and l.is_deleted=false
-          left join lateral (
-            select b.code,b.name
-            from core.user_system_branches usb
-            join core.branches b on b.id=usb.branch_id and b.is_active=true
-            where usb.user_id=coalesce(st.assigned_to,l.assigned_to) and usb.system_code='crm'
-            order by usb.is_primary desc,b.sort_order,b.name
-            limit 1
-          ) assigned_primary_branch on true
-          left join core.branches transaction_branch on transaction_branch.code=(${transactionBranchCodeSql})
-          left join core.sources transaction_source on transaction_source.code=(${transactionReportSourceCodeSql})
-          where coalesce(st.is_cancelled,false)=false
-            and (${from || null}::date is null or ${manualSaleDateSql}>=${from || null}::date)
-            and (${to || null}::date is null or ${manualSaleDateSql}<=${to || null}::date)
-            and (
-              ${scope.all}::boolean
-              or (${scope.includeAssigned}::boolean and st.assigned_to=${scope.userId}::uuid)
-              or ((${transactionDepartmentCodeSql})=any(${scope.departmentCodes}::text[]) and (not ${scope.branchRestricted}::boolean or (${transactionAccessBranchSql})=any(${scope.branchCodes}::text[])))
-            )
-            and ${transactionDepartmentFilterSql}
-            and (${branch || null}::text is null or (${transactionBranchCodeSql})=${branch || null})
-            and (${selectedAgentIds.length === 0}::boolean or st.assigned_to=any(${selectedAgentIds}::uuid[]))
-            and (${callCenter || null}::uuid is null or l.call_center_assigned_to=${callCenter || null}::uuid)
-            and (${source || null}::text is null or (${transactionReportSourceCodeSql})=${source || null})
-            and (${q || null}::text is null or concat_ws(' ',st.source_reference,l.customer_name,l.phone,st.assigned_name,l.report_assigned_name,assigned_primary_branch.name,${transactionBranchCodeSql},${transactionDepartmentCodeSql},st.source_name,l.source_name) ilike ${q ? `%${q}%` : null})
-            and ${soldDetailMatchSql}
-        ),
-        in_period_sales as (
-          select
-            lead_id,
-            coalesce(sum(quantity),0)::int as sold_quantity,
-            max(sale_at) as last_sale_at,
-            string_agg(distinct source_reference, ', ' order by source_reference)
-              filter(where nullif(source_reference,'') is not null) as sales_order_numbers
-          from matched_sales
-          group by lead_id
-        ),
-        latest_sale as (
-          select distinct on (lead_id) *
-          from matched_sales
-          order by lead_id,sale_at desc,transaction_id desc
-        )
-        select
-          l.id::text,l.customer_name,l.phone,l.phone_normalized,
-          t.source_code,t.source_name,
-          t.department_code,t.branch_code,
-          'تم البيع'::text as status_label,coalesce(nullif(t.car_name,''),l.car_name) as car_name,l.notes,
-          concat_ws(' · ',nullif(l.status_note,''),
-            case when s.sales_order_numbers is not null then 'طلبات البيع: '||s.sales_order_numbers end) as status_note,
-          s.sold_quantity,s.last_sale_at as sold_at,l.registered_at,l.created_at,l.updated_at,
-          t.assigned_to,l.call_center_assigned_to::text,
-          t.assigned_name,l.report_call_center_name as call_center_name,
-          t.branch_name,t.source_name as catalog_source_name,l.source_report_group,
-          s.sales_order_numbers,
-          (count(*) over())::int as total_count
-        from in_period_sales s
-        join latest_sale t on t.lead_id=s.lead_id
-        join effective_leads l on l.id=s.lead_id
-        where (${detailQ || null}::text is null or concat_ws(' ',l.customer_name,l.phone,l.phone_normalized,l.car_name,t.car_name,t.source_name,l.notes,l.status_note,t.assigned_name,t.branch_name,s.sales_order_numbers) ilike ${detailQ ? `%${detailQ}%` : null})
-        order by s.last_sale_at desc,l.updated_at desc,coalesce(l.registered_at,l.created_at) desc
-        limit ${detailPageSize} offset ${detailOffset}
-      `;
-      const detailTotal = Number(soldDetailRows[0]?.total_count || 0);
-      for (const lead of soldDetailRows) {
-        lead.source_code = canonicalReportSourceCode(lead.source_code);
-        lead.source_name = sourceLabel(lead.source_code, lead.catalog_source_name || lead.source_name);
-        lead.sold_quantity = Math.max(1, Number(lead.sold_quantity || 1));
-        delete lead.catalog_source_name;
-        delete lead.total_count;
-      }
-      return response.status(200).json({ ok: true, rows: soldDetailRows, total: detailTotal, page: detailPage, pageSize: detailPageSize });
-    }
-
-    // Sold representative drill-down follows the sale transaction owner, not the
-    // customer's current CRM owner. This keeps the detail list aligned with the
-    // representative sold totals and lets the same customer appear under different
-    // salespeople for their own independent sale transactions.
-    if (detailKind === "agent" && detailStatus === "تم البيع") {
-      const soldAgentDetailRows = await sql<any[]>`
-        with effective_leads as (${effectiveLeads}),
-        agent_sale_rows as (
-          select
-            st.lead_id,
-            greatest(coalesce(st.quantity,1),1)::int as quantity,
-            coalesce(st.total_amount,0)::float as total_sales_amount,
-            st.source_reference as reference_no,
-            st.sale_at,
-            st.assigned_to::text as assigned_to,
-            (${transactionDepartmentCodeSql}) as department_code,
-            (${transactionBranchCodeSql}) as branch_code,
-            coalesce(transaction_branch.name,(${transactionBranchCodeSql}),'بدون فرع') as branch_name,
-            coalesce(st.assigned_name,sold_user.full_name,'غير موزع') as assigned_name
-          from crm.sales_transactions st
-          join effective_leads l on l.id=st.lead_id and l.is_deleted=false
-          left join core.users sold_user on sold_user.id=st.assigned_to
-          left join lateral (
-            select b.code,b.name
-            from core.user_system_branches usb
-            join core.branches b on b.id=usb.branch_id and b.is_active=true
-            where usb.user_id=coalesce(st.assigned_to,l.assigned_to) and usb.system_code='crm'
-            order by usb.is_primary desc,b.sort_order,b.name
-            limit 1
-          ) assigned_primary_branch on true
-          left join core.branches transaction_branch on transaction_branch.code=(${transactionBranchCodeSql})
-          where coalesce(st.is_cancelled,false)=false
-            and coalesce(st.assigned_to::text,'__none__')=${detailValue}
-            and (${from || null}::date is null or ${manualSaleDateSql}>=${from || null}::date)
-            and (${to || null}::date is null or ${manualSaleDateSql}<=${to || null}::date)
-            and (
-              ${scope.all}::boolean
-              or (${scope.includeAssigned}::boolean and st.assigned_to=${scope.userId}::uuid)
-              or ((${transactionDepartmentCodeSql})=any(${scope.departmentCodes}::text[]) and (not ${scope.branchRestricted}::boolean or (${transactionAccessBranchSql})=any(${scope.branchCodes}::text[])))
-            )
-            and ${transactionDepartmentFilterSql}
-            and (${branch || null}::text is null or (${transactionBranchCodeSql})=${branch || null})
-            and (${selectedAgentIds.length === 0}::boolean or st.assigned_to=any(${selectedAgentIds}::uuid[]))
-            and (${callCenter || null}::uuid is null or l.call_center_assigned_to=${callCenter || null}::uuid)
-            and (${source || null}::text is null or (${transactionReportSourceCodeSql})=${source || null})
-            and (${q || null}::text is null or concat_ws(' ',st.source_reference,l.customer_name,l.phone,st.assigned_name,sold_user.full_name,transaction_branch.name,${transactionBranchCodeSql},${transactionDepartmentCodeSql},st.source_name,l.source_name) ilike ${q ? `%${q}%` : null})
-        ),
-        agent_sales as (
-          select
-            lead_id,
-            coalesce(sum(quantity),0)::int as sold_quantity,
-            coalesce(sum(total_sales_amount),0)::float as total_sales_amount,
-            string_agg(distinct reference_no, ', ' order by reference_no) filter(where nullif(reference_no,'') is not null) as sales_order_numbers,
-            max(sale_at) as last_sale_at,
-            (array_agg(assigned_to order by sale_at desc))[1] as assigned_to,
-            (array_agg(department_code order by sale_at desc))[1] as department_code,
-            (array_agg(branch_code order by sale_at desc))[1] as branch_code,
-            (array_agg(branch_name order by sale_at desc))[1] as branch_name,
-            (array_agg(assigned_name order by sale_at desc))[1] as assigned_name
-          from agent_sale_rows
-          group by lead_id
-        )
-        select
-          l.id::text,l.customer_name,l.phone,l.phone_normalized,l.source_code,l.source_name,
-          s.department_code,s.branch_code,
-          'تم البيع'::text as status_label,l.car_name,l.notes,
-          concat_ws(' · ',nullif(l.status_note,''),case when s.sales_order_numbers is not null then 'طلبات البيع: '||s.sales_order_numbers end) as status_note,
-          s.sold_quantity,s.last_sale_at as sold_at,l.registered_at,l.created_at,coalesce(l.updated_at,l.created_at) as updated_at,
-          s.assigned_to,s.assigned_name,
-          l.call_center_assigned_to::text,l.report_call_center_name as call_center_name,
-          s.branch_name,l.catalog_source_name,l.source_report_group,
-          s.sales_order_numbers,s.total_sales_amount,s.last_sale_at,
-          (count(*) over())::int as total_count
-        from agent_sales s
-        join effective_leads l on l.id=s.lead_id
-        where (${detailQ || null}::text is null or concat_ws(' ',l.customer_name,l.phone,l.phone_normalized,l.car_name,l.source_name,l.source_code,l.notes,l.status_note,s.assigned_name,s.branch_name,s.sales_order_numbers) ilike ${detailQ ? `%${detailQ}%` : null})
-        order by s.last_sale_at desc,coalesce(l.registered_at,l.created_at) desc,coalesce(l.updated_at,l.created_at) desc
-        limit ${detailPageSize} offset ${detailOffset}
-      `;
-      const detailTotal = Number(soldAgentDetailRows[0]?.total_count || 0);
-      for (const lead of soldAgentDetailRows) {
-        lead.source_code = canonicalReportSourceCode(lead.source_code);
-        lead.source_name = sourceLabel(lead.source_code, lead.catalog_source_name || lead.source_name);
-        lead.sold_quantity = Math.max(1, Number(lead.sold_quantity || 1));
-        delete lead.catalog_source_name;
-        delete lead.total_count;
-      }
-      return response.status(200).json({ ok: true, rows: soldAgentDetailRows, total: detailTotal, page: detailPage, pageSize: detailPageSize });
-    }
-
-    // General representative drill-down combines current ownership with historical
-    // sales owned by the representative in crm.sales_transactions. This keeps an
-    // archived/inactive salesperson's customer details aligned with their report row.
-    if (detailKind === "agent") {
-      const agentDetailRows = await sql<any[]>`
-        with effective_leads as (${effectiveLeads}),
-        agent_sale_rows as (
-          select
-            st.lead_id,
-            greatest(coalesce(st.quantity,1),1)::int as quantity,
-            coalesce(st.total_amount,0)::float as total_sales_amount,
-            st.source_reference as reference_no,
-            st.sale_at,
-            st.assigned_to::text as assigned_to,
-            coalesce(st.assigned_name,sold_user.full_name,'غير موزع') as assigned_name,
-            (${transactionDepartmentCodeSql}) as department_code,
-            (${transactionBranchCodeSql}) as branch_code,
-            coalesce(transaction_branch.name,(${transactionBranchCodeSql}),'بدون فرع') as branch_name
-          from crm.sales_transactions st
-          join effective_leads l on l.id=st.lead_id and l.is_deleted=false
-          left join core.users sold_user on sold_user.id=st.assigned_to
-          left join lateral (
-            select b.code,b.name
-            from core.user_system_branches usb
-            join core.branches b on b.id=usb.branch_id and b.is_active=true
-            where usb.user_id=coalesce(st.assigned_to,l.assigned_to) and usb.system_code='crm'
-            order by usb.is_primary desc,b.sort_order,b.name
-            limit 1
-          ) assigned_primary_branch on true
-          left join core.branches transaction_branch on transaction_branch.code=(${transactionBranchCodeSql})
-          where coalesce(st.is_cancelled,false)=false
-            and coalesce(st.assigned_to::text,'__none__')=${detailValue}
-            and (${from || null}::date is null or ${manualSaleDateSql}>=${from || null}::date)
-            and (${to || null}::date is null or ${manualSaleDateSql}<=${to || null}::date)
-            and (
-              ${scope.all}::boolean
-              or (${scope.includeAssigned}::boolean and st.assigned_to=${scope.userId}::uuid)
-              or ((${transactionDepartmentCodeSql})=any(${scope.departmentCodes}::text[]) and (not ${scope.branchRestricted}::boolean or (${transactionAccessBranchSql})=any(${scope.branchCodes}::text[])))
-            )
-            and ${transactionDepartmentFilterSql}
-            and (${branch || null}::text is null or (${transactionBranchCodeSql})=${branch || null})
-            and (${selectedAgentIds.length === 0}::boolean or st.assigned_to=any(${selectedAgentIds}::uuid[]))
-            and (${callCenter || null}::uuid is null or l.call_center_assigned_to=${callCenter || null}::uuid)
-            and (${source || null}::text is null or (${transactionReportSourceCodeSql})=${source || null})
-            and (${q || null}::text is null or concat_ws(' ',st.source_reference,l.customer_name,l.phone,st.assigned_name,sold_user.full_name,transaction_branch.name,${transactionBranchCodeSql},${transactionDepartmentCodeSql},st.source_name,l.source_name) ilike ${q ? `%${q}%` : null})
-        ),
-        agent_sales as (
-          select
-            lead_id,
-            coalesce(sum(quantity),0)::int as sold_quantity,
-            coalesce(sum(total_sales_amount),0)::float as total_sales_amount,
-            string_agg(distinct reference_no, ', ' order by reference_no) filter(where nullif(reference_no,'') is not null) as sales_order_numbers,
-            max(sale_at) as last_sale_at,
-            (array_agg(assigned_to order by sale_at desc))[1] as assigned_to,
-            (array_agg(assigned_name order by sale_at desc))[1] as assigned_name,
-            (array_agg(department_code order by sale_at desc))[1] as department_code,
-            (array_agg(branch_code order by sale_at desc))[1] as branch_code,
-            (array_agg(branch_name order by sale_at desc))[1] as branch_name
-          from agent_sale_rows
-          group by lead_id
-        ),
-        current_agent_ids as (
-          select l.id
-          from effective_leads l
-          where l.is_deleted=false
-            and coalesce(l.current_assigned_to::text,'__none__')=${detailValue}
-            and ${scopeSql}
-            and (${from || null}::date is null or ${reportDateSql} >= ${from || null}::date)
-            and (${to || null}::date is null or ${reportDateSql} <= ${to || null}::date)
-            and ${currentLeadDepartmentFilterSql}
-            and (${branch || null}::text is null or ${currentLeadBranchCodeSql}=${branch || null})
-            and (${selectedAgentIds.length === 0}::boolean or l.current_assigned_to=any(${selectedAgentIds}::uuid[]))
-            and (${callCenter || null}::uuid is null or l.call_center_assigned_to=${callCenter || null}::uuid)
-            and (${source || null}::text is null or (${leadReportSourceCodeSql})=${source || null})
-            and (${q || null}::text is null or concat_ws(' ',l.customer_name,l.phone,l.phone_normalized,l.car_name,l.source_name,l.source_code,l.status_label,l.notes,l.current_assigned_name,l.report_call_center_name,l.current_branch_name) ilike ${q ? `%${q}%` : null})
-        ),
-        combined_ids as (
-          select id from current_agent_ids
-          union
-          select lead_id from agent_sales
-        ),
-        result_rows as (
-          select
-            l.id::text,l.customer_name,l.phone,l.phone_normalized,l.source_code,l.source_name,
-            coalesce(s.department_code,l.current_department_code) as department_code,
-            coalesce(s.branch_code,l.current_branch_code) as branch_code,
-            case when s.lead_id is not null then 'تم البيع' else l.status_label end as status_label,
-            l.car_name,l.notes,
-            concat_ws(' · ',nullif(l.status_note,''),case when s.sales_order_numbers is not null then 'طلبات البيع: '||s.sales_order_numbers end) as status_note,
-            case when s.lead_id is not null then s.sold_quantity else null end::int as sold_quantity,
-            coalesce(s.last_sale_at,l.sold_at) as sold_at,l.registered_at,l.created_at,coalesce(l.updated_at,l.created_at) as updated_at,
-            coalesce(s.assigned_name,l.current_assigned_name) as assigned_name,
-            l.call_center_assigned_to::text,l.report_call_center_name as call_center_name,
-            coalesce(s.branch_name,l.current_branch_name) as branch_name,l.catalog_source_name,l.source_report_group,
-            s.sales_order_numbers,s.total_sales_amount,s.last_sale_at
-          from combined_ids ids
-          join effective_leads l on l.id=ids.id
-          left join agent_sales s on s.lead_id=l.id
-          where (${detailQ || null}::text is null or concat_ws(' ',l.customer_name,l.phone,l.phone_normalized,l.car_name,l.source_name,l.source_code,l.notes,l.status_note,coalesce(s.assigned_name,l.current_assigned_name),l.report_call_center_name,coalesce(s.branch_name,l.current_branch_name),s.sales_order_numbers) ilike ${detailQ ? `%${detailQ}%` : null})
-        )
-        select result_rows.*,(count(*) over())::int as total_count
-        from result_rows
-        where (${detailStatus || null}::text is null or result_rows.status_label=${detailStatus || null})
-          and (${detailStatus || null}::text is distinct from 'تم البيع' or result_rows.last_sale_at is not null)
-        order by last_sale_at desc nulls last,coalesce(registered_at,created_at) desc,updated_at desc
-        limit ${detailPageSize} offset ${detailOffset}
-      `;
-      const detailTotal = Number(agentDetailRows[0]?.total_count || 0);
-      for (const lead of agentDetailRows) {
-        lead.source_code = canonicalReportSourceCode(lead.source_code);
-        lead.source_name = sourceLabel(lead.source_code, lead.catalog_source_name || lead.source_name);
-        lead.sold_quantity = lead.sold_quantity == null ? null : Math.max(1, Number(lead.sold_quantity || 1));
-        delete lead.catalog_source_name;
-        delete lead.total_count;
-      }
-      return response.status(200).json({ ok: true, rows: agentDetailRows, total: detailTotal, page: detailPage, pageSize: detailPageSize });
-    }
-
-    const [countRow] = await sql<{ count: number }[]>`
-      with effective_leads as (${effectiveLeads})
-      select count(*)::int as count
-      from effective_leads l
-      where l.is_deleted=false
-        and ${filtersSql}
-        and (${detailQ || null}::text is null or concat_ws(' ',l.customer_name,l.phone,l.phone_normalized,l.car_name,l.source_name,l.source_code,l.status_label,l.notes,l.status_note,l.report_assigned_name,l.report_call_center_name,l.report_branch_name) ilike ${detailQ ? `%${detailQ}%` : null})
-        and (${detailStatus || null}::text is null or l.status_label=${detailStatus || null})
-        and ${detailMatch}
-    `;
-    const detailRows = await sql<any[]>`
-      with effective_leads as (${effectiveLeads})
-      select l.id::text,l.customer_name,l.phone,l.phone_normalized,l.source_code,l.source_name,
-        (case when ${dashboardPeriod}::boolean then l.department_code else l.report_department_code end) as department_code,
-        (case when ${dashboardPeriod}::boolean then ${currentLeadBranchCodeSql} else l.report_branch_code end) as branch_code,
-        l.status_label,l.car_name,l.notes,l.status_note,l.sold_quantity,l.sold_at,l.registered_at,l.created_at,l.updated_at,
-        l.report_assigned_to::text as assigned_to,l.call_center_assigned_to::text,
-        l.report_assigned_name as assigned_name,l.report_call_center_name as call_center_name,
-        l.report_branch_name as branch_name,l.catalog_source_name,l.source_report_group
-      from effective_leads l
-      where l.is_deleted=false
-        and ${filtersSql}
-        and (${detailQ || null}::text is null or concat_ws(' ',l.customer_name,l.phone,l.phone_normalized,l.car_name,l.source_name,l.source_code,l.status_label,l.notes,l.status_note,l.report_assigned_name,l.report_call_center_name,l.report_branch_name) ilike ${detailQ ? `%${detailQ}%` : null})
-        and (${detailStatus || null}::text is null or l.status_label=${detailStatus || null})
-        and ${detailMatch}
-      order by coalesce(l.registered_at,l.created_at) desc,l.updated_at desc
-      limit ${detailPageSize} offset ${detailOffset}
-    `;
-    for (const lead of detailRows) {
-      lead.source_code = canonicalReportSourceCode(lead.source_code);
-      lead.source_name = sourceLabel(lead.source_code, lead.catalog_source_name || lead.source_name);
-      lead.sold_quantity = norm(lead.status_label) === norm("تم البيع") ? Math.max(1, Number(lead.sold_quantity || 1)) : null;
-      delete lead.catalog_source_name;
-    }
-    return response.status(200).json({ ok: true, rows: detailRows, total: Number(countRow?.count || 0), page: detailPage, pageSize: detailPageSize });
+  if (detailKind && !["source", "department_branch", "agent", "service"].includes(detailKind)) {
+    return response.status(400).json({ ok: false, error: "نوع تقرير العملاء غير صحيح" });
   }
 
   const leads = await sql<any[]>`
@@ -928,7 +509,10 @@ export default async function handler(request: VercelRequest, response: VercelRe
       (${transactionCurrentBranchCodeSql}) as current_branch_code,
       coalesce(current_branch.name,(${transactionCurrentBranchCodeSql}),'بدون فرع') as current_branch_name,
       false as assigned_is_call_center,
-      st.sale_at
+      st.sale_at,
+      st.source_reference,
+      st.car_name as sale_car_name,
+      (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date::text as lead_registered_date
     from crm.sales_transactions st
     left join crm.leads l on l.id=st.lead_id and l.is_deleted=false
     left join lateral (
@@ -960,6 +544,17 @@ export default async function handler(request: VercelRequest, response: VercelRe
       and (${q || null}::text is null or concat_ws(' ',st.source_reference,l.customer_name,l.phone,st.assigned_name,u.full_name,b.name,${transactionBranchCodeSql},${transactionDepartmentCodeSql},st.source_name,l.source_name) ilike ${q ? `%${q}%` : null})
   `;
 
+  // Customers who have a sale dated inside the period, whoever sold it.
+  const periodSaleLeads = await sql<{ lead_id: string }[]>`
+    select distinct st.lead_id::text as lead_id
+    from crm.sales_transactions st
+    where coalesce(st.is_cancelled,false)=false and st.lead_id is not null
+      and (${from || null}::date is null or ${manualSaleDateSql} >= ${from || null}::date)
+      and (${to || null}::date is null or ${manualSaleDateSql} <= ${to || null}::date)
+  `;
+  const periodSaleLeadIds = new Set(periodSaleLeads.map((row) => String(row.lead_id)));
+  const isEarlierCustomerSale = (fact: any) => Boolean(from && fact.lead_registered_date && fact.lead_registered_date < from);
+
   const [storedQuality] = await sql<any[]>`select * from crm.report_quality_settings where id='default'`;
   const quality = storedQuality || {};
   const qualifiedStatuses = setOf(quality.qualified_statuses, ["مؤهل"]);
@@ -983,6 +578,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
       (total, fact) => total + Math.max(1, Number(fact.quantity || 1)),
       0,
     );
+    // A customer of this period who bought outside it stays a qualified
+    // customer of this period; the recorded status is not changed.
+    const qualified = new Set(
+      rows.filter((lead) => lead.id && isQualifiedCustomer(lead, qualifiedStatuses, periodSaleLeadIds)).map((lead) => String(lead.id)),
+    ).size;
     // A dashboard total must represent every visible unique customer, regardless
     // of which statuses the reporting administrator selected for report quality.
     // A period-specific customer count comes strictly from visible crm.leads.
@@ -992,14 +592,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
       total,
       notContacted: count(notContactedStatuses),
       notQualified: rows.filter((lead) => norm(lead.status_label) === norm("غير مؤهل")).length,
-      qualified: count(qualifiedStatuses),
+      qualified,
       delayed: rows.filter((lead) => norm(lead.status_label) === norm("مؤجل")).length,
       potential: rows.filter((lead) => norm(lead.status_label) === norm("لم يتم الرد")).length,
       sold: soldCount,
+      soldFromEarlier: facts.filter(isEarlierCustomerSale).reduce((sum, fact) => sum + Math.max(1, Number(fact.quantity || 1)), 0),
       salesAmount: facts.reduce((total, fact) => total + Number(fact.total_amount || 0), 0),
-      // The qualified card is a configurable group of statuses; selling is a
-      // separate dated transaction fact. Do not count a sold status twice.
-      marketingQuality: percent(count(new Set([...qualifiedStatuses].filter(value => value !== norm('تم البيع')))) + soldCount, total),
+      // Marketing quality describes this period's customers only: those in a
+      // qualified status or already sold. Older customers' sales are excluded.
+      marketingQuality: percent(count(new Set([...qualifiedStatuses, norm("تم البيع")])), total),
       salesQuality: percent(soldCount, total),
     };
   };
@@ -1009,6 +610,48 @@ export default async function handler(request: VercelRequest, response: VercelRe
   // "إجمالي العملاء" or the source/agent breakdowns.
   const reportRows = leads;
   const reportFacts = salesFacts;
+
+  if (detailKind) {
+    const departmentBranchKey = (item: any) =>
+      `${departmentBranchDepartmentCode(item.department_code, item.branch_code) || "__none__"}|${item.branch_code || "__none__"}`;
+    // These keys are the ones the report tables group by.
+    const inRow = (lead: any) => detailKind === "source" ? (lead.source_code || "__none__") === detailValue
+      : detailKind === "department_branch" ? departmentBranchKey(lead) === detailValue
+      : detailKind === "agent" ? (lead.current_assigned_to || "__none__") === detailValue
+      : lead.department_code === "customer_service";
+    const inRowSale = (fact: any) => detailKind === "source" ? (fact.source_code || "__none__") === detailValue
+      : detailKind === "department_branch" ? departmentBranchKey(fact) === detailValue
+      : detailKind === "agent" ? (fact.assigned_to || "__none__") === detailValue
+      : fact.department_code === "customer_service";
+    const rowCustomers = reportRows.filter(inRow);
+    const rowSales = reportFacts.filter(inRowSale);
+
+    // Buyers who are not among this row's customers (earlier registration, or
+    // counted under another row) are loaded so the list can show them.
+    const listed = new Set(rowCustomers.map((lead) => String(lead.id)));
+    const otherBuyerIds = [...new Set(rowSales.map((fact) => String(fact.lead_id || "")).filter((id) => id && !listed.has(id)))];
+    const otherBuyers = otherBuyerIds.length ? await sql<any[]>`
+      with effective_leads as (${effectiveLeads})
+      select l.id::text,l.customer_name,l.phone,l.phone_normalized,l.source_code,l.source_name,l.status_label,l.car_name,l.notes,l.status_note,
+        l.sold_at,l.registered_at,l.created_at,l.updated_at,l.report_assigned_to::text as assigned_to,l.call_center_assigned_to::text,
+        l.report_assigned_name as assigned_name,l.report_call_center_name as call_center_name,l.report_branch_name as branch_name,
+        l.catalog_source_name,l.source_report_group
+      from effective_leads l
+      where l.id=any(${otherBuyerIds}::uuid[])
+    ` : [];
+    for (const lead of otherBuyers) {
+      lead.source_code = canonicalReportSourceCode(lead.source_code);
+      lead.source_name = sourceLabel(lead.source_code, lead.catalog_source_name || lead.source_name);
+      delete lead.catalog_source_name;
+    }
+
+    const result = buildReportCustomerRows({
+      rowCustomers, otherBuyers, rowSales, periodSaleLeadIds, qualifiedStatuses, from,
+      status: detailStatus, search: detailQ, page: detailPage, pageSize: detailPageSize,
+      sourceName: (fact: any) => sourceLabel(canonicalReportSourceCode(fact.source_code), fact.source_name),
+    });
+    return response.status(200).json({ ok: true, ...result, page: detailPage, pageSize: detailPageSize });
+  }
 
   if (summaryOnly) {
     return response.status(200).json({

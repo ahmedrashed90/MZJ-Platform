@@ -4,6 +4,7 @@ const read = (path) => fs.readFileSync(path, 'utf8');
 const sync = read('server/_erpnext-sales-order-sync.ts');
 const leads = read('server/crm/leads.ts');
 const reports = read('server/crm/reports.ts');
+const reportCustomers = read('server/_crm-report-customers.ts');
 const crmDashboard = read('server/crm/dashboard.ts');
 const unifiedDashboard = read('server/_dashboard-data.ts');
 
@@ -16,7 +17,7 @@ const between = (text, start, end) => {
 
 const snapshotBlock = between(sync, 'export async function refreshCrmLeadSalesSnapshot', 'export async function cancelErpNextSalesOrder');
 const leadSaleSummaryBlock = between(leads, 'left join lateral (\n      select coalesce(sum(greatest(coalesce(st.quantity,1),1)),0)::int as sold_count', ') sale_summary on true');
-const agentSalesBlock = between(reports, 'agent_sale_rows as (', 'agent_sales as (');
+const salesFactsBlock = between(reports, 'const salesFacts = await sql<any[]>`', 'const [storedQuality]');
 const periodSaleBlock = between(crmDashboard, 'left join lateral (\n      select max(st.sale_at) as sale_at', ') period_sale on true');
 
 let passed = 0;
@@ -36,10 +37,12 @@ expect('customer list sold_count reads transactions only',
   leadSaleSummaryBlock.includes('from crm.sales_transactions st') &&
   !leadSaleSummaryBlock.includes('integrations.erpnext_sales_orders'));
 expect('representative customer report uses transaction rows only',
-  agentSalesBlock.includes('from crm.sales_transactions st') &&
-  !agentSalesBlock.includes('integrations.erpnext_sales_orders'));
+  salesFactsBlock.includes('from crm.sales_transactions st') &&
+  !salesFactsBlock.includes('integrations.erpnext_sales_orders') &&
+  reports.includes('const rowSales = reportFacts.filter(inRowSale);'));
 expect('representative detail does not fall back to lead sold_quantity',
-  reports.includes("case when s.lead_id is not null then s.sold_quantity else null end::int as sold_quantity"));
+  reportCustomers.includes('sold_quantity: latest ? sales.reduce(') &&
+  !reportCustomers.includes('lead.sold_quantity'));
 expect('CRM dashboard sold-period date uses transactions only',
   periodSaleBlock.includes('from crm.sales_transactions st') &&
   !periodSaleBlock.includes('integrations.erpnext_sales_orders'));

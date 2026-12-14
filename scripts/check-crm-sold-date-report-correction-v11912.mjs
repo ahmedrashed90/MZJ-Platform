@@ -5,6 +5,7 @@ const drawer = read("src/crm/components/LeadDrawer.tsx");
 const leads = read("server/crm/leads.ts");
 const salesHistory = read("server/_crm-sales-history.ts");
 const reports = read("server/crm/reports.ts");
+const reportCustomers = read("server/_crm-report-customers.ts");
 const erpSync = read("server/_erpnext-sales-order-sync.ts");
 const reconciliation = read("database/reconcile-duplicate-erp-sales-transactions.sql");
 const packageJson = JSON.parse(read("package.json"));
@@ -27,7 +28,7 @@ const checks = [
   [leads.includes("await correctLatestCanonicalSaleDate(tx"), "lead edit delegates sold-date correction to the canonical sales-history service"],
   [salesHistory.includes("update crm.sales_transactions set") && salesHistory.includes("soldDateOverride: true") && !salesHistory.slice(salesHistory.indexOf("export async function correctLatestCanonicalSaleDate")).includes("insert into crm.sales_transactions"), "correction updates an existing active canonical sale without creating a sale"],
   [salesHistory.includes("max(sale_at) as sold_at") && leads.includes("sold_at=${persistedSoldAt}::timestamptz"), "lead sold snapshot is refreshed from canonical transactions in the same transaction"],
-  [reports.includes("detailStatus || null}::text is distinct from 'تم البيع' or result_rows.last_sale_at is not null"), "agent customer report requires an in-period canonical sale when status is sold"],
+  [reportCustomers.includes("if (soldView) rows = rows.filter((row) => row.sold_quantity != null);"), "agent customer report requires an in-period canonical sale when status is sold"],
   [erpSync.match(/soldDateOverride/g)?.length >= 2, "ERP update and conflict paths preserve an approved sold-date correction"],
   [reconciliation.includes("st.metadata->>'soldDateOverride'"), "ERP duplicate reconciliation also preserves the correction"],
   [leads.includes('حالة تم البيع يتم تطبيقها تلقائيًا فقط بعد مطابقة طلب NEXT ERP برقم الجوال') && !leads.includes("insertManualSale(tx") && !leads.includes("updateLatestManualSale(tx"), "manual sale creation remains blocked"],

@@ -394,7 +394,7 @@ export function CrmDashboardPage() {
         <label><span>نوع الفترة</span><select aria-label="نوع الفترة" value={dateMode} onChange={event => setDateMode(event.target.value as "month" | "range")}><option value="month">حسب الشهر</option><option value="range">من تاريخ إلى تاريخ</option></select></label>
         {dateMode === "month" ? <label><span>الشهر</span><input aria-label="الشهر" type="month" value={month} onChange={event => setMonth(event.target.value)} /></label> : <><label><span>من تاريخ</span><input aria-label="من تاريخ" type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} /></label><label><span>إلى تاريخ</span><input aria-label="إلى تاريخ" type="date" value={toDate} onChange={event => setToDate(event.target.value)} /></label></>}
         <span className="crm-dashboard-date-range">{activeDates.from} — {activeDates.to}</span>
-        <small className="crm-dashboard-date-hint">التاريخ يُصفّي «غير مؤهل» حسب تاريخ تغيير الحالة و«تم البيع» حسب تاريخ البيع الفعلي. إجمالي العملاء من نفس مصدر التقارير ويشمل العملاء السابقين.</small>
+        <small className="crm-dashboard-date-hint">المؤشرات من نفس مصدر التقارير: كل عميل في شهر تسجيله، و«تم البيع» حسب تاريخ البيع الفعلي. الأعمدة بالأسفل تعرض أيضًا العملاء المفتوحين من شهور سابقة للمتابعة.</small>
         {!datesValid && <small className="crm-error">تاريخ البداية يجب ألا يكون بعد تاريخ النهاية.</small>}
       </div>}
 

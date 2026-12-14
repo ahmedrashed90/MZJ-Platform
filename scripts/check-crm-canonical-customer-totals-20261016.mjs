@@ -16,8 +16,10 @@ function check(label, test) {
   catch (error) { console.error(`FAIL: ${label}: ${error.message}`); process.exitCode = 1; }
 }
 
-check('All three CRM endpoints use one reusable period/cohort rule', () => {
-  for (const endpoint of [root, crm, reports]) assert.match(endpoint, /crmVisibleCustomerCohortSql/);
+check('Dashboard, reports and drilldowns use one registration-period rule; only the CRM board keeps older open customers', () => {
+  for (const endpoint of [root, crm, reports]) assert.match(endpoint, /crmRegisteredCustomerCohortSql/);
+  for (const endpoint of [root, reports]) assert.doesNotMatch(endpoint, /crmVisibleCustomerCohortSql/);
+  assert.match(crm, /crmVisibleCustomerCohortSql/);
   assert.match(cohortSource, /l.status_label is distinct from 'غير مؤهل'/);
   assert.match(cohortSource, /e.new_status='غير مؤهل'/);
   assert.match(cohortSource, /at time zone 'Asia\/Riyadh'/);
@@ -73,10 +75,9 @@ check('Report headline does not invent extra customers for sold facts', () => {
   assert.match(reports, /manualSaleDateSql/);
 });
 check('Customer/section popup uses same grouping as dashboard-period report', () => {
-  assert.match(reports, /reportDetailDepartmentGroupSql/);
-  assert.match(reports, /reportDetailBranchGroupSql/);
-  assert.match(reports, /detailKind}='source' and coalesce/);
-  assert.match(reports, /detailKind}='service' and \(case when \$\{dashboardPeriod\}/);
+  assert.match(reports, /buildReportCustomerRows\(\{/);
+  assert.match(reports, /const rowCustomers = reportRows\.filter\(inRow\);/);
+  assert.match(reports, /const rowSales = reportFacts\.filter\(inRowSale\);/);
   assert.match(reportUi, /dashboardPeriod: 1/);
 });
 check('Main dashboard drilldown matches the chosen registration cohort and keeps dated-sale drilldown separate', () => {
@@ -98,10 +99,10 @@ check('Observed Neon reference partitions are internally consistent without hard
   assert.doesNotMatch(root, /735|713|731/);
   assert.doesNotMatch(reports, /735|713|731/);
 });
-for(const file of ['server/_crm-customer-cohort.ts','server/_dashboard-data.ts','server/crm/dashboard.ts','server/crm/reports.ts','src/pages/DashboardPage.tsx','src/crm/pages/CrmAdminPage.tsx']) {
+for(const file of ['server/_crm-customer-cohort.ts','server/_crm-report-customers.ts','server/_dashboard-data.ts','server/crm/dashboard.ts','server/crm/reports.ts','src/pages/DashboardPage.tsx','src/crm/pages/CrmAdminPage.tsx']) {
   check(`${file}: parses as TypeScript`, () => {
     const ast = ts.createSourceFile(file,read(file),ts.ScriptTarget.Latest,true,file.endsWith('.tsx')?ts.ScriptKind.TSX:ts.ScriptKind.TS);
     assert.equal(ast.parseDiagnostics.length,0,ast.parseDiagnostics.map(x=>ts.flattenDiagnosticMessageText(x.messageText,' ')).join(', '));
   });
 }
-console.log(`Canonical CRM customer totals: ${passed}/18`);
+console.log(`Canonical CRM customer totals: ${passed}/19`);

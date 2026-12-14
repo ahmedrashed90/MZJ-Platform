@@ -22,11 +22,11 @@ check('CRM only nonqualified leads use last status-change timestamp',()=>{
   assert.match(customerCohort,/e\.new_status='غير مؤهل'/);
   assert.match(customerCohort,/max\(e\.created_at\)/);
   assert.doesNotMatch(customerCohort,/l\.updated_at/);
-  assert.match(reportApi,/crmVisibleCustomerCohortSql\(sql, from \|\| null, to \|\| null\)/);
+  assert.match(reportApi,/crmRegisteredCustomerCohortSql\(sql, from \|\| null, to \|\| null\)/);
+  assert.doesNotMatch(reportApi,/crmVisibleCustomerCohortSql/);
 });
 check('CRM report summary counts physical visible leads in dashboard mode',()=>{
-  assert.match(reportApi,/\$\{dashboardPeriod\}::boolean and \$\{crmVisibleCustomerCohortSql/);
-  assert.match(reportApi,/not \$\{dashboardPeriod\}::boolean[\s\S]{0,140}\$\{reportDateSql\}/);
+  assert.doesNotMatch(reportApi,/reportDateSql/);
   assert.match(reportApi,/dashboardPeriod \? rowLeadIds\.size/);
   assert.match(reportApi,/const facts = allFacts/);
 });

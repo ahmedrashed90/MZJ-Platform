@@ -18,6 +18,7 @@ type ReportRow = {
   delayed: number;
   potential: number;
   sold: number;
+  soldFromEarlier?: number;
   marketingQuality: number;
   salesQuality: number;
   working?: number;
@@ -166,6 +167,34 @@ function reportExportRows(section: ReportSection) {
   });
 }
 
+type PopupResult = { ok: boolean; rows: any[]; total: number; customerTotal?: number; soldTotal?: number; otherBuyerTotal?: number };
+
+function popupCountsOf(result?: PopupResult) {
+  return {
+    customerTotal: Number(result?.customerTotal || 0),
+    soldTotal: Number(result?.soldTotal || 0),
+    otherBuyerTotal: Number(result?.otherBuyerTotal || 0),
+  };
+}
+
+/** The first number is the table row's "إجمالي العملاء", the second its "تم البيع". */
+function popupSummary(total: number, counts: ReturnType<typeof popupCountsOf>) {
+  const format = (value: number) => value.toLocaleString("ar-SA-u-nu-latn");
+  const extra = counts.otherBuyerTotal ? ` — ظاهر معهم ${format(counts.otherBuyerTotal)} مشترين من خارج إجمالي الصف` : "";
+  return `عدد النتائج: ${format(total)} — من إجمالي العملاء: ${format(counts.customerTotal)} — عدد المباع: ${format(counts.soldTotal)}${extra}`;
+}
+
+function popupStatusLabel(status: string) {
+  return status === "__qualified__" ? "مؤهل (كل حالات العمود)" : status;
+}
+
+function customerNote(row: any) {
+  if (row.from_earlier_period) return "من شهر سابق";
+  if (row.in_row_total === false) return "بيع محسوب هنا والعميل ضمن صف آخر";
+  if (row.sale_outside_period) return "البيع بتاريخ خارج الفترة";
+  return "";
+}
+
 export function CrmReportsPage() {
   const { user } = useAuth();
   const managerIsBranchRestricted = !isPlatformAdmin(user) && (user?.systemAccess?.crm?.roleCode === "branch_manager" || user?.roleCodes.includes("branch_manager"));
@@ -185,6 +214,7 @@ export function CrmReportsPage() {
   const [popupStatus, setPopupStatus] = useState("");
   const [popupRows, setPopupRows] = useState<any[]>([]);
   const [popupTotal, setPopupTotal] = useState(0);
+  const [popupCounts, setPopupCounts] = useState({ customerTotal: 0, soldTotal: 0, otherBuyerTotal: 0 });
   const [popupPage, setPopupPage] = useState(1);
   const [popupLoading, setPopupLoading] = useState(false);
   const [popupPdfLoading, setPopupPdfLoading] = useState(false);
@@ -225,12 +255,14 @@ export function CrmReportsPage() {
     if (!popup) return;
     setPopupLoading(true);
     try {
-      const result = await crmFetch<{ ok: boolean; rows: any[]; total: number }>(`/api/crm/reports${queryString({ ...filters, dashboardPeriod: 1, detailKind: popup.detailKind, detailValue: popup.detailValue, detailQ: popupQ, detailStatus: popupStatus, detailPage: popupPage, detailPageSize: popupPageSize })}`);
+      const result = await crmFetch<PopupResult>(`/api/crm/reports${queryString({ ...filters, dashboardPeriod: 1, detailKind: popup.detailKind, detailValue: popup.detailValue, detailQ: popupQ, detailStatus: popupStatus, detailPage: popupPage, detailPageSize: popupPageSize })}`);
       setPopupRows(result.rows || []);
       setPopupTotal(Number(result.total || 0));
+      setPopupCounts(popupCountsOf(result));
     } catch (error) {
       setPopupRows([]);
       setPopupTotal(0);
+      setPopupCounts(popupCountsOf());
       setNotice(error instanceof Error ? error.message : "تعذر تحميل عملاء التقرير");
     } finally {
       setPopupLoading(false);
@@ -244,6 +276,7 @@ export function CrmReportsPage() {
     setPopupPage(1);
     setPopupRows([]);
     setPopupTotal(0);
+    setPopupCounts(popupCountsOf());
   }
 
   const salesUsers = useMemo(() => {
@@ -336,18 +369,20 @@ export function CrmReportsPage() {
       const allRows: any[] = [];
       let page = 1;
       let total = 0;
+      let counts = popupCountsOf();
       do {
-        const result = await crmFetch<{ ok: boolean; rows: any[]; total: number }>(`/api/crm/reports${queryString({ ...filters, dashboardPeriod: 1, detailKind: popup.detailKind, detailValue: popup.detailValue, detailQ: popupQ, detailStatus: popupStatus, detailPage: page, detailPageSize: 200 })}`);
+        const result = await crmFetch<PopupResult>(`/api/crm/reports${queryString({ ...filters, dashboardPeriod: 1, detailKind: popup.detailKind, detailValue: popup.detailValue, detailQ: popupQ, detailStatus: popupStatus, detailPage: page, detailPageSize: 200 })}`);
         const pageRows = result.rows || [];
         allRows.push(...pageRows);
         total = Number(result.total || 0);
+        counts = popupCountsOf(result);
         if (!pageRows.length) break;
         page += 1;
       } while (allRows.length < total && page <= 500);
 
-      const rowsHtml = allRows.map((row) => `<tr><td>${htmlEscape(row.customer_name || "—")}</td><td>${htmlEscape(row.phone || row.phone_normalized || "—")}</td><td>${htmlEscape(row.car_name || "—")}</td><td>${htmlEscape(sourceLabel(row.source_code, row.source_name))}</td><td>${htmlEscape(row.branch_name || row.branch_code || "—")}</td><td>${htmlEscape(row.status_label || "—")}</td><td>${htmlEscape(row.sold_quantity ?? "—")}</td><td>${htmlEscape(row.status_note || row.notes || "—")}</td><td>${htmlEscape(formatDate(row.sold_at))}</td><td>${htmlEscape(formatDate(row.registered_at || row.created_at))}</td><td>${htmlEscape(formatDate(row.updated_at))}</td></tr>`).join("");
+      const rowsHtml = allRows.map((row) => `<tr><td>${htmlEscape(row.customer_name || "—")}${customerNote(row) ? `<br><small>${htmlEscape(customerNote(row))}</small>` : ""}</td><td>${htmlEscape(row.phone || row.phone_normalized || "—")}</td><td>${htmlEscape(row.car_name || "—")}</td><td>${htmlEscape(sourceLabel(row.source_code, row.source_name))}</td><td>${htmlEscape(row.branch_name || row.branch_code || "—")}</td><td>${htmlEscape(row.status_label || "—")}</td><td>${htmlEscape(row.sold_quantity ?? "—")}</td><td>${htmlEscape(row.status_note || row.notes || "—")}</td><td>${htmlEscape(formatDate(row.sold_at))}</td><td>${htmlEscape(formatDate(row.registered_at || row.created_at))}</td><td>${htmlEscape(formatDate(row.updated_at))}</td></tr>`).join("");
       win.document.open();
-      win.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير عملاء - ${htmlEscape(popup.name)}</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Tajawal,Arial;color:#38231d;font-size:11px;font-weight:700}h1{margin:0 0 6px;font-size:23px}p{margin:0 0 16px;color:#6d554d}table{width:100%;border-collapse:collapse}th,td{border:1px solid #dbc8bd;padding:7px;text-align:right;vertical-align:top}th{background:#f5e8df;font-weight:800}td:first-child{font-weight:800}@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style></head><body><h1>تقرير عملاء: ${htmlEscape(popup.name)}</h1><p>إجمالي العملاء: ${total.toLocaleString("ar-SA-u-nu-latn")} — الفترة: ${htmlEscape(filters.from || "—")} إلى ${htmlEscape(filters.to || "—")}${popupStatus ? ` — الحالة: ${htmlEscape(popupStatus)}` : ""}${popupQ ? ` — البحث: ${htmlEscape(popupQ)}` : ""}</p><table><thead><tr><th>اسم العميل</th><th>الجوال</th><th>السيارة</th><th>المصدر</th><th>الفرع</th><th>الحالة</th><th>عدد المباع</th><th>التحديثات</th><th>تاريخ تم البيع</th><th>تاريخ التسجيل</th><th>آخر تحديث</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="11">لا توجد نتائج</td></tr>'}</tbody></table><script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script></body></html>`);
+      win.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير عملاء - ${htmlEscape(popup.name)}</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Tajawal,Arial;color:#38231d;font-size:11px;font-weight:700}h1{margin:0 0 6px;font-size:23px}p{margin:0 0 16px;color:#6d554d}table{width:100%;border-collapse:collapse}th,td{border:1px solid #dbc8bd;padding:7px;text-align:right;vertical-align:top}th{background:#f5e8df;font-weight:800}td:first-child{font-weight:800}@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style></head><body><h1>تقرير عملاء: ${htmlEscape(popup.name)}</h1><p>${htmlEscape(popupSummary(total, counts))} — الفترة: ${htmlEscape(filters.from || "—")} إلى ${htmlEscape(filters.to || "—")}${popupStatus ? ` — الحالة: ${htmlEscape(popupStatusLabel(popupStatus))}` : ""}${popupQ ? ` — البحث: ${htmlEscape(popupQ)}` : ""}</p><table><thead><tr><th>اسم العميل</th><th>الجوال</th><th>السيارة</th><th>المصدر</th><th>الفرع</th><th>الحالة</th><th>عدد المباع</th><th>التحديثات</th><th>تاريخ تم البيع</th><th>تاريخ التسجيل</th><th>آخر تحديث</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="11">لا توجد نتائج</td></tr>'}</tbody></table><script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script></body></html>`);
       win.document.close();
     } catch (error) {
       win.close();
@@ -390,7 +425,7 @@ export function CrmReportsPage() {
         </header>
         <div className="crm-report-filter-blocks">
           <section className="crm-report-filter-block">
-            <div className="crm-report-filter-block-head"><span><CalendarBlank size={19} /></span><div><strong>الفترة الزمنية</strong><small>المبيعات حسب تاريخ البيع، و«غير مؤهل» حسب تاريخ انتقال الحالة، وباقي العملاء السابقين يظلون ضمن التقرير</small></div></div>
+            <div className="crm-report-filter-block-head"><span><CalendarBlank size={19} /></span><div><strong>الفترة الزمنية</strong><small>كل عميل يُحسب في فترة تسجيله مهما تغيرت حالته بعدها، والمبيعات حسب تاريخ البيع</small></div></div>
             <div className="crm-report-filter-fields three-columns">
               <label><span>اختيار شهر</span><input type="month" value={selectedMonth} onChange={(event) => setReportMonth(event.target.value)} /></label>
               <label><span>من تاريخ</span><input type="date" value={filters.from} onChange={(event) => setCustomReportDate("from", event.target.value)} /></label>
@@ -447,6 +482,7 @@ export function CrmReportsPage() {
                         if (column.key === "serial") return <td key={String(column.key)}>{index + 1}</td>;
                         if (column.key === "name") return <td key={String(column.key)}><strong className="crm-report-row-name">{row.name}</strong></td>;
                         if (column.percentage) return <td key={String(column.key)}><span className={`crm-quality-pill${column.key === "marketingQuality" ? "" : " sales"}`}>{row[column.key as keyof ReportRow] ?? 0}%</span></td>;
+                        if (column.key === "sold" && row.soldFromEarlier) return <td key="sold">{row.sold}<br /><small>منهم {row.soldFromEarlier} من عملاء شهور سابقة</small></td>;
                         return <td key={String(column.key)}>{row[column.key as keyof ReportRow] ?? 0}</td>;
                       })}
                     </tr>
@@ -464,9 +500,9 @@ export function CrmReportsPage() {
       {popup ? (
         <div className="crm-modal-backdrop" onMouseDown={() => setPopup(null)}>
           <div className="crm-modal-card report-customers-modal" onMouseDown={(event) => event.stopPropagation()}>
-            <header><div><h2>تقرير عملاء: {popup.name}</h2><p>عدد النتائج: {popupTotal.toLocaleString("ar-SA-u-nu-latn")}</p></div><button className="crm-icon-button" onClick={() => setPopup(null)}><X size={18} /></button></header>
-            <div className="crm-toolbar compact crm-report-customers-toolbar"><label className="crm-search-box wide"><MagnifyingGlass size={17} /><input value={popupQ} onChange={(event) => { setPopupQ(event.target.value); setPopupPage(1); }} placeholder="اكتب حالة أو ملاحظة أو اسم عميل" /></label><label className="crm-report-status-filter"><span>الحالة</span><select value={popupStatus} onChange={(event) => { setPopupStatus(event.target.value); setPopupPage(1); }}><option value="">كل الحالات</option>{reportStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></label><button type="button" className="crm-secondary-button" disabled={popupLoading || popupPdfLoading} onClick={() => void exportPopupPdf()}><FilePdf size={17} />{popupPdfLoading ? "جاري تجهيز PDF..." : "تصدير PDF"}</button></div>
-            <div className="crm-table-shell popup-table"><table className="crm-table"><thead><tr><th>اسم العميل</th><th>الجوال</th><th>السيارة</th><th>المصدر</th><th>الفرع</th><th>الحالة</th><th>عدد المباع</th><th>التحديثات</th><th>تاريخ تم البيع</th><th>تاريخ التسجيل</th><th>آخر تحديث</th></tr></thead><tbody>{popupRows.map((row: any) => <tr key={row.id}><td><strong className="crm-report-customer-name">{row.customer_name || "—"}</strong></td><td>{row.phone || row.phone_normalized || "—"}</td><td>{row.car_name || "—"}</td><td>{sourceLabel(row.source_code, row.source_name)}</td><td>{row.branch_name || row.branch_code || "—"}</td><td>{row.status_label || "—"}</td><td>{row.sold_quantity ?? "—"}</td><td>{row.status_note || row.notes || "—"}</td><td>{formatDate(row.sold_at)}</td><td>{formatDate(row.registered_at || row.created_at)}</td><td>{formatDate(row.updated_at)}</td></tr>)}{!popupLoading && !popupRows.length ? <tr><td colSpan={11}><div className="crm-empty-state">لا توجد نتائج</div></td></tr> : null}</tbody></table></div>
+            <header><div><h2>تقرير عملاء: {popup.name}</h2><p>{popupSummary(popupTotal, popupCounts)}</p></div><button className="crm-icon-button" onClick={() => setPopup(null)}><X size={18} /></button></header>
+            <div className="crm-toolbar compact crm-report-customers-toolbar"><label className="crm-search-box wide"><MagnifyingGlass size={17} /><input value={popupQ} onChange={(event) => { setPopupQ(event.target.value); setPopupPage(1); }} placeholder="اكتب حالة أو ملاحظة أو اسم عميل" /></label><label className="crm-report-status-filter"><span>الحالة</span><select value={popupStatus} onChange={(event) => { setPopupStatus(event.target.value); setPopupPage(1); }}><option value="">كل الحالات</option><option value="__qualified__">{popupStatusLabel("__qualified__")}</option>{reportStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></label><button type="button" className="crm-secondary-button" disabled={popupLoading || popupPdfLoading} onClick={() => void exportPopupPdf()}><FilePdf size={17} />{popupPdfLoading ? "جاري تجهيز PDF..." : "تصدير PDF"}</button></div>
+            <div className="crm-table-shell popup-table"><table className="crm-table"><thead><tr><th>اسم العميل</th><th>الجوال</th><th>السيارة</th><th>المصدر</th><th>الفرع</th><th>الحالة</th><th>عدد المباع</th><th>التحديثات</th><th>تاريخ تم البيع</th><th>تاريخ التسجيل</th><th>آخر تحديث</th></tr></thead><tbody>{popupRows.map((row: any) => <tr key={row.id}><td><strong className="crm-report-customer-name">{row.customer_name || "—"}</strong>{customerNote(row) ? <><br /><small>{customerNote(row)}</small></> : null}</td><td>{row.phone || row.phone_normalized || "—"}</td><td>{row.car_name || "—"}</td><td>{sourceLabel(row.source_code, row.source_name)}</td><td>{row.branch_name || row.branch_code || "—"}</td><td>{row.status_label || "—"}</td><td>{row.sold_quantity ?? "—"}</td><td>{row.status_note || row.notes || "—"}</td><td>{formatDate(row.sold_at)}</td><td>{formatDate(row.registered_at || row.created_at)}</td><td>{formatDate(row.updated_at)}</td></tr>)}{!popupLoading && !popupRows.length ? <tr><td colSpan={11}><div className="crm-empty-state">لا توجد نتائج</div></td></tr> : null}</tbody></table></div>
             <div className="crm-form-actions"><button className="crm-secondary-button" disabled={popupLoading || popupPage <= 1} onClick={() => setPopupPage((current) => Math.max(1, current - 1))}>السابق</button><span>{popupLoading ? "جاري التحميل..." : `صفحة ${popupPage} من ${Math.max(1, Math.ceil(popupTotal / popupPageSize))}`}</span><button className="crm-secondary-button" disabled={popupLoading || popupPage * popupPageSize >= popupTotal} onClick={() => setPopupPage((current) => current + 1)}>التالي</button></div>
           </div>
         </div>

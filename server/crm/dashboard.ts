@@ -35,7 +35,6 @@ export default async function handler(request: VercelRequest, response: VercelRe
   const includeClosed = !["0", "false", "no"].includes(clean(request.query.includeClosed).toLowerCase());
   const dateBasis = clean(request.query.dateBasis);
   const registrationOnly = dateBasis === "registered" || dateBasis === "platform_dashboard";
-  const platformDashboard = dateBasis === "platform_dashboard";
   // Dated sale drill-down deliberately includes existing customers who registered
   // in earlier months; it must not inherit the registration-month cohort.
   const salesInRange = clean(request.query.salesInRange) === "1";
@@ -101,12 +100,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
         )
       )
       and (
-        (${salesInRange}::boolean or (${registrationOnly}::boolean and (${from || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date >= ${from || null}::date)
-          and (${to || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date <= ${to || null}::date))
-        or (not ${registrationOnly}::boolean and (
-          -- Shared visibility rule with the platform dashboard and CRM reports.
-          ${crmVisibleCustomerCohortSql(sql, from || null, to || null)}
-        )))
+        ${salesInRange}::boolean
+        -- Dashboard drill-downs list the same customers as the dashboard totals.
+        or (${registrationOnly}::boolean and ${crmRegisteredCustomerCohortSql(sql, from || null, to || null)})
+        -- The CRM working board keeps older open customers visible.
+        or (not ${registrationOnly}::boolean and ${crmVisibleCustomerCohortSql(sql, from || null, to || null)})
       )
       and (not ${salesInRange}::boolean or exists (
         select 1 from crm.sales_transactions range_sale
@@ -114,9 +112,6 @@ export default async function handler(request: VercelRequest, response: VercelRe
           and (range_sale.sale_at at time zone 'Asia/Riyadh')::date
             between ${from || null}::date and ${to || null}::date
       ))
-      and (not ${platformDashboard}::boolean or
-        (${crmRegisteredCustomerCohortSql(sql, from || '0001-01-01', to || '9999-12-31')}
-          and ${crmVisibleCustomerCohortSql(sql, from || null, to || null)}))
       and (${branch || null}::text is null or ${liveBranch} = ${branch || null})
       and (${agent || null}::uuid is null or l.assigned_to = ${agent || null}::uuid)
       and (${status || null}::text is null or l.status_label = ${status || null})
