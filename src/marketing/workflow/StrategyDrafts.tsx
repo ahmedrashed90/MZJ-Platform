@@ -262,6 +262,7 @@ export function StrategyDraftEditor({ id, onClose, onChanged }: { id: string; on
   return <Modal open title={draft ? `مسودة ${kindName(draft.kind)} — ${draft.name}` : 'المسودة'} onClose={onClose} className="mkw-strategy-draft-modal">
     <div className="mkw mkw-strategy-draft-editor">
       {!draft ? <Empty>{query.loading ? W.loading : query.error || W.noData}</Empty> : <>
+        {!!draft.revisionNote && <section className="mkw-plan-review-note" aria-label="ملاحظة المراجع"><strong>مطلوب تعديل</strong><p style={{ whiteSpace: 'pre-wrap' }}>{draft.revisionNote}</p></section>}
         <section className="mkw-sd-hero">
           <div className="mkw-sd-hero-title">
             <span className="mkw-code">{draft.planNo || 'الكود يُحدد عند الإرسال للمراجعة'}</span>

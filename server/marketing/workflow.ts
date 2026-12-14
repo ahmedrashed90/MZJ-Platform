@@ -26,7 +26,7 @@ import { classifyWorkPublicationTiming, saudiCalendarDay } from '../../shared/ma
 import { buildCalendarPlanEvents, type CalendarPlanRow } from '../../shared/marketing-plan-calendar.js';
 import { evaluationSettings, manageEvaluationSetting, saveItemRating, manageItemReviewNote, ratingsReport, canGradeWorkItem, saveRejectedItemRating } from './evaluations.js';
 import { decorateStrategyPlanLines, decorateStrategyProducts, strategyPendingProduct, strategyPlanProducts, saveStrategyLineCopy, strategyDraftsForDashboard, strategyDraftDetail, strategyPlanReport, strategyProducts,
-  saveStrategyDraftEntry, saveStrategyDraftEntryDates, saveStrategyDraftSettings, deleteStrategyDraft, submitStrategyDraft, linkStrategyCampaign, type StrategyDraftDeps } from './strategy-drafts.js';
+  saveStrategyDraftEntry, saveStrategyDraftEntryDates, saveStrategyDraftSettings, deleteStrategyDraft, submitStrategyDraft, reopenStrategyDraft, strategyDraftForPlan, linkStrategyCampaign, type StrategyDraftDeps } from './strategy-drafts.js';
 import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady, marketingStrategyCampaignSharedAdsReady } from '../_marketing-workflow-schema.js';
 import { strategyCodeMap, calculateIdeaTracking, type StrategyAssignedItem, type StrategyMarker } from '../../shared/marketing-idea-identity.js';
 import { sendAgendaPublicationSnapshot } from './agenda-publication-sync.js';
@@ -1891,13 +1891,18 @@ async function approvePlanExecutorDateChanges(sql: Sql, user: SessionUser, body:
     : 'لا توجد تعديلات تواريخ معلقة للاعتماد.' };
 }
 
-async function updatePlanRows(sql: Sql, user: SessionUser, body: Row) {
+/** `draftRevision` is set only by the strategy draft flow (a draft reopened from «مطلوب تعديل»):
+ * the draft editor's permission check replaces the creator check, the plan must be in revision,
+ * and the draft's goals and funding / agenda window are saved in the SAME transaction. */
+async function updatePlanRows(sql: Sql, user: SessionUser, body: Row, opts: { draftRevision?: boolean } = {}) {
   const planId = id(body.planId), incoming = list(body.entries);
   if (!incoming.length || incoming.length > 500) throw new Error(W.requiredFields);
   const result = await sql.begin(async tx => {
     await tx`set local lock_timeout='3s'`;
     const [plan] = await tx<any[]>`select * from marketing.work_plans where id=${planId}::uuid and is_deleted=false for update`;
-    if (!plan || plan.created_by !== user.id || !['in_progress','revision','submitted'].includes(plan.review_status) || plan.activated_at) throw new Error(W.denied);
+    if (!plan || plan.activated_at || (opts.draftRevision
+      ? plan.review_status !== 'revision'
+      : plan.created_by !== user.id || !['in_progress','revision','submitted'].includes(plan.review_status))) throw new Error(W.denied);
     const old = await tx<any[]>`select id::text,product_id::text,post_type_id::text,scheduled_on::text,
       manual_post_url,manual_published_on::text from marketing.work_plan_items
       where plan_id=${planId}::uuid and is_deleted=false for update`;
@@ -1955,6 +1960,7 @@ async function updatePlanRows(sql: Sql, user: SessionUser, body: Row) {
     }
     if (removed.length) await tx`update marketing.work_plan_items set is_deleted=true,updated_at=now() where plan_id=${planId}::uuid and id=any(${removed}::uuid[])`;
     const dates = rows.map(row=>row.date).sort();
+    if (opts.draftRevision) await applyDraftRevisionSettings(tx as unknown as Sql, planId, String(plan.kind), body);
     // Saving plan revisions also submits them for review atomically.  Do not
     // clear the latest review note or the append-only history.
     await tx`update marketing.work_plans set review_status='submitted',reviewed_by=${user.id}::uuid,
@@ -1970,6 +1976,38 @@ async function updatePlanRows(sql: Sql, user: SessionUser, body: Row) {
   });
   await notifyPlanDecision(sql,user,planId,'submitted',user.id,result.planName).catch(error => console.error('Marketing plan notification lookup failed',error));
   return {ok:true,message:result.message};
+}
+/** Goals + funding window (campaign) or publication window (agenda) of a draft being re-applied to its plan. */
+async function applyDraftRevisionSettings(tx: Sql, planId: string, kind: string, body: Row) {
+  if (kind === 'campaign') {
+    const fundingFrom = text(body.fundingFrom, 10), fundingTo = text(body.fundingTo, 10);
+    if (!validFundingWindow(fundingFrom, fundingTo)) throw new Error('حدد تاريخ التمويل من، ويجب ألا تكون النهاية قبل البداية.');
+    await persistPlanFundingWindow(tx, planId, fundingFrom, fundingTo);
+    const platforms = await tx<any[]>`select distinct pt.platform_id::text as id from marketing.work_plan_items item
+      join marketing.platform_post_types pt on pt.id=item.post_type_id where item.plan_id=${planId}::uuid and item.is_deleted=false`;
+    const platformGoals = await validateCampaignPlatformGoals(tx, body.platformGoals, platforms.map((row: any) => String(row.id)));
+    await tx`update marketing.campaigns set payload=jsonb_set(coalesce(payload,'{}'::jsonb),'{platformGoals}',${tx.json(platformGoals)}::jsonb,true),updated_at=now()
+      where id=${planId}::uuid and is_deleted=false`;
+  } else {
+    const agendaFrom = text(body.agendaFrom, 10), agendaTo = text(body.agendaTo, 10);
+    if (!isWorkDate(agendaFrom) || !isWorkDate(agendaTo) || agendaFrom > agendaTo) throw new Error('حدد تاريخ نشر الأجندة من وإلى بشكل صحيح.');
+    await tx`update marketing.agendas set
+      payload=jsonb_set(jsonb_set(coalesce(payload,'{}'::jsonb),'{agendaFrom}',to_jsonb(${agendaFrom}::text)),'{agendaTo}',to_jsonb(${agendaTo}::text)),
+      publish_start=${agendaFrom}::date,publish_end=${agendaTo}::date,month_key=${agendaFrom.slice(0,7)},updated_at=now() where id=${planId}::uuid`;
+  }
+}
+/** A reopened draft keeps the plan's existing lines (and their links) when product + publish type are unchanged. */
+async function revisePlanFromDraft(sql: Sql, user: SessionUser, body: Row) {
+  const planId = id(body.planId);
+  const old = await sql<any[]>`select id::text,product_id::text,post_type_id::text from marketing.work_plan_items
+    where plan_id=${planId}::uuid and is_deleted=false order by scheduled_on,id`;
+  const used = new Set<string>();
+  const entries = list(body.entries).map(entry => {
+    const match = old.find(line => !used.has(line.id) && line.product_id === String(entry.productId) && line.post_type_id === String(entry.postTypeId));
+    if (match) used.add(match.id);
+    return { ...entry, id: match?.id || '' };
+  });
+  return updatePlanRows(sql, user, { ...body, planId, entries }, { draftRevision: true });
 }
 async function savePlanPostUrl(sql: Sql, user: SessionUser, body: Row) {
   const lineId = id(body.lineId), url = publishedLink(body.url);
@@ -2663,6 +2701,10 @@ async function planDetails(sql: Sql, user: SessionUser, planId: string) {
     // without changing their publication rows or approval history.
     canEditFunding: plan.kind === 'campaign' && plan.created_by === user.id,
     canEditAgendaWindow: plan.kind === 'agenda' && plan.created_by === user.id,
+    // «إرجاع كمسودة»: a plan sent back for changes that was built from a strategy draft.
+    canReopenDraft: plan.review_status === 'revision' && !plan.activated_at
+      && hasPermission(user, plan.kind === 'agenda' ? 'marketing.agenda.create' : 'marketing.campaign.create') && hasPermission(user, 'marketing.products.view')
+      && (await strategyDraftForPlan(sql, planId))?.status === 'submitted',
     canRescheduleIdeas: canRescheduleAgendaIdeas(plan, user, await canReviewPlan(sql,user)),
     funding_from: plan.funding_from || (plan.kind === 'campaign' ? lines.map(l => workDate(l.scheduled_on)).sort()[0] : null),
     funding_to: plan.funding_to || null,
@@ -3651,7 +3693,7 @@ export async function assertLegacyMarketingTarget(sql: Sql, body: Row) {
 }
 
 /** Native functions handed to the strategy draft flow (no duplicated rules). */
-const strategyDraftDeps: StrategyDraftDeps = { createPlan, changePlanReview, loadItems, canReviewPlan };
+const strategyDraftDeps: StrategyDraftDeps = { createPlan, changePlanReview, revisePlan: revisePlanFromDraft, loadItems, canReviewPlan };
 
 /** Same «إرسال للمراجعة» as the draft screen; used by the manager after the owner approved the month draft. */
 export async function submitAgentAgendaDraft(sql: Sql, user: SessionUser, body: Record<string, unknown>) {
@@ -3870,6 +3912,7 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
     else if (action === 'work_strategy_save_draft') result = await saveStrategyDraftSettings(sql, user, body);
     else if (action === 'work_strategy_delete_draft') result = await deleteStrategyDraft(sql, user, body);
     else if (action === 'work_strategy_submit_draft') result = await submitStrategyDraft(sql, user, body, strategyDraftDeps);
+    else if (action === 'work_strategy_reopen_draft') result = await reopenStrategyDraft(sql, user, body);
     else if (action === 'work_refresh_snapchat_link_catalog') {
       if (!hasPermission(user,'marketing.publish_prep.manage') && !(await canReviewPlan(sql,user))) throw new Error(W.denied);
       const {refreshSnapchatLinkCatalog}=await import('./refresh-snapchat-link-catalog.js');

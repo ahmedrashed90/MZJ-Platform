@@ -58,8 +58,10 @@ function draftEntry(draft: StrategyDraft): PublishingDashboardEntry {
 export function publishingDashboardEntries(
   groups: ReadonlyMap<string, WorkPlanLine[]>, drafts: ReadonlyArray<StrategyDraft>,
 ): PublishingDashboardEntry[] {
+  // A plan reopened as a draft («مطلوب تعديل» → إرجاع كمسودة) is shown once, as its draft.
+  const reopenedPlanIds = new Set(drafts.map(draft => draft.workPlanId).filter((planId): planId is string => Boolean(planId)));
   return [
     ...drafts.map(draftEntry),
-    ...[...groups.entries()].filter(([, group]) => group.length > 0).map(([id, group]) => planEntry(id, group)),
+    ...[...groups.entries()].filter(([id, group]) => group.length > 0 && !reopenedPlanIds.has(id)).map(([id, group]) => planEntry(id, group)),
   ].sort(byReadinessAndCreation);
 }

@@ -384,7 +384,7 @@ export function MarketingDashboardPage() {
     </div>
     {taskId && <TaskDetail id={taskId} deliveryFilter={deliveryFilter} captureOnly={captureOnly} searchAssigneeNames={searchTaskAssignees} focusRequirementNumber={searchRequirement}
       onClose={() => { setParams({}); setDeliveryFilter(''); setCaptureOnly(false); setSearchTaskAssignees([]); setSearchRequirement(undefined); }} onChanged={() => void query.reload()}/>}
-    {planId && <PlanDetail id={planId} onClose={() => setParams({})} onChanged={() => void query.reload()}/>}    
+    {planId && <PlanDetail id={planId} onClose={() => setParams({})} onChanged={() => { void query.reload(); void strategyDrafts.reload(); }} onOpenDraft={draftId => { setParams({}); setDraftOpenId(draftId); }}/>}    
     {tableId && <PlanReport id={tableId} onClose={() => setTableId('')} onChanged={() => void query.reload()}/>}    
     {selectPlan && <Modal open title={`${W.prepare} — ${chooserSourceLines[0]?.name || ''}`} onClose={closePreparation} className="mkw-fullscreen mkw-publishing-chooser-fullscreen mzp-workspace"><div ref={chooserContentRef} className="mkw mkw-publishing-chooser-content">
       {!!chooserSourceLines.length && <div className="mkw-campaign-chooser-toolbar">

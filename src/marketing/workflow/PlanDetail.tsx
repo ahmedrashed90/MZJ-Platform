@@ -21,7 +21,7 @@ type PlanState = 'in_progress' | 'revision' | 'submitted' | 'publishing' | 'publ
 type Plan = {
   id: string; plan_no: string; name: string; kind: 'agenda' | 'campaign'; created_by: string; creator_name?: string; created_at: string;
   review_status: PlanState; review_note: string; review_note_category_id?: string | null; review_revision: number; status: PlanState;
-  readiness: number; canReview: boolean; canEditGoals?: boolean; platform_goals?: CampaignPlatformGoals[] | null; canEdit: boolean; canEditFunding?: boolean; canEditAgendaWindow?: boolean; canSaveLinks: boolean; canRescheduleIdeas?: boolean; funding_from?: string | null; funding_to?: string | null; agenda_from?: string | null; agenda_to?: string | null; activated_at?: string | null;
+  readiness: number; canReview: boolean; canEditGoals?: boolean; platform_goals?: CampaignPlatformGoals[] | null; canEdit: boolean; canEditFunding?: boolean; canEditAgendaWindow?: boolean; canReopenDraft?: boolean; canSaveLinks: boolean; canRescheduleIdeas?: boolean; funding_from?: string | null; funding_to?: string | null; agenda_from?: string | null; agenda_to?: string | null; activated_at?: string | null;
 };
 type PlanData = { plan: Plan; lines: WorkPlanLine[]; history: Array<{ action: string; note: string; actor_name: string; created_at: string; category_name: string }> };
 type EditableLine = { id: string; date: string; productId: string; postTypeId: string; budget: string };
@@ -36,7 +36,7 @@ export function PublicationTiming({ line }: { line: WorkPlanLine }) {
   return <span className="mkw-publish-timing is-undated">تاريخ النشر غير مسجل</span>;
 }
 
-export function PlanDetail({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged?: () => void }) {
+export function PlanDetail({ id, onClose, onChanged, onOpenDraft }: { id: string; onClose: () => void; onChanged?: () => void; onOpenDraft?: (draftId: string) => void }) {
   const query = useWorkQuery<PlanData>('plan', { id });
   const plan = query.data?.plan;
   const settings = useWorkQuery<{ categories: Array<{ id: string; name: string; is_active: boolean }> }>('evaluation_settings', {}, !!plan?.canReview);
@@ -109,6 +109,18 @@ export function PlanDetail({ id, onClose, onChanged }: { id: string; onClose: ()
     } catch (failure) { setError(failure instanceof Error ? failure.message : W.invalid); return false; }
     finally { setBusy(false); }
   }
+  /** «مطلوب تعديل» → the plan becomes an open draft again, with the same selections, to edit platforms/goals/budgets. */
+  async function reopenAsDraft() {
+    if (busy) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const result = await workPost('strategy_reopen_draft', { planId: id });
+      onChanged?.();
+      if (result.id && onOpenDraft) onOpenDraft(String(result.id));
+      else { await query.reload(); setMessage(result.message || 'رجعت المسودة. افتحها من قسم النشر.'); }
+    } catch (failure) { setError(failure instanceof Error ? failure.message : W.invalid); }
+    finally { setBusy(false); }
+  }
   async function review(decision: 'revision' | 'submitted' | 'approved') {
     if (decision === 'revision' && !note.trim()) { setError('اكتب ملاحظة التعديل أولًا'); return; }
     const ok = await run('plan_review', {
@@ -168,6 +180,8 @@ export function PlanDetail({ id, onClose, onChanged }: { id: string; onClose: ()
       </>}
       <div className="mkw-plan-progress"><span>جاهزية النشر: {plan!.readiness}% · {query.data.lines.filter(line => line.published_ready).length} من {query.data.lines.length} روابط نشر</span><progress max={100} value={plan!.readiness}/></div>
       {plan!.review_status === 'revision' && <section className="mkw-plan-review-note"><strong>مطلوب تعديل</strong><p>{plan!.review_note}</p></section>}
+      {plan!.review_status === 'revision' && plan!.canReopenDraft && <section className="mkw-panel mkw-plan-reopen-draft"><p>لإضافة منصات أو تعديل الأهداف والميزانيات: ارجع بـ{plan!.kind === 'campaign' ? 'الحملة' : 'الأجندة'} لمسودة بنفس اختياراتها الحالية، عدّل اللي مطلوب، ثم أعد إرسالها للمراجعة.</p>
+        <button type="button" className="primary" disabled={busy} onClick={() => void reopenAsDraft()}>إرجاع كمسودة للتعديل</button></section>}
       <PlanExecutorDates planId={id} defaultOpen={plan!.review_status === 'revision'} onChanged={onChanged}/>
       {plan!.canReview && ['in_progress', 'submitted'].includes(plan!.review_status) && <section className="mkw-plan-review-actions"><label>نوع الملاحظة (اختياري)<input type="text" list="mkw-plan-note-types" maxLength={100} value={noteType} onChange={e => setNoteType(e.target.value)} placeholder="عام — أو اكتب نوع الملاحظة بحرية"/><datalist id="mkw-plan-note-types">{(settings.data?.categories || []).filter(category => category.is_active).map(category => <option key={category.id} value={category.name}/>)}</datalist></label>
         <label>ملاحظة التعديل<div className="mkw-actions"><button type="button" className="secondary" onClick={() => setNote(old => `${old}**نص مهم**`)}>غامق</button><button type="button" className="secondary" onClick={() => setNote(old => `${old}\n• نقطة تعديل`)}>نقطة</button></div><textarea value={note} maxLength={10000} onChange={e => setNote(e.target.value)} placeholder="اكتب المطلوب تعديله في المنتجات أو الجدول أو فترة التمويل" /></label>

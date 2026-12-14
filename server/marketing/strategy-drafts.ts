@@ -26,6 +26,8 @@ type Row = Record<string, any>;
 export type StrategyDraftDeps = {
   createPlan: (sql: Sql, body: Row, user: SessionUser, reserved?: { planNumber: string; planNo: string }) => Promise<any>;
   changePlanReview: (sql: Sql, user: SessionUser, body: Row) => Promise<any>;
+  /** Re-applies a reopened draft to its EXISTING plan (same code, lines kept by product + publish type). */
+  revisePlan: (sql: Sql, user: SessionUser, body: Row) => Promise<any>;
   loadItems: (db: any, taskId: string) => Promise<WorkItem[]>;
   canReviewPlan: (sql: Sql, user: SessionUser) => Promise<boolean>;
 };
@@ -325,7 +327,13 @@ export async function strategyDraftDetail(sql: Sql, user: SessionUser, draftId: 
   if (!canSeeDrafts(user)) throw new Error(W.denied);
   const [[draft], catalog] = await Promise.all([draftRows(sql, user, { id: draftId }), postTypeCatalog(sql)]);
   if (!draft || (!isManager(user) && !canUseKind(user, draft.kind))) throw new Error(W.notFound);
-  return { ok: true, draft, platforms: catalogPlatforms(catalog) };
+  // A draft reopened from «مطلوب تعديل» shows the reviewer's note on top of the editor.
+  let revisionNote = '';
+  if (draft.workPlanId && draft.status === 'draft') {
+    const [plan] = await sql<any[]>`select review_status,review_note from marketing.work_plans where id=${draft.workPlanId}::uuid`;
+    if (plan?.review_status === 'revision') revisionNote = String(plan.review_note || '');
+  }
+  return { ok: true, draft: { ...draft, revisionNote }, platforms: catalogPlatforms(catalog) };
 }
 /** Report rows for the «التقرير» button: draft card or a plan made from a draft. */
 export async function strategyPlanReport(sql: Sql, user: SessionUser, query: Row,
@@ -590,6 +598,7 @@ export async function deleteStrategyDraft(sql: Sql, user: SessionUser, body: Row
   return sql.begin(async tx => {
     const draft = await lockedDraft(tx, user, draftId);
     if (draft.status !== 'draft') throw new Error(W.immutable);
+    if (draft.work_plan_id) throw new Error('هذه المسودة أُعيدت من حملة أو أجندة طُلب تعديلها؛ لا تُحذف. أكمل التعديل وأعد إرسالها للمراجعة.');
     if (!isManager(user) && draft.created_by !== user.id && !hasPermission(user, 'platform.superadmin') &&
         !hasPermission(user, draft.kind === 'agenda' ? 'marketing.agenda.delete' : 'marketing.campaign.delete')) throw new Error(W.denied);
     // A deleted draft is archived, NOT physically deleted; any previously linked
@@ -599,6 +608,70 @@ export async function deleteStrategyDraft(sql: Sql, user: SessionUser, body: Row
       where id=${draftId}::uuid and status='draft'`;
     return { ok: true, id: draftId, message: 'تم أرشفة المسودة؛ التكليفات والروابط السابقة محفوظة' };
   });
+}
+
+/** The submitted draft of a plan, if the plan came from the strategy flow. */
+export async function strategyDraftForPlan(sql: Sql, planId: string): Promise<{ id: string; status: string } | null> {
+  if (!(await marketingStrategyDraftsReady(sql))) return null;
+  const [row] = await sql<any[]>`select id::text,status from marketing.strategy_plan_drafts where work_plan_id=${planId}::uuid limit 1`;
+  return row ? { id: String(row.id), status: String(row.status) } : null;
+}
+
+/** «إرجاع كمسودة»: a plan the reviewer sent back («مطلوب تعديل») becomes an open draft
+ * again, filled from the plan's CURRENT lines, so platforms, publish types, budgets,
+ * goals and dates can be edited in the normal draft editor and re-sent for review.
+ * The plan itself (code, history, review note) is untouched until the re-send. */
+export async function reopenStrategyDraft(sql: Sql, user: SessionUser, body: Row) {
+  await requireReady(sql);
+  const planId = id(body.planId);
+  const draftId = await sql.begin(async tx => {
+    await tx`set local lock_timeout='3s'`;
+    const [plan] = await tx<any[]>`select id::text,kind,review_status,activated_at,is_deleted from marketing.work_plans where id=${planId}::uuid for update`;
+    if (!plan || plan.is_deleted) throw new Error(W.notFound);
+    const [draft] = await tx<any[]>`select id::text,kind,name,name_key,status from marketing.strategy_plan_drafts where work_plan_id=${planId}::uuid for update`;
+    if (!draft) throw new Error('هذه الحملة أو الأجندة لم تُنشأ من مسودة، وتعديلها يتم من «تعديل المنتجات والجدول».');
+    if (!canUseKind(user, draft.kind)) throw new Error(W.denied);
+    if (draft.status === 'draft') return String(draft.id);
+    if (draft.status !== 'submitted' || plan.review_status !== 'revision' || plan.activated_at)
+      throw new Error('الإرجاع كمسودة متاح فقط للحملة أو الأجندة المطلوب تعديلها قبل تفعيل النشر.');
+    const [prepared] = await tx<any[]>`select 1 from marketing.work_publish_targets target
+      join marketing.work_plan_items l on l.id=target.line_id where l.plan_id=${planId}::uuid limit 1`;
+    if (prepared) throw new Error('تم تجهيز منشورات لهذا الجدول؛ لا يمكن إرجاعه لمسودة. تواصل مع مدير النظام لمراجعة الجدولة أولًا.');
+    const [clash] = await tx<any[]>`select 1 from marketing.strategy_plan_drafts where kind=${draft.kind} and name_key=${draft.name_key} and status='draft' and id<>${draft.id}::uuid limit 1`;
+    if (clash) throw new Error('توجد مسودة مفتوحة بنفس الاسم. أنهِها أو غيّر اسمها أولًا.');
+    const lines = await tx<any[]>`select l.product_id::text as product_id,l.post_type_id::text as post_type_id,pt.platform_id::text as platform_id,
+        l.scheduled_on::text as scheduled_on,l.budget_amount::float8 as budget
+      from marketing.work_plan_items l join marketing.platform_post_types pt on pt.id=l.post_type_id
+      where l.plan_id=${planId}::uuid and l.is_deleted=false order by l.scheduled_on,l.id`;
+    const byProduct = new Map<string, { date: string; platforms: Map<string, Array<{ postTypeId: string; budget: number }>> }>();
+    for (const line of lines) {
+      const group = byProduct.get(line.product_id) || { date: String(line.scheduled_on).slice(0, 10), platforms: new Map() };
+      const types = group.platforms.get(line.platform_id) || [];
+      types.push({ postTypeId: line.post_type_id, budget: draft.kind === 'campaign' ? Number(line.budget || 0) : 0 });
+      group.platforms.set(line.platform_id, types);
+      byProduct.set(line.product_id, group);
+    }
+    const entries = await tx<any[]>`select id::text,item_id::text from marketing.strategy_plan_draft_entries where draft_id=${draft.id}::uuid for update`;
+    for (const entry of entries) {
+      const group = byProduct.get(entry.item_id);
+      if (!group) continue;
+      const platforms = [...group.platforms.entries()].map(([platformId, postTypes]) => ({ platformId, postTypes }));
+      if (draft.kind === 'agenda') await tx`update marketing.strategy_plan_draft_entries set scheduled_on=${group.date}::date,target_on=${group.date}::date,
+        platforms=${tx.json(platforms)},version=version+1,updated_at=now() where id=${entry.id}::uuid`;
+      else await tx`update marketing.strategy_plan_draft_entries set target_on=${group.date}::date,
+        platforms=${tx.json(platforms)},version=version+1,updated_at=now() where id=${entry.id}::uuid`;
+    }
+    if (draft.kind === 'campaign') {
+      const [campaign] = await tx<any[]>`select payload from marketing.campaigns where id=${planId}::uuid`;
+      const goals = list(campaign?.payload?.platformGoals).map((row: any) => ({ platformId: String(row.platformId), goalIds: list(row.goals).map((goal: any) => String(goal.id)) }));
+      const fundingTo = text(campaign?.payload?.fundingTo, 10);
+      await tx`update marketing.strategy_plan_drafts set platform_goals=${tx.json(goals)},
+        campaign_end_on=coalesce(nullif(${fundingTo},'')::date,campaign_end_on) where id=${draft.id}::uuid`;
+    }
+    await tx`update marketing.strategy_plan_drafts set status='draft',version=version+1,updated_at=now() where id=${draft.id}::uuid`;
+    return String(draft.id);
+  });
+  return { ok: true, id: draftId, message: 'رجعت المسودة بنفس اختياراتك. عدّل المنصات والأهداف والميزانيات ثم أعد إرسالها للمراجعة.' };
 }
 
 /** «إرسال للمراجعة»: only complete drafts; the native createPlan() validates
@@ -636,6 +709,37 @@ export async function submitStrategyDraft(sql: Sql, user: SessionUser, body: Row
     if (current.campaignEndOn && funding.at(-1) && current.campaignEndOn < funding.at(-1)!)
       throw new Error('تاريخ نهاية الحملة يسبق تاريخ تمويل أحد الأفكار. حدّث نهاية الحملة قبل الإرسال للمراجعة.');
     Object.assign(payload, { fundingFrom: funding[0], fundingTo: current.campaignEndOn || funding.at(-1), platformGoals: goals });
+  }
+  if (current.workPlanId) {
+    // A draft reopened from «مطلوب تعديل»: the SAME plan (code, history, files) is updated, never a new one.
+    const [plan] = await sql<any[]>`select id::text,plan_no,review_status,activated_at from marketing.work_plans where id=${current.workPlanId}::uuid`;
+    if (!plan) throw new Error(W.notFound);
+    if (plan.review_status === 'revision' && !plan.activated_at) {
+      const entries = current.ideas.flatMap(idea => idea.platforms.flatMap((platform: any) => list(platform.postTypes).map((type: any) => ({
+        productId: idea.itemId, postTypeId: String(type.postTypeId),
+        date: current.kind === 'campaign' ? idea.fundingOn : idea.scheduledOn,
+        budget: current.kind === 'campaign' ? Number(type.budget) : 0 }))));
+      await deps.revisePlan(sql, user, { planId: plan.id, entries, platformGoals: goals,
+        ...(current.kind === 'agenda' ? { agendaFrom: publishDates[0], agendaTo: publishDates.at(-1) }
+          : { fundingFrom: funding[0], fundingTo: current.campaignEndOn || funding.at(-1) }) });
+    } else if (plan.review_status !== 'submitted') throw new Error('لا يمكن إعادة إرسال هذه المسودة بعد تغيّر حالة الحملة أو الأجندة.');
+    // Already re-sent (a retry after a half-finished save) only needs the draft closed again.
+    await sql.begin(async tx => {
+      await tx`select id from marketing.strategy_plan_drafts where id=${draftId}::uuid for update`;
+      if (current.kind === 'campaign') {
+        const lines = await tx<any[]>`select id::text,product_id::text from marketing.work_plan_items where plan_id=${plan.id}::uuid and is_deleted=false`;
+        for (const line of lines) {
+          const idea = current.ideas.find(row => row.itemId === line.product_id);
+          if (!idea) continue;
+          await tx`insert into marketing.strategy_plan_line_meta(line_id,draft_id,entry_id,funding_on)
+            values(${line.id}::uuid,${draftId}::uuid,${idea.id}::uuid,${idea.fundingOn}::date)
+            on conflict(line_id) do update set funding_on=excluded.funding_on,entry_id=excluded.entry_id,draft_id=excluded.draft_id`;
+        }
+      }
+      await tx`update marketing.strategy_plan_drafts set status='submitted',submitted_by=${user.id}::uuid,
+        submitted_at=now(),version=version+1,updated_at=now() where id=${draftId}::uuid`;
+    });
+    return { ok: true, id: plan.id, planNo: plan.plan_no, existed: false, message: 'تم تحديث الحملة أو الأجندة وإرسالها للمراجعة' };
   }
   // The AGD/CMP code is reserved only now (idempotent on retry).
   const code = await sql.begin(async tx => {
