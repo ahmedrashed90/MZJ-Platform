@@ -53,7 +53,7 @@ async function agenda(sql: Sql, planId: string) {
     from marketing.work_plans where id=${planId}::uuid`;
   return plan || null;
 }
-function editable(plan: Row | null, user: SessionUser, canReview: boolean) {
+export function canRescheduleAgendaIdeas(plan: Row | null, user: SessionUser, canReview: boolean) {
   return Boolean(plan && !plan.is_deleted && plan.kind === 'agenda' &&
     ['publishing', 'published'].includes(plan.review_status) &&
     hasPermission(user, 'marketing.agenda.edit') && (plan.created_by === user.id || canReview));
@@ -78,7 +78,7 @@ export async function getAgendaIdeaSchedule(sql: Sql, user: SessionUser, planId:
   if (!uuidPattern.test(planId)) throw new Error(W.invalid);
   const plan = await agenda(sql, planId);
   if (!plan) throw new Error(W.notFound);
-  if (!editable(plan, user, canReview)) throw new Error(W.denied);
+  if (!canRescheduleAgendaIdeas(plan, user, canReview)) throw new Error(W.denied);
   return { ok: true, planNo: plan.plan_no, ...summarizeAgendaIdeas(await agendaLines(sql, planId)) };
 }
 
@@ -107,7 +107,7 @@ export async function saveAgendaIdeaSchedule(sql: Sql, user: SessionUser, planId
     const [plan] = await tx<Row[]>`select id::text,created_by::text,kind,review_status,is_deleted,plan_no,name
       from marketing.work_plans where id=${planId}::uuid for update`;
     if (!plan) throw new Error(W.notFound);
-    if (!editable(plan, user, canReview)) throw new Error(W.denied);
+    if (!canRescheduleAgendaIdeas(plan, user, canReview)) throw new Error(W.denied);
     const existing = await tx<Row[]>`select id::text,product_id::text,post_type_id::text,scheduled_on::text
       from marketing.work_plan_items where plan_id=${planId}::uuid and is_deleted=false for update`;
     const source = await agendaLines(tx as unknown as Sql, planId);

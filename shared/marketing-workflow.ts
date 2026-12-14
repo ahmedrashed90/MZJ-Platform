@@ -78,8 +78,8 @@ export type WorkPlanLine = {
   product_id: string; idea_name: string; product_idea?: string; task_no: string; task_name: string;
   requirement_number?: number; assignee_name?: string; media_kind: WorkMediaKind;
   prepared_count: number; published_count: number; scheduled_count?: number; failed_count: number; status: string; files?: WorkFile[];
-  /** Read-only representative image from this product’s approved final files. */
-  preview_file_id?: string | null;
+  /** Server-derived permission for approved agenda dates; never inferred by the client. */
+  can_reschedule_agenda_ideas?: boolean;
   /** Per-post automatic publishing set inside «تجهيز النشر» (Meta + YouTube only). */
   auto_publish_on?: boolean | null; auto_manual_only?: boolean | null; auto_publish_time?: string | null; target_status?: string | null; target_schedule_id?: string | null;
   /** Whether the source product has at least one persisted ready FINAL file; format compatibility is checked when publishing. */

@@ -30,7 +30,7 @@ import { decorateStrategyPlanLines, decorateStrategyProducts, strategyPendingPro
 import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady, marketingStrategyCampaignSharedAdsReady } from '../_marketing-workflow-schema.js';
 import { strategyCodeMap, calculateIdeaTracking, type StrategyAssignedItem, type StrategyMarker } from '../../shared/marketing-idea-identity.js';
 import { sendAgendaPublicationSnapshot } from './agenda-publication-sync.js';
-import { getAgendaIdeaSchedule, saveAgendaIdeaSchedule } from './agenda-idea-schedule.js';
+import { canRescheduleAgendaIdeas, getAgendaIdeaSchedule, saveAgendaIdeaSchedule } from './agenda-idea-schedule.js';
 
 type Sql = ReturnType<typeof getSql>;
 type Row = Record<string, any>;
@@ -2456,7 +2456,7 @@ export async function saveAgentPostUrl(sql: Sql, user: SessionUser, body: Record
 export async function resetAgentStuckPublication(sql: Sql, user: SessionUser, body: Record<string, unknown>) {
   return resetPublicationAfterCheck(sql, user, { ...body, confirmedNotPublished: true });
 }
-async function planLines(sql: Sql, user: SessionUser, planId = '') {
+async function planLines(sql: Sql, user: SessionUser, planId = '', lineId = '') {
   const scopes = departmentScope(user);
   const planReviewer = await canReviewPlan(sql,user);
   const rows = await sql<any[]>`select l.*,l.scheduled_on::text,p.plan_no,p.kind,p.name,p.created_at,p.created_at as plan_created_at,p.created_by,coalesce(creator.full_name,'') as creator_name,p.activated_at,p.review_status,p.review_note,p.review_revision,
@@ -2485,14 +2485,6 @@ async function planLines(sql: Sql, user: SessionUser, planId = '') {
       where final_attachment.item_id=l.product_id
         and final_attachment.category='final' and media.status='ready'
     ) as final_file_ready,
-    -- A single authorized, real product image for the compact preparation table.
-    -- Prefer the selected format; never fetch a different product's asset.
-    (select media.id::text from marketing.work_item_files attachment
-      join marketing.files media on media.id=attachment.file_id
-      where attachment.item_id=l.product_id and attachment.category='final'
-        and media.status='ready' and media.mime_type like 'image/%' and i.media_kind<>'video'
-      order by (attachment.format_id=coalesce(l.post_type_id::text,'')) desc,attachment.order_index,attachment.created_at,attachment.id
-      limit 1) as preview_file_id,
     (select count(*)::int from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status='published') as published_count,
     (select count(*)::int from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id where target.line_id=l.id and s.status='scheduled') as scheduled_count,
     (select s.publish_result->>'url' from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id
@@ -2523,6 +2515,7 @@ async function planLines(sql: Sql, user: SessionUser, planId = '') {
     left join marketing.campaigns camp on camp.id=p.id and p.kind='campaign' and camp.is_deleted=false
     left join marketing.agendas ag on ag.id=p.id and p.kind='agenda'
     where t.is_deleted=false and p.is_deleted=false and l.is_deleted=false and (${planId}='' or p.id=nullif(${planId},'')::uuid)
+      and (${lineId}='' or l.id=nullif(${lineId},'')::uuid)
       and (p.kind<>'campaign' or exists (
         select 1 from marketing.campaigns campaign
         where campaign.id=p.id and campaign.is_deleted=false
@@ -2541,7 +2534,7 @@ async function planLines(sql: Sql, user: SessionUser, planId = '') {
     const published_on = manual_post_url ? (row.manual_published_on ? workDate(row.manual_published_on) : null) : row.provider_published_on;
     const publication_timing = classifyWorkPublicationTiming(
       workDate(row.scheduled_on), published_ready, published_on, todayInSaudiArabia);
-    return { ...row, manual_post_url, effective_post_url, published_ready, published_on, publication_timing,
+    return { ...row, can_reschedule_agenda_ideas: canRescheduleAgendaIdeas(row, user, planReviewer), manual_post_url, effective_post_url, published_ready, published_on, publication_timing,
       missing_persisted_url: !String(row.manual_post_url || '').trim() && !!row.manual_published_on,
       manual_published_on: row.manual_published_on ? workDate(row.manual_published_on) : null,
       status: row.review_status === 'publishing' && published_ready ? 'published' :
@@ -2670,8 +2663,7 @@ async function planDetails(sql: Sql, user: SessionUser, planId: string) {
     // without changing their publication rows or approval history.
     canEditFunding: plan.kind === 'campaign' && plan.created_by === user.id,
     canEditAgendaWindow: plan.kind === 'agenda' && plan.created_by === user.id,
-    canRescheduleIdeas: plan.kind === 'agenda' && ['publishing','published'].includes(plan.review_status) &&
-      hasPermission(user, 'marketing.agenda.edit') && (plan.created_by === user.id || await canReviewPlan(sql,user)),
+    canRescheduleIdeas: canRescheduleAgendaIdeas(plan, user, await canReviewPlan(sql,user)),
     funding_from: plan.funding_from || (plan.kind === 'campaign' ? lines.map(l => workDate(l.scheduled_on)).sort()[0] : null),
     funding_to: plan.funding_to || null,
     canEdit:plan.created_by === user.id && ['in_progress','revision','submitted'].includes(plan.review_status) && !plan.activated_at,
@@ -2926,7 +2918,7 @@ async function calendar(sql: Sql, user: SessionUser, request: VercelRequest) {
 async function preparationDetail(sql: Sql, user: SessionUser, lineId: string, services: WorkflowServices) {
   const planReviewer = await canReviewPlan(sql,user);
   if (!hasPermission(user, 'marketing.publish_prep.view') && !planReviewer) throw new Error(W.denied);
-  const [line] = (await planLines(sql, user)).filter(row => row.id === lineId);
+  const [line] = await planLines(sql, user, '', lineId);
   if (!line) throw new Error(W.notFound);
   if (line.strategy_product_pending) throw new Error('بانتظار تسليم الملفات النهائية واعتمادها — لا يمكن تجهيز النشر قبل تنفيذ المنتج');
   const product = await productVisible(sql, user, line.product_id, planReviewer);

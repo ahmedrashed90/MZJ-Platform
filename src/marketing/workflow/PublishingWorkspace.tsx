@@ -1,8 +1,7 @@
-import { CheckCircle, FacebookLogo, GoogleLogo, ImageSquare, InstagramLogo, LinkSimple, LinkedinLogo, MagnifyingGlass, PaperPlaneTilt, SnapchatLogo, Stack, TiktokLogo, VideoCamera, YoutubeLogo } from '@phosphor-icons/react';
+import { CheckCircle, FacebookLogo, GoogleLogo, InstagramLogo, LinkSimple, LinkedinLogo, MagnifyingGlass, PaperPlaneTilt, SnapchatLogo, Stack, TiktokLogo, YoutubeLogo } from '@phosphor-icons/react';
 import type { WorkPlanLine } from '../../../shared/marketing-workflow';
 import { campaignPreparationPlatform } from '../../../shared/marketing-campaign-link-order';
 import { isPublishContentPrepared } from '../../../shared/marketing-publish-preparation';
-import { fileUrl } from './api';
 import './publishingWorkspace.css';
 
 /** Shared visual vocabulary for preparation, its post editor, and ad linking. */
@@ -19,10 +18,9 @@ export function PublishingPlatformIcon({ code, name, size=18 }: {code?: string|n
   return <span className="mzp-platform-icon" aria-hidden="true" style={{color:match.color}}><match.Icon size={size} weight="fill"/></span>;
 }
 
-/** Never fabricate a product image: approved media only, otherwise a media icon. */
+/** The shared schedule and link picker are text-only; media remains in the post editor. */
 export function PublishingProductLabel({line}:{line:WorkPlanLine}) {
-  const imageId=line.preview_file_id||line.files?.find(file=>file.category==='final'&&file.status==='ready'&&/^image\//i.test(file.mime_type))?.id;
-  return <div className="mzp-product-label"><span className="mzp-product-thumb">{imageId?<img src={fileUrl(imageId)} alt="" loading="lazy" decoding="async"/>:line.media_kind==='video'?<VideoCamera size={21}/>:<ImageSquare size={21}/>}</span><div><strong>{line.idea_name}</strong><small className="mkw-muted">{line.task_no} · {line.task_name}</small></div></div>;
+  return <div className="mzp-product-label"><div><strong>{line.idea_name}</strong><small className="mkw-muted">{line.task_no} · {line.task_name}</small></div></div>;
 }
 
 export type PublishingView='all'|'pending'|'linked';

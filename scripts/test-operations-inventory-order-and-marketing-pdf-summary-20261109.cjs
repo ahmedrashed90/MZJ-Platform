@@ -106,7 +106,7 @@ check('Both PDF exports include the exact same unique schedule, with unchanged c
 check('Both summary actions are accessible from report AND dashboard preparation chooser', () => {
   assert.match(report,/exportCampaignSummaryPdf\(options\)/);
   assert.match(report,/exportPlanSummaryPdf\(/);
-  assert.match(dashboard,/if \(chooserIsCampaign\) exportCampaignSummaryPdf\(options\)/);
+  assert.match(dashboard,/if \(chooserIsCampaign\) exportCampaignSummaryPdf\(options, popup\)/);
   assert.match(dashboard,/else exportPlanSummaryPdf\(/);
   assert.match(dashboard,/تصدير PDF — ملخص الأجندة/);
 });

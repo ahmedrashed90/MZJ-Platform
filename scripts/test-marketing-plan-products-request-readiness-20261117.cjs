@@ -163,8 +163,8 @@ const serverStubs = {
   });
   await check('The dashboard preparation PDF also carries readiness', () => {
     const dashboard = read('src/marketing/pages/MarketingDashboardPage.tsx');
-    assert.match(dashboard, /useWorkQuery<PlanProductsData>\('plan_products', \{ planId: selectPlan \}, Boolean\(selectPlan\)\)/);
-    assert.match(dashboard, /readinessByProduct: planProductReadiness\(chooserProducts\.data\?\.rows\)/);
+    assert.match(dashboard, /await workGet<PlanProductsData>\('plan_products', \{ planId: selectPlan \}, controller\.signal\)/);
+    assert.match(dashboard, /readinessByProduct: planProductReadiness\(chooserProducts\.rows\)/);
   });
   await check('Server exposes the resource and the strategy draft report gets readiness', () => {
     const workflow = read('server/marketing/workflow.ts');

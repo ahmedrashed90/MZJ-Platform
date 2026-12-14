@@ -339,8 +339,8 @@ export function campaignPdfSummaryHtml(input: CampaignPdfExportInput): string {
 }
 
 /** Open the printable HTML synchronously from the user click (popup safe). */
-export function exportPlanSummaryPdf(input: PlanPdfExportInput): void {
-  const popup = window.open('', '_blank', 'width=1000,height=900');
+export function exportPlanSummaryPdf(input: PlanPdfExportInput, preparedPopup?: Window): void {
+  const popup = preparedPopup ?? window.open('', '_blank', 'width=1000,height=900');
   if (!popup) throw new Error('تعذر فتح نافذة تصدير PDF؛ اسمح بفتح النوافذ المنبثقة ثم حاول مجددًا.');
   popup.document.open();
   popup.document.write(planPdfSummaryHtml(input));
@@ -348,6 +348,6 @@ export function exportPlanSummaryPdf(input: PlanPdfExportInput): void {
   popup.focus();
   popup.setTimeout(() => popup.print(), 350);
 }
-export function exportCampaignSummaryPdf(input: CampaignPdfExportInput): void {
-  exportPlanSummaryPdf({ ...input, kind: 'campaign' });
+export function exportCampaignSummaryPdf(input: CampaignPdfExportInput, preparedPopup?: Window): void {
+  exportPlanSummaryPdf({ ...input, kind: 'campaign' }, preparedPopup);
 }

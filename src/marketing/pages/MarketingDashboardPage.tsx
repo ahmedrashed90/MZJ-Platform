@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { CaretDown, CaretLeft, ClipboardText, Eye, PaperPlaneTilt, Plus, CalendarBlank, Gear, CheckCircle, MagnifyingGlass, X, LinkSimple, DownloadSimple, ArrowSquareOut, Stack } from '@phosphor-icons/react';
 import { Modal } from '../../components/Modal';
 import { W, Empty, Readiness, WorkAlert, WorkHeader } from '../workflow/components';
-import { showDate, showRange, useWorkQuery, workPost } from '../workflow/api';
+import { showDate, showRange, useWorkQuery, workGet, workPost } from '../workflow/api';
 import { TaskDetail } from '../workflow/TaskDetail';
 import { DeleteTaskButton } from '../workflow/DeleteTaskButton';
 import { PreparationModal } from '../workflow/PublishPage';
@@ -54,6 +54,8 @@ export function MarketingDashboardPage() {
   const [searchRequirement, setSearchRequirement] = useState<number | undefined>(undefined);
   const [tableId, setTableId] = useState('');
   const [pdfError, setPdfError] = useState('');
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const pdfRequest = useRef<AbortController | null>(null);
   const [selectPlan, setSelectPlan] = useState(''), [prepareId, setPrepareId] = useState('');
   const chooserContentRef = useRef<HTMLDivElement>(null);
   const [prepView,setPrepView]=useState<PublishingView>('all');
@@ -136,8 +138,6 @@ export function MarketingDashboardPage() {
   }
 
   const chooserSourceLines = groups.get(selectPlan) || [];
-  // Requirement readiness per product for the printable compact schedule.
-  const chooserProducts = useWorkQuery<PlanProductsData>('plan_products', { planId: selectPlan }, Boolean(selectPlan));
   const chooserIsCampaign = chooserSourceLines[0]?.kind === 'campaign';
   const chooserLines = useMemo(() => chooserIsCampaign ? campaignPreparationLines(chooserSourceLines) : preparationLinesByMissingLink(chooserSourceLines), [chooserSourceLines,chooserIsCampaign]);
   const chooserLinked = chooserIsCampaign ? hasCompleteCampaignLink : hasPreparationPostLink;
@@ -187,11 +187,45 @@ export function MarketingDashboardPage() {
     if (table) table.scrollLeft = position.left;
     if (!prepareId && !copyLine && !query.loading) reviewPosition.current = null;
   }, [selectPlan, prepareId, copyLine, chooserLines, query.loading]);
-  // Read the same server-derived edit permission as the plan report. Never infer
-  // it from general publication-preparation access or agenda ownership alone.
-  const chooserAgendaPlan = useWorkQuery<{ plan: { canRescheduleIdeas?: boolean } }>(
-    'plan', { id: selectPlan }, Boolean(selectPlan && chooserSourceLines[0]?.kind === 'agenda')
-  );
+  // The dashboard already carries the server-derived agenda edit permission.
+  // No secondary full-plan or per-product fetch is needed on entering preparation.
+  const canRescheduleChooserIdeas = chooserSourceLines[0]?.can_reschedule_agenda_ideas === true;
+  async function exportChooserPdf() {
+    if (pdfRequest.current || !chooserSourceLines.length) return;
+    setPdfError('');
+    // Open within the real click to avoid popup blockers after the async read.
+    const popup = window.open('', '_blank', 'width=1000,height=900');
+    if (!popup) { setPdfError('تعذر فتح نافذة تصدير PDF؛ اسمح بفتح النوافذ المنبثقة ثم حاول مجددًا.'); return; }
+    const controller = new AbortController();
+    pdfRequest.current = controller; setPdfLoading(true);
+    try {
+      popup.document.title = 'تجهيز ملف PDF';
+      popup.document.body.dir = 'rtl'; popup.document.body.textContent = 'جارٍ تحميل بيانات التقرير…';
+      const chooserProducts = await workGet<PlanProductsData>('plan_products', { planId: selectPlan }, controller.signal);
+      if (controller.signal.aborted || popup.closed) return;
+      const first = chooserSourceLines[0];
+      const options = { planName: first.name, planNo: first.plan_no,
+        creatorName: first.creator_name, createdAt: first.plan_created_at,
+        fundingFrom: first.funding_from, fundingTo: first.funding_to, platformGoals:first.campaign_platform_goals,
+        approvedByName: ['publishing', 'published'].includes(first.review_status || '') ? first.approved_by_name : null,
+        approvedAt: ['publishing', 'published'].includes(first.review_status || '') ? first.approved_at : null,
+        publishState: planStateLabels[planDisplayState(first.review_status || 'in_progress', chooserSourceLines.filter(line => line.published_ready).length, chooserSourceLines.length)],
+        lines: chooserSourceLines, readinessByProduct: planProductReadiness(chooserProducts.rows) };
+      if (chooserIsCampaign) exportCampaignSummaryPdf(options, popup);
+      else exportPlanSummaryPdf({ ...options, kind: 'agenda', agendaFrom: first.agenda_from, agendaTo: first.agenda_to }, popup);
+    } catch (error) {
+      if (!controller.signal.aborted) setPdfError(error instanceof Error ? error.message : 'تعذر تجهيز ملف PDF');
+      if (!popup.closed) popup.close();
+    } finally {
+      if (controller.signal.aborted && !popup.closed) popup.close();
+      if (pdfRequest.current === controller) { pdfRequest.current = null; setPdfLoading(false); }
+    }
+  }
+  function closePreparation() {
+    reviewPosition.current = null;
+    pdfRequest.current?.abort(); pdfRequest.current = null; setPdfLoading(false);
+    setSelectPlan('');
+  }
 
   return <div className="mkw mkw-dashboard"><WorkHeader title={W.dashboard} onRefresh={() => { void query.reload(); void strategyDrafts.reload(); }} loading={query.loading}>{query.data?.capabilities.createTask && <Link className="mkw-link-button" to="/marketing/create"><Plus size={17}/>{W.createTask}</Link>}</WorkHeader><WorkAlert>{query.error || schemaError}</WorkAlert>
     {schema.data && !schema.data.ready && <div className="mkw-schema-upgrade" role="alert">
@@ -355,26 +389,11 @@ export function MarketingDashboardPage() {
       onClose={() => { setParams({}); setDeliveryFilter(''); setCaptureOnly(false); setSearchTaskAssignees([]); setSearchRequirement(undefined); }} onChanged={() => void query.reload()}/>}
     {planId && <PlanDetail id={planId} onClose={() => setParams({})} onChanged={() => void query.reload()}/>}    
     {tableId && <PlanReport id={tableId} onClose={() => setTableId('')} onChanged={() => void query.reload()}/>}    
-    {selectPlan && <Modal open title={`${W.prepare} — ${chooserSourceLines[0]?.name || ''}`} onClose={() => { reviewPosition.current = null; setSelectPlan(''); }} className="mkw-fullscreen mkw-publishing-chooser-fullscreen mzp-workspace"><div ref={chooserContentRef} className="mkw mkw-publishing-chooser-content">
+    {selectPlan && <Modal open title={`${W.prepare} — ${chooserSourceLines[0]?.name || ''}`} onClose={closePreparation} className="mkw-fullscreen mkw-publishing-chooser-fullscreen mzp-workspace"><div ref={chooserContentRef} className="mkw mkw-publishing-chooser-content">
       {!!chooserSourceLines.length && <div className="mkw-campaign-chooser-toolbar">
         <strong className="mzp-section-label"><Stack size={23}/>{chooserIsCampaign ? 'ملخص الحملة وجدول تجهيز المنشورات' : 'ملخص الأجندة وجدول تجهيز المنشورات'}</strong>
         {!chooserIsCampaign && <AgendaSyncButton planId={selectPlan} canSync={Boolean(query.data?.capabilities.prepare || query.data?.canReviewPlans)}/>} 
-        <button type="button" className="secondary mkw-campaign-export-pdf" title="اختر حفظ كـ PDF من نافذة الطباعة" disabled={chooserProducts.loading && !chooserProducts.data} onClick={() => {
-          const first = chooserSourceLines[0];
-          if (!first) return;
-          try {
-            setPdfError('');
-            const options = { planName: first.name, planNo: first.plan_no,
-              creatorName: first.creator_name, createdAt: first.plan_created_at,
-              fundingFrom: first.funding_from, fundingTo: first.funding_to, platformGoals:first.campaign_platform_goals,
-              approvedByName: ['publishing', 'published'].includes(first.review_status || '') ? first.approved_by_name : null,
-              approvedAt: ['publishing', 'published'].includes(first.review_status || '') ? first.approved_at : null,
-              publishState: planStateLabels[planDisplayState(first.review_status || 'in_progress', chooserSourceLines.filter(line => line.published_ready).length, chooserSourceLines.length)],
-              lines: chooserSourceLines, readinessByProduct: planProductReadiness(chooserProducts.data?.rows) };
-            if (chooserIsCampaign) exportCampaignSummaryPdf(options);
-            else exportPlanSummaryPdf({ ...options, kind: 'agenda', agendaFrom: first.agenda_from, agendaTo: first.agenda_to });
-          } catch (error) { setPdfError(error instanceof Error ? error.message : 'تعذر تجهيز ملف PDF'); }
-        }}><DownloadSimple size={17}/>{chooserIsCampaign ? 'تصدير PDF — ملخص الحملة' : 'تصدير PDF — ملخص الأجندة'}</button>
+        <button type="button" className="secondary mkw-campaign-export-pdf" title="اختر حفظ كـ PDF من نافذة الطباعة" disabled={pdfLoading} onClick={() => void exportChooserPdf()}><DownloadSimple size={17}/>{pdfLoading ? 'جارٍ تجهيز التقرير…' : chooserIsCampaign ? 'تصدير PDF — ملخص الحملة' : 'تصدير PDF — ملخص الأجندة'}</button>
         {chooserIsCampaign && chooserSourceLines[0]?.strategy_draft_id && <button type="button" className="primary" disabled={!['publishing','published'].includes(chooserSourceLines[0]?.review_status || '')}
           title={['publishing','published'].includes(chooserSourceLines[0]?.review_status || '') ? '' : 'متاح بعد اعتماد الحملة'}
           onClick={() => setLinkPlanId(chooserSourceLines[0].plan_id)}><LinkSimple size={17}/>ربط الحملة بالنشر المباشر</button>}
@@ -382,13 +401,11 @@ export function MarketingDashboardPage() {
       <WorkAlert>{pdfError}</WorkAlert>
       {!chooserIsCampaign && !!chooserSourceLines.length &&
         ['publishing','published'].includes(chooserSourceLines[0]?.review_status || '') && (
-          chooserAgendaPlan.data?.plan?.canRescheduleIdeas
+          canRescheduleChooserIdeas
             ? <AgendaIdeaDateEditor planId={selectPlan} onChanged={() => {
                 void query.reload();
-                void chooserAgendaPlan.reload();
-                void chooserProducts.reload();
               }}/>
-            : chooserAgendaPlan.data && <button type="button" className="secondary" disabled
+            : <button type="button" className="secondary" disabled
                 title="تعديل المواعيد متاح لمنشئ الأجندة أو المراجع المصرح له بصلاحية تعديل الأجندة">
                 تعديل مواعيد نشر أفكار الأجندة — لا توجد صلاحية
               </button>

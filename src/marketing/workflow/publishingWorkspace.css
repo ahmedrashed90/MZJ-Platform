@@ -92,8 +92,6 @@
 .mzp-product-label>div {display:grid;gap:4px;min-width:0}
 .mzp-product-label strong {font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .mzp-product-label small {font-size:10px;line-height:1.45;color:var(--mzp-muted);overflow-wrap:anywhere}
-.mzp-product-thumb {flex:0 0 44px;width:44px;height:40px;display:grid;place-items:center;color:#795448;background:#f0e2d5;overflow:hidden;border-radius:8px;border:1px solid #e4d3c5}
-.mzp-product-thumb img {width:100%;height:100%;object-fit:cover}
 .mzp-brief {max-width:370px;min-width:130px;white-space:normal}
 .mzp-brief summary {cursor:pointer;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--mzp-brown);line-height:1.6}
 .mzp-brief[open] summary {-webkit-line-clamp:1;color:var(--mzp-muted)}
@@ -175,7 +173,4 @@
 @media(max-width:1000px){.mzp-summary-facts>div {flex:1 1 170px}.mzp-ad-choose-grid {grid-template-columns:1fr}.mzp-workspace .mkw-strategy-link .mkw-campaign-creatives-panel,.mzp-empty-creatives {border-inline-start:0;padding-inline-start:0;border-top:1px solid var(--mzp-border);padding-top:14px}.mzp-workspace .mkp-grid {grid-template-columns:1fr}.mzp-workspace .mkp-media-side {position:static;grid-column:1;grid-row:1}.mzp-workspace .mkp-editor-fields {grid-row:2}.mzp-workspace .mkp-media-stage {height:min(65vh,500px)}}
 @media(max-width:600px){.mzp-workspace>.mzj-modal-body {padding:14px 10px 24px}.mzp-workspace .mkw-publishing-chooser-content,.mzp-workspace .mzp-link-workspace {gap:12px}.mzp-summary {padding:13px}.mzp-summary-facts>div {flex:1 1 120px;padding:5px;border:0}.mzp-summary-facts strong{font-size:19px}.mzp-workspace .mkw-campaign-overview-stats{grid-template-columns:1fr}.mzp-workspace .mkw-campaign-overview-stats>div {border:0;border-bottom:1px solid var(--mzp-border);padding:9px 0}.mzp-tabs{width:100%;overflow:auto}.mzp-tabs button{flex:1}.mzp-link-steps>span{font-size:11px;gap:5px}.mzp-link-steps>span:not(:last-child):after{margin:0 4px}.mzp-link-footer{position:static}.mzp-link-footer>.mkw-actions{width:100%}.mzp-link-footer>.mkw-actions>button{width:100%}.mzp-workspace .mkp-editor-fields .mkp-card{padding:13px}.mzp-workspace .mkw-campaign-chooser-toolbar button{width:auto}}
 @media(prefers-reduced-motion:reduce){.mzp-workspace *{transition:none!important}}
-@media(min-width:1250px){
-  .mzp-workspace .mzp-summary {position:relative;padding-inline-end:220px;isolation:isolate}
-  .mzp-workspace .mzp-summary::after {content:'';position:absolute;z-index:-1;inset:0 auto 0 0;width:220px;background:linear-gradient(to left,#f2e4d7 0%,#f2e4d700 40%),url('/marketing/publishing-workspace-hero.webp') center left/cover no-repeat;opacity:.75;mask-image:linear-gradient(to right,#000 62%,transparent)}
-}
+

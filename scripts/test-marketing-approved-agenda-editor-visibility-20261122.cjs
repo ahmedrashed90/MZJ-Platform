@@ -15,7 +15,7 @@ const detail=read('src/marketing/workflow/PlanDetail.tsx');
 const editor=read('src/marketing/workflow/AgendaIdeaDateEditor.tsx');
 assert.match(report,/plan\.canRescheduleIdeas[\s\S]*?<AgendaIdeaDateEditor planId=\{id\}/,
   'Approved agenda report must render the editor with server-provided edit permission');
-assert.match(dashboard,/chooserAgendaPlan\.data\?\.plan\?\.canRescheduleIdeas[\s\S]*?<AgendaIdeaDateEditor planId=\{selectPlan\}/,
+assert.match(dashboard,/canRescheduleChooserIdeas[\s\S]*?<AgendaIdeaDateEditor planId=\{selectPlan\}/,
   'Approved agenda publish preparation must show editor');
 assert.match(report,/\['publishing', 'published'\]\.includes\(plan\.review_status\)/,
   'Draft/revision agenda must not show approved-agenda editor');
