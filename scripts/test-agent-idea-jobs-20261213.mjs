@@ -49,4 +49,7 @@ assert.match(read("vercel.json"), /agent-idea-tick[\s\S]{0,60}\* \* \* \* \*/, "
 const chat = read("server/agent/_agent-claude.ts");
 assert.doesNotMatch(chat, /preloadedKnowledge/, "chat no longer preloads idea knowledge");
 assert.match(chat, /request_idea_batch/);
+assert.match(src, /withoutCaptions\(out\.idea\)/, "ideas carry no captions/hashtags: that is a separate phase after approval");
+assert.match(src, /لا تكتب كابشن ولا هاشتاج/, "the job prompt forbids captions");
+assert.match(src, /status='stopped' and done<total/, "a stopped job resumes with the same slot mix");
 console.log("agent idea jobs OK");

@@ -92,6 +92,12 @@ export async function queueIdeaJob(input: { category: string; count?: number; mo
   const sql = getSql();
   const [existing] = await sql<Job[]>`select id,category,month,year,total,done,fail_streak,status,last_error,titles from marketing.agent_idea_jobs where category=${category} and month=${month} and year=${year} and status='running' limit 1`;
   if (existing) return { queued: false, alreadyRunning: true, jobId: existing.id, done: existing.done, total: existing.total, category, month, year };
+  // A job that stopped after repeated failures resumes from where it stopped (same slot mix) instead of starting over.
+  const [stopped] = await sql<Job[]>`select id,category,month,year,total,done,fail_streak,status,last_error,titles from marketing.agent_idea_jobs where category=${category} and month=${month} and year=${year} and status='stopped' and done<total order by created_at desc limit 1`;
+  if (stopped) {
+    await sql`update marketing.agent_idea_jobs set status='running', fail_streak=0, last_error=null, lock_until=null where id=${stopped.id}::uuid`;
+    return { queued: true, resumed: true, jobId: stopped.id, done: stopped.done, total: stopped.total, category, month, year, note: `الطلب كان واقف عند ${stopped.done} من ${stopped.total}؛ كمّلته من حيث وقف.` };
+  }
   const [{ n }] = await sql<{ n: string }[]>`select count(*)::text as n from marketing.agent_idea_jobs where status='running'`;
   if (Number(n) >= MAX_ACTIVE_JOBS) throw new Error(`فيه ${n} طلبات توليد شغّالة. استنى لما تخلص قبل ما تطلب غيرها`);
   const [row] = await sql<{ id: string }[]>`insert into marketing.agent_idea_jobs(requested_by,category,month,year,total) values(${input.requestedBy || null}::uuid,${category},${month},${year},${total}) returning id`;
@@ -125,7 +131,7 @@ async function knowledgeBlocks() {
 
 const SYSTEM = `أنت "مدير التسويق الذكي" لمجموعة MZJ (معارض سيارات في السعودية). مهمتك الآن: كتابة فكرة محتوى واحدة كاملة وإرسالها بأداة submit_idea فقط، باستدعاء واحد للأداة وبدون أي نص خارجها.
 القواعد: نص موجّه للجمهور بلهجة سعودية طبيعية. لا أسعار ولا أقساط ولا توفر مؤكد (السعر «[يُحدد من الإدارة]»). السيارات من الاستوك الفعلي فقط ولا تخلط مواصفات الفئات. لا تواريخ ولا منفذين ولا كود. كل فكرة تذكر ما يصوّره المصور (قائمة لقطات) وكيف يعمل المونتير؛ لا تملأ الخلفيات بالبني والكريمي (ألوان الهوية للشعار وشاشة النهاية فقط)؛ المشاهد مكتوبة كاملة في حقل المشهد. ديكور غير متاح = مشهد مولّد بالذكاء الاصطناعي. الممثلون متاحون. المصور ناجي بطريقته المعتادة. تتبع الطلب = صفحة «تتبع طلبك» في منصة MZJ (رابط يُرسل للعميل) وليست موقع mzjcars.com. فكرة المناسبة تُنشر قبلها لا في يومها الأول ولا بعدها. كل فكرة مبنية لمنصات ونوع نشر ومقاس محدد بنسبة المقاس فقط (لا بكسل) في publishPlan، والفكرة نفسها لا تتكرر مع أي عنوان مذكور لك.
-كل صورة في فكرة الصور لها بلوك في imageSlides وعددها = imageCount. فكرة الفيديو لها scenes وshootingAssets. أضف captionsByPlatform وhashtagsByPlatform للمنصات المختارة (facebook/instagram/tiktok/snapchat).`;
+كل صورة في فكرة الصور لها بلوك في imageSlides وعددها = imageCount. فكرة الفيديو لها scenes وshootingAssets. لا تكتب كابشن ولا هاشتاج (captionsByPlatform وhashtagsByPlatform ممنوعان): الكابشن مرحلة منفصلة بعد اعتماد الأفكار.`;
 
 async function writeOneIdea(job: Job, slot: Slot, ideaSchema: Record<string, unknown>, knowledge: string) {
   const cfg = agentConfig();
@@ -178,6 +184,15 @@ function titlesOfInspirations(payload: unknown): string[] {
   return (Array.isArray(rows) ? rows : []).slice(0, 8).map((r: any) => String(r?.text || "").replace(DATE_ANY, "").replace(/\s+/g, " ").trim().slice(0, 300)).filter(Boolean);
 }
 
+/** Captions and hashtags are NOT part of an idea: they are written in their own phase after the ideas are approved
+ *  (one caption per idea, adapted per platform in code), never once per post. Drop them if the model adds them anyway. */
+export function withoutCaptions(idea: Record<string, unknown>) {
+  const out: Record<string, unknown> = { ...idea };
+  delete out.captionsByPlatform;
+  delete out.hashtagsByPlatform;
+  return out;
+}
+
 /** One tick = at most one idea. Called every minute by cron; the DB lock keeps two ticks from working on the same job. */
 export async function runIdeaJobTick(ideaSchema: Record<string, unknown>) {
   const cfg = agentConfig();
@@ -194,7 +209,7 @@ export async function runIdeaJobTick(ideaSchema: Record<string, unknown>) {
   const slot = slotFor(job.done);
   try {
     const out = await writeOneIdea(job, slot, ideaSchema, await knowledgeBlocks());
-    const idea = out.idea;
+    const idea = withoutCaptions(out.idea);
     const created = await createProposal({
       kind: "idea_suggestion", title: String(idea.title || "").slice(0, 160),
       body: `فكرة ${job.done + 1} من ${job.total} · ${job.category} · شهر ${job.month} · ${slot.type === "video" ? "فيديو" : "صور"}`, idea,
