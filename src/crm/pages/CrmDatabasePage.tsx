@@ -20,7 +20,7 @@ const providerNames: Record<string,string> = {meta: "Meta", tiktok: "TikTok", sn
 function uniqueOptions(items: Array<{key:string;label:string}>) {
   return [...new Map(items.filter(item => item.key).map(item => [item.key, item])).values()];
 }
-const trackingStatusLabels: Record<string,string> = {ad: "مطابق للإعلان", group: "مطابق للمجموعة", campaign: "مطابق للحملة", unresolved: "بانتظار المطابقة", ambiguous: "مطابقة غير مؤكدة"};
+const trackingStatusLabels: Record<string,string> = {ad: "مطابق للإعلان", group: "مطابق للمجموعة", campaign: "مطابق للحملة", unresolved: "بانتظار المطابقة", no_ref: "بدون رابط تتبع", ambiguous: "مطابقة غير مؤكدة"};
 function trackingStatus(row: CrmLead) { return row.ad_tracking_status ? trackingStatusLabels[row.ad_tracking_status] || row.ad_tracking_status : ""; }
 function campaignLabel(row: CrmLead) { return row.ad_tracking_campaign_name || row.campaign_name || ""; }
 

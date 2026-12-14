@@ -46,13 +46,19 @@ export function readTrackingIdentity(payload:any,sourceCode:string,routeSource:s
   const date=validTrackingDate(form?payload?.trackingOccurredAt:payload?.leadCreatedAt);
   if(!date) return null;
   const id=(kind:string,...values:unknown[])=>trackingId(first(...values),kind,provider);
+  // A Google ad that lands on the website carries only the numeric campaign/ad IDs
+  // (utm_campaign={campaignid}, utm_content={creative}); readable names are ignored.
+  const numeric=(value:unknown)=>/^\d{1,20}$/.test(text(value))?text(value):'';
+  const googleForm=form&&provider==='google'&&!trackingRef(payload.trackingRef);
+  const formCampaignId=googleForm?numeric(payload.raw?.campaignName):'';
+  const formAdId=formCampaignId?numeric(payload.raw?.adId):'';
   return {provider,sourceCode,intake:form?'mzj_form':'sheet',date,
     accountId:form?'':id('account',payload.adAccountId,payload.account_id),
-    campaignId:form?'':id('campaign',payload.campaignId,payload.campaign_id),
+    campaignId:form?formCampaignId:id('campaign',payload.campaignId,payload.campaign_id),
     campaignName:form?'':first(payload.originalCampaignName,payload.original_campaign_name),
     groupId:form?'':id('group',payload.adGroupId,payload.adSetId,payload.ad_group_id),
     groupName:form?'':first(payload.adGroupName,payload.ad_group_name),
-    adId:form?'':id('ad',payload.adId,payload.ad_id),adName:form?'':first(payload.adName,payload.ad_name),
+    adId:form?formAdId:id('ad',payload.adId,payload.ad_id),adName:form?'':first(payload.adName,payload.ad_name),
     formId:form?first(payload.raw?.formId):id('form',payload.formId,payload.form_id),
     formName:form?'':first(payload.formName,payload.form_name),
     externalLeadId:form?first(payload.raw?.formLeadId):id('lead',payload.externalLeadId,payload.external_lead_id),
@@ -142,7 +148,7 @@ export async function campaignTrackingRows(sql:Sql,providerInput:string,accountI
 export async function leadTrackingDetails(sql:Sql,user:SessionUser,leadId:string) {
   if(!trackingRef(leadId)||!await trackingReady(sql))return [];
   const scope=crmLeadScopeSql(sql,userScope(user));
-  return sql<any[]>`select e.provider,e.intake,e.occurred_at,e.attribution_status,e.verified_campaign_name,e.verified_campaign_id,e.verified_group_name,e.verified_group_id,e.verified_ad_name,e.verified_ad_id,e.tracking_ref
+  return sql<any[]>`select e.provider,e.intake,e.occurred_at,case when e.attribution_status='unresolved' and e.intake='mzj_form' and coalesce(e.tracking_ref,'')='' and e.campaign_id='' then 'no_ref' else e.attribution_status end as attribution_status,e.verified_campaign_name,e.verified_campaign_id,e.verified_group_name,e.verified_group_id,e.verified_ad_name,e.verified_ad_id,e.tracking_ref
   from marketing.ad_tracking_resolved e join crm.leads l on l.id=e.lead_id where l.id=${leadId}::uuid and not l.is_deleted and ${scope} order by e.occurred_at desc limit 30`;
 }
 
@@ -152,7 +158,7 @@ export async function leadTrackingDetails(sql:Sql,user:SessionUser,leadId:string
  */
 export function crmAdTrackingJoin(sql:Sql,start:string) {
   return sql`left join lateral (
-    select e.provider,e.attribution_status,e.occurred_at,
+    select e.provider,case when e.attribution_status='unresolved' and e.intake='mzj_form' and coalesce(e.tracking_ref,'')='' and e.campaign_id='' then 'no_ref' else e.attribution_status end as attribution_status,e.occurred_at,
       nullif(e.verified_campaign_id,'') as campaign_id,
       nullif(e.verified_group_id,'') as group_id,
       nullif(e.verified_ad_id,'') as ad_id,
