@@ -3,6 +3,7 @@
 import type { WorkPlanLine } from '../../../shared/marketing-workflow';
 import { agendaPublicationSummary, campaignContentSummary, campaignSummaryNameKey, moneySAR } from './campaignOverview';
 import { showDate } from './api';
+import { taskCategoryLabel } from './taskPresentation';
 import { campaignPlatformGoalRows, type CampaignPlatformGoals } from '../../../shared/marketing-campaign-goals';
 
 export type CampaignPdfExportInput = {
@@ -97,6 +98,8 @@ export function compactPublishingIdeaTitle(value: unknown): string {
 export type PlanPdfScheduleRow = {
   product: string;
   idea: string;
+  /** التصنيف: the strategy task category of the idea (بيعي، تعريفي - بالبراند …), read from the line's task name. */
+  category: string;
   mediaKind: WorkPlanLine['media_kind'] | null;
   /** Date, executor, platform and request must remain paired for each scheduled entry. */
   publications: Array<{ platform: string; date: string | null; executor: string; requestNo: string; productId: string }>;
@@ -116,7 +119,7 @@ export function planPdfScheduleRows(lines: ReadonlyArray<WorkPlanLine>): PlanPdf
     const key = `${campaignSummaryNameKey(product)}\u0000${campaignSummaryNameKey(idea)}\u0000${mediaKind || ''}`;
     let group = grouped.get(key);
     if (!group) {
-      group = { product, idea, mediaKind, publications: [], publicationKeys: new Set() };
+      group = { product, idea, category: taskCategoryLabel(String(line.task_name || '')) || '—', mediaKind, publications: [], publicationKeys: new Set() };
       grouped.set(key, group);
     }
     const platform = String(line.platform_name || '').trim() || 'منصة غير محددة';
@@ -134,7 +137,7 @@ export function planPdfScheduleRows(lines: ReadonlyArray<WorkPlanLine>): PlanPdf
     }
   }
   return [...grouped.values()].map(group => ({
-    product: group.product, idea: group.idea, mediaKind: group.mediaKind,
+    product: group.product, idea: group.idea, category: group.category, mediaKind: group.mediaKind,
     publications: group.publications.sort((a, b) =>
       (a.date || '9999-12-31').localeCompare(b.date || '9999-12-31') ||
       a.platform.localeCompare(b.platform, 'ar') || a.executor.localeCompare(b.executor, 'ar')),
@@ -153,6 +156,7 @@ export type PlanPdfChronologicalRow = {
   date: string | null;
   product: string;
   idea: string;
+  category: string;
   mediaKind: WorkPlanLine['media_kind'] | null;
   executors: string[];
   platforms: string[];
@@ -173,7 +177,7 @@ export function planPdfChronologicalRows(lines: ReadonlyArray<WorkPlanLine>): Pl
       let row = dayRows.get(dayKey);
       if (!row) {
         row = {
-          date: item.date, product: group.product, idea: group.idea, mediaKind: group.mediaKind,
+          date: item.date, product: group.product, idea: group.idea, category: group.category, mediaKind: group.mediaKind,
           executors: [], platforms: [], requests: [], executorKeys: new Set(), platformKeys: new Set(), requestKeys: new Set(),
         };
         dayRows.set(dayKey, row);
@@ -196,7 +200,7 @@ export function planPdfChronologicalRows(lines: ReadonlyArray<WorkPlanLine>): Pl
     }
     for (const day of dayRows.values()) {
       chronological.push({
-        date: day.date, product: day.product, idea: day.idea, mediaKind: day.mediaKind,
+        date: day.date, product: day.product, idea: day.idea, category: day.category, mediaKind: day.mediaKind,
         executors: day.executors, platforms: day.platforms, requests: day.requests,
       });
     }
@@ -246,7 +250,7 @@ export function planPdfSummaryHtml(input: PlanPdfExportInput): string {
     ? row.requests.map(request => `<div class="schedule-meta-value">${htmlText(readinessOf(request.productId))}</div>`).join('') : '—'}</td>`;
   const sameContent = (a: PlanPdfChronologicalRow, b: PlanPdfChronologicalRow) =>
     campaignSummaryNameKey(a.product) === campaignSummaryNameKey(b.product) &&
-    campaignSummaryNameKey(a.idea) === campaignSummaryNameKey(b.idea) && a.mediaKind === b.mediaKind;
+    campaignSummaryNameKey(a.idea) === campaignSummaryNameKey(b.idea) && a.mediaKind === b.mediaKind && a.category === b.category;
   const scheduleTableRows = `<tbody class="schedule-chronological">${chronologicalRows.map((row, index) => {
     const previous = chronologicalRows[index - 1];
     const dayStarts = !previous || row.date !== previous.date;
@@ -264,7 +268,7 @@ export function planPdfSummaryHtml(input: PlanPdfExportInput): string {
     const displayIdea = ideaTitles.length === 1 ? ideaTitles[0] : ideaTitles.map(title => `<div class="schedule-idea-title">${title}</div>`).join('');
     const mediaLabel = row.mediaKind === 'video' ? 'فيديو' : row.mediaKind === 'image' ? 'صورة' : '—';
     const contentCells = contentStarts
-      ? `<td class="schedule-product" rowspan="${contentSpan}">${mediaLabel}</td><td class="schedule-idea" rowspan="${contentSpan}">${displayIdea}</td>`
+      ? `<td class="schedule-category" rowspan="${contentSpan}">${htmlText(row.category || '—')}</td><td class="schedule-product" rowspan="${contentSpan}">${mediaLabel}</td><td class="schedule-idea" rowspan="${contentSpan}">${displayIdea}</td>`
       : '';
     return `<tr>${dateCell}${requestCell(row)}${contentCells}<td class="schedule-executors">${uniqueNames(row.executors)}</td>${readinessCell(row)}<td class="schedule-platforms">${uniqueNames(row.platforms)}</td></tr>`;
   }).join('')}</tbody>`;
@@ -303,12 +307,12 @@ th{background:#f3e8dc}tr{break-inside:avoid}.money{font-weight:800;white-space:n
 .schedule-section{break-inside:auto}.schedule-section thead{display:table-header-group}
 .schedule-section .schedule-chronological tr{break-inside:avoid;page-break-inside:avoid}
 .schedule-section th{font-size:9pt}.schedule-section td{vertical-align:middle;overflow-wrap:anywhere;font-size:9pt}
-.schedule-section th:nth-child(1){width:12%}.schedule-section th:nth-child(2){width:14%}
-.schedule-section th:nth-child(3){width:17%}.schedule-section th:nth-child(4){width:21%}
-.schedule-section th:nth-child(5){width:12%}.schedule-section th:nth-child(6){width:9%}
-.schedule-section th:nth-child(7){width:15%}
+.schedule-section th:nth-child(1){width:10%}.schedule-section th:nth-child(2){width:13%}
+.schedule-section th:nth-child(3){width:12%}.schedule-section th:nth-child(4){width:8%}
+.schedule-section th:nth-child(5){width:20%}.schedule-section th:nth-child(6){width:12%}
+.schedule-section th:nth-child(7){width:8%}.schedule-section th:nth-child(8){width:17%}
 .schedule-section td.schedule-dates{font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
-.schedule-section td.schedule-product,.schedule-section td.schedule-idea{vertical-align:top}
+.schedule-section td.schedule-product,.schedule-section td.schedule-idea,.schedule-section td.schedule-category{vertical-align:top}
 .schedule-section td.schedule-executors,.schedule-section td.schedule-platforms,.schedule-section td.schedule-requests,.schedule-section td.schedule-readiness{padding-top:5px;padding-bottom:5px}
 .schedule-section td.schedule-requests{font-size:8pt;font-variant-numeric:tabular-nums;overflow-wrap:normal;white-space:nowrap}
 .schedule-section td.schedule-readiness{text-align:center;font-weight:700;font-variant-numeric:tabular-nums}
@@ -327,8 +331,8 @@ ul{margin:0;padding:0 20px 0 0;list-style:disc}li{padding:3px 0;border-bottom:1p
 ${campaign ? `<section><h2>الهدف من الحملة حسب المنصة</h2><table><thead><tr><th>المنصة</th><th>الأهداف</th></tr></thead><tbody>${goalTableRows || '<tr><td colspan="2">لا توجد منصات</td></tr>'}</tbody></table></section>` : ''}
 <section class="schedule-section"><h2>جدول النشر المختصر (${scheduleRows.length})</h2>
 <p class="schedule-note">المطلوبات المختلفة (${requirements.length}) · الأفكار المختلفة (${summary.ideas.length}) — مرتب زمنيًا حسب السنة والشهر واليوم؛ لا يتكرر التاريخ داخل اليوم، ولا المنفذ أو المنصة داخل المنتج والفكرة في اليوم نفسه.</p>
-<table><thead><tr><th>التاريخ</th><th>رقم الطلب</th><th>نوع المنتج</th><th>الفكرة</th><th>المنفذ</th><th>الجاهزية</th><th>المنصة</th></tr></thead>
-${chronologicalRows.length ? scheduleTableRows : '<tbody><tr><td colspan="7">لا توجد منشورات</td></tr></tbody>'}</table></section>
+<table><thead><tr><th>التاريخ</th><th>رقم الطلب</th><th>التصنيف</th><th>نوع المنتج</th><th>الفكرة</th><th>المنفذ</th><th>الجاهزية</th><th>المنصة</th></tr></thead>
+${chronologicalRows.length ? scheduleTableRows : '<tbody><tr><td colspan="8">لا توجد منشورات</td></tr></tbody>'}</table></section>
 
 </main></body></html>`;
 }

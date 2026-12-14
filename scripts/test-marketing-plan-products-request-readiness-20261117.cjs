@@ -118,9 +118,9 @@ const serverStubs = {
   });
   const { planPdfSummaryHtml, planLineRequestNo } = client('src/marketing/workflow/campaignPdfExport.ts');
   const pdfLines = [
-    { id: 'a', product_id: 'p1', task_no: 'TSK-000212', requirement_number: 1, idea_name: 'بنزين 91 ولا 95', product_idea: 'فكرة',
+    { id: 'a', product_id: 'p1', task_no: 'TSK-000212', requirement_number: 1, task_name: 'بيعي', idea_name: 'بنزين 91 ولا 95', product_idea: 'فكرة',
       platform_code: 'snapchat', platform_name: 'سناب شات', assignee_name: 'محمود فؤاد', scheduled_on: '2026-11-18', budget_amount: 100 },
-    { id: 'b', product_id: 'p2', task_no: 'TSK-000213', requirement_number: 3, idea_name: 'صور السيارة', product_idea: 'فكرة ثانية',
+    { id: 'b', product_id: 'p2', task_no: 'TSK-000213', requirement_number: 3, task_name: 'تعريفي - بالبراند شهر 12', idea_name: 'صور السيارة', product_idea: 'فكرة ثانية',
       platform_code: 'instagram', platform_name: 'انستجرام', assignee_name: 'بلال', scheduled_on: '2026-11-19', budget_amount: 50 },
   ];
   const html = planPdfSummaryHtml({ kind: 'campaign', planName: 'حملة ديسمبر', planNo: 'CMP-000034', lines: pdfLines,
@@ -128,10 +128,13 @@ const serverStubs = {
   const section = html.split('<section class="schedule-section">')[1].split('</section>')[0];
 
   await check('PDF compact schedule: رقم الطلب after التاريخ, الجاهزية after المنفذ', () => {
-    assert.match(html, /<th>التاريخ<\/th><th>رقم الطلب<\/th><th>نوع المنتج<\/th><th>الفكرة<\/th><th>المنفذ<\/th><th>الجاهزية<\/th><th>المنصة<\/th>/);
+    assert.match(html, /<th>التاريخ<\/th><th>رقم الطلب<\/th><th>التصنيف<\/th><th>نوع المنتج<\/th><th>الفكرة<\/th><th>المنفذ<\/th><th>الجاهزية<\/th><th>المنصة<\/th>/);
+  });
+  await check('PDF compact schedule shows the idea category (التصنيف) from the task name', () => {
+    assert.match(section, /<td class="schedule-category" rowspan="1">تعريفي - بالبراند<\/td>/);
   });
   await check('PDF rows carry the request number and readiness in column order', () => {
-    assert.match(section, /<td class="schedule-dates" rowspan="1">2026-11-18<\/td><td class="schedule-requests"><div class="schedule-meta-value" dir="ltr">TSK-000212-01<\/div><\/td><td class="schedule-product"/);
+    assert.match(section, /<td class="schedule-dates" rowspan="1">2026-11-18<\/td><td class="schedule-requests"><div class="schedule-meta-value" dir="ltr">TSK-000212-01<\/div><\/td><td class="schedule-category" rowspan="1">بيعي<\/td><td class="schedule-product"/);
     assert.match(section, /محمود فؤاد<\/div><\/td><td class="schedule-readiness"><div class="schedule-meta-value">75%<\/div><\/td><td class="schedule-platforms">/);
     assert.match(section, /TSK-000213-03/);
   });
@@ -143,8 +146,8 @@ const serverStubs = {
     assert.equal(planLineRequestNo({ task_no: 'MANUAL-KEYWORDS', requirement_number: 1 }), 'MANUAL-KEYWORDS');
     assert.equal(planLineRequestNo({ task_no: 'TSK-000001' }), 'TSK-000001');
   });
-  await check('Empty schedule spans all seven columns', () => {
-    assert.match(planPdfSummaryHtml({ kind: 'agenda', planName: 'أ', planNo: 'AGD-1', lines: [] }), /<td colspan="7">لا توجد منشورات<\/td>/);
+  await check('Empty schedule spans all eight columns', () => {
+    assert.match(planPdfSummaryHtml({ kind: 'agenda', planName: 'أ', planNo: 'AGD-1', lines: [] }), /<td colspan="8">لا توجد منشورات<\/td>/);
   });
 
   // ---------------------------------------------------------------- wiring
