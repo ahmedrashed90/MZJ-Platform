@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Modal } from '../../components/Modal';
 import { W, Empty, WorkAlert } from './components';
 import { parseReviewNote } from '../../../shared/marketing-review-note-format';
+import { LifecycleTimeline, type LifecycleEntry } from './LifecycleTimeline';
 import { showDate, useWorkQuery, workPost, type WorkMeta } from './api';
 import { availablePlanPostTypes } from './planComposer';
 import { PlanStatusBadges, planStateLabels } from './PlanStatus';
@@ -23,7 +24,7 @@ type Plan = {
   review_status: PlanState; review_note: string; review_note_category_id?: string | null; review_revision: number; status: PlanState;
   readiness: number; canReview: boolean; canEditGoals?: boolean; platform_goals?: CampaignPlatformGoals[] | null; canEdit: boolean; canEditFunding?: boolean; canEditAgendaWindow?: boolean; canReopenDraft?: boolean; canSaveLinks: boolean; canRescheduleIdeas?: boolean; funding_from?: string | null; funding_to?: string | null; agenda_from?: string | null; agenda_to?: string | null; activated_at?: string | null;
 };
-type PlanData = { plan: Plan; lines: WorkPlanLine[]; history: Array<{ action: string; note: string; actor_name: string; created_at: string; category_name: string }> };
+type PlanData = { plan: Plan; lines: WorkPlanLine[]; history: Array<{ action: string; note: string; actor_name: string; created_at: string; category_name: string }>; timeline?: LifecycleEntry[] };
 type EditableLine = { id: string; date: string; productId: string; postTypeId: string; budget: string };
 export function planStatusName(status: string) { return planStateLabels[status as PlanState] || status; }
 
@@ -195,7 +196,7 @@ export function PlanDetail({ id, onClose, onChanged, onOpenDraft }: { id: string
         <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(current => !current)}>{editing ? 'إلغاء تعديل المنتجات' : 'تعديل المنتجات والجدول'}</button>
         {plan!.review_status === 'in_progress' && <button type="button" className="primary" disabled={busy || editing} onClick={() => void review('submitted')}>إرسال للمراجعة</button>}
       </div>}
-      {!!query.data.history.length && <details className="mkw-plan-history" open={editing || plan!.review_status === 'revision'}><summary>سجل المراجعات والملاحظات السابقة ({query.data.history.length})</summary>{query.data.history.map((entry, index) => <article key={index}><strong>{planStatusName(entry.action === 'approved' ? 'publishing' : entry.action === 'revision' ? 'revision' : 'submitted')} — {entry.actor_name}</strong><small>{showDate(entry.created_at, true)}</small>{entry.category_name && <small>نوع الملاحظة: {entry.category_name}</small>}{entry.note && <div className="mkw-review-document">{parseReviewNote(entry.note).map((block, i) => <p key={i}>{block.text}</p>)}</div>}</article>)}</details>}
+      <LifecycleTimeline entries={query.data.timeline || []} open={editing || plan!.review_status === 'revision'} />
       {editing && plan!.canEdit ? <section className="mkw-plan-edit-lines"><div className="mkw-table-wrap"><table><thead><tr><th>التاريخ</th><th>المنتج</th><th>الفكرة (فكرة المطلوب)</th><th>المنصة ونوع النشر</th>{plan!.kind === 'campaign' && <th>الميزانية</th>}<th>حذف</th></tr></thead><tbody>
         {rows.map((row, index) => { const product = products.find(item => item.id === row.productId); const types = meta?.postTypes.filter(type => product && availablePlanPostTypes(meta.postTypes, product.media_kind, type.platform_id, row.date).some(format => format.id === type.id)) || [];
           return <tr key={row.id || `new-${index}`}><td><input type="date" value={row.date} onChange={e => changeRow(index, { date: e.target.value })} /></td>

@@ -1,4 +1,5 @@
 import { campaignLinkExceptionReason, recordCampaignLinkExceptions, campaignLinkExceptions } from './campaign-link-exception.js';
+import { logPlanLifecycle, planLifecycleTimeline } from './plan-lifecycle.js';
 /**
  * Strategy flow (second flow) for agendas and campaigns.
  *
@@ -102,6 +103,8 @@ export async function applyStrategyPlacements(sql: Sql, user: SessionUser, input
     await tx`set local statement_timeout = '15s'`;
     await tx`select pg_advisory_xact_lock(hashtext('mzj:strategy-plan-drafts'))`;
     const touched = new Map<string, { id: string; kind: string; name: string; planNo: string }>();
+    const createdDrafts = new Set<string>();
+    const addedCodes = new Map<string, Set<string>>();
     for (const placement of input.placements) {
       const itemIds = input.items.filter(item => (item.delivery_mode || 'files') === 'files' &&
         input.itemIdeaCodes.get(String(item.client_key)) === placement.ideaCode).map(item => String(item.id));
@@ -132,6 +135,7 @@ export async function applyStrategyPlacements(sql: Sql, user: SessionUser, input
           [draft] = await tx<any[]>`insert into marketing.strategy_plan_drafts(kind,name,name_key,created_by)
             values(${placement.kind},${name},${nameKey},${user.id}::uuid)
             returning id::text,kind,name,plan_no,status`;
+          createdDrafts.add(draft.id);
         }
       }
       // An idea belongs to one open draft PER KIND: it may sit in one agenda and one
@@ -144,13 +148,20 @@ export async function applyStrategyPlacements(sql: Sql, user: SessionUser, input
           and (d.status='draft' or (d.status='submitted' and coalesce(p.is_deleted,false)=false)) limit 1`;
       if (elsewhere) throw new Error(`Invalid placement: الفكرة ${placement.ideaCode} مرتبطة بالفعل بـ ${placement.kind === 'agenda' ? 'أجندة' : 'حملة'} «${elsewhere.name}»${elsewhere.plan_no ? ` (${elsewhere.plan_no})` : ''}.`);
       for (const itemId of itemIds) {
-        await tx`insert into marketing.strategy_plan_draft_entries(draft_id,item_id,task_id,idea_code,marketing_category,target_on,scheduled_on,request_key,added_by)
+        const inserted = await tx`insert into marketing.strategy_plan_draft_entries(draft_id,item_id,task_id,idea_code,marketing_category,target_on,scheduled_on,request_key,added_by)
           values(${draft.id}::uuid,${itemId}::uuid,${input.taskId}::uuid,${placement.ideaCode},${text(placement.category, 120)},
             ${placement.date}::date,${placement.kind === 'agenda' ? placement.date : null}::date,${input.requestKey}::uuid,${user.id}::uuid)
-          on conflict(draft_id,item_id) do nothing`;
+          on conflict(draft_id,item_id) do nothing returning item_id`;
+        if (inserted.length) addedCodes.set(draft.id, (addedCodes.get(draft.id) || new Set()).add(placement.ideaCode));
       }
       await tx`update marketing.strategy_plan_drafts set updated_at=now() where id=${draft.id}::uuid`;
       touched.set(draft.id, { id: draft.id, kind: draft.kind, name: draft.name, planNo: draft.plan_no });
+    }
+    for (const draft of touched.values()) {
+      if (createdDrafts.has(draft.id)) await logPlanLifecycle(tx, user, { event: 'draft_created', kind: draft.kind, planName: draft.name, planNo: draft.planNo, draftId: draft.id });
+      const codes = [...(addedCodes.get(draft.id) || [])];
+      if (codes.length) await logPlanLifecycle(tx, user, { event: 'ideas_added', kind: draft.kind, planName: draft.name, planNo: draft.planNo, draftId: draft.id,
+        data: { ideaCodes: codes, count: codes.length } });
     }
     return [...touched.values()];
   });
@@ -333,7 +344,8 @@ export async function strategyDraftDetail(sql: Sql, user: SessionUser, draftId: 
     const [plan] = await sql<any[]>`select review_status,review_note from marketing.work_plans where id=${draft.workPlanId}::uuid`;
     if (plan?.review_status === 'revision') revisionNote = String(plan.review_note || '');
   }
-  return { ok: true, draft: { ...draft, revisionNote }, platforms: catalogPlatforms(catalog) };
+  const timeline = await planLifecycleTimeline(sql, { draftId, planId: draft.workPlanId || null });
+  return { ok: true, draft: { ...draft, revisionNote, timeline }, platforms: catalogPlatforms(catalog) };
 }
 /** Report rows for the «التقرير» button: draft card or a plan made from a draft. */
 export async function strategyPlanReport(sql: Sql, user: SessionUser, query: Row,
@@ -606,6 +618,7 @@ export async function deleteStrategyDraft(sql: Sql, user: SessionUser, body: Row
     await tx`update marketing.strategy_plan_drafts
       set status='archived',version=version+1,updated_at=now()
       where id=${draftId}::uuid and status='draft'`;
+    await logPlanLifecycle(tx, user, { event: 'draft_archived', kind: draft.kind, planName: draft.name, planNo: draft.plan_no, draftId });
     return { ok: true, id: draftId, message: 'تم أرشفة المسودة؛ التكليفات والروابط السابقة محفوظة' };
   });
 }
@@ -669,6 +682,9 @@ export async function reopenStrategyDraft(sql: Sql, user: SessionUser, body: Row
         campaign_end_on=coalesce(nullif(${fundingTo},'')::date,campaign_end_on) where id=${draft.id}::uuid`;
     }
     await tx`update marketing.strategy_plan_drafts set status='draft',version=version+1,updated_at=now() where id=${draft.id}::uuid`;
+    const [planRow] = await tx<any[]>`select plan_no,review_note from marketing.work_plans where id=${planId}::uuid`;
+    await logPlanLifecycle(tx, user, { event: 'draft_reopened', kind: draft.kind, planName: draft.name, planNo: planRow?.plan_no, draftId: String(draft.id), planId,
+      note: String(planRow?.review_note || '') });
     return String(draft.id);
   });
   return { ok: true, id: draftId, message: 'رجعت المسودة بنفس اختياراتك. عدّل المنصات والأهداف والميزانيات ثم أعد إرسالها للمراجعة.' };

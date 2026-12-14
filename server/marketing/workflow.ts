@@ -29,6 +29,7 @@ import { decorateStrategyPlanLines, decorateStrategyProducts, strategyPendingPro
   saveStrategyDraftEntry, saveStrategyDraftEntryDates, saveStrategyDraftSettings, deleteStrategyDraft, submitStrategyDraft, reopenStrategyDraft, strategyDraftForPlan, linkStrategyCampaign, type StrategyDraftDeps } from './strategy-drafts.js';
 import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady, marketingStrategyCampaignSharedAdsReady } from '../_marketing-workflow-schema.js';
 import { strategyCodeMap, calculateIdeaTracking, type StrategyAssignedItem, type StrategyMarker } from '../../shared/marketing-idea-identity.js';
+import { logPlanLifecycle, planLifecycleTimeline } from './plan-lifecycle.js';
 import { sendAgendaPublicationSnapshot } from './agenda-publication-sync.js';
 import { canRescheduleAgendaIdeas, getAgendaIdeaSchedule, saveAgendaIdeaSchedule } from './agenda-idea-schedule.js';
 
@@ -2629,10 +2630,15 @@ async function deleteWorkflowPlan(sql: Sql, user: SessionUser, planId: string) {
   return sql.begin(async tx => {
     await tx`set local lock_timeout = '3s'`;
     await tx`set local statement_timeout = '15s'`;
-    const [plan] = await tx<any[]>`select id,kind,name,created_by from marketing.work_plans
+    const [plan] = await tx<any[]>`select id,kind,name,created_by,plan_no,review_status from marketing.work_plans
       where id=${planId}::uuid and is_deleted=false for update`;
     if (!plan || !['campaign','agenda'].includes(plan.kind)) throw new Error(W.notFound);
     if (!canDeletePlan(user,plan.kind)) throw new Error(W.denied);
+    // Logged first, inside the same transaction: a hard delete removes the plan and its draft, the log stays.
+    const [planDraft] = (await tx<any[]>`select to_regclass('marketing.strategy_plan_drafts') is not null as ready`)[0]?.ready
+      ? await tx<any[]>`select id::text from marketing.strategy_plan_drafts where work_plan_id=${planId}::uuid limit 1` : [];
+    await logPlanLifecycle(tx, user, { event: 'plan_deleted', kind: String(plan.kind), planName: String(plan.name), planNo: plan.plan_no, planId, draftId: planDraft?.id,
+      data: { statusBefore: String(plan.review_status || '') } });
     const [inFlight] = await tx<any[]>`select 1 from marketing.work_plan_items l
       join marketing.work_publish_targets target on target.line_id=l.id
       join marketing.publish_schedule s on s.id=target.schedule_id
@@ -2709,7 +2715,8 @@ async function planDetails(sql: Sql, user: SessionUser, planId: string) {
     funding_from: plan.funding_from || (plan.kind === 'campaign' ? lines.map(l => workDate(l.scheduled_on)).sort()[0] : null),
     funding_to: plan.funding_to || null,
     canEdit:plan.created_by === user.id && ['in_progress','revision','submitted'].includes(plan.review_status) && !plan.activated_at,
-    canSaveLinks: ['publishing','published'].includes(plan.review_status) && (plan.created_by === user.id || await canReviewPlan(sql,user) || hasPermission(user,'marketing.publish.now')) }, lines, history };
+    canSaveLinks: ['publishing','published'].includes(plan.review_status) && (plan.created_by === user.id || await canReviewPlan(sql,user) || hasPermission(user,'marketing.publish.now')) }, lines, history,
+    timeline: await planLifecycleTimeline(sql, { planId }) };
 }
 /** «بيانات المنتجات» for ANY agenda or campaign — whether it was created from
  * the content-strategy flow or directly in marketing. One row per product
