@@ -35,7 +35,7 @@ async function main(){
   const read=scriptedSql([{match:'select distinct on (l.line_id)',check:(_,query)=>{for(const key of ['platform','accountId','campaignId','linkedOn'])assert(query.includes(`after_data->>'${key}'`));},rows:[{line_id:'late',reason:'delayed by sync'}]}]);
   assert.equal((await campaignLinkExceptions(read,['late'])).get('late'),'delayed by sync');read.assertDone();
   const summary=summarizePublishingDays(['on_time','late','excused'].map((publication_timing,i)=>({...line(String(i),'snapchat','2026-12-13'),published_ready:true,publication_timing})))[0];
-  assert.deepEqual([summary.onTimeCount,summary.lateCount,summary.excusedCount,summary.undatedCount,summary.publishedCount],[1,1,1,0,3]);
+  assert.deepEqual([summary.onTimeCount,summary.lateCount,summary.undatedCount,summary.publishedCount],[2,1,0,3]);
   // Refresh with the selected campaign, zero delivery stats, conflicting identity
   // exclusion, and Windsor fallback. All provider and database calls are mocks.
   const nativeGroup={groupId:'G1',groupName:'Group'};
@@ -57,6 +57,6 @@ async function main(){
   for(const file of ['shared/marketing-campaign-link-order.ts','server/marketing/campaign-link-exception.ts','server/marketing/refresh-snapchat-link-catalog.ts','server/marketing/workflow.ts','server/marketing/strategy-drafts.ts','src/marketing/workflow/StrategyDrafts.tsx','src/marketing/pages/MarketingDashboardPage.tsx','src/marketing/workflow/PlanDetail.tsx','src/marketing/workflow/publishingDaySummary.ts']){
     const result=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{fileName:file,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}});assert.equal((result.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0,file);
   }
-  console.log('PASS campaign preparation: pending-first, partial links, future dates, admin-only audited waiver, preserved dates, separate timing counts, Snapchat identity-only refresh + Windsor fallback, scoped additive catalog, syntax.');
+  console.log('PASS campaign preparation: pending-first, partial links, future dates, admin-only audited waiver, preserved dates, approved exceptions included in on-time counts, Snapchat identity-only refresh + Windsor fallback, scoped additive catalog, syntax.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

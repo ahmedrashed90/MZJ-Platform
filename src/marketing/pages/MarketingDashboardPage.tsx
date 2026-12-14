@@ -303,7 +303,6 @@ export function MarketingDashboardPage() {
             const distinctProducts = new Set(group.map(line => line.product_id)).size;
             const days = summarizePublishingDays(group);
             const onTimePosts = days.reduce((total, day) => total + day.onTimeCount, 0);
-            const excusedPosts = days.reduce((total,day)=>total+day.excusedCount,0);
             const latePosts = days.reduce((total, day) => total + day.lateCount, 0);
             const productsOpen = expandedPlanIds.has(id);
             return <article className={`mkw-dashboard-publish-card mkw-plan-${visualStatus}`} key={id}>
@@ -342,10 +341,9 @@ export function MarketingDashboardPage() {
                 </div>
               </div>
 
-              {(onTimePosts > 0 || latePosts > 0 || excusedPosts > 0) &&
+              {(onTimePosts > 0 || latePosts > 0) &&
                 <div className="mkw-dashboard-plan-timing mkw-delivery-summary" aria-label="الالتزام بمواعيد النشر">
                   {onTimePosts > 0 && <div className="mkw-delivery-summary-card is-on-time"><span>نشر في الموعد</span><strong>{onTimePosts}</strong></div>}
-                  {excusedPosts > 0 && <div className="mkw-delivery-summary-card"><span>استثناء تأخر الربط</span><strong>{excusedPosts}</strong></div>}
                   {latePosts > 0 && <div className="mkw-delivery-summary-card is-late"><span>تأخر في النشر</span><strong>{latePosts}</strong></div>}
                 </div>}
 
@@ -361,7 +359,6 @@ export function MarketingDashboardPage() {
                       {day.publishedLateCount > 0 && <span className="mkw-publish-timing is-late">نُشر متأخرًا: {day.publishedLateCount}</span>}
                       {day.overdueCount > 0 && <span className="mkw-publish-timing is-late">متأخر ولم يُنشر: {day.overdueCount}</span>}
                       {day.pendingCount > 0 && <span className="mkw-publish-timing is-pending">بانتظار النشر: {day.pendingCount}</span>}
-                      {day.excusedCount > 0 && <span className="mkw-publish-timing is-undated">استثناء تأخر الربط: {day.excusedCount}</span>}
                       {day.undatedCount > 0 && <span className="mkw-publish-timing is-undated">تاريخ النشر غير مسجل: {day.undatedCount}</span>}
                     </div>
                   </article>)}
