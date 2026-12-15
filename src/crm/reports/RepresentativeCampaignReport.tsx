@@ -46,6 +46,8 @@ export function RepresentativeCampaignReport(){
   const selectedCount=selected.filter(id=>campaigns.some(c=>c.id===id)).length;
   const selectedItems=campaigns.filter(c=>selected.includes(c.id));
   const grade=report?representativeGrade(report.quality):null;
+  // KPI uses the same bands and colours as the representative quality.
+  const kpiGrade=report?representativeGrade(report.kpiRate??null):null;
   const allSelected=campaigns.length>0&&selectedCount===campaigns.length;
   const allVisible=visible.length>0&&visible.every(c=>selected.includes(c.id));
   const choose=(id:string,checked:boolean)=>{invalidate();setSelected(old=>checked?[...new Set([...old,id])]:old.filter(x=>x!==id));};
@@ -86,7 +88,7 @@ export function RepresentativeCampaignReport(){
     {!error&&!optionsLoading&&currentOptions&&!campaigns.length&&<p className="rc-empty">لا توجد حملات معتمدة تتداخل فترة تمويلها مع الفترة المحددة.</p>}
     {report&&<div ref={printRef} className="rc-result">
       <section className="rc-hero" aria-label="ملخص المندوب">
-        <header className="rc-result-header"><div><small>تقرير المندوب</small><h3>{report.agent.name}</h3><p dir="ltr">{report.from} — {report.to}</p></div><div className="rc-result-scores"><div className="rc-quality"><span>نسبة KPI</span><strong>{report.kpiRate==null?'—':`${report.kpiRate}%`}</strong></div><div className={`rc-quality rc-grade rc-grade-${grade?.tone||'none'}`}><span>نسبة جودة المندوب</span><strong>{report.quality===null?'—':`${report.quality.toFixed(1)}%`}</strong>{grade&&<small className="rc-grade-label">{grade.label}</small>}<small>{number(report.overallCustomers.sold)} من {number(report.salesTarget)} سيارة (الهدف الشهري 20)</small></div></div></header>
+        <header className="rc-result-header"><div><small>تقرير المندوب</small><h3>{report.agent.name}</h3><p dir="ltr">{report.from} — {report.to}</p></div><div className="rc-result-scores"><div className={`rc-quality rc-grade rc-grade-${kpiGrade?.tone||'none'}`}><span>نسبة KPI</span><strong>{report.kpiRate==null?'—':`${report.kpiRate}%`}</strong>{kpiGrade&&<small className="rc-grade-label">{kpiGrade.label}</small>}</div><div className={`rc-quality rc-grade rc-grade-${grade?.tone||'none'}`}><span>نسبة جودة المندوب</span><strong>{report.quality===null?'—':`${report.quality.toFixed(1)}%`}</strong>{grade&&<small className="rc-grade-label">{grade.label}</small>}<small>{number(report.overallCustomers.sold)} من {number(report.salesTarget)} سيارة (الهدف الشهري 20)</small></div></div></header>
         <CustomerSummary title="الإجمالي" stat={report.overallCustomers} overall/>
       </section>
       <div className="rc-customer-summaries">
