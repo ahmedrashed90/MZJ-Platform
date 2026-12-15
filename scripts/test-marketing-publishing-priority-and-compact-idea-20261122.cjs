@@ -104,7 +104,8 @@ test('Refreshing readiness reorders cards without touching the underlying data',
 test('Dashboard renders execution sorted cards and the publish readiness calculation is consistent', () => {
   const source = fs.readFileSync('src/marketing/pages/MarketingDashboardPage.tsx', 'utf8');
   assert.match(source, /executionDashboardTasks\(tasks\)/);
-  assert.match(source, /executionTasks\.map\(task/);
+  assert.match(source, /executionActive\.map\(renderTask\)/);
+  assert.match(source, /executionDone\.map\(renderTask\)/);
   assert.match(source, /Math\.round\(readyLines \* 100 \/ group\.length\)/);
   assert.match(source, /<Readiness value=\{readiness\} label="جاهزية النشر"\s*\/>/);
 });

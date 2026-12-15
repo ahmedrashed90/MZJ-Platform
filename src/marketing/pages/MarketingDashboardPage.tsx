@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CaretDown, CaretLeft, ClipboardText, Eye, PaperPlaneTilt, Plus, CalendarBlank, Gear, CheckCircle, MagnifyingGlass, X, LinkSimple, DownloadSimple, ArrowSquareOut, Stack } from '@phosphor-icons/react';
 import { Modal } from '../../components/Modal';
@@ -15,7 +15,7 @@ import { PlanReport } from '../workflow/PlanReport';
 import { CampaignOverview, hasPreparationPostLink, preparationLinesByMissingLink, preparationReturnAnchor } from '../workflow/campaignOverview';
 import { exportCampaignSummaryPdf, exportPlanSummaryPdf } from '../workflow/campaignPdfExport';
 import { summarizePublishingDays } from '../workflow/publishingDaySummary';
-import { executionDashboardTasks, publishingDashboardEntries } from '../workflow/publishingPriority';
+import { executionDashboardTasks, publishingDashboardEntries, isExecutionTaskComplete, isPublishingEntryComplete, type PublishingDashboardEntry } from '../workflow/publishingPriority';
 import { searchMarketingDashboard } from '../workflow/dashboardSearch';
 import { taskCategoryLabel } from '../workflow/taskPresentation';
 import { DashboardSearchResults } from '../components/DashboardSearchResults';
@@ -27,6 +27,19 @@ import { campaignPreparationLines, campaignPreparationPlatform, hasCompleteCampa
 import { publishTypeFullLabel } from '../../../shared/marketing-publish-kinds';
 import { PublishingSummary, PublishingPlatformIcon, PublishingProductLabel, type PublishingView } from '../workflow/PublishingWorkspace';
 
+
+/** One collapsible dashboard block: closed by default, a click on its header opens it. */
+function DashboardBlock({ id, icon, title, count, open, onToggle, bodyClass = '', children }: {
+  id: string; icon: ReactNode; title: string; count: number; open: boolean; onToggle: (id: string) => void; bodyClass?: string; children: ReactNode;
+}) {
+  return <section className="mkw-column mkw-dashboard-block" data-dashboard-block={id}>
+    <header><button type="button" className="mkw-column-toggle" aria-expanded={open} aria-controls={`mkw-block-${id}`} onClick={() => onToggle(id)}>
+      <div className="mkw-column-title">{icon}<h2>{title}</h2><CaretDown className={open ? 'mkw-section-open' : ''} size={18}/></div>
+      <span className="mkw-column-count">{count}</span>
+    </button></header>
+    {open && <div id={`mkw-block-${id}`} className={`mkw-column-body ${bodyClass}`.trim()}>{children}</div>}
+  </section>;
+}
 
 type ReviewState = 'in_progress' | 'revision' | 'submitted' | 'publishing' | 'published';
 
@@ -64,7 +77,8 @@ export function MarketingDashboardPage() {
   function resetPrepFilters(){setPrepView('all');setPrepPlatform('all');setPrepSearch('');setPrepContent('all');setCollapsedPrep(new Set());}
   function togglePrepGroup(key:string){setCollapsedPrep(current=>{const next=new Set(current);if(next.has(key))next.delete(key);else next.add(key);return next;});}
   const reviewPosition = useRef<{ id: string; day: string; linked: boolean; nearbyIds: string[]; top: number; left: number; offset: number } | null>(null);
-  const [publishingOpen, setPublishingOpen] = useState(true);
+  const [openBlocks, setOpenBlocks] = useState<Set<string>>(() => new Set());
+  const toggleBlock = (id: string) => setOpenBlocks(current => { const next = new Set(current); if (!next.delete(id)) next.add(id); return next; });
   const [expandedPlanIds, setExpandedPlanIds] = useState<Set<string>>(() => new Set());
   function togglePlanProducts(id: string) {
     setExpandedPlanIds(current => {
@@ -227,44 +241,8 @@ export function MarketingDashboardPage() {
     setSelectPlan('');
   }
 
-  return <div className="mkw mkw-dashboard"><WorkHeader title={W.dashboard} onRefresh={() => { void query.reload(); void strategyDrafts.reload(); }} loading={query.loading}>{query.data?.capabilities.createTask && <Link className="mkw-link-button" to="/marketing/create"><Plus size={17}/>{W.createTask}</Link>}</WorkHeader><WorkAlert>{query.error || schemaError}</WorkAlert>
-    {schema.data && !schema.data.ready && <div className="mkw-schema-upgrade" role="alert">
-      <span>{schema.data.baseReady ? 'تحتاج قاعدة بيانات التسويق إلى تحديث الجداول حتى تظهر بيانات التنفيذ والنشر الحالية.' : 'قاعدة بيانات التسويق تحتاج إلى التهيئة الأساسية.'}</span>
-      {schema.data.canUpgrade && <button type="button" className="primary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>{schemaUpgrading ? 'جارٍ تحديث قاعدة البيانات...' : 'تحديث قاعدة بيانات التسويق'}</button>}
-      {!schema.data.canUpgrade && <span>يرجى التواصل مع مدير النظام لتنفيذ التحديث.</span>}
-    </div>}
-    {schema.data?.ready && schema.data.draftReviewNotesReady === false && <div className="mkw-schema-upgrade" role="alert">
-      <span>يوجد تحديث لحفظ ملاحظات المراجعة مع مسودات الحملات والأجندات.</span>
-      {schema.data.canUpgrade
-        ? <button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>تحديث ملاحظات المسودات</button>
-        : <span>يلزم الدخول بحساب المسؤول العام لتنفيذ التحديث.</span>}
-    </div>}
-    {schema.data?.ready && schema.data.executorDatesReady === false && <div className="mkw-schema-upgrade" role="alert">
-      <span>تحديث تواريخ تسليم المنفذين وتاريخ نهاية الحملات لم يُفعّل بعد في قاعدة بيانات التسويق.</span>
-      {schema.data.canUpgrade
-        ? <button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>{schemaUpgrading ? 'جارٍ تحديث قاعدة البيانات...' : 'تحديث تواريخ المنفذين والحملات'}</button>
-        : <span>يلزم الدخول بحساب المسؤول العام لتنفيذ التحديث.</span>}
-    </div>}
-    {schema.data?.ready && schema.data.campaignGoalsReady === false && schema.data.canUpgrade && <div className="mkw-schema-upgrade" role="status"><span>يوجد تحديث جديد لإعدادات «الهدف من الحملة» دون حذف أي حملة سابقة.</span><button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>تحديث أهداف الحملات</button></div>}
-    {schema.data?.ready && schema.data.strategyDraftsReady === false && schema.data.canUpgrade && <div className="mkw-schema-upgrade" role="status"><span>يتوفر تحديث لتفعيل مسودات الأجندة والحملة القادمة من استراتيجية المحتوى (بدون تغيير أي أجندة أو حملة حالية).</span><button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>تفعيل مسودات الاستراتيجية</button></div>}
-    {schema.data?.ready && schema.data.publishSettingsReady === false && schema.data.canUpgrade && <div className="mkw-schema-upgrade" role="status"><span>يتوفر تحديث إعدادات التحكم في زر النشر التلقائي.</span><button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>تحديث إعدادات النشر</button></div>}
-    {schema.data?.ready && !schema.data.performanceReady && schema.data.canUpgrade && <div className="mkw-schema-upgrade" role="status">
-      <span>يتوفر تحسين لفهارس قاعدة بيانات التسويق لتسريع تحميل تفاصيل التاسكات والمراجعات.</span>
-      <button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>{schemaUpgrading ? 'جارٍ تحسين قاعدة البيانات...' : 'تحسين سرعة تحميل التسويق'}</button>
-    </div>}
-    <div className="mkw-toolbar mkw-dashboard-search" role="search">
-      <div className="mkw-search mkw-dashboard-search-input"><MagnifyingGlass size={19} aria-hidden="true" />
-        <input aria-label="بحث" placeholder="بحث..." type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} />
-        {search && <button type="button" className="mkw-dashboard-search-clear" aria-label="مسح البحث" onClick={() => setSearch('')}><X size={17}/></button>}
-      </div>
-    </div>
-    <DashboardSearchResults query={search} results={searchResults} loading={query.loading}
-      onOpenTask={(id, assigneeNames, requirementNumber) => openTask(id, '', assigneeNames, false, requirementNumber)} onOpenPlan={id => setParams({ plan: id })}
-      onOpenPublication={id => setTableId(id)} />
-    <div className="mkw-board mkw-dashboard-board">
-      <section className="mkw-column"><header><div className="mkw-column-title"><ClipboardText size={21}/><h2>{W.execution}</h2></div><span>{tasks.length}</span></header>
-        <div className="mkw-column-body">{!tasks.length && <Empty>{query.loading ? W.loading : W.noData}</Empty>}
-          {executionTasks.map(task => <article className="mkw-dashboard-task" key={task.id}>
+  const renderTask = (task: WorkTask) => (
+          <article className="mkw-dashboard-task" key={task.id}>
             <div className="mkw-dashboard-task-heading"><div><span className="mkw-code">{task.task_no}</span><h3 title={task.name}>{executionCardName(task.name)}</h3></div><div className="mkw-dashboard-task-buttons"><button type="button" className="mkw-dashboard-view" aria-label={`${W.open} ${task.name}`} onClick={() => openTask(task.id)}><Eye size={20}/></button><DeleteTaskButton compact id={task.id} name={task.name} code={task.task_no} onDeleted={() => query.reload()}/></div></div>
             <div className="mkw-dashboard-stats"><div><small>{W.createdAt}</small><strong>{showDate(task.created_at)}</strong></div><div><small>{W.dueOn}</small><strong>{showRange(task.due_from, task.due_to)}</strong></div><div><small>{W.productCount}</small><strong>{task.product_count}</strong></div></div>
             <Readiness value={task.readiness}/>
@@ -277,17 +255,9 @@ export function MarketingDashboardPage() {
               {(task.capture_late_count ?? 0) > 0 && <button type="button" className="mkw-delivery-summary-card is-late" onClick={() => openTask(task.id, 'late', [], true)}><span>تأخر في التصوير</span><strong>{task.capture_late_count}</strong></button>}
             </div>}
             <button type="button" className="mkw-dashboard-open" onClick={() => openTask(task.id)}>{W.open}<CaretLeft size={16}/></button>
-          </article>)}
-        </div>
-      </section>
-
-      <section className="mkw-column mkw-publishing-column">
-        <header><button type="button" className="mkw-column-toggle" aria-expanded={publishingOpen} aria-controls="mkw-publishing-body" onClick={() => setPublishingOpen(open => !open)}>
-          <div className="mkw-column-title"><PaperPlaneTilt size={21}/><h2>{W.publishingSection}</h2><CaretDown className={publishingOpen ? 'mkw-section-open' : ''} size={18}/></div>
-          <span className="mkw-column-count">{groups.size + drafts.length}</span>
-        </button></header>
-        {publishingOpen && <div id="mkw-publishing-body" className="mkw-column-body mkw-publish-column-body">{!groups.size && !drafts.length && <Empty>{query.loading ? W.loading : W.noData}</Empty>}
-          {publishingEntries.map(entry => {
+          </article>
+  );
+  const renderPublishingEntry = (entry: PublishingDashboardEntry) => {
             if (entry.source === 'draft') return <StrategyDraftCard key={entry.id} draft={entry.draft} onOpen={() => setDraftOpenId(entry.id)} onReport={() => setDraftReportId(entry.id)}/>;
             const { id, group } = entry;
             // "تم التجهيز" is a content checklist, not a publish_schedule count.
@@ -378,9 +348,66 @@ export function MarketingDashboardPage() {
                 <button type="button" className="secondary" disabled={!query.data?.capabilities.prepare && !query.data?.canReviewPlans} onClick={() => openPreparation(group)}><Gear size={17}/>{W.prepare}</button>
               </div>
             </article>;
-          })}
-        </div>}
-      </section>
+  };
+
+  // Four blocks, all closed on arrival; one click opens a block.
+  const executionActive = executionTasks.filter(task => !isExecutionTaskComplete(task));
+  const executionDone = executionTasks.filter(isExecutionTaskComplete);
+  const publishingActive = publishingEntries.filter(entry => !isPublishingEntryComplete(entry));
+  const publishingDone = publishingEntries.filter(isPublishingEntryComplete);
+  const emptyBlock = <Empty>{query.loading ? W.loading : W.noData}</Empty>;
+
+  return <div className="mkw mkw-dashboard"><WorkHeader title={W.dashboard} onRefresh={() => { void query.reload(); void strategyDrafts.reload(); }} loading={query.loading}>{query.data?.capabilities.createTask && <Link className="mkw-link-button" to="/marketing/create"><Plus size={17}/>{W.createTask}</Link>}</WorkHeader><WorkAlert>{query.error || schemaError}</WorkAlert>
+    {schema.data && !schema.data.ready && <div className="mkw-schema-upgrade" role="alert">
+      <span>{schema.data.baseReady ? 'تحتاج قاعدة بيانات التسويق إلى تحديث الجداول حتى تظهر بيانات التنفيذ والنشر الحالية.' : 'قاعدة بيانات التسويق تحتاج إلى التهيئة الأساسية.'}</span>
+      {schema.data.canUpgrade && <button type="button" className="primary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>{schemaUpgrading ? 'جارٍ تحديث قاعدة البيانات...' : 'تحديث قاعدة بيانات التسويق'}</button>}
+      {!schema.data.canUpgrade && <span>يرجى التواصل مع مدير النظام لتنفيذ التحديث.</span>}
+    </div>}
+    {schema.data?.ready && schema.data.draftReviewNotesReady === false && <div className="mkw-schema-upgrade" role="alert">
+      <span>يوجد تحديث لحفظ ملاحظات المراجعة مع مسودات الحملات والأجندات.</span>
+      {schema.data.canUpgrade
+        ? <button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>تحديث ملاحظات المسودات</button>
+        : <span>يلزم الدخول بحساب المسؤول العام لتنفيذ التحديث.</span>}
+    </div>}
+    {schema.data?.ready && schema.data.executorDatesReady === false && <div className="mkw-schema-upgrade" role="alert">
+      <span>تحديث تواريخ تسليم المنفذين وتاريخ نهاية الحملات لم يُفعّل بعد في قاعدة بيانات التسويق.</span>
+      {schema.data.canUpgrade
+        ? <button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>{schemaUpgrading ? 'جارٍ تحديث قاعدة البيانات...' : 'تحديث تواريخ المنفذين والحملات'}</button>
+        : <span>يلزم الدخول بحساب المسؤول العام لتنفيذ التحديث.</span>}
+    </div>}
+    {schema.data?.ready && schema.data.campaignGoalsReady === false && schema.data.canUpgrade && <div className="mkw-schema-upgrade" role="status"><span>يوجد تحديث جديد لإعدادات «الهدف من الحملة» دون حذف أي حملة سابقة.</span><button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>تحديث أهداف الحملات</button></div>}
+    {schema.data?.ready && schema.data.strategyDraftsReady === false && schema.data.canUpgrade && <div className="mkw-schema-upgrade" role="status"><span>يتوفر تحديث لتفعيل مسودات الأجندة والحملة القادمة من استراتيجية المحتوى (بدون تغيير أي أجندة أو حملة حالية).</span><button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>تفعيل مسودات الاستراتيجية</button></div>}
+    {schema.data?.ready && schema.data.publishSettingsReady === false && schema.data.canUpgrade && <div className="mkw-schema-upgrade" role="status"><span>يتوفر تحديث إعدادات التحكم في زر النشر التلقائي.</span><button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>تحديث إعدادات النشر</button></div>}
+    {schema.data?.ready && !schema.data.performanceReady && schema.data.canUpgrade && <div className="mkw-schema-upgrade" role="status">
+      <span>يتوفر تحسين لفهارس قاعدة بيانات التسويق لتسريع تحميل تفاصيل التاسكات والمراجعات.</span>
+      <button type="button" className="secondary" disabled={schemaUpgrading} onClick={() => void upgradeSchema()}>{schemaUpgrading ? 'جارٍ تحسين قاعدة البيانات...' : 'تحسين سرعة تحميل التسويق'}</button>
+    </div>}
+    <div className="mkw-toolbar mkw-dashboard-search" role="search">
+      <div className="mkw-search mkw-dashboard-search-input"><MagnifyingGlass size={19} aria-hidden="true" />
+        <input aria-label="بحث" placeholder="بحث..." type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} />
+        {search && <button type="button" className="mkw-dashboard-search-clear" aria-label="مسح البحث" onClick={() => setSearch('')}><X size={17}/></button>}
+      </div>
+    </div>
+    <DashboardSearchResults query={search} results={searchResults} loading={query.loading}
+      onOpenTask={(id, assigneeNames, requirementNumber) => openTask(id, '', assigneeNames, false, requirementNumber)} onOpenPlan={id => setParams({ plan: id })}
+      onOpenPublication={id => setTableId(id)} />
+    <div className="mkw-board mkw-dashboard-board">
+      <div className="mkw-dashboard-column-stack">
+        <DashboardBlock id="execution-active" icon={<ClipboardText size={21}/>} title={`${W.execution} — غير مكتمل`} count={executionActive.length} open={openBlocks.has('execution-active')} onToggle={toggleBlock}>
+          {executionActive.length ? executionActive.map(renderTask) : emptyBlock}
+        </DashboardBlock>
+        <DashboardBlock id="execution-done" icon={<ClipboardText size={21}/>} title={`${W.execution} — مكتمل`} count={executionDone.length} open={openBlocks.has('execution-done')} onToggle={toggleBlock}>
+          {executionDone.length ? executionDone.map(renderTask) : emptyBlock}
+        </DashboardBlock>
+      </div>
+      <div className="mkw-dashboard-column-stack">
+        <DashboardBlock id="publishing-active" icon={<PaperPlaneTilt size={21}/>} title={`${W.publishingSection} — جاري`} count={publishingActive.length} open={openBlocks.has('publishing-active')} onToggle={toggleBlock} bodyClass="mkw-publish-column-body">
+          {publishingActive.length ? publishingActive.map(entry => renderPublishingEntry(entry)) : emptyBlock}
+        </DashboardBlock>
+        <DashboardBlock id="publishing-done" icon={<PaperPlaneTilt size={21}/>} title={`${W.publishingSection} — مكتمل`} count={publishingDone.length} open={openBlocks.has('publishing-done')} onToggle={toggleBlock} bodyClass="mkw-publish-column-body">
+          {publishingDone.length ? publishingDone.map(entry => renderPublishingEntry(entry)) : emptyBlock}
+        </DashboardBlock>
+      </div>
     </div>
     {taskId && <TaskDetail id={taskId} deliveryFilter={deliveryFilter} captureOnly={captureOnly} searchAssigneeNames={searchTaskAssignees} focusRequirementNumber={searchRequirement}
       onClose={() => { setParams({}); setDeliveryFilter(''); setCaptureOnly(false); setSearchTaskAssignees([]); setSearchRequirement(undefined); }} onChanged={() => void query.reload()}/>}

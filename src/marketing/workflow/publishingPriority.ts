@@ -65,3 +65,15 @@ export function publishingDashboardEntries(
     ...[...groups.entries()].filter(([id, group]) => group.length > 0 && !reopenedPlanIds.has(id)).map(([id, group]) => planEntry(id, group)),
   ].sort(byReadinessAndCreation);
 }
+
+/** A task is complete once its readiness reaches 100%. */
+export function isExecutionTaskComplete(task: WorkTask): boolean {
+  return normalizedReadiness(task.readiness) >= 100;
+}
+
+/** A plan is complete once it is in publishing/published and every post is published. Drafts never are. */
+export function isPublishingEntryComplete(entry: PublishingDashboardEntry): boolean {
+  if (entry.source !== 'plan') return false;
+  const status = String(entry.group[0]?.review_status || '');
+  return (status === 'publishing' || status === 'published') && entry.group.length > 0 && entry.group.every(line => Boolean(line.published_ready));
+}

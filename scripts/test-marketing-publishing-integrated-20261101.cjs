@@ -50,8 +50,8 @@ assert.equal(days[1].undatedCount,1,'old links without dates may not be marked o
 assert.equal(samples.length,4,'report source rows remain untouched');
 console.log('PASS daily aggregation: 3 platforms + post types on same date yield one summary row; separate detailed lines preserved');
 
-assert.match(dashboard,/\[publishingOpen, setPublishingOpen\] = useState\(true\)/);
-assert.match(dashboard,/\{publishingOpen && <div id="mkw-publishing-body"/);
+assert.match(dashboard,/\[openBlocks, setOpenBlocks\] = useState<Set<string>>\(\(\) => new Set\(\)\)/,'all four dashboard blocks start closed');
+assert.match(dashboard,/\{open && <div id=\{`mkw-block-\$\{id\}`\}/);for(const id of ['execution-active','execution-done','publishing-active','publishing-done'])assert(dashboard.includes(`id="${id}"`),`block ${id}`);assert.equal((dashboard.match(/<DashboardBlock id=/g)||[]).length,4);
 assert.match(dashboard,/summarizePublishingDays\(group\)/);
 assert.match(dashboard,/expandedPlanIds\.has\(id\)/);
 assert.match(dashboard,/hidden=\{!productsOpen\}/);

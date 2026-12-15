@@ -1,0 +1,16 @@
+'use strict';
+const assert=require('node:assert/strict'),path=require('node:path');
+const {createLoader}=require('./marketing-workflow-test-support.cjs');const root=path.resolve(__dirname,'..');
+const {isExecutionTaskComplete,isPublishingEntryComplete,executionDashboardTasks,publishingDashboardEntries}=createLoader(root)('src/marketing/workflow/publishingPriority.ts');
+const task=(id,readiness)=>({id,readiness,created_at:'2026-12-01'});
+assert.equal(isExecutionTaskComplete(task('a',100)),true);assert.equal(isExecutionTaskComplete(task('b',99.5)),false);assert.equal(isExecutionTaskComplete(task('c',0)),false);assert.equal(isExecutionTaskComplete(task('d',undefined)),false);
+const line=(status,ready)=>({plan_id:'p',review_status:status,published_ready:ready});
+const entry=(group)=>publishingDashboardEntries(new Map([['p',group]]),[])[0];
+assert.equal(isPublishingEntryComplete(entry([line('publishing',true),line('publishing',true)])),true,'all posts published');
+assert.equal(isPublishingEntryComplete(entry([line('published',true)])),true);
+assert.equal(isPublishingEntryComplete(entry([line('publishing',true),line('publishing',false)])),false,'one post still pending');
+assert.equal(isPublishingEntryComplete(entry([line('in_progress',true)])),false,'not yet in publishing');
+assert.equal(isPublishingEntryComplete({source:'draft',id:'d',draft:{},readiness:100,createdAt:''}),false,'drafts are never complete');
+const split=executionDashboardTasks([task('a',100),task('b',40),task('c',100)]);
+assert.deepEqual([split.filter(isExecutionTaskComplete).length,split.filter(t=>!isExecutionTaskComplete(t)).length],[2,1]);
+console.log('PASS dashboard four blocks: completion rules for tasks and publishing.');
