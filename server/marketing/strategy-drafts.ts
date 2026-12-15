@@ -896,16 +896,17 @@ export async function decorateStrategyPlanLines<T extends Row>(sql: Sql, rows: T
     const link = linkByLine.get(String(row.id)) || null;
     // A «ربط مبدئي» (campaign only, creative pending) is not a completed link: the post is not published yet.
     const pendingCreative = Boolean(link) && pendingIds.has(String(row.id));
-    const linkedOn = link && !pendingCreative ? day(link.linked_on) : null;
+    // Timing is judged by the day of the first (provisional) link, so completing the ad/creative later never makes the post late.
+    const linkedOn = link ? day(link.linked_on) : null;
     const publishedReady = Boolean(row.published_ready) || (Boolean(link) && !pendingCreative);
-    const timing=classifyWorkPublicationTiming(fundingOn || row.scheduled_on,Boolean(link) && !pendingCreative,linkedOn,today);
+    const timing=classifyWorkPublicationTiming(fundingOn || row.scheduled_on,Boolean(link),linkedOn,today);
     const exceptionReason=timing==='late'?exceptions.get(String(row.id)):undefined;
     return { ...row, strategy_draft_id: draftId, strategy_product_pending, strategy_funding_on: fundingOn,
       strategy_campaign_link: link ? { platform: link.platform, accountId: link.account_id, campaignId: link.campaign_id,
         campaignName: link.campaign_name, adGroupId: link.ad_group_id || null, adGroupName: link.ad_group_name || null, adId:link.ad_id||null, adName:link.ad_name||null, creativeId:link.creative_id||null, linkedOn,
         ...(pendingCreative ? { pendingCreative: true, catalogHasAds: readyWithAds.has(String(row.id)) } : {}) } : null,
       published_ready: publishedReady,
-      published_on: link && !pendingCreative ? linkedOn : row.published_on,
+      published_on: link ? linkedOn : row.published_on,
       publication_timing: exceptionReason ? 'excused' : timing, campaign_link_exception_reason:exceptionReason||null,
       status: row.review_status === 'publishing' && publishedReady ? 'published' : row.status };
   });

@@ -434,7 +434,7 @@ export function StrategyLineCopyModal({ line, onClose, onChanged }: { line: Work
 
 /** Publish-preparation linking uses the synchronized Direct Publish identity
  * catalog. Reporting ranges and engagement permissions are not required. */
-export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExceptTiming=false }: { lines: WorkPlanLine[]; onClose: () => void; onChanged: () => void; canExceptTiming?:boolean }) {
+export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExceptTiming=false, focusPending=false }: { lines: WorkPlanLine[]; onClose: () => void; onChanged: () => void; canExceptTiming?:boolean; focusPending?:boolean }) {
   const adapterFor = (line: WorkPlanLine) => publishCatalogProvider(line.platform_code,line.platform_name);
   const platformCodes = Array.from(new Set(lines.map(adapterFor).filter(Boolean)));
   const singlePlatform = platformCodes.length === 1 ? platformCodes[0] : '';
@@ -515,6 +515,13 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     setShowLinked(platformLines.length>0&&platformLines.every(isLinked));
     setLineIds(platformLines.filter(line=>!isLinked(line)&&!line.strategy_product_pending).map(line=>line.id));
   }
+  // «استكمال»: open straight on the campaign these posts were provisionally linked to.
+  useEffect(()=>{
+    if(!focusPending||selectedKey||loading||!lines.length)return;
+    const link=lines.find(line=>line.strategy_campaign_link?.pendingCreative)?.strategy_campaign_link;
+    const row=link?available.find(item=>item.platform===link.platform&&item.accountId===link.accountId&&item.campaignId===link.campaignId):null;
+    if(row)chooseCampaign(row);
+  },[focusPending,selectedKey,loading,available.length,lines.length]);
   useEffect(()=>{
     if(!selected){setAdGroupsLoading(false);return;}
     const controller=new AbortController();

@@ -94,7 +94,7 @@ export function MarketingDashboardPage() {
   // Strategy flow: agenda/campaign drafts filled from «إنشاء التكليفات».
   const strategyDrafts = useWorkQuery<{ ready: boolean; drafts: StrategyDraft[] }>('strategy_drafts');
   const [copyLine, setCopyLine] = useState<WorkPlanLine | null>(null);
-  const [draftOpenId, setDraftOpenId] = useState(''), [draftReportId, setDraftReportId] = useState(''), [linkPlanId, setLinkPlanId] = useState('');
+  const [draftOpenId, setDraftOpenId] = useState(''), [draftReportId, setDraftReportId] = useState(''), [linkPlanId, setLinkPlanId] = useState(''), [completePlanId, setCompletePlanId] = useState('');
   const [linkPlatformKey, setLinkPlatformKey] = useState<string | null>(null);
   const drafts = strategyDrafts.data?.drafts || [];
   const [schemaUpgrading, setSchemaUpgrading] = useState(false), [schemaError, setSchemaError] = useState('');
@@ -348,7 +348,7 @@ export function MarketingDashboardPage() {
                 <button type="button" className="secondary" onClick={() => setTableId(id)}><CalendarBlank size={17}/>التقرير</button>
                 {!['publishing', 'published'].includes(reviewStatus) && ((query.data?.canReviewPlans && (['in_progress','submitted'].includes(reviewStatus) || group[0].kind === 'campaign')) || (group[0].created_by === query.data?.userId && ['in_progress','revision','submitted'].includes(reviewStatus))) && <button type="button" className="secondary" onClick={() => setParams({ plan: id })}><Eye size={17}/>{reviewStatus === 'revision' ? '\u0639\u0631\u0636 \u0637\u0644\u0628 \u0627\u0644\u062a\u0639\u062f\u064a\u0644' : query.data?.canReviewPlans ? '\u0645\u0631\u0627\u062c\u0639\u0629 \u0648\u0627\u0639\u062a\u0645\u0627\u062f' : '\u062a\u0641\u0627\u0635\u064a\u0644 \u0627\u0644\u062d\u0645\u0644\u0629 \u0623\u0648 \u0627\u0644\u0623\u062c\u0646\u062f\u0629'}</button>}
                 <button type="button" className="secondary" disabled={!query.data?.capabilities.prepare && !query.data?.canReviewPlans} onClick={() => openPreparation(group)}><Gear size={17}/>{W.prepare}</button>
-                {pendingCreativeLines > 0 && <button type="button" className={`mkw-complete-link-button${pendingReadyLines > 0 ? ' is-ready' : ''}`} title={pendingReadyLines > 0 ? 'ظهرت إعلانات للحملة؛ اختر المجموعة والإعلان' : 'منشورات مربوطة بالحملة وينقصها المجموعة والإعلان'} onClick={() => openPreparation(group)}><LinkSimple size={17}/>استكمال <strong>{pendingCreativeLines}</strong></button>}
+                {pendingCreativeLines > 0 && <button type="button" className={`mkw-complete-link-button${pendingReadyLines > 0 ? ' is-ready' : ''}`} title={pendingReadyLines > 0 ? 'ظهرت إعلانات للحملة؛ اختر المجموعة والإعلان' : 'منشورات مربوطة بالحملة وينقصها المجموعة والإعلان'} onClick={() => setCompletePlanId(id)}><LinkSimple size={17}/>استكمال <strong>{pendingCreativeLines}</strong></button>}
               </div>
             </article>;
   };
@@ -473,6 +473,7 @@ export function MarketingDashboardPage() {
     {draftReportId && <StrategyDraftReport draftId={draftReportId} onClose={() => setDraftReportId('')}/>}
     {copyLine && <StrategyLineCopyModal line={copyLine} onClose={() => setCopyLine(null)} onChanged={async () => { await query.reload(); }}/>}
     {linkPlanId && <StrategyCampaignLinkModal canExceptTiming={!!query.data?.canExceptCampaignLinkTiming} lines={groups.get(linkPlanId) || []} onClose={() => setLinkPlanId('')} onChanged={() => void query.reload()}/>}
+    {completePlanId && <StrategyCampaignLinkModal focusPending canExceptTiming={!!query.data?.canExceptCampaignLinkTiming} lines={(groups.get(completePlanId) || []).filter(line => line.strategy_campaign_link?.pendingCreative)} onClose={() => setCompletePlanId('')} onChanged={() => void query.reload()}/>}
     {linkPlatformKey !== null && <StrategyCampaignLinkModal canExceptTiming={!!query.data?.canExceptCampaignLinkTiming} lines={chooserSourceLines.filter(line=>campaignPreparationPlatform(line)===linkPlatformKey)} onClose={() => setLinkPlatformKey(null)} onChanged={() => { void query.reload(); }}/> }
     {prepareId && <PreparationModal id={prepareId} level={selectPlan ? 1 : 0} onClose={() => setPrepareId('')} onChanged={async () => { await query.reload(); }}/>}  
   </div>;

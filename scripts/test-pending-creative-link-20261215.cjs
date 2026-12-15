@@ -11,3 +11,10 @@ assert(/mkw-complete-link-button/.test(r('src/marketing/pages/MarketingDashboard
 assert(/watchPendingCreativeLinks/.test(r('server/agent/_agent-alerts.ts')),'manager watches pending links');
 assert(/creative_pending','false'\)<>'true'/.test(wf),'funding tracking ignores pending links');
 console.log('pending creative link test ok');
+const w=fs.readFileSync('src/marketing/workflow/StrategyDrafts.tsx','utf8'),d=fs.readFileSync('src/marketing/pages/MarketingDashboardPage.tsx','utf8');
+assert(/setCompletePlanId\(id\)/.test(d)&&/<StrategyCampaignLinkModal focusPending/.test(d),'استكمال opens the link wizard directly');
+assert(w.indexOf('function chooseCampaign')<w.indexOf('«استكمال»: open straight'),'focus effect declared after its dependencies');
+console.log('complete button opens wizard ok');
+assert(/counted\(line\)/.test(fs.readFileSync('src/marketing/workflow/publishingDaySummary.ts','utf8')),'provisional links keep on-time status');
+assert(/classifyWorkPublicationTiming\(fundingOn \|\| row\.scheduled_on,Boolean\(link\),linkedOn,today\)/.test(sd),'timing uses first link day');
+console.log('pending keeps timing ok');

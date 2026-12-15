@@ -2623,8 +2623,8 @@ async function decorateNativeCampaignLinks(sql: Sql, rows: any[], today: string)
     const link = byLine.get(String(row.id));
     if (!link) return row;
     const pendingCreative = Boolean(link.creative_pending);
-    const linkedOn = pendingCreative ? null : String(link.linked_on || '').slice(0, 10) || null;
-    const timing=classifyWorkPublicationTiming(workDate(row.scheduled_on),!pendingCreative,linkedOn,today);
+    const linkedOn = String(link.linked_on || '').slice(0, 10) || null;
+    const timing=classifyWorkPublicationTiming(workDate(row.scheduled_on),true,linkedOn,today);
     const exceptionReason=timing==='late'?exceptions.get(String(row.id)):undefined;
     return { ...row,
       strategy_campaign_link: { platform: link.platform, accountId: link.account_id,

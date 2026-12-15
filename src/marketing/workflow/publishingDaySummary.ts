@@ -33,9 +33,11 @@ export function summarizePublishingDays(lines: WorkPlanLine[]): PublishingDaySum
     const publishedCount = dayLines.filter(line => line.published_ready).length;
     // An approved late-link exception counts as on-time for compliance;
     // the original timing and exception reason remain on the source line.
-    const onTimeCount = dayLines.filter(line => line.published_ready && (line.publication_timing === 'on_time' || line.publication_timing === 'excused')).length;
-    const publishedLateCount = dayLines.filter(line => line.published_ready && line.publication_timing === 'late').length;
-    const overdueCount = dayLines.filter(line => !line.published_ready && line.publication_timing === 'overdue').length;
+    // A provisionally linked post (campaign linked, ad/creative still to complete) keeps the timing of its first link.
+    const counted = (line: WorkPlanLine) => line.published_ready || Boolean(line.strategy_campaign_link?.pendingCreative);
+    const onTimeCount = dayLines.filter(line => counted(line) && (line.publication_timing === 'on_time' || line.publication_timing === 'excused')).length;
+    const publishedLateCount = dayLines.filter(line => counted(line) && line.publication_timing === 'late').length;
+    const overdueCount = dayLines.filter(line => !counted(line) && line.publication_timing === 'overdue').length;
     const lateCount = publishedLateCount + overdueCount;
     return {
       date,
