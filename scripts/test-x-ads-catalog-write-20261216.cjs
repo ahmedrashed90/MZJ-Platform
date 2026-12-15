@@ -17,3 +17,13 @@ const page = read('src/marketing/pages/DirectPublishPage.tsx');
 assert(/get\("debug"\) === "1"/.test(page), 'probe hidden unless debug');
 assert(/تصدير CSV/.test(page.slice(page.indexOf('function WindsorAdsPanel'))) && /مسح الفلاتر/.test(page.slice(page.indexOf('function WindsorAdsPanel'))), 'ads panel has CSV and filters');
 console.log('x ads catalog write + campaigns tab checks passed');
+// "x" is a one-letter platform code: the campaign link save must accept it (it was rejected as «بيانات غير صحيحة»).
+{
+  const sd = fs.readFileSync('server/marketing/strategy-drafts.ts', 'utf8');
+  const m = /!\/\^(\[a-z0-9_-\]\{\d+,\d+\})\$\/\.test\(platform\)/.exec(sd);
+  assert(m, 'platform pattern found');
+  assert(new RegExp('^' + m[1] + '$').test('x'), 'link save accepts platform code x');
+  assert(new RegExp('^' + m[1] + '$').test('linkedin') && new RegExp('^' + m[1] + '$').test('snapchat'), 'other platforms still accepted');
+  assert(!new RegExp('^' + m[1] + '$').test('bad platform!'), 'invalid platform still rejected');
+  console.log('platform code x accepted by campaign link save');
+}

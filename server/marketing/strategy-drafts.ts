@@ -805,7 +805,7 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
   const pendingCreative = body.pendingCreative === true;
   const pendingGroupFor = (lineId:string) => text(list(body.lineAssignments).find(row => id(row.lineId) === lineId)?.adGroupId,180);
   const rawAssignments = pendingCreative ? lineIds.map(lineId => ({ lineId, adGroupId:pendingGroupFor(lineId), adGroupName:'', adId:'' })) : list(body.lineAssignments).map(row => ({ lineId:id(row.lineId), adGroupId:text(row.adGroupId,180), adGroupName:text(row.adGroupName,300), adId:text(row.adId,180) }));
-  if (!lineIds.length || lineIds.length > 500 || !/^[a-z0-9_-]{2,40}$/.test(platform) || !accountId || !campaignId ||
+  if (!lineIds.length || lineIds.length > 500 || !/^[a-z0-9_-]{1,40}$/.test(platform) || !accountId || !campaignId ||
       /[\u0000-\u001f]/.test(accountId + campaignId) || rawAssignments.length !== lineIds.length ||
       new Set(rawAssignments.map(row=>row.lineId)).size !== lineIds.length || lineIds.some(lineId=>!rawAssignments.some(row=>row.lineId===lineId))) throw new Error(W.invalid);
   if (!hasPermission(user, 'marketing.publish_prep.manage') && !(await deps.canReviewPlan(sql, user))) throw new Error(W.denied);
