@@ -7,7 +7,7 @@ import { windsorDirectEnabled, windsorDirectCampaignDetails } from "../_direct-w
 import { windsorAdsConfigured, windsorAdsOverview, windsorAdsCampaignDetails } from "../_direct-windsor-ads.js";
 import { includeDirectCatalog,includeDirectCatalogDetails,readDirectCatalogDetails } from "../_direct-campaign-catalog.js";
 import { refreshSnapchatLinkCatalog } from "./refresh-snapchat-link-catalog.js";
-import { completeXAdsCallback, disconnectXAds, startXAdsOAuth, xAdsProbe } from "../_direct-x-ads.js";
+import { completeXAdsCallback, disconnectXAds, startXAdsOAuth, xAdsCampaignDetails, xAdsConnected, xAdsOverview, xAdsProbe } from "../_direct-x-ads.js";
 import { adCampaignOverview } from "../_ad-tracking-auto-sync.js";
 import { bindTrackingLink, campaignTrackingRows, syncTrackingCatalog, trackingPeriod } from "../_forward-ad-tracking.js";
 import { getSessionUser, requireUser, type SessionUser } from "../_auth.js";
@@ -194,7 +194,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
         platform: body.platform, accountId: clean(body.adAccountId), campaignId: clean(body.campaignId),
         datePreset: clean(body.datePreset), since: clean(body.since), until: clean(body.until), fresh: body.forceRefresh === true,
       };
-      return response.status(200).json(action === "windsor_ads" ? await windsorAdsOverview(windsorQuery) : await windsorAdsCampaignDetails(windsorQuery));
+      // X: read straight from X Ads when it is connected; if that read fails, fall back to Windsor and say why.
+      let directFailure = "";
+      if (windsorQuery.platform === "x" && await xAdsConnected(sql)) {
+        try { return response.status(200).json(action === "windsor_ads" ? await xAdsOverview(sql, windsorQuery) : await xAdsCampaignDetails(sql, windsorQuery)); }
+        catch (error: any) { directFailure = clean(error?.message) || "تعذرت القراءة المباشرة من X"; }
+      }
+      const windsorResult: any = action === "windsor_ads" ? await windsorAdsOverview(windsorQuery) : await windsorAdsCampaignDetails(windsorQuery);
+      if (directFailure) windsorResult.warnings = [...(windsorResult.warnings || []), `تعذرت القراءة المباشرة من X (${directFailure}) فعُرضت بيانات Windsor.ai.`];
+      return response.status(200).json(windsorResult);
     }
     const provider = providerFrom(body.provider);
     const postId = clean(body.postId);

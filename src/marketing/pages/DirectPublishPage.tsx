@@ -1714,7 +1714,7 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
   return (
     <section className="dp-card dp-campaigns">
       <div className="dp-card-head">
-        <h3><Megaphone size={18} /> حملات {meta.label} <small className="dp-readonly">قراءة فقط · عبر Windsor.ai</small></h3>
+        <h3><Megaphone size={18} /> حملات {meta.label} <small className="dp-readonly">{data?.source === "x_ads" ? "قراءة فقط · مباشرة من X" : "قراءة فقط · عبر Windsor.ai"}</small></h3>
         <div className="dp-inline-controls">
           {data?.accounts?.length ? (
             <select aria-label="الحساب الإعلاني" value={account} onChange={(event) => { setAccount(event.target.value); void load(event.target.value, preset); }} disabled={loading}>
@@ -1727,7 +1727,7 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
           <button type="button" className="secondary compact-button" onClick={() => void load(account, preset, true)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button>
         </div>
       </div>
-      <p className="dp-muted">البيانات تُقرأ من اتصال Windsor.ai لحساب {meta.label} الإعلاني. لا إنشاء ولا تعديل ولا نشر من هنا.</p>
+      <p className="dp-muted">{data?.source === "x_ads" ? `البيانات تُقرأ مباشرة من حساب ${meta.label} الإعلاني.` : `البيانات تُقرأ من اتصال Windsor.ai لحساب ${meta.label} الإعلاني.`} لا إنشاء ولا تعديل ولا نشر من هنا.</p>
       {error ? <MarketingAlert>{error}</MarketingAlert> : null}
       {data?.note ? <MarketingAlert>{data.note}</MarketingAlert> : null}
       {!configured && !data ? <MarketingAlert>{`اضبط ${meta.keyEnv} في Vercel ثم أعد النشر.`}</MarketingAlert> : null}

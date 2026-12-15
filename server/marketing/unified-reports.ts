@@ -13,6 +13,7 @@ import {windsorDirectEnabled,windsorUnifiedReportMetrics} from '../_direct-winds
 import {reportCrmLinkOptions,saveReportCrmLinks} from '../_marketing-report-crm-links.js';
 import {withAdSyncDeadline} from '../_ad-sync-deadline.js';
 import {windsorAdsUnifiedReportMetrics} from '../_direct-windsor-ads.js';
+import {xAdsConnected,xUnifiedReportMetrics} from '../_direct-x-ads.js';
 type Sql=ReturnType<typeof getSql>;
 const str=(v:unknown)=>typeof v==='string'?v.trim():'';
 async function campaignMetrics(sql:Sql,c:ReportCampaign,from:string,to:string):Promise<ReportMetricResult>{
@@ -26,6 +27,7 @@ async function campaignMetrics(sql:Sql,c:ReportCampaign,from:string,to:string):P
         else if(c.provider==='tiktok')data=await tiktokUnifiedReportMetrics(sql,c.accountId,c.campaignId,range.from,range.to,c.identities);
         else if(c.provider==='google')data=await googleUnifiedReportMetrics(sql,c.accountId,c.campaignId,range.from,range.to);
         else if(c.provider==='snapchat'&&windsorDirectEnabled())data=await windsorUnifiedReportMetrics(c.accountId,c.campaignId,range.from,range.to);
+        else if(c.provider==='x'&&await xAdsConnected(sql))data=await xUnifiedReportMetrics(sql,c.accountId,c.campaignId,range.from,range.to);
         else if(c.provider==='x'||c.provider==='linkedin')data=await windsorAdsUnifiedReportMetrics(c.provider,c.accountId,c.campaignId,range.from,range.to);
         else throw new Error('لا تتوفر إحصائيات من اتصال سناب الحالي');
         parts.push({key:c.key,...data,warnings:data.warnings.map(w=>`${c.name}: ${w}`)});

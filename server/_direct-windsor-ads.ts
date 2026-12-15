@@ -235,6 +235,13 @@ export async function syncWindsorAdsCatalog(sql: Sql, platform: WindsorAdsPlatfo
 export async function ensureWindsorAdsCatalog(sql: Sql, only?: unknown) {
   const wanted = (['x', 'linkedin'] as const).filter(p => !only || only === '' || only === p);
   for (const platform of wanted) {
+    try {
+      if (platform === 'x') {
+        // Connected X Ads gives real ad groups (line items) and ads (promoted posts): use it instead of Windsor's campaign-as-group.
+        const direct = await import('./_direct-x-ads.js');
+        if (await direct.xAdsConnected(sql)) { await direct.ensureXAdsCatalog(sql); continue; }
+      }
+    } catch { /* fall through to Windsor */ }
     if (!windsorAdsConfigured(platform)) continue;
     try {
       const [state] = await sql<{ ready: boolean; age: number | null }[]>`select to_regclass('marketing.ad_tracking_catalog') is not null as ready,
