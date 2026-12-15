@@ -93,6 +93,11 @@ function providerRefreshInterval() {
 }
 export async function windsorRows(key: string, from: string, to: string, fields: string[], connector: 'snapchat' | 'all', fresh = false): Promise<unknown> {
   const url = new URL(`https://connectors.windsor.ai/${connector}`);
+  // Riyadh is ahead of UTC: between 00:00 and 03:00 Riyadh time, «today» is still tomorrow for Windsor,
+  // which rejects a start date in its future with HTTP 400. The start never moves past Windsor's own current day.
+  const windsorToday = new Date().toISOString().slice(0, 10);
+  if (from > windsorToday) from = windsorToday;
+  if (to < from) to = from;
   url.searchParams.set('date_from', from);
   url.searchParams.set('date_to', to);
   url.searchParams.set('fields', fields.join(','));

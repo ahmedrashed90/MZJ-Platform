@@ -23,3 +23,5 @@ assert(/lineAssignments:pendingTargets\.map/.test(w),'pending link carries chose
 assert(/groupNames/.test(fs.readFileSync('server/_publish-campaign-catalog.ts','utf8'))&&/ad_group_id=excluded\.ad_group_id/.test(fs.readFileSync('server/_campaign-pending-link.ts','utf8')),'group-level pending link verified and saved');
 assert(/windsorDirectCampaignDetails/.test(fs.readFileSync('server/marketing/refresh-snapchat-link-catalog.ts','utf8')),'refresh discovers groups without ads');
 console.log('group-level pending ok');
+assert(/windsorToday/.test(fs.readFileSync('server/_marketing-windsor-snapchat.ts','utf8')),'Windsor start date never in its future');
+console.log('windsor today clamp ok');
