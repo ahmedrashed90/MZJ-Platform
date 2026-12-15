@@ -1034,7 +1034,7 @@ const META_STATUS_LABELS: Record<string, string> = {
   BUDGET_EXCEEDED: "تجاوزت الميزانية", NOT_STARTED: "لم تبدأ", COMPLETED: "انتهت", UNKNOWN: "غير معروفة",
   ACTIVE: "نشطة", PAUSED: "متوقفة", CAMPAIGN_PAUSED: "متوقفة", ADSET_PAUSED: "مجموعة متوقفة", ARCHIVED: "مؤرشفة", DELETED: "محذوفة",
   IN_PROCESS: "قيد المعالجة", WITH_ISSUES: "بها مشاكل", PENDING_REVIEW: "قيد المراجعة", DISAPPROVED: "مرفوضة", PREAPPROVED: "معتمدة مسبقًا",
-  PENDING_BILLING_INFO: "بانتظار الدفع",
+  PENDING_BILLING_INFO: "بانتظار الدفع", RUNNING: "نشطة", EXPIRED: "منتهية", DRAFT: "مسودة", SCHEDULED: "مجدولة",
 };
 const META_OBJECTIVE_LABELS: Record<string, string> = {
   OUTCOME_LEADS: "عملاء محتملون", LEAD_GENERATION: "عملاء محتملون", MESSAGES: "رسائل", OUTCOME_ENGAGEMENT: "تفاعل", POST_ENGAGEMENT: "تفاعل مع المنشور",
@@ -1048,9 +1048,9 @@ const META_OBJECTIVE_LABELS: Record<string, string> = {
 type MetaSort = "spend" | "results" | "impressions" | "reach" | "ctr" | "costPerResult" | "updated" | "name";
 
 function metaStatusGroup(status: string) {
-  if (status === "ACTIVE") return "active";
+  if (status === "ACTIVE" || status === "RUNNING") return "active";
   if (status.includes("PAUSED")) return "paused";
-  if (status === "COMPLETED") return "archived";
+  if (status === "COMPLETED" || status === "EXPIRED") return "archived";
   if (status === "ARCHIVED" || status === "DELETED") return "archived";
   return "other";
 }
@@ -1673,7 +1673,7 @@ function XAdsDirect({ xAds, onChanged }: { xAds: NonNullable<StatusPayload["xAds
   return (
     <section className="dp-card">
       <AdsConnection kind="x_ads" connection={connection} onChanged={onChanged} />
-      {xAds.connection?.connected ? (
+      {xAds.connection?.connected && new URLSearchParams(window.location.search).get("debug") === "1" ? (
         <div>
           <button type="button" className="secondary compact-button" disabled={busy} onClick={() => void runProbe()}>{busy ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} اختبار القراءة من X</button>
           {error ? <MarketingAlert>{error}</MarketingAlert> : null}
@@ -1711,11 +1711,50 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
     catch (failure: any) { setDetailsError(failure?.message || "تعذر تحميل الإعلانات"); } finally { setDetailsLoading(false); }
   }
   const currency = data?.currency || "";
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [objectiveFilter, setObjectiveFilter] = useState("all");
+  const [deliveryOnly, setDeliveryOnly] = useState(false);
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<"spend" | "impressions" | "clicks" | "engagements" | "name">("spend");
+  const allCampaigns: any[] = data?.campaigns || [];
+  const objectives = useMemo(() => [...new Set(allCampaigns.map((campaign) => String(campaign.objective || "")).filter(Boolean))].sort(), [allCampaigns]);
+  const spendOf = (row: any) => (row.spendSar ?? row.spend);
+  const filtered = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const list = allCampaigns.filter((campaign) => (statusFilter === "all" || metaStatusGroup(String(campaign.status || "")) === statusFilter)
+      && (objectiveFilter === "all" || campaign.objective === objectiveFilter)
+      && (!deliveryOnly || campaign.hasDelivery !== false && (Number(campaign.impressions || 0) > 0 || Number(spendOf(campaign) || 0) > 0))
+      && (!query || String(campaign.name || "").toLowerCase().includes(query)));
+    return [...list].sort((a, b) => sort === "name" ? String(a.name || "").localeCompare(String(b.name || "")) : Number(sort === "spend" ? spendOf(b) || 0 : b[sort] || 0) - Number(sort === "spend" ? spendOf(a) || 0 : a[sort] || 0));
+  }, [allCampaigns, statusFilter, objectiveFilter, deliveryOnly, search, sort]);
+  const totals = useMemo(() => filtered.reduce((sum, campaign) => ({
+    campaigns: sum.campaigns + 1, active: sum.active + (metaStatusGroup(String(campaign.status || "")) === "active" ? 1 : 0), spend: sum.spend + Number(spendOf(campaign) || 0),
+    impressions: sum.impressions + Number(campaign.impressions || 0), clicks: sum.clicks + Number(campaign.clicks || 0), engagements: sum.engagements + Number(campaign.engagements || 0),
+    leads: sum.leads + Number(campaign.leads || 0),
+  }), { campaigns: 0, active: 0, spend: 0, impressions: 0, clicks: 0, engagements: 0, leads: 0 }), [filtered]);
+  const spendCurrency = filtered.some((campaign) => campaign.spendSar != null) ? "SAR" : currency;
+  const showSpend = (row: any) => {
+    if (row.spendSar != null) return `${money(row.spendSar, "SAR")}${row.currency && row.currency !== "SAR" ? ` (${money(row.spend, row.currency)})` : ""}`;
+    return money(row.spend, row.currency || currency);
+  };
+  const resetFilters = () => { setStatusFilter("all"); setObjectiveFilter("all"); setDeliveryOnly(false); setSearch(""); setSort("spend"); };
+  const exportCsv = () => {
+    const header = ["الحملة", "الحالة", "الهدف", "الظهور", "النقرات", "التفاعل", "الصرف (ريال)", "الصرف الأصلي", "العملة"];
+    const rows = filtered.map((campaign) => [campaign.name, META_STATUS_LABELS[campaign.status] || DIRECT_DELIVERY_LABELS[campaign.status] || campaign.status, campaign.objective || "",
+      campaign.impressions, campaign.clicks, campaign.engagements ?? "", campaign.spendSar == null ? "" : Number(campaign.spendSar).toFixed(2), campaign.spend == null ? "" : Number(campaign.spend).toFixed(2), campaign.currency || currency]);
+    const csv = "\uFEFF" + [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\n");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    link.download = `${platform}-campaigns-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+  };
   return (
     <section className="dp-card dp-campaigns">
       <div className="dp-card-head">
         <h3><Megaphone size={18} /> حملات {meta.label} <small className="dp-readonly">{data?.source === "x_ads" ? "قراءة فقط · مباشرة من X" : "قراءة فقط · عبر Windsor.ai"}</small></h3>
         <div className="dp-inline-controls">
+          <button type="button" className="secondary compact-button" onClick={exportCsv} disabled={!filtered.length}>تصدير CSV</button>
           {data?.accounts?.length ? (
             <select aria-label="الحساب الإعلاني" value={account} onChange={(event) => { setAccount(event.target.value); void load(event.target.value, preset); }} disabled={loading}>
               {data.accounts.map((item: any) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
@@ -1733,6 +1772,41 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
       {!configured && !data ? <MarketingAlert>{`اضبط ${meta.keyEnv} في Vercel ثم أعد النشر.`}</MarketingAlert> : null}
       {data?.warnings?.length ? <p className="dp-muted">{data.warnings.join(" · ")}</p> : null}
       {loading && !data ? <p className="dp-muted"><SpinnerGap className="marketing-spin" size={16} /> جاري التحميل</p> : null}
+      {!open && data ? (
+        <>
+          <div className="dp-filters">
+            <label className="dp-filter"><span>الحالة</span>
+              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+                <option value="all">الكل</option><option value="active">نشطة</option><option value="paused">متوقفة</option><option value="archived">منتهية / مؤرشفة</option><option value="other">أخرى</option>
+              </select>
+            </label>
+            <label className="dp-filter"><span>الهدف</span>
+              <select value={objectiveFilter} onChange={(event) => setObjectiveFilter(event.target.value)}>
+                <option value="all">كل الأهداف</option>
+                {objectives.map((objective) => <option key={objective} value={objective}>{META_OBJECTIVE_LABELS[objective] || objective}</option>)}
+              </select>
+            </label>
+            <label className="dp-filter"><span>الترتيب</span>
+              <select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
+                <option value="spend">الأعلى صرفًا</option><option value="impressions">الأكثر ظهورًا</option><option value="clicks">الأكثر نقرات</option>
+                {meta.engagements ? <option value="engagements">الأكثر تفاعلًا</option> : null}<option value="name">الاسم</option>
+              </select>
+            </label>
+            <label className="dp-filter dp-filter-wide"><span>بحث</span><input type="search" value={search} placeholder="اسم الحملة" onChange={(event) => setSearch(event.target.value)} /></label>
+            <label className="dp-filter-check"><input type="checkbox" checked={deliveryOnly} onChange={(event) => setDeliveryOnly(event.target.checked)} /> عليها ظهور أو صرف في الفترة فقط</label>
+            <button type="button" className="secondary compact-button" onClick={resetFilters}>مسح الفلاتر</button>
+          </div>
+          <div className="dp-kpis">
+            <div><small>الحملات المعروضة</small><b>{number(totals.campaigns)}</b></div>
+            <div><small>النشطة</small><b>{number(totals.active)}</b></div>
+            <div><small>الصرف</small><b>{money(totals.spend, spendCurrency)}</b></div>
+            <div><small>الظهور</small><b>{number(totals.impressions)}</b></div>
+            <div><small>النقرات</small><b>{number(totals.clicks)}</b></div>
+            {meta.engagements ? <div><small>التفاعل</small><b>{number(totals.engagements)}</b></div> : null}
+            {meta.leads ? <div><small>الليدز</small><b>{number(totals.leads)}</b></div> : null}
+          </div>
+        </>
+      ) : null}
       {open ? (
         <div>
           <button type="button" className="secondary compact-button" onClick={() => { setOpen(null); setDetails(null); }}><ArrowRight size={16} /> رجوع للحملات</button>
@@ -1746,25 +1820,26 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
               <tbody>{details.ads.map((ad: any) => (
                 <tr key={ad.adId}>
                   <td className="dp-text-cell" dir="auto">{ad.name}</td><td dir="auto">{ad.groupName || "—"}</td><td>{number(ad.impressions)}</td><td>{number(ad.clicks)}</td>
-                  {meta.engagements ? <td>{number(ad.engagements)}</td> : null}{meta.leads ? <td>{number(ad.leads)}</td> : null}<td>{money(ad.spend, details.currency)}</td>
+                  {meta.engagements ? <td>{number(ad.engagements)}</td> : null}{meta.leads ? <td>{number(ad.leads)}</td> : null}<td>{ad.spendSar != null ? money(ad.spendSar, "SAR") + (details.currency && details.currency !== "SAR" ? ` (${money(ad.spend, details.currency)})` : "") : money(ad.spend, details.currency)}</td>
                 </tr>
               ))}</tbody>
             </table></div>
           ) : null}
         </div>
-      ) : data?.campaigns?.length ? (
+      ) : filtered.length ? (
+        <><p className="dp-table-caption">يعرض {number(filtered.length)} من {number(allCampaigns.length)} حملة</p>
         <div className="dp-table-wrap" tabIndex={0} aria-label={`جدول حملات ${meta.label}`}><table className="dp-table dp-snap-campaign-table">
           <thead><tr><th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الظهور</th><th>النقرات</th>{meta.engagements ? <th>التفاعل</th> : null}{meta.leads ? <th>الليدز</th> : null}<th>الصرف</th></tr></thead>
-          <tbody>{data.campaigns.map((campaign: any) => (
+          <tbody>{filtered.map((campaign: any) => (
             <tr key={`${campaign.accountId}:${campaign.id}`}>
               <td className="dp-text-cell"><button type="button" className="secondary compact-button" dir="auto" onClick={() => void openCampaign(campaign)}>{campaign.name}</button></td>
-              <td><DeliveryBadge status={String(campaign.status || "")} /></td><td dir="auto">{campaign.objective || "—"}</td><td>{number(campaign.impressions)}</td><td>{number(campaign.clicks)}</td>
+              <td><DeliveryBadge status={String(campaign.status || "")} />{campaign.source === "windsor" && data?.source === "x_ads" ? <small className="dp-muted" title="لم تظهر هذه الحملة في القراءة المباشرة من X فأُخذت من Windsor.ai"> · Windsor</small> : null}</td><td dir="auto">{campaign.objective || "—"}</td><td>{number(campaign.impressions)}</td><td>{number(campaign.clicks)}</td>
               {meta.engagements ? <td>{number(campaign.engagements)}</td> : null}{meta.leads ? <td>{number(campaign.leads)}</td> : null}
-              <td>{money(campaign.spend, campaign.currency || currency)}</td>
+              <td>{showSpend(campaign)}</td>
             </tr>
           ))}</tbody>
-        </table></div>
-      ) : data && !data.note ? <p className="dp-muted">لا توجد حملات في هذه الفترة.</p> : null}
+        </table></div></>
+      ) : data && !data.note ? <p className="dp-muted">{allCampaigns.length ? "لا توجد حملات تطابق الفلاتر." : "لا توجد حملات في هذه الفترة."}</p> : null}
     </section>
   );
 }

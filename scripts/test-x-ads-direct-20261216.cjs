@@ -21,7 +21,7 @@ assert(/x_ads_probe/.test(ui)&&/X_ADS_CLIENT_ID/.test(ds),'UI probe button and e
 console.log('x ads source ok');
 // phase 2: direct data path with Windsor fallback, real ad groups in the catalog, reports
 const wa=r('server/_direct-windsor-ads.ts'),ur=r('server/marketing/unified-reports.ts');
-assert(/xAdsConnected\(sql\)\)\s*\{\s*try \{ return response\.status\(200\)\.json\(action === "windsor_ads" \? await xAdsOverview/.test(dp),'X reads directly when connected');
+assert(/xAdsConnected\(sql\)\)\s*\{\s*try \{\s*const direct: any = action === "windsor_ads" \? await xAdsOverview/.test(dp),'X reads directly when connected');
 assert(/directFailure/.test(dp)&&/windsorAdsOverview\(windsorQuery\)/.test(dp),'a failed direct read falls back to Windsor and says why');
 assert(/ensureXAdsCatalog/.test(wa),'catalog uses real X ad groups when connected');
 assert(/xUnifiedReportMetrics/.test(ur),'reports read X directly when connected');

@@ -351,11 +351,11 @@ export async function xAdsOverview(sql: Sql, query: Query) {
     return {
       id: clean(campaign.id), name: clean(campaign.name) || clean(campaign.id), accountId: selected.id, accountName: selected.name, currency,
       status: campaignStatus(campaign), objective: objectives.get(clean(campaign.id)) || "",
-      spend, impressions: m.impressions, clicks: m.clicks, leads: null, linkClicks: m.linkClicks, engagements: m.engagements, videoViews: null,
+      spend, spendSar: adMoneySar(spend, currency), hasDelivery: m.impressions > 0 || (spend ?? 0) > 0,
+      impressions: m.impressions, clicks: m.clicks, leads: null, linkClicks: m.linkClicks, engagements: m.engagements, videoViews: null,
       ctr: ratio(m.clicks, m.impressions, 100), cpm: ratio(spend, m.impressions, 1000), cpc: ratio(spend, m.clicks), costPerLead: null,
     };
-  }).filter((row) => row.impressions > 0 || (row.spend ?? 0) > 0 || row.status === "ACTIVE")
-    .sort((a, b) => (b.spend ?? -1) - (a.spend ?? -1));
+  }).sort((a, b) => (b.spend ?? -1) - (a.spend ?? -1));
   return {
     ok: true, source: "x_ads", platform: "x", configured: true, note: "",
     accounts: accounts.map((account) => ({ ...account, currency: account.id === selected.id ? rows.find((row) => row.currency)?.currency || "" : "" })),
@@ -394,7 +394,7 @@ export async function xAdsCampaignDetails(sql: Sql, query: Query) {
   const rows = ads.map((ad) => {
     const m = stats.get(ad.adId) || emptyMetrics();
     const spend = currency ? microToUnit(m.spendMicro) : null;
-    return { adId: ad.adId, name: ad.name, groupName: ad.groupName, spend, impressions: m.impressions, clicks: m.clicks, leads: null, engagements: m.engagements, ctr: ratio(m.clicks, m.impressions, 100), cpc: ratio(spend, m.clicks), costPerLead: null };
+    return { adId: ad.adId, name: ad.name, groupName: ad.groupName, spend, spendSar: adMoneySar(spend, currency), impressions: m.impressions, clicks: m.clicks, leads: null, engagements: m.engagements, ctr: ratio(m.clicks, m.impressions, 100), cpc: ratio(spend, m.clicks), costPerLead: null };
   }).sort((a, b) => (b.spend ?? -1) - (a.spend ?? -1));
   const warnings: string[] = [];
   if (!rows.length) warnings.push("لا توجد إعلانات (منشورات ممولة) لهذه الحملة في X.");
@@ -424,14 +424,15 @@ export async function syncXAdsCatalog(sql: Sql) {
 
 const CATALOG_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 /** Refresh at most every two hours; a failure keeps the last saved identities. */
-export async function ensureXAdsCatalog(sql: Sql) {
+export async function ensureXAdsCatalog(sql: Sql): Promise<boolean> {
   try {
     const [state] = await sql<{ ready: boolean; age: number | null }[]>`select to_regclass('marketing.ad_tracking_catalog') is not null as ready,
       (select extract(epoch from now() - max(refreshed_at)) * 1000 from marketing.ad_tracking_catalog where provider='x') as age`;
-    if (!state?.ready) return;
-    if (state.age !== null && Number(state.age) < CATALOG_MAX_AGE_MS) return;
+    if (!state?.ready) return true;
+    if (state.age !== null && Number(state.age) < CATALOG_MAX_AGE_MS) return true;
     await syncXAdsCatalog(sql);
-  } catch { /* keep the last saved identities */ }
+    return true;
+  } catch { return false; /* the caller may use the Windsor backup; the saved identities are kept */ }
 }
 
 /** Report metrics: spend in SAR and interactions (engagements) for one campaign and its ads. */

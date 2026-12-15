@@ -3828,7 +3828,6 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
       // inside the existing read-only workflow transaction.
       if (!hasPermission(user,'marketing.dashboard.view') && !hasPermission(user,'marketing.publish_prep.view') && !(await canReviewPlan(sql,user))) throw new Error(W.denied);
       const {listPublishCatalog,publishCatalogDetails}=await import('../_publish-campaign-catalog.js');
-      if (!text(request.query.campaignId)) { const {ensureWindsorAdsCatalog}=await import('../_direct-windsor-ads.js'); await ensureWindsorAdsCatalog(sql,text(request.query.platform)); }
       result = text(request.query.campaignId)
         ? await publishCatalogDetails(sql,request.query.platform,request.query.accountId,request.query.campaignId)
         : await listPublishCatalog(sql,request.query.platform);
@@ -3940,6 +3939,16 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
       if (!hasPermission(user,'marketing.publish_prep.manage') && !(await canReviewPlan(sql,user))) throw new Error(W.denied);
       const {refreshSnapchatLinkCatalog}=await import('./refresh-snapchat-link-catalog.js');
       result=await refreshSnapchatLinkCatalog(sql,body.accountId,body.campaignId);
+    }
+    else if (action === 'work_refresh_ads_catalog') {
+      // X / LinkedIn identities are written here (a write request). The catalog GET above runs in a read-only
+      // transaction and must never write.
+      if (!hasPermission(user,'marketing.dashboard.view') && !hasPermission(user,'marketing.publish_prep.view') && !(await canReviewPlan(sql,user))) throw new Error(W.denied);
+      const platform=text(body.platform);
+      if (platform!=='x' && platform!=='linkedin') throw new Error('منصة غير مدعومة');
+      const {ensureWindsorAdsCatalog}=await import('../_direct-windsor-ads.js');
+      await ensureWindsorAdsCatalog(sql,platform);
+      result={ok:true};
     }
     else if (action === 'work_strategy_link_campaign') result = await linkStrategyCampaign(sql, user, body, strategyDraftDeps);
     else if (action === 'work_save_item_copy') result = await saveItemCopy(sql, body, user);

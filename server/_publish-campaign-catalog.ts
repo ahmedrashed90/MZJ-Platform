@@ -89,6 +89,7 @@ export async function readPublishCampaign(sql:Sql,platform:unknown,accountId:unk
     (c.ad_id<>'' and exists(select 1 from marketing.ad_tracking_catalog x where x.provider=c.provider and x.ad_id=c.ad_id
       and (x.account_id,x.campaign_id,x.group_id)<>(c.account_id,c.campaign_id,c.group_id))) as ad_conflict
     from marketing.ad_tracking_catalog c where c.provider=${identity.platform} and c.account_id=${identity.accountId} and c.campaign_id=${identity.campaignId}
+    and not (c.provider='x' and c.group_id<>'' and c.group_id=c.campaign_id and exists(select 1 from marketing.ad_tracking_catalog r where r.provider='x' and r.account_id=c.account_id and r.campaign_id=c.campaign_id and r.group_id<>'' and r.group_id<>r.campaign_id))
     order by (c.group_id='') desc,(c.ad_id='') desc,c.refreshed_at desc,c.group_id,c.ad_id`;
   if(!rows.length)throw new Error('الحملة غير موجودة في مرجع النشر المباشر. حدّث بيانات المنصة أولًا.');
   const data=projectPublishCatalog(rows);

@@ -27,7 +27,7 @@ async function campaignMetrics(sql:Sql,c:ReportCampaign,from:string,to:string):P
         else if(c.provider==='tiktok')data=await tiktokUnifiedReportMetrics(sql,c.accountId,c.campaignId,range.from,range.to,c.identities);
         else if(c.provider==='google')data=await googleUnifiedReportMetrics(sql,c.accountId,c.campaignId,range.from,range.to);
         else if(c.provider==='snapchat'&&windsorDirectEnabled())data=await windsorUnifiedReportMetrics(c.accountId,c.campaignId,range.from,range.to);
-        else if(c.provider==='x'&&await xAdsConnected(sql))data=await xUnifiedReportMetrics(sql,c.accountId,c.campaignId,range.from,range.to);
+        else if(c.provider==='x'&&await xAdsConnected(sql)){try{data=await xUnifiedReportMetrics(sql,c.accountId,c.campaignId,range.from,range.to);}catch(directError){data=await windsorAdsUnifiedReportMetrics('x',c.accountId,c.campaignId,range.from,range.to);data.warnings=[...(data.warnings||[]),'تعذرت القراءة المباشرة من X؛ حُسبت الحملة من Windsor.ai (مصدر واحد، بدون جمع).'];}}
         else if(c.provider==='x'||c.provider==='linkedin')data=await windsorAdsUnifiedReportMetrics(c.provider,c.accountId,c.campaignId,range.from,range.to);
         else throw new Error('لا تتوفر إحصائيات من اتصال سناب الحالي');
         parts.push({key:c.key,...data,warnings:data.warnings.map(w=>`${c.name}: ${w}`)});

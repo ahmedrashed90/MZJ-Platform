@@ -60,7 +60,7 @@ export async function reportStructure(sql:Sql,target:string,options?:Awaited<Ret
     (c.group_id<>'' and exists(select 1 from marketing.ad_tracking_catalog x where x.provider=c.provider and x.group_id=c.group_id and (x.account_id,x.campaign_id)<>(c.account_id,c.campaign_id))) as group_conflict,
     (c.ad_id<>'' and exists(select 1 from marketing.ad_tracking_catalog x where x.provider=c.provider and x.ad_id=c.ad_id and (x.account_id,x.campaign_id,x.group_id)<>(c.account_id,c.campaign_id,c.group_id))) as ad_conflict
     from marketing.ad_tracking_catalog c join jsonb_to_recordset(${sql.json(candidates)}::jsonb) as k(provider text,"accountId" text,"campaignId" text)
-    on (c.provider,c.account_id,c.campaign_id)=(k.provider,k."accountId",k."campaignId") order by c.provider,c.account_id,c.campaign_id,c.group_id,c.ad_id`:[];
+    on (c.provider,c.account_id,c.campaign_id)=(k.provider,k."accountId",k."campaignId") where true and not (c.provider='x' and c.group_id<>'' and c.group_id=c.campaign_id and exists(select 1 from marketing.ad_tracking_catalog r where r.provider='x' and r.account_id=c.account_id and r.campaign_id=c.campaign_id and r.group_id<>'' and r.group_id<>r.campaign_id)) order by c.provider,c.account_id,c.campaign_id,c.group_id,c.ad_id`:[];
   const campaigns:ReportCampaign[]=[],warnings:string[]=[];
   if(!options.mergeReady)warnings.push('نفّذ تهيئة الحملات المعتمدة للتقارير أولًا؛ الارتباطات القديمة محفوظة.');
   if(!merge)warnings.push('لم تُدمج الحملات الإعلانية مع الحملة المعتمدة بعد.');

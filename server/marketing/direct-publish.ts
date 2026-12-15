@@ -5,6 +5,7 @@ import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, ti
 import { getSql } from "../_db.js";
 import { windsorDirectEnabled, windsorDirectCampaignDetails } from "../_direct-windsor-snapchat.js";
 import { windsorAdsConfigured, windsorAdsOverview, windsorAdsCampaignDetails } from "../_direct-windsor-ads.js";
+import { mergeXDetails, mergeXOverview } from "../_x-sources.js";
 import { includeDirectCatalog,includeDirectCatalogDetails,readDirectCatalogDetails } from "../_direct-campaign-catalog.js";
 import { refreshSnapchatLinkCatalog } from "./refresh-snapchat-link-catalog.js";
 import { completeXAdsCallback, disconnectXAds, startXAdsOAuth, xAdsCampaignDetails, xAdsConnected, xAdsOverview, xAdsProbe } from "../_direct-x-ads.js";
@@ -197,7 +198,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
       // X: read straight from X Ads when it is connected; if that read fails, fall back to Windsor and say why.
       let directFailure = "";
       if (windsorQuery.platform === "x" && await xAdsConnected(sql)) {
-        try { return response.status(200).json(action === "windsor_ads" ? await xAdsOverview(sql, windsorQuery) : await xAdsCampaignDetails(sql, windsorQuery)); }
+        try {
+          const direct: any = action === "windsor_ads" ? await xAdsOverview(sql, windsorQuery) : await xAdsCampaignDetails(sql, windsorQuery);
+          // Windsor is the backup source: it only fills what X direct did not return, one source per campaign.
+          let backup: any = null;
+          if (windsorAdsConfigured("x")) {
+            try { backup = action === "windsor_ads" ? await windsorAdsOverview({ ...windsorQuery, accountId: direct.selectedAccountId || windsorQuery.accountId }) : await windsorAdsCampaignDetails(windsorQuery); } catch { backup = null; }
+          }
+          return response.status(200).json(action === "windsor_ads" ? mergeXOverview(direct, backup) : mergeXDetails(direct, backup));
+        }
         catch (error: any) { directFailure = clean(error?.message) || "تعذرت القراءة المباشرة من X"; }
       }
       const windsorResult: any = action === "windsor_ads" ? await windsorAdsOverview(windsorQuery) : await windsorAdsCampaignDetails(windsorQuery);

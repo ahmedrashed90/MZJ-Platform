@@ -476,7 +476,11 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
   useEffect(()=>{
     const controller=new AbortController();
     setLoading(true);setError('');
-    void workGet<PublishCatalogList>('publish_campaign_catalog',{platform:singlePlatform},controller.signal)
+    // X / LinkedIn identities are refreshed by a write request first; the catalog read itself never writes.
+    const prepare=singlePlatform==='x'||singlePlatform==='linkedin'
+      ?marketingFetch('/api/marketing',{method:'POST',body:JSON.stringify({action:'work_refresh_ads_catalog',platform:singlePlatform})}).catch(()=>null)
+      :Promise.resolve(null);
+    void prepare.then(()=>workGet<PublishCatalogList>('publish_campaign_catalog',{platform:singlePlatform},controller.signal))
       .then(result=>{if(!controller.signal.aborted)setCatalog(result);})
       .catch(failure=>{if(!controller.signal.aborted){setCatalog(null);setError(failure instanceof Error?failure.message:'تعذر قراءة مرجع النشر المباشر');}})
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});

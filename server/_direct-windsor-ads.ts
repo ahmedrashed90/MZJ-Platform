@@ -219,6 +219,11 @@ export async function syncWindsorAdsCatalog(sql: Sql, platform: WindsorAdsPlatfo
   for (const [key, t] of campaigns) {
     const [accountId, campaignId] = JSON.parse(key) as string[];
     const name = str(t.campaign) || campaignId;
+    // One source per campaign: never add Windsor's campaign-as-group rows next to X's real ad groups.
+    if (platform === 'x') {
+      const [real] = await sql<{ n: number }[]>`select count(*)::int as n from marketing.ad_tracking_catalog where provider='x' and account_id=${accountId} and campaign_id=${campaignId} and group_id<>'' and group_id<>campaign_id`;
+      if (real?.n) continue;
+    }
     const scoped = adRows.filter(r => safeId(r.account_id) === accountId && safeId(r.campaign_id) === campaignId);
     const adKey = (r: Row) => safeId(r[config.adId]) ? JSON.stringify([safeId(r[config.adId])]) : '';
     const ads = [...indexUnique(scoped, adKey, config.ads)].map(([k, r]) => {
@@ -239,7 +244,7 @@ export async function ensureWindsorAdsCatalog(sql: Sql, only?: unknown) {
       if (platform === 'x') {
         // Connected X Ads gives real ad groups (line items) and ads (promoted posts): use it instead of Windsor's campaign-as-group.
         const direct = await import('./_direct-x-ads.js');
-        if (await direct.xAdsConnected(sql)) { await direct.ensureXAdsCatalog(sql); continue; }
+        if (await direct.xAdsConnected(sql) && await direct.ensureXAdsCatalog(sql)) continue; // X direct is the primary source; Windsor only when it failed
       }
     } catch { /* fall through to Windsor */ }
     if (!windsorAdsConfigured(platform)) continue;
