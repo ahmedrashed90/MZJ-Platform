@@ -3,7 +3,7 @@ import {aggregateReportCustomers,selectReportCustomers,sumStats,emptyStat,report
 export type RepresentativeCampaignOption={id:string;name:string;detail:string;from?:string;to?:string;linked?:boolean};
 export type RepresentativeAgent={id:string;name:string};
 export type RepresentativeOptions={ok:true;users:RepresentativeAgent[];campaigns:RepresentativeCampaignOption[];from:string;to:string};
-export type RepresentativeReport={ok:true;agent:RepresentativeAgent;from:string;to:string;campaigns:RepresentativeCampaignOption[];total:ReportStat;platforms:Array<ReportStat&{platform:string;label:string}>;quality:number|null;overallCustomers:RepresentativeStat;branchCustomers:RepresentativeStat;marketingCustomers:RepresentativeStat;campaignCustomers:RepresentativeStat;kpiRate:number|null;details:RepresentativeCampaignDetail[]};
+export type RepresentativeReport={ok:true;agent:RepresentativeAgent;from:string;to:string;campaigns:RepresentativeCampaignOption[];total:ReportStat;platforms:Array<ReportStat&{platform:string;label:string}>;quality:number|null;salesTarget:number;overallCustomers:RepresentativeStat;branchCustomers:RepresentativeStat;marketingCustomers:RepresentativeStat;campaignCustomers:RepresentativeStat;kpiRate:number|null;details:RepresentativeCampaignDetail[]};
 export type RepresentativeCampaignDetail=RepresentativeCampaignOption & ReturnType<typeof summarizeRepresentativeCustomers>;
 export function representativeReportPeriod(from:string,to:string,today:string){
   if(!reportStartDay(from)||!reportStartDay(to)||from<REPORT_CAMPAIGN_START||to<from||to>today)throw new Error('اختر فترة صحيحة من 1 نوفمبر 2026 حتى اليوم.');
@@ -67,4 +67,24 @@ export function summarizeRepresentativeSources(
     box(sale.sourceCode).sold += quantity;
   }
   return { overallCustomers, branchCustomers, marketingCustomers, campaignCustomers };
+}
+
+/** Monthly sales target per representative (cars). The report is monthly: every calendar month touched by the period counts in full. */
+export const REPRESENTATIVE_MONTHLY_TARGET=20;
+export function representativeSalesTarget(from:string,to:string){
+  const [fy,fm]=from.split('-').map(Number),[ty,tm]=to.split('-').map(Number);
+  const months=(ty-fy)*12+(tm-fm)+1;
+  return months>0?months*REPRESENTATIVE_MONTHLY_TARGET:REPRESENTATIVE_MONTHLY_TARGET;
+}
+/** Quality = customers sold / monthly target (20 cars per month). Not capped: above 100% is «ممتاز». */
+export function representativeQuality(sold:number,target:number){return target>0?100*sold/target:null;}
+export type RepresentativeGrade={label:string;tone:'unfit'|'weak'|'acceptable'|'good'|'very-good'|'excellent'};
+export function representativeGrade(quality:number|null):RepresentativeGrade|null{
+  if(quality===null)return null;
+  if(quality<50)return {label:'غير مناسب',tone:'unfit'};
+  if(quality<60)return {label:'ضعيف',tone:'weak'};
+  if(quality<80)return {label:'مقبول',tone:'acceptable'};
+  if(quality<90)return {label:'جيد',tone:'good'};
+  if(quality<100)return {label:'جيد جدًا',tone:'very-good'};
+  return {label:'ممتاز',tone:'excellent'};
 }

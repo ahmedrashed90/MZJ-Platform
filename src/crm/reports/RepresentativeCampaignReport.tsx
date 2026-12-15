@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { CaretDown, ChartBar, FilePdf, MagnifyingGlass, X } from '@phosphor-icons/react';
 import { crmFetch } from '../api';
-import { REPORT_CAMPAIGN_START, qualityLevel } from '../../../shared/marketing-unified-report';
-import { representativeReportPeriod, type RepresentativeOptions, type RepresentativeReport, type RepresentativeStat } from '../../../shared/crm-representative-campaign-report';
+import { REPORT_CAMPAIGN_START } from '../../../shared/marketing-unified-report';
+import { representativeReportPeriod, representativeGrade, type RepresentativeOptions, type RepresentativeReport, type RepresentativeStat } from '../../../shared/crm-representative-campaign-report';
 import { printRepresentativeReport } from './printRepresentativeReport';
 import './representativeCampaignReport.css';
 
@@ -45,6 +45,7 @@ export function RepresentativeCampaignReport(){
   const campaigns=currentOptions?.campaigns||[], visible=campaigns.filter(c=>`${c.name} ${c.detail}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const selectedCount=selected.filter(id=>campaigns.some(c=>c.id===id)).length;
   const selectedItems=campaigns.filter(c=>selected.includes(c.id));
+  const grade=report?representativeGrade(report.quality):null;
   const allSelected=campaigns.length>0&&selectedCount===campaigns.length;
   const allVisible=visible.length>0&&visible.every(c=>selected.includes(c.id));
   const choose=(id:string,checked:boolean)=>{invalidate();setSelected(old=>checked?[...new Set([...old,id])]:old.filter(x=>x!==id));};
@@ -84,10 +85,11 @@ export function RepresentativeCampaignReport(){
     {(optionsLoading||loading)&&<p role="status" className="rc-loading">{optionsLoading?'جاري تحميل الحملات…':'جاري إعداد تقرير المندوب…'}</p>}
     {!error&&!optionsLoading&&currentOptions&&!campaigns.length&&<p className="rc-empty">لا توجد حملات معتمدة تتداخل فترة تمويلها مع الفترة المحددة.</p>}
     {report&&<div ref={printRef} className="rc-result">
-      <header className="rc-result-header"><div><small>تقرير المندوب</small><h3>{report.agent.name}</h3><p dir="ltr">{report.from} — {report.to}</p></div><div className="rc-result-scores"><div className="rc-quality"><span>نسبة KPI</span><strong>{report.kpiRate==null?'—':`${report.kpiRate}%`}</strong></div><div className="rc-quality"><span>نسبة جودة المندوب</span><strong>{report.quality===null?'—':`${report.quality.toFixed(1)}%`}</strong><small>{qualityLevel(report.quality)}</small></div></div></header>
-      <div className="rc-campaign-names"><span>{report.details.length} حملة لها نتائج من {report.campaigns.length} مختارة</span></div>
-      <div className="rc-customer-summaries">
+      <section className="rc-hero" aria-label="ملخص المندوب">
+        <header className="rc-result-header"><div><small>تقرير المندوب</small><h3>{report.agent.name}</h3><p dir="ltr">{report.from} — {report.to}</p></div><div className="rc-result-scores"><div className="rc-quality"><span>نسبة KPI</span><strong>{report.kpiRate==null?'—':`${report.kpiRate}%`}</strong></div><div className={`rc-quality rc-grade rc-grade-${grade?.tone||'none'}`}><span>نسبة جودة المندوب</span><strong>{report.quality===null?'—':`${report.quality.toFixed(1)}%`}</strong>{grade&&<small className="rc-grade-label">{grade.label}</small>}<small>{number(report.overallCustomers.sold)} من {number(report.salesTarget)} سيارة (الهدف الشهري 20)</small></div></div></header>
         <CustomerSummary title="الإجمالي" stat={report.overallCustomers} overall/>
+      </section>
+      <div className="rc-customer-summaries">
         <CustomerSummary title="عملاء خلال الفرع" stat={report.branchCustomers}/>
         <CustomerSummary title="عملاء التسويق" stat={report.marketingCustomers}/>
         <CustomerSummary title="عملاء الحملات" stat={report.campaignCustomers}/>

@@ -11,7 +11,7 @@ import {businessDates,calculate,normalizeDetails,rowForKpiAgent} from '../../sha
 import {trackingStart} from '../_forward-ad-tracking.js';
 import {reportOptions,reportStructure,readReportCustomers,saudiDay} from '../_marketing-report-data.js';
 import {fundingReportPeriod,type ReportSelection} from '../../shared/marketing-unified-report.js';
-import {representativeReportPeriod,summarizeRepresentativeCampaigns,summarizeRepresentativeSources,type RepresentativeAgent,type RepresentativeOptions,type RepresentativeReport} from '../../shared/crm-representative-campaign-report.js';
+import {representativeReportPeriod,representativeSalesTarget,representativeQuality,summarizeRepresentativeCampaigns,summarizeRepresentativeSources,type RepresentativeAgent,type RepresentativeOptions,type RepresentativeReport} from '../../shared/crm-representative-campaign-report.js';
 type Sql=ReturnType<typeof getSql>;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str=(v:unknown)=>typeof v==='string'?v.trim():'';
@@ -67,11 +67,12 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
     );
     const summary=summarizeRepresentativeCampaigns(records);
     const overall=sources.overallCustomers;
+    const salesTarget=representativeSalesTarget(from,to);
     const result:RepresentativeReport={ok:true,agent,from,to,campaigns:selected.map(publicOption),...summary,...sources,
       // Campaigns without results for this representative are left out.
       details:summary.details.filter(c=>c.total.customers>0),
-      // The representative's quality is measured on the whole period, not on the campaigns.
-      quality:overall.customers?100*overall.sold/overall.customers:null,
+      // The representative's quality is customers sold / the monthly target (20 cars per month), over the whole period.
+      quality:representativeQuality(overall.sold,salesTarget),salesTarget,
       kpiRate};
     return res.status(200).json(result);
   }catch(e){const message=e instanceof Error?e.message:'';console.error('Representative campaign report read failed',message);return res.status(400).json({ok:false,error:/[\u0600-\u06ff]/.test(message)?message:'تعذر قراءة تقرير المندوب. أعد المحاولة.'});}

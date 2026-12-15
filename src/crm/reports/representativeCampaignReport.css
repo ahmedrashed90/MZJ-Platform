@@ -95,3 +95,24 @@
 .rc-campaign-detail{margin:14px 0;border:1px solid var(--rc-line);border-radius:14px;overflow:hidden;background:var(--rc-paper)}.rc-campaign-detail-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:13px 16px;background:var(--rc-cream);color:var(--rc-brown)}.rc-campaign-detail-header>div{display:grid;gap:4px;min-width:0}.rc-campaign-detail-header strong{font-size:15px;overflow-wrap:anywhere}.rc-campaign-detail-header small,.rc-campaign-detail-header>span{font-size:11px;color:var(--rc-muted)}.rc-campaign-detail-header b{font-size:16px;color:var(--rc-brown);margin-inline-start:6px}.rc-campaign-detail .rc-table-wrap{border:0;border-radius:0}.rc-campaign-detail .rc-table thead{background:#f8f1e8}.rc-campaign-detail .rc-table tbody tr:nth-child(even){background:#f9f4ee}@media print{.rc-campaign-detail-header{break-after:avoid}.rc-campaign-detail{overflow:visible}.rc-campaign-detail .rc-table-wrap{overflow:visible}}
 
 .rc-loading{margin:12px 0 0;padding:10px 14px;border-inline-start:3px solid var(--rc-brown);background:var(--rc-cream);border-radius:6px;color:var(--rc-brown);font-size:13px}
+
+/* One distinctive block: representative, KPI, quality grade and the overall customer totals. */
+.rc-hero{border-radius:18px;overflow:hidden;background:linear-gradient(135deg,#3a1712 0%,#5d2a22 55%,#7a3b2e 100%);border:2px solid #c9a24b;box-shadow:0 10px 26px rgba(74,33,28,.22);color:#fff9f1}
+.rc-hero .rc-result-header{border-radius:0;background:transparent;border-bottom:1px solid rgba(201,162,75,.45)}
+.rc-hero .rc-result-header h3{color:#ffe9b8}
+.rc-hero .rc-customer-summary,.rc-hero .rc-customer-summary-overall{border:0;border-radius:0;background:transparent}
+.rc-hero .rc-customer-summary h4,.rc-result .rc-hero .rc-customer-summary-overall h4{background:transparent;color:#ffe9b8;border-bottom:0;padding:12px 24px 0}
+.rc-hero .rc-customer-summary dl>div{border-inline-end-color:rgba(201,162,75,.35);padding:10px 24px}
+.rc-hero .rc-customer-summary dt{color:#e9d3b4}
+.rc-hero .rc-customer-summary dd{color:#fff9f1}
+.rc-hero .rc-customer-summary dd.rc-sold{color:#9be7b5}
+.rc-hero .rc-customer-summary small{color:#e9d3b4}
+.rc-grade{border-radius:14px;padding:10px 18px;border:1px solid rgba(255,255,255,.35);color:#fff}
+.rc-grade small{color:inherit;opacity:.92}
+.rc-grade .rc-grade-label{font-size:15px;font-weight:800;opacity:1}
+.rc-grade-unfit{background:#b71c1c}
+.rc-grade-weak{background:#e8572f}
+.rc-grade-acceptable{background:#f4c20d;color:#3b2a00}
+.rc-grade-good{background:#9ccc65;color:#1f3a0c}
+.rc-grade-very-good{background:#2e9d4f}
+.rc-grade-excellent{background:linear-gradient(135deg,#ffe082,#ffb300 55%,#ff8f00);color:#3a1d00;border-color:#fff3c4;box-shadow:0 0 0 2px #ffd54a,0 6px 16px rgba(255,179,0,.45)}
