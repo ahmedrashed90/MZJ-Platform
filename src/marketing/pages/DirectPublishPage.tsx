@@ -77,7 +77,7 @@ type ProviderState = {
 };
 
 type WindsorAdsTab = "x" | "linkedin";
-type StatusPayload = { ok: true; storageConfigured: boolean; providers: Record<Provider, ProviderState>; windsorAds?: Record<WindsorAdsTab, { configured: boolean }> };
+type StatusPayload = { ok: true; storageConfigured: boolean; providers: Record<Provider, ProviderState>; xAds?: { configured: boolean; missing: string[]; redirectUri: string; connection: any }; windsorAds?: Record<WindsorAdsTab, { configured: boolean }> };
 
 type CreatorInfo = {
   avatarUrl: string;
@@ -1070,6 +1070,11 @@ const ADS_CONNECTIONS = {
     intro: <>حملات تيك توك تُقرأ من تطبيق <b>TikTok for Business</b> مستقل عن تطبيق النشر، وبصلاحية قراءة فقط.</>,
     disconnectNote: "فصل TikTok for Business عن حملات النشر المباشر؟ لن يؤثر على «تقارير الحملات».",
   },
+  x_ads: {
+    popupName: "mzj-direct-x-ads", label: "X Ads", connectAction: "x_ads_connect", disconnectAction: "x_ads_disconnect", apiProvider: "tiktok",
+    intro: <>حملات X تُقرأ مباشرة من <b>X Ads API</b> بصلاحية قراءة فقط: لا إنشاء ولا تعديل ولا إيقاف من هنا.</>,
+    disconnectNote: "فصل X Ads عن النشر المباشر؟ سيستمر عرض الحملات عبر Windsor.ai.",
+  },
   google_ads: {
     popupName: "mzj-direct-google-ads", label: "Google Ads", connectAction: "google_ads_connect", disconnectAction: "google_ads_disconnect", apiProvider: "youtube",
     intro: <>حملات جوجل تُقرأ من <b>Google Ads API</b> عبر ربط مستقل عن ربط نشر اليوتيوب، وبصلاحية قراءة فقط: لا يتم إنشاء حملات أو تعديلها أو إيقافها من هنا.</>,
@@ -1655,6 +1660,30 @@ const WINDSOR_ADS_META: Record<WindsorAdsTab, { label: string; icon: ReactNode; 
 };
 const WINDSOR_ADS_PERIODS = ["last_7d", "last_14d", "last_30d", "last_90d", "this_month", "last_month", "this_year"];
 
+function XAdsDirect({ xAds, onChanged }: { xAds: NonNullable<StatusPayload["xAds"]>; onChanged: () => void }) {
+  const [probe, setProbe] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function runProbe() {
+    setBusy(true); setError(""); setProbe(null);
+    try { setProbe(await api<any>({ action: "x_ads_probe", provider: "tiktok" })); }
+    catch (failure: any) { setError(failure?.message || "تعذر اختبار القراءة من X"); } finally { setBusy(false); }
+  }
+  const connection = { ...xAds.connection, configured: xAds.configured, missing: xAds.missing, redirectUri: xAds.redirectUri };
+  return (
+    <section className="dp-card">
+      <AdsConnection kind="x_ads" connection={connection} onChanged={onChanged} />
+      {xAds.connection?.connected ? (
+        <div>
+          <button type="button" className="secondary compact-button" disabled={busy} onClick={() => void runProbe()}>{busy ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} اختبار القراءة من X</button>
+          {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+          {probe ? <pre className="dp-muted" dir="ltr" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 360, overflow: "auto" }}>{JSON.stringify({ tools: probe.tools, accountId: probe.steps?.accountId, steps: probe.steps }, null, 2)}</pre> : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; configured: boolean }) {
   const meta = WINDSOR_ADS_META[platform];
   const [data, setData] = useState<any>(null);
@@ -1843,6 +1872,7 @@ export function DirectPublishPage() {
         {notice ? <MarketingAlert type={notice.type}>{notice.text}</MarketingAlert> : null}
         {status && !status.storageConfigured ? <MarketingAlert>تخزين R2 غير مضبوط؛ رفع الملفات للنشر المباشر غير متاح.</MarketingAlert> : null}
         {!status && !error ? <div className="dp-card dp-loading"><SpinnerGap className="marketing-spin" size={20} /> جاري التحميل</div> : null}
+        {adsTab === "x" && status?.xAds ? <XAdsDirect xAds={status.xAds} onChanged={() => void load()} /> : null}
         {adsTab ? <WindsorAdsPanel key={adsTab} platform={adsTab} configured={Boolean(status?.windsorAds?.[adsTab]?.configured)} /> : null}
         {state && !adsTab ? (
           <>

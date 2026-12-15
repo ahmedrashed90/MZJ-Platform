@@ -92,7 +92,7 @@ expect("TikTok ads is read-only", !/method:\s*"POST"/.test(files.tiktokAds.repla
 expect("TikTok ads follows paging", files.tiktokAds.includes("page_info") && files.tiktokAds.includes("total_page"));
 expect("TikTok ads lifetime + ranges", files.tiktokAds.includes("query_lifetime") && files.tiktokAds.includes("MAX_RANGE_DAYS"));
 expect("TikTok ads callback route", files.api.includes('["tiktok-ads/callback", directSocialCallback("tiktok_ads")]') && files.permissions.includes('route === "tiktok-ads/callback"'));
-expect("TikTok ads schema v2", files.social.includes("DIRECT_SOCIAL_SCHEMA_VERSION = 4") && files.social.includes("'tiktok_ads'"));
+expect("TikTok ads schema v2", files.social.includes("DIRECT_SOCIAL_SCHEMA_VERSION = 5") && files.social.includes("'tiktok_ads'") && files.social.includes("'x_ads'"));
 expect("Legacy TikTok Ads MCP untouched", !files.legacyTikTokAds.includes("direct_social") && !files.tiktokAds.includes("tiktok_ads_mcp_credentials"));
 expect("Campaigns tab on TikTok", files.page.includes('<CampaignsPanel key={tab} provider={tab} />') && files.page.includes("function AdsConnection") && files.page.includes("tiktok_ads_connect"));
 
@@ -121,7 +121,7 @@ expect("Existing Google Ads platform connection untouched", !files.googleAds.inc
 expect("Google Ads callback route + permissions", files.api.includes('["google-ads/callback", directSocialCallback("google_ads")]') && files.permissions.includes('route === "google-ads/callback"'));
 expect("Google Ads schema allows provider", (files.social.match(/'tiktok','snapchat','meta','tiktok_ads','youtube','google_ads'/g) || []).length >= 6 && files.social.includes('"google_ads"'));
 expect("Google Ads wired in handler", ["startGoogleAdsOAuth", "completeGoogleAdsCallback", "disconnectGoogleAds", "google_ads_connect", "google_ads_disconnect", "adCampaignOverview"].every((token) => files.handler.includes(token)) && files.autoSync.includes("googleAdsOverview(sql,request,opts)"));
-expect("Google Ads connect needs connections.manage", files.handler.includes('"google_ads_connect", "google_ads_disconnect"]);'));
+expect("Google Ads connect needs connections.manage", files.handler.includes('"google_ads_connect", "google_ads_disconnect"') && files.handler.includes('"x_ads_connect", "x_ads_disconnect", "x_ads_probe"]);'));
 expect("Google Ads UI connection + campaign drill-down", files.page.includes("google_ads_connect") && files.page.includes("google_ads_disconnect") && files.page.includes('provider === "youtube" ? "google_ads" : "tiktok_ads"') && !files.page.includes('disabled={provider === "youtube"}') && files.page.includes('provider: "meta" | "tiktok" | "youtube"'));
 expect("Google Ads ad-group/ad drill-down is read-only and wired", files.googleAds.includes("googleAdsCampaignDetails") && files.googleAds.includes("FROM ad_group_ad") && files.googleAds.includes("FROM ad_group WHERE") && files.handler.includes("googleAdsCampaignDetails(sql, query)"));
 expect("Google Ads hides deactivated-customer warnings only", files.googleAds.includes("has been deactivated") && files.googleAds.includes("CUSTOMER_NOT_ENABLED"));
