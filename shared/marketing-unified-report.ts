@@ -149,8 +149,8 @@ export function fundingReportPeriod(plan:{from:string;to:string},from:string,to:
 }
 /** Reporting eligibility only: campaign start as returned by Direct Publish, never the last sync date or title. */
 export const REPORT_CAMPAIGN_START='2026-11-01';
-export const REPORT_PROVIDERS=['meta','tiktok','snapchat','google'] as const;
-export const REPORT_PROVIDER_NAMES:Record<string,string>={meta:'ميتا (فيسبوك وإنستجرام)',tiktok:'تيك توك',snapchat:'سناب شات',google:'جوجل (Google Ads / YouTube)'};
+export const REPORT_PROVIDERS=['meta','tiktok','snapchat','google','x','linkedin'] as const;
+export const REPORT_PROVIDER_NAMES:Record<string,string>={meta:'ميتا (فيسبوك وإنستجرام)',tiktok:'تيك توك',snapchat:'سناب شات',google:'جوجل (Google Ads / YouTube)',x:'X',linkedin:'LinkedIn'};
 export function reportStartDay(value:unknown):string {
   const s=typeof value==='string'?value:'';
   return /^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s?s:'';

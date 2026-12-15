@@ -13,6 +13,7 @@ export const saudiDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh
 type Line={lineId:string;productId:string;name:string;platformCode:string;platformName:string;provider:string;accountId:string;campaignId:string;groupId:string;adId:string};
 type Catalog={provider:string;account_id:string;campaign_id:string;campaign_name:string;group_id:string;group_name:string;ad_id:string;ad_name:string;creative_id:string;objective:string;group_conflict:boolean;ad_conflict:boolean};
 export async function reportOptions(sql:Sql){
+  await (await import('./_direct-windsor-ads.js')).ensureWindsorAdsCatalog(sql);
   const [all,merges,mergeReady,crmLinksReady,plans]=await Promise.all([listReportCatalog(sql),listReportMerges(sql),reportMergesReady(sql),reportCrmLinksReady(sql),listApprovedReportPlans(sql)]);
   const occupied=new Set(merges.flatMap(g=>g.memberKeys));
   const catalog=all.rows.filter(c=>occupied.has(c.key)||(!hiddenReportCampaign(c)&&eligibleReportCampaigns([c]).length>0));

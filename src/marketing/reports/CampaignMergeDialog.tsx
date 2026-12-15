@@ -5,7 +5,7 @@ import { REPORT_PROVIDERS, validateReportMerge, type ApprovedReportPlan, type Re
 import type { PublishCatalogCampaign } from '../../../shared/publish-campaign-catalog';
 
 export const REPORTS_API = '/api/marketing/unified-reports';
-export const providerNames:Record<string,string>={meta:'Meta',tiktok:'TikTok',snapchat:'Snapchat',google:'Google Ads'};
+export const providerNames:Record<string,string>={meta:'Meta',tiktok:'TikTok',snapchat:'Snapchat',google:'Google Ads',x:'X',linkedin:'LinkedIn'};
 export function campaignOptionName(c:PublishCatalogCampaign,options:PublishCatalogCampaign[]){
   return options.some(o=>o.key!==c.key&&o.campaignName===c.campaignName&&o.platform===c.platform)?`${c.campaignName} · ${c.accountName} (${c.campaignId})`:c.campaignName;
 }

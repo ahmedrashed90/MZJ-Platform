@@ -3813,6 +3813,7 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
       // inside the existing read-only workflow transaction.
       if (!hasPermission(user,'marketing.dashboard.view') && !hasPermission(user,'marketing.publish_prep.view') && !(await canReviewPlan(sql,user))) throw new Error(W.denied);
       const {listPublishCatalog,publishCatalogDetails}=await import('../_publish-campaign-catalog.js');
+      if (!text(request.query.campaignId)) { const {ensureWindsorAdsCatalog}=await import('../_direct-windsor-ads.js'); await ensureWindsorAdsCatalog(sql,text(request.query.platform)); }
       result = text(request.query.campaignId)
         ? await publishCatalogDetails(sql,request.query.platform,request.query.accountId,request.query.campaignId)
         : await listPublishCatalog(sql,request.query.platform);

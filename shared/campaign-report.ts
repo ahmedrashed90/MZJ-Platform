@@ -42,6 +42,8 @@ export function campaignReportPlatformCode(marketingPlatformCode: unknown): stri
   if (code.includes('google') || code.includes('youtube') || code === 'yt' || code.includes('gads')) return 'google';
   if (code.includes('tiktok')) return 'tiktok';
   if (code.includes('snap')) return 'snapchat';
+  if (code.includes('linkedin') || code.includes('linked_in')) return 'linkedin';
+  if (code === 'x' || code.includes('twitter')) return 'x';
   return code;
 }
 

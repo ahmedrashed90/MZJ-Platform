@@ -12,6 +12,8 @@ export function trackingProvider(value: unknown) {
   if (['snapchat','snapchat_lead','snap'].includes(v)) return 'snapchat';
   if (['tiktok','tiktok_lead','tt'].includes(v)) return 'tiktok';
   if (['google','google_ads','google_lead','google_ads_lead','youtube','youtube_lead'].includes(v)) return 'google';
+  if (['x','twitter','x_ads','twitter_ads'].includes(v)) return 'x';
+  if (['linkedin','linkedin_ads','linkedin_lead'].includes(v)) return 'linkedin';
   return '';
 }
 export function trackingId(value: unknown, kind: string, provider: string) {

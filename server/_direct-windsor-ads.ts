@@ -6,6 +6,10 @@ import { createHash } from 'node:crypto';
 import { validateCampaignReportRange } from '../shared/campaign-report.js';
 import { adMetric } from '../shared/campaign-ad-details.js';
 import { windsorDirectPeriod } from './_direct-windsor-snapchat.js';
+import { adMoneySar } from '../shared/campaign-ad-details.js';
+import { REPORT_CAMPAIGN_START } from '../shared/marketing-unified-report.js';
+import { syncTrackingCatalog } from './_forward-ad-tracking.js';
+import type { getSql } from './_db.js';
 
 type Row = Record<string, unknown>;
 export type WindsorAdsPlatform = 'x' | 'linkedin';
@@ -196,4 +200,70 @@ export async function windsorAdsCampaignDetails(query: Query) {
     ok: true, source: 'windsor', platform, accountId, campaignId, campaignName: str(known.campaign) || campaignId, currency,
     period: { since: period.since, until: period.until, preset: period.preset }, ...built, warnings,
   };
+}
+
+type Sql = ReturnType<typeof getSql>;
+const todayRiyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const CATALOG_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+/** X and LinkedIn expose no ad-group ID through Windsor, so the campaign is its own single group.
+ * Only verified provider IDs are stored: campaign, promoted tweet / creative. Nothing is guessed. */
+export async function syncWindsorAdsCatalog(sql: Sql, platform: WindsorAdsPlatform, fresh = false) {
+  if (!windsorAdsConfigured(platform)) return { synced: 0, skipped: true };
+  const config = WINDSOR_ADS_CONFIG[platform];
+  const since = REPORT_CAMPAIGN_START, until = todayRiyadh();
+  const totals = await read(platform, config.totals, since, until, fresh);
+  const adRows = await optional(platform, config.ads, since, until, fresh, [], 'إعلانات الحملات');
+  const campaigns = indexUnique(totals, campaignKey, config.totals);
+  let synced = 0;
+  for (const [key, t] of campaigns) {
+    const [accountId, campaignId] = JSON.parse(key) as string[];
+    const name = str(t.campaign) || campaignId;
+    const scoped = adRows.filter(r => safeId(r.account_id) === accountId && safeId(r.campaign_id) === campaignId);
+    const adKey = (r: Row) => safeId(r[config.adId]) ? JSON.stringify([safeId(r[config.adId])]) : '';
+    const ads = [...indexUnique(scoped, adKey, config.ads)].map(([k, r]) => {
+      const [adId] = JSON.parse(k) as string[];
+      return { adId, name: str(r[config.adName]) || adId, groupId: campaignId, groupName: name, creativeId: adId };
+    });
+    await syncTrackingCatalog(sql, platform, accountId, campaignId, { groups: [{ groupId: campaignId, groupName: name }], ads }, name, str(t[config.objectiveField]));
+    synced++;
+  }
+  return { synced, skipped: false };
+}
+
+/** Refresh X / LinkedIn identities at most every two hours; a failure keeps the saved catalog. */
+export async function ensureWindsorAdsCatalog(sql: Sql, only?: unknown) {
+  const wanted = (['x', 'linkedin'] as const).filter(p => !only || only === '' || only === p);
+  for (const platform of wanted) {
+    if (!windsorAdsConfigured(platform)) continue;
+    try {
+      const [state] = await sql<{ ready: boolean; age: number | null }[]>`select to_regclass('marketing.ad_tracking_catalog') is not null as ready,
+        (select extract(epoch from now() - max(refreshed_at)) * 1000 from marketing.ad_tracking_catalog where provider=${platform}) as age`;
+      if (!state?.ready) continue;
+      if (state.age !== null && Number(state.age) < CATALOG_MAX_AGE_MS) continue;
+      await syncWindsorAdsCatalog(sql, platform);
+    } catch { /* keep the last saved identities */ }
+  }
+}
+
+/** Report metrics: spend in SAR and interactions (X engagements; LinkedIn clicks), from Windsor only. */
+export async function windsorAdsUnifiedReportMetrics(platform: WindsorAdsPlatform, accountId: string, campaignId: string, from: string, to: string) {
+  const config = WINDSOR_ADS_CONFIG[platform];
+  const warnings: string[] = [];
+  const totals = await read(platform, config.totals, from, to, false);
+  const known = indexUnique(totals, campaignKey, config.totals).get(JSON.stringify([accountId, campaignId]));
+  if (!known) throw new Error('لا تتوفر الحملة في بيانات Windsor للفترة المحددة');
+  const currency = cleanCurrency(known.currency) || cleanCurrency(process.env[config.currencyEnv]);
+  const interactionField = config.engagementsField || 'clicks';
+  const campaignRows = indexUnique(await read(platform, ['account_id', 'campaign_id', interactionField], from, to, false), campaignKey, [interactionField]);
+  const total = { spend: adMoneySar(known.spend, currency), interactions: adMetric(campaignRows.get(JSON.stringify([accountId, campaignId]))?.[interactionField]) };
+  if (total.spend === null) warnings.push('عملة الحملة غير معروفة؛ المصروف غير متاح.');
+  if (total.interactions === null) warnings.push('التفاعلات غير متاحة من Windsor.ai؛ تعرض —، ولا يتم تقديرها.');
+  const adRows = await optional(platform, config.ads, from, to, false, warnings, 'إعلانات الحملة');
+  const built = buildWindsorAdsDetails(platform, adRows, accountId, campaignId, currency, warnings);
+  const rows = built.ads.map(a => ({
+    platform: '', groupId: campaignId, adId: a.adId, name: a.name,
+    spend: adMoneySar(a.spend, currency), interactions: config.engagementsField ? a.engagements : a.clicks,
+  }));
+  return { total, rows, warnings, incomplete: warnings.length > 0 || built.incomplete };
 }

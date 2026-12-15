@@ -14,7 +14,7 @@ function owner(target:string):Owner {
   let values:unknown;try{values=JSON.parse(key);}catch{throw new Error('اختر حملة صالحة.');}
   if(!Array.isArray(values)||values.length!==3||!values.every(v=>typeof v==='string'&&v.length>0))throw new Error('اختر حملة صالحة.');
   const [provider,accountId,campaignId]=values as string[];
-  if(target!==WEBSITE_REPORT_TARGET&&!['meta','tiktok','snapchat','google'].includes(provider))throw new Error('منصة غير صالحة.');
+  if(target!==WEBSITE_REPORT_TARGET&&!['meta','tiktok','snapchat','google','x','linkedin'].includes(provider))throw new Error('منصة غير صالحة.');
   return {mergeId:null,provider,accountId,campaignId,key};
 }
 export async function reportCrmLinksReady(sql:Sql){const [r]=await sql<{ready:boolean}[]>`select exists(select 1 from information_schema.columns where table_schema='marketing' and table_name='report_campaign_crm_links' and column_name='crm_car_name') as ready`;return Boolean(r?.ready);}
