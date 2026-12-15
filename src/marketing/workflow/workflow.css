@@ -1483,3 +1483,6 @@ button.mkw-plan-approval-tag{cursor:pointer}button.mkw-plan-approval-tag:hover{b
 
 .mkw-dashboard-column-stack{display:grid;gap:14px;align-content:start;min-width:0}
 .mkw-dashboard-block>header{padding:0}
+.mkw-dashboard .mkw-column.mkw-dashboard-block { min-height:0; }
+.mkw-dashboard .mkw-dashboard-block>header { min-height:0; }
+.mkw-dashboard .mkw-dashboard-block:not(:has(.mkw-column-body))>header { border-bottom:0; }
