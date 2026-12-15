@@ -442,6 +442,9 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
   const [catalog,setCatalog]=useState<PublishCatalogList|null>(null);
   const [details,setDetails]=useState<PublishCatalogDetails|null>(null);
   const [reloadKey,setReloadKey]=useState(0);
+  const [discovering,setDiscovering]=useState(false);
+  const [discoveryNote,setDiscoveryNote]=useState('');
+  const [autoLoadedKeys,setAutoLoadedKeys]=useState<string[]>([]);
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
   const [search,setSearch]=useState(''),[selectedKey,setSelectedKey]=useState('');
   const [platformFilter,setPlatformFilter]=useState('all'),[accountFilter,setAccountFilter]=useState('all');
@@ -479,6 +482,18 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
   },[singlePlatform,reloadKey]);
+  /** Reads every campaign identity straight from the ad platforms (never limited by a reporting period)
+   * and stores it in the catalog, so newly created campaigns appear without opening Direct Publish first. */
+  async function discoverCampaigns(){
+    if(discovering)return;
+    setDiscovering(true);setDiscoveryNote('');
+    const providers=['meta','tiktok','youtube','snapchat'];
+    const results=await Promise.allSettled(providers.map(provider=>marketingFetch('/api/marketing/direct-publish',{method:'POST',
+      body:JSON.stringify({action:'ads',provider,forceRefresh:true,...(provider==='snapchat'?{datePreset:'maximum'}:{})})})));
+    const failed=results.map((r,i)=>r.status==='rejected'?providers[i]:'').filter(Boolean);
+    if(failed.length)setDiscoveryNote(`تعذر تحديث: ${failed.join('، ')} — تظهر آخر المعرفات المحفوظة لهذه المنصات.`);
+    setDiscovering(false);setReloadKey(n=>n+1);
+  }
   const available=(catalog?.rows||[]).filter(row=>allowedPlatforms.has(row.platform));
   const platforms=[...new Set(available.map(row=>row.platform))];
   const accounts=[...new Map(available.filter(row=>platformFilter==='all'||row.platform===platformFilter)
@@ -554,6 +569,13 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     }catch(failure){setRefreshError(failure instanceof Error?failure.message:'تعذر تحديث معرفات سناب شات');}
     finally{setRefreshingKey('');}
   }
+  useEffect(()=>{
+    if(!selected||!activeDetails||adGroupsLoading||previewLoadingKey)return;
+    if(selected.platform==='x'||selected.platform==='linkedin'||selected.platform==='snapchat')return;
+    if(activeDetails.ads.length||autoLoadedKeys.includes(selected.key))return;
+    setAutoLoadedKeys(current=>[...current,selected.key]);
+    void loadPreviews();
+  },[selected?.key,activeDetails,adGroupsLoading,previewLoadingKey]);
   const selectedGroup=adGroups.find(group=>group.groupId===bulkGroupId)||null;
   const selectedGroupCreatives=creativeChoices.filter(ad=>ad.groupId===bulkGroupId);
   useEffect(()=>{
@@ -600,6 +622,23 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     }catch(failure){setError(failure instanceof Error?failure.message:W.invalid);}
     finally{setBusy(false);}
   }
+  /** «ربط مبدئي»: only while the platform returns no verified ad for the campaign. */
+  const canSavePending=!!selected&&!!activeDetails&&!activeDetails.ads.length&&!adGroupsLoading&&!previewLoadingKey&&!refreshingKey&&!adGroupsError;
+  const pendingTargets=lineIds.filter(id=>{const line=lines.find(item=>item.id===id);return !!line&&!line.strategy_product_pending&&!isLinked(line);});
+  async function savePending(){
+    if(!selected||!activeDetails||!pendingTargets.length||busy||loading)return;
+    if(!window.confirm(`ربط ${pendingTargets.length} منشور بالحملة «${selected.campaignName}» ربطًا مبدئيًا؟ سيظهر زر «استكمال» حتى تختار المجموعة والإعلان.`))return;
+    setBusy(true);setError('');setMessage('');
+    try{
+      const action=lines[0]?.strategy_draft_id?'strategy_link_campaign':'save_prep_campaign_link';
+      const result=await workPost<{ok:boolean;pendingLineIds?:string[]}>(action,{planId:lines[0].plan_id,lineIds:pendingTargets,pendingCreative:true,platform:selected.platform,accountId:selected.accountId,campaignId:selected.campaignId});
+      const saved=new Set(result?.pendingLineIds||pendingTargets);
+      setLineIds(current=>current.filter(id=>!saved.has(id)));
+      setMessage(`تم الربط المبدئي لـ ${saved.size} منشور بالحملة. سيظهر زر «استكمال» لاختيار المجموعة والإعلان عند توفرهما.`);
+      onChanged();
+    }catch(failure){setError(failure instanceof Error?failure.message:W.invalid);}
+    finally{setBusy(false);}
+  }
   return <Modal open level={1} title={singlePlatform ? `ربط الحملة بالنشر المباشر — ${platformLabel}` : 'ربط الحملة بالنشر المباشر'} onClose={onClose} className="mkw-fullscreen mkw-strategy-link-modal mzp-workspace">
     <div className="mkw mkw-strategy-link mzp-link-workspace">
       <WorkAlert>{error}</WorkAlert><WorkAlert success>{message}</WorkAlert>
@@ -616,7 +655,8 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
       </div>
       {selected?<div className="mkw-campaign-current-choice"><PublishingPlatformIcon code={selected.platform}/><div><small>الحملة المختارة</small><strong>{selected.campaignName}</strong><small>{selected.platformName} · {selected.accountName} · <bdi dir="ltr">{selected.campaignId}</bdi></small></div><button type="button" className="secondary" onClick={()=>setCampaignListOpen(v=>!v)} aria-expanded={campaignListOpen}><CaretDown size={16}/>{campaignListOpen?'طي الحملات':'تغيير الحملة'}</button></div>:null}
       <p className="mkw-muted">{rows.length} حملة مطابقة · آخر المعرفات المحفوظة من المزامنة التلقائية، دون فلتر فترة التقارير.</p>
-      <div className="mkw-actions"><button type="button" className="secondary" disabled={loading||busy||!!refreshingKey||!!previewLoadingKey} onClick={()=>setReloadKey(n=>n+1)}><ArrowsClockwise size={17}/>إعادة قراءة المرجع الإعلاني</button></div>
+      <div className="mkw-actions"><button type="button" className="secondary" disabled={loading||busy||discovering||!!refreshingKey||!!previewLoadingKey} onClick={()=>void discoverCampaigns()}><ArrowsClockwise size={17}/>{discovering?'جاري قراءة الحملات من المنصات…':'إعادة قراءة المرجع الإعلاني'}</button></div>
+      {discoveryNote?<p className="mkw-muted">{discoveryNote}</p>:null}
       {!platformCodes.length?<WorkAlert>لا توجد منصة مدعومة ضمن المنشورات المحددة.</WorkAlert>:null}
       {loading ? <Empty>جاري قراءة مرجع النشر المباشر…</Empty> : campaignListOpen && <div className="mkw-strategy-link-list" role="radiogroup" aria-label="حملات النشر المباشر">
         {rows.slice(0,visibleCount).map(row => <label key={row.key} className={row.key === selectedKey ? 'is-checked' : ''}>
@@ -640,6 +680,10 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
         {activeDetails&&creativeSchemaReady&&!sharedAdsReady&&!adGroupsLoading?<WorkAlert>يلزم تحديث قاعدة بيانات التسويق إلى schema-28 للسماح بربط الإعلان بأكثر من منشور.</WorkAlert>:null}
         {!adGroupsLoading&&!adGroupsError&&!adGroups.length?<WorkAlert>لا توجد مجموعات إعلانية بمعرّفات موثقة لهذه الحملة؛ لن يتم حفظ ربط غير موثق.</WorkAlert>:null}
         {adGroupsWarnings.map((warning,index)=><small className="mkw-muted" key={`${warning}-${index}`}>{warning}</small>)}
+        {canSavePending&&!adGroupsLoading?<div className="mkw-actions mkw-pending-link-box">
+          <small className="mkw-muted">الحملة لسه مفيهاش مجموعات أو إعلانات عند المنصة. تقدر تربط المنشورات بالحملة مبدئيًا وتكمّل المجموعة والإعلان بعد ظهورهم.</small>
+          <button type="button" className="secondary" disabled={busy||loading||!pendingTargets.length} onClick={()=>void savePending()}>ربط مبدئي بالحملة ({pendingTargets.length} منشور)</button>
+        </div>:null}
         {!!adGroups.length&&<div className="mzp-ad-choose-grid">
           <div className="mzp-ad-groups"><div className="mkw-campaign-adgroups-grid">{adGroups.map(group=><button type="button" key={group.groupId}
             className={`mkw-campaign-adgroup-card ${bulkGroupId===group.groupId?'is-selected':''}`} disabled={busy||loading} onClick={()=>setBulkGroupId(group.groupId)}>

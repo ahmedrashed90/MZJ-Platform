@@ -915,6 +915,26 @@ export async function marketingStrategyCampaignCreativeLinksReady(sql = getSql()
   return strategyCampaignCreativeLinksReady;
 }
 
+/** schema-29: campaign-level («ربط مبدئي») links that still need their ad/creative. */
+export const MARKETING_WORKFLOW_CAMPAIGN_PENDING_CREATIVE_SQL = `begin;
+set local lock_timeout = '3s';
+set local statement_timeout = '12s';
+alter table marketing.strategy_campaign_links add column if not exists creative_pending boolean not null default false;
+create index if not exists strategy_campaign_links_pending_idx
+  on marketing.strategy_campaign_links(platform,account_id,campaign_id) where creative_pending;
+insert into marketing.workflow_migrations(code) values('schema-29') on conflict do nothing;
+commit;`;
+
+let strategyCampaignPendingCreativeReady = false;
+export async function marketingStrategyCampaignPendingCreativeReady(sql = getSql()) {
+  if (strategyCampaignPendingCreativeReady) return true;
+  const [row] = await sql<{ ready: boolean }[]>`select
+    exists(select 1 from information_schema.columns where table_schema='marketing' and table_name='strategy_campaign_links' and column_name='creative_pending')
+    and exists(select 1 from marketing.workflow_migrations where code='schema-29') as ready`;
+  strategyCampaignPendingCreativeReady = Boolean(row?.ready);
+  return strategyCampaignPendingCreativeReady;
+}
+
 /** Check the actual index and migration marker, not just the old columns.
  * No DDL in a normal publishing request. */
 export async function marketingStrategyCampaignSharedAdsReady(sql = getSql()) {

@@ -459,6 +459,26 @@ export async function googleAdsCampaignDetails(sql: Sql, query: { accountId: str
       costPerResult: conversions!==null&&conversions>0&&spend!==null?spend/conversions:null,
     };
   }).filter((item): item is NonNullable<typeof item> => Boolean(item));
+  // Performance Max has no ad groups or ads: its verified identity is the asset group, which acts as
+  // both the group and the creative. Nothing is guessed; the IDs come straight from Google Ads.
+  if (clean(parent.advertisingChannelType) === "PERFORMANCE_MAX") {
+    try {
+      const assetRead = await googleAdsSearch(accessToken, account.id,
+        `SELECT asset_group.id, asset_group.name, asset_group.status FROM asset_group WHERE campaign.id = ${campaignId} AND asset_group.status != 'REMOVED'`, account.loginId, CAMPAIGN_PAGES);
+      incomplete ||= assetRead.incomplete;
+      for (const row of assetRead.rows) {
+        const asset = object(row.assetGroup), id = clean(asset.id), name = clean(asset.name) || id;
+        if (!id) continue;
+        groups.set(id, { groupId: id, groupName: name, status: groupStatus(clean(asset.status)), adCount: 0 });
+        ads.push({
+          adId: id, name, groupId: id, groupName: name, status: groupStatus(clean(asset.status)), creativeId: id, kind: "unknown" as const,
+          thumbnailUrl: "", mediaUrls: [] as string[], videoUrl: "", adText: "", destinationUrl: "",
+          spend: null, impressions: null, clicks: null, ctr: null, leads: null, results: null, resultLabel: "تحويلات",
+          videoViews: null, interactions: null, costPerResult: null,
+        });
+      }
+    } catch { warnings.push("تعذر جلب مجموعات الأصول من Google؛ أعد التحديث."); }
+  }
   for (const ad of ads) { const group = groups.get(ad.groupId); if (group) group.adCount += 1; }
   if (!ads.length) warnings.push("هذه الحملة لا تحتوي على إعلانات ضمن مجموعات إعلانية (مثل Performance Max التي تعمل بمجموعات أصول).");
   if (incomplete) warnings.push("الحملة تحتوي على صفحات إضافية لم تُحمّل؛ المعروض جزء من الإعلانات.");

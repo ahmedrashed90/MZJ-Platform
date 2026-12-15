@@ -268,6 +268,8 @@ export function MarketingDashboardPage() {
             const visualStatus = planDisplayState(reviewStatus, readyLines, group.length);
             const readiness = Math.round(readyLines * 100 / group.length);
             const preparedLines = group.filter(isPublishContentPrepared).length;
+            const pendingCreativeLines = group.filter(line => line.strategy_campaign_link?.pendingCreative).length;
+            const pendingReadyLines = group.filter(line => line.strategy_campaign_link?.pendingCreative && line.strategy_campaign_link.catalogHasAds).length;
             const platforms = uniqueValues(group.map(line => line.platform_name));
             const kinds = uniqueValues(group.map(line => line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : line.post_type_name));
             const distinctProducts = new Set(group.map(line => line.product_id)).size;
@@ -346,6 +348,7 @@ export function MarketingDashboardPage() {
                 <button type="button" className="secondary" onClick={() => setTableId(id)}><CalendarBlank size={17}/>التقرير</button>
                 {!['publishing', 'published'].includes(reviewStatus) && ((query.data?.canReviewPlans && (['in_progress','submitted'].includes(reviewStatus) || group[0].kind === 'campaign')) || (group[0].created_by === query.data?.userId && ['in_progress','revision','submitted'].includes(reviewStatus))) && <button type="button" className="secondary" onClick={() => setParams({ plan: id })}><Eye size={17}/>{reviewStatus === 'revision' ? '\u0639\u0631\u0636 \u0637\u0644\u0628 \u0627\u0644\u062a\u0639\u062f\u064a\u0644' : query.data?.canReviewPlans ? '\u0645\u0631\u0627\u062c\u0639\u0629 \u0648\u0627\u0639\u062a\u0645\u0627\u062f' : '\u062a\u0641\u0627\u0635\u064a\u0644 \u0627\u0644\u062d\u0645\u0644\u0629 \u0623\u0648 \u0627\u0644\u0623\u062c\u0646\u062f\u0629'}</button>}
                 <button type="button" className="secondary" disabled={!query.data?.capabilities.prepare && !query.data?.canReviewPlans} onClick={() => openPreparation(group)}><Gear size={17}/>{W.prepare}</button>
+                {pendingCreativeLines > 0 && <button type="button" className={`mkw-complete-link-button${pendingReadyLines > 0 ? ' is-ready' : ''}`} title={pendingReadyLines > 0 ? 'ظهرت إعلانات للحملة؛ اختر المجموعة والإعلان' : 'منشورات مربوطة بالحملة وينقصها المجموعة والإعلان'} onClick={() => openPreparation(group)}><LinkSimple size={17}/>استكمال <strong>{pendingCreativeLines}</strong></button>}
               </div>
             </article>;
   };

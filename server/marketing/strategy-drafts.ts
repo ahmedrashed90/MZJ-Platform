@@ -17,7 +17,7 @@ import { finalCoverage, isWorkDate, supportsWorkMediaOn, workItemReadiness, type
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { canonicalPostTypeId, type PublishKind } from '../../shared/marketing-publish-kinds.js';
 import { classifyWorkPublicationTiming, saudiCalendarDay } from '../../shared/marketing-publication-timing.js';
-import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady, marketingStrategyCampaignSharedAdsReady } from '../_marketing-workflow-schema.js';
+import { marketingStrategyDraftsReady, marketingStrategyCampaignAdGroupLinksReady, marketingStrategyCampaignCreativeLinksReady, marketingStrategyCampaignSharedAdsReady, marketingStrategyCampaignPendingCreativeReady } from '../_marketing-workflow-schema.js';
 import type { getSql } from '../_db.js';
 
 type Sql = ReturnType<typeof getSql>;
@@ -802,7 +802,8 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
   const planId = id(body.planId);
   const lineIds = [...new Set(list(body.lineIds).map(id))];
   const platform = text(body.platform, 40).toLowerCase(), accountId = text(body.accountId, 180), campaignId = text(body.campaignId, 180);
-  const rawAssignments = list(body.lineAssignments).map(row => ({ lineId:id(row.lineId), adGroupId:text(row.adGroupId,180), adGroupName:text(row.adGroupName,300), adId:text(row.adId,180) }));
+  const pendingCreative = body.pendingCreative === true;
+  const rawAssignments = pendingCreative ? lineIds.map(lineId => ({ lineId, adGroupId:'', adGroupName:'', adId:'' })) : list(body.lineAssignments).map(row => ({ lineId:id(row.lineId), adGroupId:text(row.adGroupId,180), adGroupName:text(row.adGroupName,300), adId:text(row.adId,180) }));
   if (!lineIds.length || lineIds.length > 500 || !/^[a-z0-9_-]{2,40}$/.test(platform) || !accountId || !campaignId ||
       /[\u0000-\u001f]/.test(accountId + campaignId) || rawAssignments.length !== lineIds.length ||
       new Set(rawAssignments.map(row=>row.lineId)).size !== lineIds.length || lineIds.some(lineId=>!rawAssignments.some(row=>row.lineId===lineId))) throw new Error(W.invalid);
@@ -811,8 +812,10 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
   if (!(await marketingStrategyCampaignAdGroupLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-25 لتفعيل ربط مجموعات الإعلانات.');
   if (!(await marketingStrategyCampaignCreativeLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-26 لتفعيل ربط الكرييتيف بالمنشورات.');
   if (!(await marketingStrategyCampaignSharedAdsReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-28 للسماح بربط الإعلان بأكثر من منشور.');
-  const {verifyPublishCatalogAssignments,assertPublishCatalogLinePlatforms}=await import('../_publish-campaign-catalog.js');
-  const {campaignName,assignments:verifiedAssignments}=await verifyPublishCatalogAssignments(sql,platform,accountId,campaignId,rawAssignments);
+  const {verifyPublishCatalogAssignments,assertPublishCatalogLinePlatforms,verifyPendingCampaignLink}=await import('../_publish-campaign-catalog.js');
+  const pendingModule = await import('../_campaign-pending-link.js');
+  const pendingLink = pendingCreative ? (await pendingModule.requirePendingCreativeReady(sql), await verifyPendingCampaignLink(sql,platform,accountId,campaignId)) : null;
+  const {campaignName,assignments:verifiedAssignments}=pendingCreative ? {campaignName:pendingLink!.campaignName,assignments:[] as any[]} : await verifyPublishCatalogAssignments(sql,platform,accountId,campaignId,rawAssignments);
   const assignmentByLine=new Map(verifiedAssignments.map(row=>[row.lineId,row]));
   const today = saudiCalendarDay();
   return sql.begin(async tx => {
@@ -828,6 +831,11 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
     assertPublishCatalogLinePlatforms(platform,valid);
     const pendingIds = await strategyItemsPendingFiles(tx as unknown as Sql, (await tx<any[]>`select distinct product_id::text from marketing.work_plan_items where id=any(${lineIds}::uuid[])`).map(row => row.product_id));
     if (pendingIds.size) throw new Error('بعض المنشورات المختارة لم يُسلَّم منتجها النهائي بعد — لا يمكن ربطها بالنشر المباشر قبل التنفيذ والاعتماد');
+    if (pendingCreative) {
+      const saved=await pendingModule.savePendingCampaignLinks(tx,user,today,{platform,accountId,campaignId,campaignName},lineIds);
+      await tx`update marketing.work_plan_items set updated_at=now() where id=any(${saved}::uuid[])`;
+      return { ok: true, id: planId, linkedOn: today, excusedLineIds: [] as string[], pendingLineIds: saved, message: 'تم الربط المبدئي بالحملة؛ يلزم استكمال المجموعة والإعلان لاحقًا' };
+    }
     // Ad identity may be shared by multiple lines. Upsert only the selected
     // line IDs; other posts referencing the same ad are never touched.
     // The original first link date is intentionally preserved on conflict.
@@ -843,6 +851,7 @@ export async function linkStrategyCampaign(sql: Sql, user: SessionUser, body: Ro
           ad_group_id=excluded.ad_group_id,ad_group_name=excluded.ad_group_name,
           ad_id=excluded.ad_id,ad_name=excluded.ad_name,creative_id=excluded.creative_id,updated_at=now()`;
     }
+    if (await marketingStrategyCampaignPendingCreativeReady(sql)) await pendingModule.clearPendingFlag(tx,lineIds);
     const excusedLineIds=await recordCampaignLinkExceptions(tx,user,exceptionReason,planId,{platform,accountId,campaignId},lineIds,true);
     await tx`update marketing.work_plan_items set updated_at=now() where id=any(${lineIds}::uuid[])`;
     return { ok: true, id: planId, linkedOn: today, excusedLineIds, message: 'تم ربط الحملة بالنشر المباشر' };
@@ -871,6 +880,9 @@ export async function decorateStrategyPlanLines<T extends Row>(sql: Sql, rows: T
   const strategyPlanIds = new Set(drafts.map(row => row.work_plan_id));
   const pendingItems = await strategyItemsPendingFiles(sql, [...new Set(rows.filter(row => strategyPlanIds.has(String(row.plan_id))).map(row => String(row.product_id)))]);
   const fundingByLine = new Map(meta.map(row => [row.line_id, day(row.funding_on)]));
+  const pendingReady = await marketingStrategyCampaignPendingCreativeReady(sql);
+  const pendingIds = pendingReady ? new Set((await sql<{ line_id: string }[]>`select line_id::text from marketing.strategy_campaign_links where line_id=any(${lineIds}::uuid[]) and creative_pending`).map(row => row.line_id)) : new Set<string>();
+  const readyWithAds = pendingIds.size ? await (await import('../_publish-campaign-catalog.js')).pendingLinksWithAds(sql, [...pendingIds]) : new Set<string>();
   const linkByLine = new Map(links.map(row => [row.line_id, row]));
   const exceptions=await campaignLinkExceptions(sql,links.map(row=>row.line_id));
   const draftByPlan = new Map(drafts.map(row => [row.work_plan_id, row.id]));
@@ -882,15 +894,18 @@ export async function decorateStrategyPlanLines<T extends Row>(sql: Sql, rows: T
     if (row.kind !== 'campaign') return { ...row, strategy_draft_id: draftId, strategy_product_pending };
     const fundingOn = fundingByLine.get(String(row.id)) || null;
     const link = linkByLine.get(String(row.id)) || null;
-    const linkedOn = link ? day(link.linked_on) : null;
-    const publishedReady = Boolean(row.published_ready) || Boolean(link);
-    const timing=classifyWorkPublicationTiming(fundingOn || row.scheduled_on,Boolean(link),linkedOn,today);
+    // A «ربط مبدئي» (campaign only, creative pending) is not a completed link: the post is not published yet.
+    const pendingCreative = Boolean(link) && pendingIds.has(String(row.id));
+    const linkedOn = link && !pendingCreative ? day(link.linked_on) : null;
+    const publishedReady = Boolean(row.published_ready) || (Boolean(link) && !pendingCreative);
+    const timing=classifyWorkPublicationTiming(fundingOn || row.scheduled_on,Boolean(link) && !pendingCreative,linkedOn,today);
     const exceptionReason=timing==='late'?exceptions.get(String(row.id)):undefined;
     return { ...row, strategy_draft_id: draftId, strategy_product_pending, strategy_funding_on: fundingOn,
       strategy_campaign_link: link ? { platform: link.platform, accountId: link.account_id, campaignId: link.campaign_id,
-        campaignName: link.campaign_name, adGroupId: link.ad_group_id || null, adGroupName: link.ad_group_name || null, adId:link.ad_id||null, adName:link.ad_name||null, creativeId:link.creative_id||null, linkedOn } : null,
+        campaignName: link.campaign_name, adGroupId: link.ad_group_id || null, adGroupName: link.ad_group_name || null, adId:link.ad_id||null, adName:link.ad_name||null, creativeId:link.creative_id||null, linkedOn,
+        ...(pendingCreative ? { pendingCreative: true, catalogHasAds: readyWithAds.has(String(row.id)) } : {}) } : null,
       published_ready: publishedReady,
-      published_on: link ? linkedOn : row.published_on,
+      published_on: link && !pendingCreative ? linkedOn : row.published_on,
       publication_timing: exceptionReason ? 'excused' : timing, campaign_link_exception_reason:exceptionReason||null,
       status: row.review_status === 'publishing' && publishedReady ? 'published' : row.status };
   });

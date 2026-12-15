@@ -76,7 +76,7 @@ export function projectPublishCatalog(rows:CatalogRow[]){
   for(const ad of ads.values()){const group=groups.get(ad.groupId)!;group.adCount=(group.adCount||0)+1;ad.groupName=group.groupName||ad.groupName;}
   const warnings:string[]=[];
   if(conflicted)warnings.push('تم استبعاد المعرفات ذات الآباء المتعارضين من قائمة الربط.');
-  if(campaign?.objective==='PERFORMANCE_MAX')warnings.push('حملة Performance Max: مجموعات الأصول والإعلانات الديناميكية غير مدعومة في مرجع الربط الحالي.');
+  if(campaign?.objective==='PERFORMANCE_MAX'&&ads.size)warnings.push('حملة Performance Max: مجموعة الأصول هي المجموعة والكرييتيف معًا (لا توجد مجموعات إعلانية في هذا النوع).');
   if(!ads.size)warnings.push('لا توجد إعلانات موثقة في المرجع لهذه الحملة. راجع تحديث البيانات في النشر المباشر؛ لن يتم تخمين إعلان.');
   return {campaignName:campaign?.campaign_name||'',groups:[...groups.values()].map(g=>({...g,groupName:g.groupName||g.groupId})),ads:[...ads.values()],warnings};
 }
@@ -93,6 +93,22 @@ export async function readPublishCampaign(sql:Sql,platform:unknown,accountId:unk
   if(!rows.length)throw new Error('الحملة غير موجودة في مرجع النشر المباشر. حدّث بيانات المنصة أولًا.');
   const data=projectPublishCatalog(rows);
   return {...identity,...data,campaignName:data.campaignName||identity.campaignId};
+}
+/** «ربط مبدئي»: allowed only while the platform source returns NO verified ad for the campaign.
+ * Once ads exist the post must be linked to a real group and ad (never guessed). */
+export async function verifyPendingCampaignLink(sql:Sql,platform:unknown,accountId:unknown,campaignId:unknown){
+  const data=await readPublishCampaign(sql,platform,accountId,campaignId);
+  if(data.ads.length)throw new Error('لهذه الحملة إعلانات موثقة الآن؛ اختر المجموعة والإعلان الصحيح بدل الربط المبدئي.');
+  return {platform:data.platform,accountId:data.accountId,campaignId:data.campaignId,campaignName:data.campaignName};
+}
+/** Pending links whose campaign now has verified ads in the catalog: ready to be completed by the owner. */
+export async function pendingLinksWithAds(sql:Sql,lineIds:string[]){
+  if(!lineIds.length)return new Set<string>();
+  const rows=await sql<{line_id:string}[]>`select l.line_id::text from marketing.strategy_campaign_links l
+    where l.line_id=any(${lineIds}::uuid[]) and l.creative_pending
+      and exists(select 1 from marketing.ad_tracking_catalog c where c.provider=l.platform and c.account_id=l.account_id
+        and c.campaign_id=l.campaign_id and c.ad_id<>'')`;
+  return new Set(rows.map(row=>row.line_id));
 }
 export async function publishCatalogDetails(sql:Sql,platform:unknown,accountId:unknown,campaignId:unknown):Promise<PublishCatalogDetails>{
   const data=await readPublishCampaign(sql,platform,accountId,campaignId);

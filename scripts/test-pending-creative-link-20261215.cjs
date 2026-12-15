@@ -1,0 +1,13 @@
+const fs=require('fs'),assert=require('assert');
+const r=p=>fs.readFileSync(p,'utf8');
+const sd=r('server/marketing/strategy-drafts.ts'),wf=r('server/marketing/workflow.ts'),pl=r('server/_campaign-pending-link.js'.replace('.js','.ts'));
+assert(/creative_pending/.test(r('database/marketing-campaign-link-pending-creative-20261215.sql')),'migration adds column');
+assert(/pendingCreative/.test(sd)&&/pendingCreative/.test(wf),'both link paths support pending mode');
+assert(/where marketing\.strategy_campaign_links\.ad_id is null/.test(pl),'complete links are never downgraded');
+assert(/Boolean\(link\) && !pendingCreative/.test(sd),'pending link is not a completed link in strategy lines');
+assert(/published_ready: !pendingCreative/.test(wf),'pending link does not mark native line published');
+assert(/ads\.length\)throw/.test(r('server/_publish-campaign-catalog.ts')),'pending link refused when ads exist');
+assert(/mkw-complete-link-button/.test(r('src/marketing/pages/MarketingDashboardPage.tsx')),'dashboard استكمال button');
+assert(/watchPendingCreativeLinks/.test(r('server/agent/_agent-alerts.ts')),'manager watches pending links');
+assert(/creative_pending','false'\)<>'true'/.test(wf),'funding tracking ignores pending links');
+console.log('pending creative link test ok');

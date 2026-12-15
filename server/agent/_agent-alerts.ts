@@ -1,4 +1,5 @@
 import { watchTaskDraft } from "./_agent-taskdraft-watch.js";
+import { watchPendingCreativeLinks } from "./_agent-pending-links.js";
 import { watchPlatformFit } from "./_agent-platformfit-run.js";
 import { runWeeklyLearning } from "./_agent-learning.js";
 import { watchCaptions } from "./_agent-captions.js";
@@ -94,7 +95,9 @@ export async function runAgentAlerts(now = new Date()) {
   try { captions = await watchCaptions(day); created += captions.created.length; } catch (error) { console.warn("Caption watch failed", error instanceof Error ? error.message : error); }
   let fixes: Awaited<ReturnType<typeof watchPublishFixes>> | null = null;
   try { fixes = await watchPublishFixes(day); created += fixes.created; } catch (error) { console.warn("Publish fix watch failed", error instanceof Error ? error.message : error); }
+  let pendingLinks: { created: number } | null = null;
+  try { pendingLinks = await watchPendingCreativeLinks(day); created += pendingLinks.created; } catch (error) { console.warn("Pending link watch failed", error instanceof Error ? error.message : error); }
   let learning: Awaited<ReturnType<typeof runWeeklyLearning>> | null = null;
   try { learning = await runWeeklyLearning(now); created += learning.created; } catch (error) { console.warn("Weekly learning failed", error instanceof Error ? error.message : error); }
-  return { skipped: null, created, draft, fit, captions, fixes, learning };
+  return { skipped: null, created, draft, fit, captions, fixes, pendingLinks, learning };
 }

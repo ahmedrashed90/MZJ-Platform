@@ -1,0 +1,10 @@
+const fs=require('fs'),assert=require('assert');
+const w=fs.readFileSync('src/marketing/workflow/StrategyDrafts.tsx','utf8');
+const g=fs.readFileSync('server/_direct-google-ads.ts','utf8');
+const c=fs.readFileSync('server/_publish-campaign-catalog.ts','utf8');
+assert(/FROM asset_group WHERE campaign\.id/.test(g),'PMax asset groups must be read');
+assert(/PERFORMANCE_MAX/.test(g)&&/adId: id, name, groupId: id/.test(g),'asset group acts as group and creative');
+assert(/ads\.size\)warnings\.push\('حملة Performance Max/.test(c),'PMax warning only when it has asset groups');
+assert(/async function discoverCampaigns/.test(w)&&/forceRefresh:true/.test(w),'wizard discovers campaigns from platforms');
+assert(/autoLoadedKeys/.test(w)&&/void loadPreviews\(\)/.test(w),'wizard auto-loads details for campaigns without ads');
+console.log('campaign link wizard test ok');
