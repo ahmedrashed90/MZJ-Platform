@@ -40,7 +40,7 @@ async function testIncrementalLinkButton(){
  render();assert(button().props.disabled);await flush();render();find(n=>n.type==='input'&&n.props.type==='radio').props.onChange();render();await flush();render();
  assert(!checkbox('old'),'linked posts are collapsed by default');
  find(n=>n.type==='button'&&text(n).startsWith('عرض المنشورات المرتبطة')).props.onClick();render();
- assert(!checkbox('old').props.checked);assert(checkbox('legacy').props.checked);assert(checkbox('new16').props.checked);assert(button().props.disabled,'no valid assignments: explicit disabled state, not a silent save failure');
+ assert(!checkbox('old').props.checked);assert(!checkbox('legacy').props.checked&&!checkbox('new16').props.checked,'nothing is pre-selected');for(const id of ['legacy',...Array.from({length:16},(_,i)=>`new${i+1}`)]){checkbox(id).props.onChange({target:{checked:true}});render();}assert(checkbox('legacy').props.checked);assert(checkbox('new16').props.checked);assert(button().props.disabled,'no valid assignments: explicit disabled state, not a silent save failure');
  button().props.onClick();await flush();render();assert.equal(posts.length,0,'no invalid submission');
  select('new1','G1','A1');select('new2','G1','A2');select('new3','G1','A2');select('new4','G1','OLD');select('new16','G2','A3');
  assert(!button().props.disabled);assert.match(text(button()),/ربط 5 منشور/);button().props.onClick();await flush();render();

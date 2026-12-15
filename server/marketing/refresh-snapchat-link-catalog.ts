@@ -1,7 +1,7 @@
 import type { getSql } from '../_db.js';
 import { publishCatalogDetails, publishCatalogIdentity } from '../_publish-campaign-catalog.js';
 import { snapchatAdsCampaignDetails } from '../_direct-snapchat.js';
-import { windsorCampaignLinkCatalog, windsorDirectCatalog90, windsorDirectEnabled } from '../_direct-windsor-snapchat.js';
+import { windsorCampaignLinkCatalog, windsorDirectCampaignDetails, windsorDirectCatalog90, windsorDirectEnabled } from '../_direct-windsor-snapchat.js';
 import { catalogHierarchy, type AccountCatalog } from '../_ad-catalog-normalize.js';
 import { excludeConflictingWideParents } from '../_ad-tracking-auto-sync.js';
 import { syncTrackingCatalog } from '../_forward-ad-tracking.js';
@@ -43,6 +43,14 @@ export async function refreshSnapchatLinkCatalog(sql:Sql,accountInput:unknown,ca
       add('Snapchat Ads API',nativeCatalog);
       if(native.incomplete)issues.push('بعض صفحات إعلانات Snapchat Ads لم تعد كاملة.');
     }catch{issues.push('القراءة المباشرة من Snapchat Ads غير متاحة لهذا الحساب؛ تحقق من صلاحية Ads API.');}
+  }
+  // A running campaign may already have a group while its ads are not exposed yet. The same read the
+  // Direct Publish page uses returns that group, so the link wizard can show it instead of «no groups».
+  if(windsorDirectEnabled()&&!before.groups.length&&!catalogs.some(c=>c.items.some(item=>item.groups.length))){
+    try{
+      const seen=await windsorDirectCampaignDetails({accountId,campaignId,datePreset:'last_90d',fresh:true,knownCampaign:before.campaignName?{name:before.campaignName}:undefined});
+      if(seen.groups.length)await syncTrackingCatalog(sql,'snapchat',accountId,campaignId,seen,seen.campaignName||before.campaignName,seen.objective,true);
+    }catch{issues.push('تعذر قراءة مجموعات الحملة من Windsor.ai.');}
   }
   const items=catalogs.flatMap(c=>c.items);
   if(items.length){

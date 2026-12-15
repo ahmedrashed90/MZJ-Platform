@@ -18,3 +18,8 @@ console.log('complete button opens wizard ok');
 assert(/counted\(line\)/.test(fs.readFileSync('src/marketing/workflow/publishingDaySummary.ts','utf8')),'provisional links keep on-time status');
 assert(/classifyWorkPublicationTiming\(fundingOn \|\| row\.scheduled_on,Boolean\(link\),linkedOn,today\)/.test(sd),'timing uses first link day');
 console.log('pending keeps timing ok');
+assert(/setLineIds\(\[\]\);\n\s*\}/.test(w),'no post preselected');
+assert(/lineAssignments:pendingTargets\.map/.test(w),'pending link carries chosen group');
+assert(/groupNames/.test(fs.readFileSync('server/_publish-campaign-catalog.ts','utf8'))&&/ad_group_id=excluded\.ad_group_id/.test(fs.readFileSync('server/_campaign-pending-link.ts','utf8')),'group-level pending link verified and saved');
+assert(/windsorDirectCampaignDetails/.test(fs.readFileSync('server/marketing/refresh-snapchat-link-catalog.ts','utf8')),'refresh discovers groups without ads');
+console.log('group-level pending ok');

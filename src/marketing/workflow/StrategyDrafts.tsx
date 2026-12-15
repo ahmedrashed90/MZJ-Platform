@@ -513,7 +513,8 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     setExceptTiming(false);setExceptionReason('');
     const platformLines=row?lines.filter(line=>adapterFor(line)===row.platform):[];
     setShowLinked(platformLines.length>0&&platformLines.every(isLinked));
-    setLineIds(platformLines.filter(line=>!isLinked(line)&&!line.strategy_product_pending).map(line=>line.id));
+    // Nothing is pre-selected: several campaigns can start on the same day, so the owner ticks the posts of this one.
+    setLineIds([]);
   }
   // «استكمال»: open straight on the campaign these posts were provisionally linked to.
   useEffect(()=>{
@@ -634,11 +635,11 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
   const pendingTargets=lineIds.filter(id=>{const line=lines.find(item=>item.id===id);return !!line&&!line.strategy_product_pending&&!isLinked(line);});
   async function savePending(){
     if(!selected||!activeDetails||!pendingTargets.length||busy||loading)return;
-    if(!window.confirm(`ربط ${pendingTargets.length} منشور بالحملة «${selected.campaignName}» ربطًا مبدئيًا؟ سيظهر زر «استكمال» حتى تختار المجموعة والإعلان.`))return;
+    if(!window.confirm(`ربط ${pendingTargets.length} منشور بالحملة «${selected.campaignName}» ربطًا مبدئيًا؟ سيظهر زر «استكمال» حتى يتوفر الإعلان.`))return;
     setBusy(true);setError('');setMessage('');
     try{
       const action=lines[0]?.strategy_draft_id?'strategy_link_campaign':'save_prep_campaign_link';
-      const result=await workPost<{ok:boolean;pendingLineIds?:string[]}>(action,{planId:lines[0].plan_id,lineIds:pendingTargets,pendingCreative:true,platform:selected.platform,accountId:selected.accountId,campaignId:selected.campaignId});
+      const result=await workPost<{ok:boolean;pendingLineIds?:string[]}>(action,{planId:lines[0].plan_id,lineIds:pendingTargets,pendingCreative:true,lineAssignments:pendingTargets.map(lineId=>({lineId,adGroupId:adGroups.some(group=>group.groupId===groupByLine[lineId])?groupByLine[lineId]:''})),platform:selected.platform,accountId:selected.accountId,campaignId:selected.campaignId});
       const saved=new Set(result?.pendingLineIds||pendingTargets);
       setLineIds(current=>current.filter(id=>!saved.has(id)));
       setMessage(`تم الربط المبدئي لـ ${saved.size} منشور بالحملة. سيظهر زر «استكمال» لاختيار المجموعة والإعلان عند توفرهما.`);
@@ -685,10 +686,10 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
         {activeDetails&&!adGroupsSchemaReady&&!adGroupsLoading?<WorkAlert>يلزم تحديث قاعدة بيانات التسويق إلى schema-25 من لوحة الإدارة قبل حفظ ربط المجموعات الإعلانية.</WorkAlert>:null}
         {activeDetails&&!creativeSchemaReady&&!adGroupsLoading?<WorkAlert>يلزم تحديث قاعدة بيانات التسويق إلى schema-26 قبل حفظ ربط الكرييتيف بالبوست.</WorkAlert>:null}
         {activeDetails&&creativeSchemaReady&&!sharedAdsReady&&!adGroupsLoading?<WorkAlert>يلزم تحديث قاعدة بيانات التسويق إلى schema-28 للسماح بربط الإعلان بأكثر من منشور.</WorkAlert>:null}
-        {!adGroupsLoading&&!adGroupsError&&!adGroups.length?<WorkAlert>لا توجد مجموعات إعلانية بمعرّفات موثقة لهذه الحملة؛ لن يتم حفظ ربط غير موثق.</WorkAlert>:null}
+        {!adGroupsLoading&&!adGroupsError&&!adGroups.length&&!canSavePending?<WorkAlert>لا توجد مجموعات إعلانية بمعرّفات موثقة لهذه الحملة؛ لن يتم حفظ ربط غير موثق.</WorkAlert>:null}
         {adGroupsWarnings.map((warning,index)=><small className="mkw-muted" key={`${warning}-${index}`}>{warning}</small>)}
         {canSavePending&&!adGroupsLoading?<div className="mkw-actions mkw-pending-link-box">
-          <small className="mkw-muted">الحملة لسه مفيهاش مجموعات أو إعلانات عند المنصة. تقدر تربط المنشورات بالحملة مبدئيًا وتكمّل المجموعة والإعلان بعد ظهورهم.</small>
+          <small className="mkw-muted">الحملة لسه ما رجعش لها إعلان من المصدر{adGroups.length?' (المجموعة ظاهرة)':''}. علّم المنشورات اللي تخص الحملة دي{adGroups.length?'، واختر مجموعة لكل منشور،':''} واربطها مبدئيًا، والإعلان يتكمل من «استكمال» لما يظهر.</small>
           <button type="button" className="secondary" disabled={busy||loading||!pendingTargets.length} onClick={()=>void savePending()}>ربط مبدئي بالحملة ({pendingTargets.length} منشور)</button>
         </div>:null}
         {!!adGroups.length&&<div className="mzp-ad-choose-grid">

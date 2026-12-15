@@ -96,10 +96,13 @@ export async function readPublishCampaign(sql:Sql,platform:unknown,accountId:unk
 }
 /** «ربط مبدئي»: allowed only while the platform source returns NO verified ad for the campaign.
  * Once ads exist the post must be linked to a real group and ad (never guessed). */
-export async function verifyPendingCampaignLink(sql:Sql,platform:unknown,accountId:unknown,campaignId:unknown){
+export async function verifyPendingCampaignLink(sql:Sql,platform:unknown,accountId:unknown,campaignId:unknown,groupIds:string[]=[]){
   const data=await readPublishCampaign(sql,platform,accountId,campaignId);
   if(data.ads.length)throw new Error('لهذه الحملة إعلانات موثقة الآن؛ اختر المجموعة والإعلان الصحيح بدل الربط المبدئي.');
-  return {platform:data.platform,accountId:data.accountId,campaignId:data.campaignId,campaignName:data.campaignName};
+  // A group may be linked provisionally only when the verified catalog returned it for this exact campaign.
+  const groups=new Map(data.groups.map(group=>[group.groupId,group.groupName||group.groupId]));
+  for(const groupId of groupIds)if(groupId&&!groups.has(groupId))throw new Error('المجموعة المختارة لا تتبع هذه الحملة في مرجع النشر المباشر.');
+  return {platform:data.platform,accountId:data.accountId,campaignId:data.campaignId,campaignName:data.campaignName,groupNames:groups};
 }
 /** Pending links whose campaign now has verified ads in the catalog: ready to be completed by the owner. */
 export async function pendingLinksWithAds(sql:Sql,lineIds:string[]){

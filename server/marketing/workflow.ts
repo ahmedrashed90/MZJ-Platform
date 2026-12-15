@@ -2059,7 +2059,8 @@ async function savePrepCampaignLink(sql: Sql, user: SessionUser, body: Row) {
   const accountId = text(body.accountId, 180);
   const campaignId = text(body.campaignId, 180);
   const pendingCreative = body.pendingCreative === true;
-  const rawAssignments = pendingCreative ? lineIds.map(lineId => ({ lineId, adGroupId:'', adGroupName:'', adId:'' })) : list(body.lineAssignments).map(row => ({ lineId:id(row.lineId), adGroupId:text(row.adGroupId,180), adGroupName:text(row.adGroupName,300), adId:text(row.adId,180) }));
+  const pendingGroupFor = (lineId:string) => text(list(body.lineAssignments).find(row => id(row.lineId) === lineId)?.adGroupId,180);
+  const rawAssignments = pendingCreative ? lineIds.map(lineId => ({ lineId, adGroupId:pendingGroupFor(lineId), adGroupName:'', adId:'' })) : list(body.lineAssignments).map(row => ({ lineId:id(row.lineId), adGroupId:text(row.adGroupId,180), adGroupName:text(row.adGroupName,300), adId:text(row.adId,180) }));
   if (!lineIds.length || lineIds.length > 500 || !platform || !accountId || !campaignId ||
       /[\u0000-\u001f]/.test(accountId + campaignId) || rawAssignments.length !== lineIds.length ||
       new Set(rawAssignments.map(row=>row.lineId)).size !== lineIds.length || lineIds.some(lineId=>!rawAssignments.some(row=>row.lineId===lineId))) throw new Error(W.invalid);
@@ -2069,7 +2070,7 @@ async function savePrepCampaignLink(sql: Sql, user: SessionUser, body: Row) {
   if (!(await marketingStrategyCampaignCreativeLinksReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-26 لتفعيل ربط الكرييتيف بالمنشورات.');
   if (!(await marketingStrategyCampaignSharedAdsReady(sql))) throw new Error('حدّث قاعدة بيانات التسويق إلى schema-28 للسماح بربط الإعلان بأكثر من منشور.');
   const {verifyPublishCatalogAssignments,assertPublishCatalogLinePlatforms,verifyPendingCampaignLink}=await import('../_publish-campaign-catalog.js');
-  const pendingLink = pendingCreative ? (await (await import('../_campaign-pending-link.js')).requirePendingCreativeReady(sql), await verifyPendingCampaignLink(sql,platform,accountId,campaignId)) : null;
+  const pendingLink = pendingCreative ? (await (await import('../_campaign-pending-link.js')).requirePendingCreativeReady(sql), await verifyPendingCampaignLink(sql,platform,accountId,campaignId,rawAssignments.map(row=>row.adGroupId))) : null;
   const {campaignName,assignments:verifiedAssignments}=pendingCreative ? {campaignName:pendingLink!.campaignName,assignments:[] as any[]} : await verifyPublishCatalogAssignments(sql,platform,accountId,campaignId,rawAssignments);
   const assignmentByLine=new Map(verifiedAssignments.map(row=>[row.lineId,row]));
   const today = saudiCalendarDay();
@@ -2087,7 +2088,7 @@ async function savePrepCampaignLink(sql: Sql, user: SessionUser, body: Row) {
     assertPublishCatalogLinePlatforms(platform,valid);
     if (pendingCreative) {
       const {savePendingCampaignLinks}=await import('../_campaign-pending-link.js');
-      const saved=await savePendingCampaignLinks(tx,user,today,{platform,accountId,campaignId,campaignName},lineIds);
+      const saved=await savePendingCampaignLinks(tx,user,today,{platform,accountId,campaignId,campaignName},lineIds,new Map(rawAssignments.filter(row=>row.adGroupId).map(row=>[row.lineId,{id:row.adGroupId,name:pendingLink!.groupNames.get(row.adGroupId)||row.adGroupId}])));
       await tx`update marketing.work_plan_items set updated_at=now() where id=any(${saved}::uuid[])`;
       return { ok: true, excusedLineIds: [] as string[], pendingLineIds: saved, message: 'تم الربط المبدئي بالحملة؛ يلزم استكمال المجموعة والإعلان لاحقًا' };
     }
