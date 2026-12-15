@@ -27,5 +27,9 @@ try {
   const sse = 'event: message\ndata: {"jsonrpc":"2.0","id":4,"result":{"ok":1}}\n\n';
   assert.equal(m.parseMcpBody(sse, 'text/event-stream', 4).result.ok, 1);
   assert.equal(m.firstAccountId({ data: [{ id: '18ce55h9pw0', name: 'MZJ', timezone: 'Asia/Riyadh' }] }), '18ce55h9pw0');
+  // promoted post names: visible tweet text from oEmbed html (tags, entities and breaks removed, shortened)
+  assert.equal(m.oembedText('<blockquote class="twitter-tweet"><p lang="ar" dir="rtl">تبي تعرف كم بيكون قسط سيارتك؟ 🚘<br><br>احسبها &amp; تواصل <a href="https://t.co/x">mzjcars.com</a></p>&mdash; MZJ</blockquote>', 200), 'تبي تعرف كم بيكون قسط سيارتك؟ 🚘 احسبها & تواصل mzjcars.com');
+  assert.equal(m.oembedText('<p>' + 'ا'.repeat(100) + '</p>', 10), 'ا'.repeat(10) + '…');
+  assert.equal(m.oembedText('no paragraph'), '');
   console.log('x ads direct stats ok');
 } finally { fs.rmSync(out, { force: true }); }

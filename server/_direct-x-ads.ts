@@ -365,6 +365,35 @@ export async function xAdsOverview(sql: Sql, query: Query) {
   };
 }
 
+const tweetTextCache = new Map<string, { at: number; text: string }>();
+/** Pure: the visible text of an X oEmbed `html` value (first paragraph, tags and entities removed, shortened). */
+export function oembedText(html: unknown, max = 70): string {
+  const match = /<p[^>]*>([\s\S]*?)<\/p>/i.exec(String(html || ""));
+  if (!match) return "";
+  const text = match[1].replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, " ")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max).trim()}…` : text;
+}
+/** Promoted posts carry only a tweet id; X's public oEmbed gives the visible text so the post can be recognised.
+ * Best effort and read-only: a failure keeps the id-based name. */
+async function tweetTexts(tweetIds: string[]) {
+  const result = new Map<string, string>();
+  const wanted = [...new Set(tweetIds.filter((id) => /^\d{5,25}$/.test(id)))].slice(0, 40);
+  await pool(wanted, async (id) => {
+    const cached = tweetTextCache.get(id);
+    if (cached && Date.now() - cached.at < 6 * 3600_000) { if (cached.text) result.set(id, cached.text); return; }
+    try {
+      const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 4000);
+      const response = await fetch(`https://publish.twitter.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(`https://x.com/i/status/${id}`)}`, { signal: controller.signal }).finally(() => clearTimeout(timer));
+      const text = response.ok ? oembedText(((await response.json()) as any)?.html) : "";
+      tweetTextCache.set(id, { at: Date.now(), text });
+      if (text) result.set(id, text);
+    } catch { /* keep the id-based name */ }
+  });
+  return result;
+}
+
 async function campaignHierarchy(session: McpSession, accountId: string, campaignId: string) {
   const [campaign, lineItems] = await Promise.all([
     callReadTool(session, "get_campaign", { account_id: accountId, campaign_id: campaignId }).then((payload) => object(object(payload).data)),
@@ -374,10 +403,12 @@ async function campaignHierarchy(session: McpSession, accountId: string, campaig
   const posts = groups.length
     ? (await listAll(session, "list_promoted_posts", { account_id: accountId, line_item_ids: groups.map((group) => group.groupId).join(",") })).filter((post) => !post?.deleted && safeId(post?.id))
     : [];
+  const texts = await tweetTexts(posts.map((post) => clean(post.tweet_id)));
   const ads = posts.map((post) => {
     const group = groups.find((item) => item.groupId === clean(post.line_item_id));
     const tweet = clean(post.tweet_id);
-    return { adId: clean(post.id), name: tweet ? `منشور ممول ${tweet}` : `إعلان ${clean(post.id)}`, groupId: group?.groupId || clean(post.line_item_id), groupName: group?.groupName || "", creativeId: clean(post.id), status: clean(post.approval_status) };
+    const text = texts.get(tweet);
+    return { adId: clean(post.id), name: text ? `${text} · ${tweet.slice(-6)}` : tweet ? `منشور ممول ${tweet}` : `إعلان ${clean(post.id)}`, groupId: group?.groupId || clean(post.line_item_id), groupName: group?.groupName || "", creativeId: clean(post.id), status: clean(post.approval_status) };
   });
   return { campaign, groups, ads };
 }
@@ -426,10 +457,12 @@ const CATALOG_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 /** Refresh at most every two hours; a failure keeps the last saved identities. */
 export async function ensureXAdsCatalog(sql: Sql): Promise<boolean> {
   try {
-    const [state] = await sql<{ ready: boolean; age: number | null }[]>`select to_regclass('marketing.ad_tracking_catalog') is not null as ready,
-      (select extract(epoch from now() - max(refreshed_at)) * 1000 from marketing.ad_tracking_catalog where provider='x') as age`;
+    const [state] = await sql<{ ready: boolean; age: number | null; unnamed: boolean }[]>`select to_regclass('marketing.ad_tracking_catalog') is not null as ready,
+      (select extract(epoch from now() - max(refreshed_at)) * 1000 from marketing.ad_tracking_catalog where provider='x') as age,
+      exists(select 1 from marketing.ad_tracking_catalog where provider='x' and ad_id<>'' and ad_name like 'منشور ممول%') as unnamed`;
     if (!state?.ready) return true;
-    if (state.age !== null && Number(state.age) < CATALOG_MAX_AGE_MS) return true;
+    // Fresh for two hours; ads still named only by id are retried after ten minutes so their text can be filled in.
+    if (state.age !== null && Number(state.age) < (state.unnamed ? 10 * 60 * 1000 : CATALOG_MAX_AGE_MS)) return true;
     await syncXAdsCatalog(sql);
     return true;
   } catch { return false; /* the caller may use the Windsor backup; the saved identities are kept */ }
