@@ -132,7 +132,7 @@ export function PlanDetail({ id, onClose, onChanged, onOpenDraft }: { id: string
     if (ok) { setNote(''); setNoteType(''); }
   }
   const submissionReviewNote = query.data?.history.find(entry => entry.action === 'submitted' && String(entry.note || '').trim())?.note || '';
-  const approvedProducts = productsQuery.data?.rows || [], meta = metaQuery.data;
+  const approvedProducts = (productsQuery.data?.rows || []).filter(product => !product.capture_product), meta = metaQuery.data;
   const approvedIds = new Set(approvedProducts.map(product => product.id));
   const products = [...approvedProducts, ...(strategyProductsQuery.data?.rows || []).filter(product => !approvedIds.has(product.id))];
   const productGroups = productChoiceGroups(products);

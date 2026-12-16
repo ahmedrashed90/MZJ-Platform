@@ -39,7 +39,7 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
         select i.id::text as id,coalesce(nullif(btrim(i.idea_name),''),left(i.idea,90),'فكرة بدون اسم') as name,
           t.task_no as "taskNo",i.media_kind as "mediaKind"
         from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id
-        where i.status='approved' and t.is_deleted=false and
+        where i.status='approved' and i.delivery_mode='files' and t.is_deleted=false and
           (${term}='' or i.idea_name ilike ${phrase} or i.idea ilike ${phrase} or t.task_no ilike ${phrase})
         order by i.updated_at desc,i.id desc limit 40`;
       return res.status(200).json({ok:true,ideas:rows});
@@ -102,7 +102,7 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
     const [idea]=await sql<Array<{id:string;name:string}>>`
       select i.id::text as id,coalesce(nullif(btrim(i.idea_name),''),left(i.idea,90),'فكرة بدون اسم') as name
       from marketing.work_items i join marketing.work_tasks t on t.id=i.task_id
-      where i.id=${itemId}::uuid and i.status='approved' and t.is_deleted=false limit 1`;
+      where i.id=${itemId}::uuid and i.status='approved' and i.delivery_mode='files' and t.is_deleted=false limit 1`;
     if(!idea)return res.status(422).json({ok:false,error:'الفكرة لم تعد معتمدة أو لم تعد موجودة'});
     try{
       await sql.begin(async tx=>{

@@ -59,7 +59,7 @@ export type WorkTask = {
   /** Permission-scoped executor names, ideas and requirement dates for dashboard keyword search. */
   assignee_names?: string[]; search_ideas?: string[]; search_briefs?: string[]; due_dates?: string[];
 };
-export type WorkProduct = WorkItem & { task_no: string; task_name: string; released_at: string; statement: string; idea_code?: string; manual_product?: boolean;
+export type WorkProduct = WorkItem & { task_no: string; task_name: string; released_at: string; statement: string; idea_code?: string; manual_product?: boolean; capture_product?: boolean;
   /** Earliest planned publication date in a linked active agenda (read-only). */
   publish_on?: string | null;
   /** Strategy flow: category and draft/plan code (رقم الطلب) when the product came from a strategy draft. */
@@ -278,7 +278,8 @@ export function fallbackWorkPublishFiles(
  * use these same milestones.
  */
 export function workItemReadiness(item: Pick<WorkItem, 'status' | 'formats' | 'files'> & Partial<Pick<WorkItem, 'media_kind' | 'format_reviews' | 'delivery_mode' | 'capture_url'>>): number {
-  if (item.delivery_mode === 'drive_link') return item.capture_url ? 100 : 0;
+  // Photographer requirement: the Drive link is the delivery (50%), and the reviewer's approval completes it (100%).
+  if (item.delivery_mode === 'drive_link') return item.status === 'approved' || item.status === 'rejected' ? 100 : item.capture_url ? 50 : 0;
   // Rejection closes the requirement without producing an approved product.
   // Retain its denominator and record the terminal decision as 100% readiness.
   if (item.status === 'rejected') return 100;
@@ -311,7 +312,7 @@ export function workReviewableFormats(
 }
 
 export function workReadiness(items: Array<Pick<WorkItem, 'status' | 'formats' | 'files'> & Partial<Pick<WorkItem, 'media_kind' | 'format_reviews' | 'delivery_mode' | 'capture_url'>>>) {
-  const total = items.filter(item => item.delivery_mode !== 'drive_link').length;
+  const total = items.length;
   let approved = 0;
   let resolved = 0;
   let readinessPoints = 0;
@@ -320,7 +321,7 @@ export function workReadiness(items: Array<Pick<WorkItem, 'status' | 'formats' |
     readinessPoints += itemPercent;
     if (itemPercent === 100) {
       resolved += 1;
-      if (item.delivery_mode !== 'drive_link' && item.status !== 'rejected') approved += 1;
+      if (item.status !== 'rejected') approved += 1;
     }
   }
   const requirementCount = items.length;

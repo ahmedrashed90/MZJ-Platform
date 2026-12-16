@@ -213,14 +213,15 @@ export function TaskDetail({ id, onClose, onChanged, onlyItems, searchAssigneeNa
                 <button type="button" className="mkw-requirement-review-toggle" aria-expanded={opened} onClick={() => setOpenedRequirementId(opened ? '' : item.id)}>
                   <span className="mkw-item-number">{index + 1}</span>
                   <span className="mkw-requirement-review-identify"><strong>{W.required} {index + 1}: {item.idea_name} </strong><small>{W.assignee}: {item.assignee_name} · {item.delivery_mode === 'drive_link' ? 'التصوير' : item.media_kind === 'video' ? W.video : W.image}</small><small className="mkw-requirement-due-on"><Clock size={14} aria-hidden="true" /> {item.due_on ? <>تاريخ تسليم المطلوب: <time dateTime={item.due_on} dir="ltr">{requirementDueLabel(item.due_on)}</time></> : <strong>بدون تاريخ تسليم</strong>}</small></span>
-                  {item.delivery_mode === 'drive_link' && item.capture_submitted_at ?
-                    <span className={`mkw-capture-timing ${item.delivery_status === 'late' ? 'is-late' : 'is-on-time'}`}>{item.delivery_status === 'late' ? 'تأخر في التصوير' : 'التصوير في الموعد'}</span> : <Status value={item.status}/>}
+                  <Status value={item.status}/>
                   {approved > 0 && <span className="mkw-requirement-reviewed"><CheckCircle size={18} weight="fill"/>{approved} / {item.formats.length} مقاس معتمد</span>}
                   {pending > 0 && <span className="mkw-requirement-waiting">{pending} قيد المراجعة</span>}
                   {item.status === 'submitted' && item.latest_review_event?.action === 'revision_declined' && <span className="mkw-requirement-waiting">المنفذ رفض التعديل · بانتظار قرار المراجع</span>}
                   <span className="mkw-requirement-review-label">{opened ? 'إغلاق' : 'فتح المطلوب'}<CaretDown size={16}/></span>
                 </button>
                 <div className="mkw-requirement-rating-strip">
+                  {item.delivery_mode === 'drive_link' && /^https:\/\/(drive|docs)\.google\.com\//i.test(item.capture_url || '') &&
+                    <a className="mkw-capture-link-inline" href={item.capture_url || undefined} target="_blank" rel="noopener noreferrer">فتح ملفات التصوير (Google Drive)</a>}
                   {item.rating ? <div className="mkw-requirement-rating-result"><strong>تقييم المنفذ</strong>
                     <strong dir="ltr">{Number(item.rating.percentage).toLocaleString('ar-SA-u-nu-latn',{maximumFractionDigits:2})}%</strong>
                     <span className={`mkw-rating-level is-${workRatingLevel(Number(item.rating.percentage)).css}`}>{workRatingLevel(Number(item.rating.percentage)).label}</span>
@@ -232,7 +233,7 @@ export function TaskDetail({ id, onClose, onChanged, onlyItems, searchAssigneeNa
                   {!gradeReady && canRate && <span className="mkw-rating-gate">التقييم متاح بعد اعتماد المنتج 100% أو رفض المطلوب</span>}
                 </div>
                 <div className="mkw-requirement-item-readiness"><Readiness value={workItemReadiness(item)} /></div>
-                {opened && item.delivery_mode === 'drive_link' && <CaptureItemEditor key={`${item.id}:${item.version}`} item={item} capabilities={query.data!.capabilities} refresh={refresh} />}
+                {opened && item.delivery_mode === 'drive_link' && <CaptureItemEditor key={`${item.id}:${item.version}`} item={item} capabilities={query.data!.capabilities} categories={settings.data?.categories || []} refresh={refresh} />}
                 {opened && item.delivery_mode !== 'drive_link' && <ItemEditor key={`${item.id}:${item.version}`} item={item} number={index + 1} capabilities={query.data!.capabilities}
                   formatOptions={query.data!.formatOptions || []} canRate={query.data!.canRate} settings={settings.data} refresh={refresh}
                   onBriefSaved={() => setSavedBriefItemId(item.id)} onBriefChanged={() => setSavedBriefItemId('')} />}
@@ -341,7 +342,7 @@ function CreativeBriefDownload({item}: {item: WorkItem}) {
 }
 
 /** Photography is a delivery link, not a publishable final file. */
-function CaptureItemEditor({ item, capabilities, refresh }: { item: WorkItem; capabilities: WorkCapabilities; refresh: () => Promise<void> }) {
+function CaptureItemEditor({ item, capabilities, categories, refresh }: { item: WorkItem; capabilities: WorkCapabilities; categories: Array<{ id: string; name: string }>; refresh: () => Promise<void> }) {
   const { user } = useAuth();
   const own = user?.id === item.assigned_to;
   const canEditIdea = item.status !== 'rejected' && (capabilities.editTask ||
@@ -365,8 +366,25 @@ function CaptureItemEditor({ item, capabilities, refresh }: { item: WorkItem; ca
   }
   const savedUrl = item.capture_url || '';
   const safeUrl = /^https:\/\/(drive|docs)\.google\.com\//i.test(savedUrl) ? savedUrl : '';
+  const revisionNotes = [...(item.review_notes || [])].sort((x, y) => (x.revision_number || 0) - (y.revision_number || 0));
+  const canResubmit = own && item.status === 'revision' && Boolean(savedUrl);
+  const canReviewLink = capabilities.review && item.status === 'submitted' && Boolean(safeUrl);
+  const canAskRevision = canReviewLink && revisionNotes.length < 3;
+  const [noteType, setNoteType] = useState(''), [note, setNote] = useState(''), [revising, setRevising] = useState(false);
+  async function decide(decision: 'approve' | 'revise' | 'reject') {
+    if (busy) return;
+    if (decision === 'revise' && (!note.trim() || !noteType)) { setError('اختر نوع الملاحظة واكتب التفاصيل'); return; }
+    if (decision === 'reject' && !window.confirm(W.rejectedConfirm)) return;
+    setBusy(true); setError('');
+    try {
+      await workPost('review', { itemId: item.id, version: item.version, decision,
+        note: decision === 'revise' ? note : '', categoryId: decision === 'revise' ? noteType : undefined });
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : 'تعذر حفظ القرار'); }
+    finally { setBusy(false); }
+  }
   async function submit() {
-    if (!own || savedUrl || busy) return;
+    if (!own || (savedUrl && !canResubmit) || busy) return;
     setBusy(true); setError('');
     try {
       await workPost('submit_capture_link', {itemId:item.id,version:item.version,url:url.trim()});
@@ -415,16 +433,39 @@ function CaptureItemEditor({ item, capabilities, refresh }: { item: WorkItem; ca
     </div>
     <ItemInquiry item={item} own={own} canAnswer={capabilities.review} refresh={refresh}/>
     <section className="mkw-capture-link-section"><h4>رابط ملفات التصوير — Google Drive</h4>
-      {safeUrl ? <><a href={safeUrl} target="_blank" rel="noopener noreferrer">فتح ملفات التصوير على Google Drive</a>
-          <small>تم تسليم الرابط بتاريخ {showDate(item.capture_submitted_at,true)}</small>
-          <strong className={`mkw-capture-timing ${item.delivery_status === 'late' ? 'is-late' : 'is-on-time'}`}>
-            {item.delivery_status === 'late' ? 'تأخر في التصوير' : 'التصوير في الموعد'}</strong></> :
-        own && item.status !== 'inquiry' ? <div className="mkw-capture-link-form"><p>ارفع ملفات التصوير على Google Drive ثم ضع رابط المشاركة هنا. يُحفظ وقت أول تسليم ولا يمكن تغييره بعد الحفظ.</p>
+      {safeUrl && <><a href={safeUrl} target="_blank" rel="noopener noreferrer">فتح ملفات التصوير على Google Drive</a>
+          <small>تم تسليم الرابط بتاريخ {showDate(item.capture_submitted_at,true)}</small></>}
+      {canResubmit || (!safeUrl && own && item.status !== 'inquiry') ? <div className="mkw-capture-link-form"><p>{canResubmit ? 'طلب المراجع تعديلًا على ملفات التصوير. عدّل الملفات على Google Drive ثم أرسل رابط المشاركة من جديد.' : 'ارفع ملفات التصوير على Google Drive ثم ضع رابط المشاركة هنا، ثم يراجعه المراجع مثل باقي المطلوبات.'}</p>
           <input type="url" dir="ltr" aria-label="رابط ملفات التصوير" value={url} placeholder="https://drive.google.com/drive/folders/..." disabled={busy}
             onChange={event => setUrl(event.target.value)} maxLength={1500}/>
           <button type="button" className="primary" disabled={busy || !url.trim()} onClick={() => void submit()}>
-            {busy ? 'جارٍ حفظ رابط التصوير' : 'حفظ رابط التصوير وتسجيل التسليم'}</button></div> :
-        <p className="mkw-muted">بانتظار المصور لرفع ملفات التصوير ومشاركة الرابط.</p>}
+            {busy ? 'جارٍ حفظ رابط التصوير' : canResubmit ? 'إرسال الرابط المعدّل للمراجعة' : 'حفظ رابط التصوير وإرساله للمراجعة'}</button></div>
+        : !safeUrl && <p className="mkw-muted">بانتظار المصور لرفع ملفات التصوير ومشاركة الرابط.</p>}
+    </section>
+    <section className="mkw-note-management">
+      <div className="mkw-section-title"><h4>ملاحظات المراجعة</h4>
+        <span className="mkw-revision-limit">التعديلات المسجلة: {revisionNotes.length} / 3</span></div>
+      {revisionNotes.length > 0 ? <div className="mkw-review-revision-records">{revisionNotes.map((entry, index) =>
+        <article key={entry.id} className="mkw-review-revision-record">
+          <header><strong>التعديل {entry.revision_number || index + 1}</strong><span>{entry.category_name || W.reviewNote}</span></header>
+          <ReviewNoteDocument text={entry.note}/>
+          <footer>{entry.author_name} · {showDate(entry.created_at, true)}</footer>
+        </article>)}</div> : <span className="mkw-muted">لا توجد تعديلات محفوظة لهذا المطلوب.</span>}
+      {canReviewLink && !revising && <div className="mkw-actions">
+        <button type="button" className="primary" disabled={busy} onClick={() => void decide('approve')}>اعتماد 100%</button>
+        {canAskRevision && <button type="button" className="secondary" disabled={busy} onClick={() => { setRevising(true); setError(''); }}>+ إضافة تعديل</button>}
+        <button type="button" className="secondary danger" disabled={busy} onClick={() => void decide('reject')}>رفض المطلوب</button>
+      </div>}
+      {canReviewLink && revising && <div className="mkw-review-controls">
+        <div className="mkw-note-fields"><Field label="نوع التعديل"><select value={noteType} disabled={busy} onChange={event => setNoteType(event.target.value)}>
+          <option value="">اختر النوع</option>{categories.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+          <Field label={`ملاحظات التعديل ${revisionNotes.length + 1}`}><textarea rows={5} dir="rtl" aria-label="تفاصيل ملاحظة التعديل" value={note} disabled={busy} maxLength={10000}
+            placeholder="اكتب التعديل المطلوب. بعد الحفظ لا يمكن تغيير الملاحظة أو حذفها." onChange={event => setNote(event.target.value)}/></Field></div>
+        <div className="mkw-actions">
+          <button type="button" className="primary" disabled={busy || !noteType || !note.trim()} onClick={() => void decide('revise')}>حفظ التعديل {revisionNotes.length + 1} نهائيًا</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => { setRevising(false); setNote(''); setNoteType(''); }}>إلغاء قبل الحفظ</button>
+        </div>
+      </div>}
     </section>
   </article>;
 }

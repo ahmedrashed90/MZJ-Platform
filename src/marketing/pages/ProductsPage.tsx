@@ -68,7 +68,10 @@ export function ProductsPage() {
             <td className="mkw-table-title"><ProductReference title={product.task_name} details={product}/>{!product.manual_product && <MediaLabel kind={product.media_kind} />}</td>
             <td>{product.idea_name}{product.idea_code && <small className="mkw-muted" style={{display:'block'}}>كود الفكرة: <span dir="ltr">{product.idea_code}</span></small>}</td>
             <td>{product.manual_product ? '—' : product.assignee_name || '—'}</td>
-            <td><ProductViewButton id={product.id} /></td>
+            <td>{product.capture_product
+              ? (/^https:\/\/(drive|docs)\.google\.com\//i.test(product.capture_url || '')
+                  ? <a className="mkw-capture-product-link" href={product.capture_url || undefined} target="_blank" rel="noopener noreferrer">فتح ملفات التصوير</a> : '—')
+              : <ProductViewButton id={product.id} />}</td>
           </tr>;
         })}</tbody>
       </table>

@@ -184,7 +184,7 @@ function PlanComposer({ kind, initialProduct, meta }: { kind: 'agenda' | 'campai
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const dateLabel = kind === 'agenda' ? W.publishDate : 'تاريخ نشر المحتوى';
   const label = kind === 'agenda' ? W.agenda : W.campaign;
-  const approvedProducts = productsQuery.data?.rows || [];
+  const approvedProducts = (productsQuery.data?.rows || []).filter(product => !product.capture_product);
   const approvedIds = new Set(approvedProducts.map(product => product.id));
   const products = [...approvedProducts, ...(strategyProductsQuery.data?.rows || []).filter(product => !approvedIds.has(product.id))];
   // Publishing formats come from marketing platform settings, and the selected

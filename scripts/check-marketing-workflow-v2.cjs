@@ -44,17 +44,20 @@ const planCalendarStub = (user, from, to) => step('select distinct p.id::text as
 const identitySql=scriptedSql([]);
 
 // 2026-11-11: photography links are required handoffs, not publishable products.
-test('Photographer and editor deadlines contribute separately to readiness without doubling product count',()=>{
+test('Photographer requirement counts like any other executor: link = 50%, approval = 100%',()=>{
  const photo={...item,id:uid(55),delivery_mode:'drive_link',assigned_to:uid(3),status:'in_progress',files:[],capture_url:null};
  const edit={...item,status:'in_progress',files:[]};
  assert.equal(domain.workItemReadiness(photo),0);
- assert.deepEqual(domain.workReadiness([photo,edit]),{total:1,approved:0,percent:0,complete:false});
+ assert.deepEqual(domain.workReadiness([photo,edit]),{total:2,approved:0,percent:0,complete:false});
  const captured={...photo,capture_url:'https://drive.google.com/drive/folders/example',status:'submitted'};
- assert.equal(domain.workItemReadiness(captured),100);
- assert.deepEqual(domain.workReadiness([captured,edit]),{total:1,approved:0,percent:50,complete:false});
+ assert.equal(domain.workItemReadiness(captured),50);
+ assert.equal(domain.workItemReadiness({...captured,status:'approved'}),100);
+ assert.equal(domain.workItemReadiness({...captured,status:'rejected'}),100);
+ assert.equal(domain.workReadiness([captured,edit]).total,2);
+ assert.equal(domain.workReadiness([captured,edit]).complete,false);
+ const approvedCapture={...captured,status:'approved'};
  const approved={...edit,status:'approved',files:[file]};
- assert.deepEqual(domain.workReadiness([captured,approved]),{total:1,approved:1,percent:100,complete:true});
- assert.deepEqual(domain.workReadiness([captured]),{total:0,approved:0,percent:100,complete:true});
+ assert.deepEqual(domain.workReadiness([approvedCapture,approved]),{total:2,approved:2,percent:100,complete:true});
 });
 test('A photographer can submit one immutable Drive link and never create a publishable product',async()=>{
  const photo={...item,id:uid(56),delivery_mode:'drive_link',capture_url:null,capture_submitted_at:null,
@@ -64,11 +67,11 @@ test('A photographer can submit one immutable Drive link and never create a publ
    itemRead([photo]),taskLock(),itemLock([photo]),
    step('update marketing.work_items set capture_url',[],(values,query)=>{
      assert.equal(values[0],'https://drive.google.com/drive/folders/abc');
-     assert.match(query,/capture_submitted_at=now\(\)/);
+     assert.match(query,/capture_submitted_at=coalesce\(capture_submitted_at,now\(\)\)/);
      assert.match(query,/status='submitted'/);
    }),
    step('insert into marketing.work_history',[],values=>assert.equal(values[2],'capture_link_submitted')),
-   ...recalc([captured],'completed')
+   ...recalc([captured],'active')
  ]);
  const result=await api.submitCaptureLink(db,{itemId:photo.id,version:1,url:captured.capture_url},worker);
  assert.equal(result.ok,true);db.assertDone();

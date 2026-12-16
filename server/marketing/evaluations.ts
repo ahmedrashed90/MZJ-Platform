@@ -115,10 +115,11 @@ export async function saveItemRating(sql: Sql, user: SessionUser, body: Row, ite
   return sql.begin(async tx => {
     await tx`set local lock_timeout = '3s'`;
     await tx`set local statement_timeout = '15s'`;
-    const [locked] = await tx<any[]>`select id,assigned_to,status,formats from marketing.work_items where id=${item.id}::uuid for update`;
+    const [locked] = await tx<any[]>`select id,assigned_to,status,formats,delivery_mode from marketing.work_items where id=${item.id}::uuid for update`;
     if (!locked) throw new Error('المطلوب غير موجود');
     if (locked.status !== 'approved' && locked.status !== 'rejected') throw new Error('تقييم المنفذ متاح بعد اعتماد المنتج 100% أو رفضه.');
-    if (locked.status === 'approved') {
+    // A photographer requirement has no sizes: its approval is the reviewer's decision on the Drive link.
+    if (locked.status === 'approved' && locked.delivery_mode !== 'drive_link') {
       const configuredFormatIds = Array.isArray(locked.formats)
         ? locked.formats.map((format: { id?: unknown }) => String(format?.id || '')) : [];
       const [approval] = await tx<any[]>`select 1 from marketing.work_format_reviews
@@ -173,6 +174,7 @@ export async function ratingsReport(sql: Sql, user: SessionUser, query: Row) {
   const rows = await sql<any[]>`
     with all_ratings as (
       select r.item_id,r.assignee_id,r.percentage,r.scores,r.created_at,r.updated_at,
+        coalesce(i.due_on,(r.created_at at time zone 'Asia/Riyadh')::date) as requested_on,
         i.idea_name,t.name as task_name,t.task_no,r.rated_by,
         case when i.status='rejected' then 'rejected' else 'approved' end as outcome
       from marketing.work_item_ratings r
@@ -181,20 +183,23 @@ export async function ratingsReport(sql: Sql, user: SessionUser, query: Row) {
       union all
       select r.item_id,r.assigned_to as assignee_id,r.percentage,coalesce(r.scores,'[]'::jsonb) as scores,
         coalesce(r.rated_at,r.rejected_at) as created_at,
-        coalesce(r.rated_at,r.rejected_at) as updated_at,r.idea_name,
+        coalesce(r.rated_at,r.rejected_at) as updated_at,
+        coalesce((select i2.due_on from marketing.work_items i2 where i2.id=r.item_id),(coalesce(r.rated_at,r.rejected_at) at time zone 'Asia/Riyadh')::date) as requested_on,
+        r.idea_name,
         t.name as task_name,t.task_no,r.rated_by,'rejected'::text as outcome
       from marketing.work_rejected_items r
       join marketing.work_tasks t on t.id=r.task_id and t.is_deleted=false
       where r.percentage is not null
     )
     select r.item_id::text,r.assignee_id::text,coalesce(u.full_name,'منفذ سابق') as assignee_name,
-      r.percentage::float8,r.scores,r.created_at,r.updated_at,
+      r.percentage::float8,r.scores,r.created_at,r.updated_at,r.requested_on::text as requested_on,
       r.idea_name,r.task_name,r.task_no,r.outcome,rv.full_name as reviewer_name
     from all_ratings r
     left join core.users u on u.id=r.assignee_id
     left join core.users rv on rv.id=r.rated_by
-    where (r.created_at at time zone 'Asia/Riyadh')::date >= ${from}::date
-      and (r.created_at at time zone 'Asia/Riyadh')::date <= ${to}::date
+    -- The period is the date the requirement was requested for (its due date), not when it was delivered or rated.
+    where r.requested_on >= ${from}::date
+      and r.requested_on <= ${to}::date
       and (${showAll} or r.assignee_id=${user.id}::uuid)
       and (${person}::uuid is null or r.assignee_id=${person}::uuid)
     order by r.created_at desc,r.item_id`;

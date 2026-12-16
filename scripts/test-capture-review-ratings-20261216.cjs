@@ -1,0 +1,28 @@
+/** Photographer requirement follows the normal review flow; ratings use the requested date; «استكمال» counts only due posts. */
+const fs = require('fs'), assert = require('assert');
+const r = f => fs.readFileSync(f, 'utf8');
+const wf = r('server/marketing/workflow.ts'), sh = r('shared/marketing-workflow.ts'), ev = r('server/marketing/evaluations.ts');
+const td = r('src/marketing/workflow/TaskDetail.tsx'), rp = r('src/marketing/pages/MarketingRatingsPage.tsx');
+const pp = r('src/marketing/pages/ProductsPage.tsx'), db = r('src/marketing/pages/MarketingDashboardPage.tsx');
+// readiness: link = 50, approval = 100
+assert(/drive_link'\) return item\.status === 'approved' \|\| item\.status === 'rejected' \? 100 : item\.capture_url \? 50 : 0/.test(sh), 'capture link is 50% until approved');
+assert(/const total = items\.length;/.test(sh), 'capture requirements are counted like the others');
+// review + resubmission
+assert(/if \(locked\.delivery_mode === 'drive_link'\) \{[\s\S]*?captureLink: true/.test(wf), 'review works on capture items');
+assert(!/التصوير يُسلّم برابط ولا يخضع لمراجعة الملفات النهائية/.test(wf), 'capture items are no longer excluded from review');
+assert(/resubmission=item\.status==='revision'&&Boolean\(item\.capture_url\)/.test(wf) && /capture_submitted_at=coalesce\(capture_submitted_at,now\(\)\)/.test(wf), 'new link after a revision keeps the first delivery time');
+// products page only
+assert(/capture_product:isCaptureProduct\(row\)/.test(wf), 'capture product flagged');
+assert(/!product\.capture_product/.test(r('src/marketing/workflow/CreatePage.tsx')) && /!product\.capture_product/.test(r('src/marketing/workflow/PlanDetail.tsx')), 'not offered when creating an agenda/campaign');
+assert(/capture_product\s*\?/.test(pp), 'products page shows the Drive link');
+assert((r('server/campaign-ad-links.ts').match(/delivery_mode='files'/g) || []).length === 2, 'ad links never use capture items');
+// UI
+assert(!/التصوير في الموعد<\/span> : <Status/.test(td) && /<Status value=\{item\.status\}\/>/.test(td), 'standard status instead of capture timing');
+assert(/mkw-capture-link-inline/.test(td) && /decide\('approve'\)/.test(td) && /decide\('revise'\)/.test(td), 'link visible + review controls');
+// ratings
+assert(/delivery_mode !== 'drive_link'\) \{/.test(ev), 'rating allowed for approved capture items');
+assert(/r\.requested_on >= \$\{from\}::date/.test(ev) && /r\.requested_on <= \$\{to\}::date/.test(ev), 'ratings period uses the requested date');
+assert(/periodDay\(row\)\.slice\(0,7\)/.test(rp), 'ratings page groups by requested date');
+// استكمال
+assert(/catalogHasAds \|\| String\(line\.strategy_funding_on \|\| line\.scheduled_on/.test(db), 'استكمال counts due posts only');
+console.log('capture review / ratings date / استكمال checks passed');

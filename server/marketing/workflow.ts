@@ -1076,9 +1076,41 @@ async function reviewItem(sql: Sql, body: Row, user: SessionUser) {
     await tx`select id from marketing.work_tasks where id=${visible.task_id}::uuid for update`;
     const [locked] = await tx<any[]>`select * from marketing.work_items where id=${itemId}::uuid for update`;
     if (!locked || locked.version !== Number(body.version)) throw new Error(W.conflict);
-    if (locked.delivery_mode === 'drive_link') throw new Error('التصوير يُسلّم برابط ولا يخضع لمراجعة الملفات النهائية');
     if (locked.status === 'inquiry') throw new Error(INQUIRY_OPEN_MESSAGE + '؛ أجب عنه أولًا');
     if (locked.status === 'approved' || locked.status === 'rejected') throw new Error(W.immutable);
+    if (locked.delivery_mode === 'drive_link') {
+      // Photographer requirement: the Drive link is what the reviewer checks, with the same approve / revise / reject decisions.
+      if (decision !== 'reject' && !locked.capture_url) throw new Error('بانتظار رابط التصوير من المنفذ');
+      if (decision === 'revise' && locked.status !== 'submitted') throw new Error(W.immutable);
+      let revisionNumber = 0;
+      if (decision === 'revise') {
+        const [count] = await tx<any[]>`select coalesce(max(revision_number),0)::int as number,count(*)::int as count
+          from marketing.work_item_review_notes where item_id=${itemId}::uuid`;
+        revisionNumber = Math.max(Number(count?.number || 0), Number(count?.count || 0)) + 1;
+        if (revisionNumber > 3) throw new Error('تم استخدام التعديلات الثلاثة لهذا المطلوب؛ لا يمكن إضافة تعديل رابع');
+        if (categoryId) {
+          const [category] = await tx<any[]>`select id from marketing.work_review_categories where id=${categoryId}::uuid and is_active=true`;
+          if (!category) throw new Error('نوع الملاحظة غير موجود في الإعدادات');
+        }
+        await tx`insert into marketing.work_item_review_notes(item_id,category_id,note,created_by,revision_number)
+          values(${itemId}::uuid,${categoryId}::uuid,${note},${user.id}::uuid,${revisionNumber})`;
+      }
+      await history(tx, user, locked.task_id, itemId,
+        decision === 'approve' ? 'approved' : decision === 'revise' ? 'revision' : 'rejected', note,
+        { captureLink: true, categoryId, revisionNumber: decision === 'revise' ? revisionNumber : null });
+      const nextStatus = decision === 'approve' ? 'approved' : decision === 'revise' ? 'revision' : 'rejected';
+      const approvedNow = decision === 'approve';
+      await tx`update marketing.work_items set status=${nextStatus},
+        approved_at=case when ${approvedNow} then now() else null end,
+        approved_by=case when ${approvedNow} then ${user.id}::uuid else null end,
+        version=version+1,updated_at=now() where id=${itemId}::uuid`;
+      if (approvedNow) await tx`insert into marketing.work_action_progress(item_id,action_id,completed,completed_by)
+        select ${itemId}::uuid,id,true,${user.id}::uuid from marketing.assignment_actions
+        where department_id=${locked.department_id}::uuid and is_active=true and is_final_approval=true
+        on conflict(item_id,action_id) do update set completed=true,completed_by=excluded.completed_by,updated_at=now()`;
+      const readiness = await recalculateTask(tx, locked.task_id);
+      return { ok: true, taskId: locked.task_id, assigneeId: locked.assigned_to, readiness, message: W.saved };
+    }
     if (locked.status === 'revision' && decision === 'approve')
       throw new Error('يجب أن يقبل المنفذ التعديل أو يرفضه قبل اعتماد المنتج');
     const item = (await loadItems(tx, locked.task_id)).find(row => row.id === itemId);
@@ -1302,11 +1334,13 @@ async function submitCaptureLink(sql: Sql, body: Row, user: SessionUser) {
     await tx`select id from marketing.work_tasks where id=${visible.task_id}::uuid for update`;
     const [item]=await tx<any[]>`select * from marketing.work_items where id=${itemId}::uuid for update`;
     if(!item || item.version!==Number(body.version))throw new Error(W.conflict);
-    if(item.delivery_mode!=='drive_link'||item.capture_url||item.capture_submitted_at||item.status!=='in_progress')
+    // First delivery (in progress) or a new link after the reviewer asked for a revision. The first delivery time is kept.
+    const resubmission=item.status==='revision'&&Boolean(item.capture_url);
+    if(item.delivery_mode!=='drive_link'||!(item.status==='in_progress'&&!item.capture_url&&!item.capture_submitted_at||resubmission))
       throw new Error('تم تسجيل رابط التصوير بالفعل أو حالة المطلوب لا تسمح بالتسليم');
-    await tx`update marketing.work_items set capture_url=${raw},capture_submitted_at=now(),
+    await tx`update marketing.work_items set capture_url=${raw},capture_submitted_at=coalesce(capture_submitted_at,now()),
       submitted_at=now(),status='submitted',version=version+1,updated_at=now() where id=${itemId}::uuid`;
-    await history(tx,user,item.task_id,itemId,'capture_link_submitted','تم تسليم رابط التصوير',{url:raw});
+    await history(tx,user,item.task_id,itemId,resubmission?'capture_link_resubmitted':'capture_link_submitted',resubmission?'تم تسليم رابط تصوير معدّل':'تم تسليم رابط التصوير',{url:raw});
     await recalculateTask(tx,item.task_id);
     return {ok:true,taskId:String(item.task_id),owner:visible.created_by,url:raw,message:'تم تسجيل تسليم التصوير'};
   });
@@ -1666,7 +1700,10 @@ async function products(sql: Sql, user: SessionUser) {
     order by i.approved_at desc,i.created_at desc,i.id desc`;
   const identities=await strategyProductIdentities(sql,[...new Set(rows.map(row=>String(row.task_id)))]);
   // Strategy flow adds category + order code (رقم الطلب) for the product pickers only.
-  return decorateStrategyProducts(sql, rows.filter(row=>isManualKeywordsProduct(row.task_no) || finalCoverage(row as WorkItem)).map(row=>({...row,
+  // A photographer's approved requirement appears on the Products page with its Drive link; it is never offered when building an agenda or campaign.
+  const isCaptureProduct=(row:any)=>row.delivery_mode==='drive_link'&&Boolean(row.capture_url);
+  return decorateStrategyProducts(sql, rows.filter(row=>isManualKeywordsProduct(row.task_no) || isCaptureProduct(row) || finalCoverage(row as WorkItem)).map(row=>({...row,
+    capture_product:isCaptureProduct(row),
     manual_product:isManualKeywordsProduct(row.task_no),
     idea_code:identities.get(String(row.id))?.ideaCode||'',
     statement:isManualKeywordsProduct(row.task_no) ? MANUAL_KEYWORDS_NAME : `${row.task_name} - ${row.media_kind==='video'?W.video:W.image}`})));

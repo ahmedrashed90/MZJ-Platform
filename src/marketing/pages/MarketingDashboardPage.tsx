@@ -22,6 +22,7 @@ import { DashboardSearchResults } from '../components/DashboardSearchResults';
 import { StrategyCampaignLinkModal, StrategyLineCopyModal, StrategyDraftCard, StrategyDraftEditor, StrategyDraftReport, type StrategyDraft } from '../workflow/StrategyDrafts';
 import { planProductReadiness, type PlanProductsData } from '../workflow/StrategyProductsTable';
 import { isPublishContentPrepared, publishContentMissingLabel } from '../../../shared/marketing-publish-preparation';
+import { saudiCalendarDay } from '../../../shared/marketing-publication-timing';
 import type { WorkCapabilities, WorkPlanLine, WorkTask } from '../../../shared/marketing-workflow';
 import { campaignPreparationLines, campaignPreparationPlatform, hasCompleteCampaignLink } from '../../../shared/marketing-campaign-link-order';
 import { publishTypeFullLabel } from '../../../shared/marketing-publish-kinds';
@@ -268,7 +269,9 @@ export function MarketingDashboardPage() {
             const visualStatus = planDisplayState(reviewStatus, readyLines, group.length);
             const readiness = Math.round(readyLines * 100 / group.length);
             const preparedLines = group.filter(isPublishContentPrepared).length;
-            const pendingCreativeLines = group.filter(line => line.strategy_campaign_link?.pendingCreative).length;
+            // «استكمال» counts only what needs action now: posts whose due day has arrived, or whose ads already appeared for the campaign.
+            const pendingCreativeLines = group.filter(line => line.strategy_campaign_link?.pendingCreative &&
+              (line.strategy_campaign_link.catalogHasAds || String(line.strategy_funding_on || line.scheduled_on || '').slice(0, 10) <= saudiCalendarDay())).length;
             const pendingReadyLines = group.filter(line => line.strategy_campaign_link?.pendingCreative && line.strategy_campaign_link.catalogHasAds).length;
             const platforms = uniqueValues(group.map(line => line.platform_name));
             const kinds = uniqueValues(group.map(line => line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : line.post_type_name));
