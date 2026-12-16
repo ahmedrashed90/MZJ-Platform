@@ -39,4 +39,5 @@ assert(/type\.platform_code\)\)/.test(r('src/marketing/workflow/planComposer.ts'
 const cal = r('src/marketing/pages/ReceiptCalendarPage.tsx');
 assert(/is-all-done/.test(cal) && /is-open-work/.test(cal) && /\['approved', 'rejected'\]\.includes\(row\.status\)/.test(cal), 'calendar days are green when finished, red when open');
 assert(/\.mkw-calendar-day\.is-all-done/.test(r('src/marketing/workflow/workflow.css')) && /\.mkw-calendar-day\.is-open-work/.test(r('src/marketing/workflow/workflow.css')), 'calendar colors exist');
+assert(/is-finished' : 'is-unfinished'/.test(cal) && /\.mkw-task-card\.is-finished/.test(r('src/marketing/workflow/workflow.css')), 'requirement cards carry a light green/red edge');
 console.log('capture review / ratings date / استكمال checks passed');

@@ -111,7 +111,7 @@ export function ReceiptCalendarPage() {
         {selectedGroups.map(group => {
           const rating = ratingSummaries[group.taskId];
           return <section className="mkw-calendar-task-group" key={group.taskId}>
-            {group.items.map(item => <article className="mkw-task-card" key={item.id}>
+            {group.items.map(item => <article className={`mkw-task-card ${['approved', 'rejected'].includes(item.status) ? 'is-finished' : 'is-unfinished'}`} key={item.id}>
               <div className="mkw-section-title"><span className="mkw-code">{item.task_no}</span><Status value={item.status} /></div>
               <h3>{taskCategoryLabel(item.task_name)}</h3><strong>{item.idea_name}</strong>
               {item.assignee_name && <small className="mkw-muted">المنفذ: {item.assignee_name}</small>}

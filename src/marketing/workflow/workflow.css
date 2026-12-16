@@ -1500,3 +1500,7 @@ button.mkw-plan-approval-tag{cursor:pointer}button.mkw-plan-approval-tag:hover{b
 .mkw-calendar-day.is-open-work{background:#fdeaea;border-color:#d64545;color:#7f1d1d}
 .mkw-calendar-day.is-open-work small{background:#d64545;color:#fff}
 .mkw-calendar-day.is-all-done.selected,.mkw-calendar-day.is-open-work.selected{box-shadow:0 0 0 2px var(--brand)}
+
+/* Delivery calendar requirement cards: a light colored edge only (green finished, red unfinished) */
+.mkw-calendar-deliveries .mkw-task-card.is-finished{border-inline-start:5px solid #2e9e57;border-color:#cfe8d8;border-inline-start-color:#2e9e57}
+.mkw-calendar-deliveries .mkw-task-card.is-unfinished{border-inline-start:5px solid #d64545;border-color:#f1cccc;border-inline-start-color:#d64545}
