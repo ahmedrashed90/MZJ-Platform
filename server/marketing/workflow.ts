@@ -2967,7 +2967,7 @@ async function calendar(sql: Sql, user: SessionUser, request: VercelRequest) {
   // its other requirements have different due dates (e.g. 3 of 6 graded).
   const taskIds = [...new Set(rows.map(row => String(row.task_id)))];
   if (!taskIds.length) return { ok: true, rows, ratingSummaries: {}, planEvents };
-  const readinessItems = await sql<any[]>`select i.id::text as id,i.task_id::text as task_id,i.status,i.media_kind,i.formats,
+  const readinessItems = await sql<any[]>`select i.id::text as id,i.task_id::text as task_id,i.status,i.media_kind,i.formats,i.delivery_mode,i.capture_url,
     i.idea_name,coalesce(u.full_name,'') as assignee_name,
     (select rating.percentage::float8 from marketing.work_item_ratings rating where rating.item_id=i.id) as percentage,
     exists(select 1 from marketing.work_item_ratings rating where rating.item_id=i.id) as is_rated,

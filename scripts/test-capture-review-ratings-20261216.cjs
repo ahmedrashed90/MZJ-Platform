@@ -30,4 +30,5 @@ const sp = sd.slice(sd.indexOf('export async function strategyProducts('), sd.in
 assert(!/delivery_mode='files'/.test(sp), 'Products page (strategy tab) lists photographer requirements');
 const pl = sd.slice(sd.indexOf('export async function strategyPlanProducts('));
 assert(/delivery_mode='files'/.test(pl), 'agenda/campaign composer still lists editor requirements only');
+assert(/i\.formats,i\.delivery_mode,i\.capture_url,/.test(wf), 'delivery calendar reads capture items readiness');
 console.log('capture review / ratings date / استكمال checks passed');
