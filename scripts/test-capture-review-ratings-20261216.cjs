@@ -25,4 +25,9 @@ assert(/r\.requested_on >= \$\{from\}::date/.test(ev) && /r\.requested_on <= \$\
 assert(/periodDay\(row\)\.slice\(0,7\)/.test(rp), 'ratings page groups by requested date');
 // استكمال
 assert(/catalogHasAds \|\| String\(line\.strategy_funding_on \|\| line\.scheduled_on/.test(db), 'استكمال counts due posts only');
+const sd = r('server/marketing/strategy-drafts.ts');
+const sp = sd.slice(sd.indexOf('export async function strategyProducts('), sd.indexOf('export async function strategyProducts(') + 1500);
+assert(!/delivery_mode='files'/.test(sp), 'Products page (strategy tab) lists photographer requirements');
+const pl = sd.slice(sd.indexOf('export async function strategyPlanProducts('));
+assert(/delivery_mode='files'/.test(pl), 'agenda/campaign composer still lists editor requirements only');
 console.log('capture review / ratings date / استكمال checks passed');

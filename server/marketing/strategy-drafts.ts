@@ -379,7 +379,7 @@ export async function strategyProducts(sql: Sql, user: SessionUser, scope: { pro
     left join lateral (select numbered.requirement_number from (
       select candidate.id,row_number() over(order by candidate.sort_order,candidate.created_at,candidate.id)::int as requirement_number
       from marketing.work_items candidate where candidate.task_id=i.task_id) numbered where numbered.id=i.id) requirement on true
-    where t.is_deleted=false and i.delivery_mode='files' and i.status<>'rejected'
+    where t.is_deleted=false and i.status<>'rejected'
       and exists(select 1 from marketing.work_history h where h.task_id=t.id and h.action='strategy_assigned')
       and (${scope.productManager} or ${scope.manager} or i.assigned_to=${user.id}::uuid or t.created_by=${user.id}::uuid or cd.code=any(${scope.departments}::text[]))
     order by t.created_at desc,requirement.requirement_number`;
