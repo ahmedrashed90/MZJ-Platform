@@ -149,6 +149,11 @@ export function fundingReportPeriod(plan:{from:string;to:string},from:string,to:
 }
 /** Reporting eligibility only: campaign start as returned by Direct Publish, never the last sync date or title. */
 export const REPORT_CAMPAIGN_START='2026-11-01';
+/** The merge dialog's primary-campaign list starts with the December 2026 campaign; earlier ones are not offered. */
+export const REPORT_PRIMARY_PLAN_START='2026-12-01';
+export function primaryReportPlans<T extends {from:string;name:string}>(plans:T[]):T[]{
+  return plans.filter(p=>!p.from||p.from>=REPORT_PRIMARY_PLAN_START).sort((a,b)=>(a.from||'9999').localeCompare(b.from||'9999')||a.name.localeCompare(b.name));
+}
 export const REPORT_PROVIDERS=['meta','tiktok','snapchat','google','x','linkedin'] as const;
 export const REPORT_PROVIDER_NAMES:Record<string,string>={meta:'ميتا (فيسبوك وإنستجرام)',tiktok:'تيك توك',snapchat:'سناب شات',google:'جوجل (Google Ads / YouTube)',x:'X',linkedin:'LinkedIn'};
 export function reportStartDay(value:unknown):string {

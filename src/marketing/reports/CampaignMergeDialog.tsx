@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { MagnifyingGlass, X } from '@phosphor-icons/react';
 import { marketingFetch } from '../api';
-import { REPORT_PROVIDERS, validateReportMerge, type ApprovedReportPlan, type ReportMerge } from '../../../shared/marketing-unified-report';
+import { REPORT_PROVIDERS, primaryReportPlans, validateReportMerge, type ApprovedReportPlan, type ReportMerge } from '../../../shared/marketing-unified-report';
 import type { PublishCatalogCampaign } from '../../../shared/publish-campaign-catalog';
 
 export const REPORTS_API = '/api/marketing/unified-reports';
@@ -17,7 +17,10 @@ export function CampaignMergeDialog({catalog,plans,merges,existing,initialPlanId
   const occupied=new Set(merges.filter(m=>m.planId&&m.id!==current?.id).flatMap(m=>m.memberKeys));
   const available=catalog.filter(c=>!occupied.has(c.key));
   const legacy=merges.filter(m=>!m.planId);
-  const selectablePlans=plans.filter(p=>!merges.some(m=>m.planId===p.id)||p.id===primary);
+  // Campaigns already merged earlier (even in a saved legacy merge) are not offered again; they return only through «adopt» or if already ticked here.
+  const legacyTaken=new Set(legacy.flatMap(g=>g.memberKeys));
+  const visible=available.filter(c=>!legacyTaken.has(c.key)||members.includes(c.key));
+  const selectablePlans=primaryReportPlans(plans.filter(p=>!merges.some(m=>m.planId===p.id)||p.id===primary));
   function toggle(key:string){setError('');setMembers(old=>old.includes(key)?old.filter(k=>k!==key):[...old,key]);}
   function adopt(group:ReportMerge){setError('');setMembers(old=>group.memberKeys.every(k=>old.includes(k))?old.filter(k=>!group.memberKeys.includes(k)):[...new Set([...old,...group.memberKeys])]);}
   async function save(){setBusy(true);setError('');try{
@@ -31,7 +34,7 @@ export function CampaignMergeDialog({catalog,plans,merges,existing,initialPlanId
     {legacy.length>0&&<details className="mr-note"><summary>الدمجات السابقة المحفوظة ({legacy.length})</summary><p>اختر الدمج السابق كاملًا لنقل ارتباطاته إلى الحملة الأساسية دون إعادة ربط العملاء.</p><div className="mr-legacy-groups">{legacy.map(g=><button type="button" key={g.id} disabled={busy||!primary||g.memberKeys.some(k=>!available.some(c=>c.key===k))} aria-pressed={g.memberKeys.every(k=>members.includes(k))} onClick={()=>adopt(g)}>{g.name} · {g.memberKeys.length} حملة {g.memberKeys.every(k=>members.includes(k))?'✓':''}</button>)}</div></details>}
     <label className="mr-merge-search"><span><MagnifyingGlass size={15}/> بحث في الحملات الإعلانية</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="اسم الحملة أو الحساب"/></label>
     <div className="mr-provider-grid">{REPORT_PROVIDERS.map(provider=>{
-      const choices=available.filter(c=>c.platform===provider&&(`${c.campaignName} ${c.accountName}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())||members.includes(c.key)));
+      const choices=visible.filter(c=>c.platform===provider&&(`${c.campaignName} ${c.accountName}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())||members.includes(c.key)));
       return <section key={provider} className="mr-provider-field" data-platform={provider}><header><strong>{providerNames[provider]}</strong><small>{available.filter(c=>c.platform===provider&&members.includes(c.key)).length} محددة</small></header><div className="mr-merge-choices">{choices.length?choices.map(c=><label key={c.key} className="mr-merge-choice"><input type="checkbox" checked={members.includes(c.key)} disabled={busy||!primary} onChange={()=>toggle(c.key)}/><span><strong dir="auto">{campaignOptionName(c,available)}</strong><small dir="auto">{c.accountName}</small></span></label>):<p className="mr-dialog-hint">لا توجد حملات متاحة.</p>}</div></section>;
     })}</div>
     {members.some(k=>!available.some(c=>c.key===k))&&<p className="mr-alert">بعض الحملات السابقة غير متاحة في مرجع النشر المباشر. لن تُحذف تلقائيًا؛ استعد المزامنة أولًا.</p>}

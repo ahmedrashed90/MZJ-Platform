@@ -50,10 +50,10 @@ export async function listPublishCatalog(sql:Sql,filter:unknown){
     }
   }
   const uniqueDate=(map:Map<string,Set<string>>,key:string)=>{const dates=map.get(key);return dates?.size===1?[...dates][0]:'';};
-  const campaigns:PublishCatalogCampaign[]=rows.map(row=>({...(row.provider==='x'||row.provider==='linkedin'?{reportActivitySinceNovember:true}:{}),key:JSON.stringify([row.provider,row.account_id,row.campaign_id]),
+  const campaigns:PublishCatalogCampaign[]=rows.map(row=>({key:JSON.stringify([row.provider,row.account_id,row.campaign_id]),
     platform:row.provider,platformName:PUBLISH_CATALOG_LABELS[row.provider],accountId:row.account_id,
     accountName:accountNames.get(JSON.stringify([row.provider,row.account_id]))||row.account_id,
-    campaignId:row.campaign_id,campaignName:row.campaign_name||row.campaign_id,objective:row.objective,refreshedAt:row.refreshed_at,startDate:uniqueDate(campaignStarts,JSON.stringify([row.provider,row.account_id,row.campaign_id])),endDate:uniqueDate(campaignEnds,JSON.stringify([row.provider,row.account_id,row.campaign_id])),reportActivitySinceNovember:activity.has(JSON.stringify([row.provider,row.account_id,row.campaign_id]))}));
+    campaignId:row.campaign_id,campaignName:row.campaign_name||row.campaign_id,objective:row.objective,refreshedAt:row.refreshed_at,startDate:uniqueDate(campaignStarts,JSON.stringify([row.provider,row.account_id,row.campaign_id])),endDate:uniqueDate(campaignEnds,JSON.stringify([row.provider,row.account_id,row.campaign_id])),reportActivitySinceNovember:row.provider==='x'||row.provider==='linkedin'||activity.has(JSON.stringify([row.provider,row.account_id,row.campaign_id]))}));
   return {ok:true as const,rows:campaigns};
 }
 type CatalogRow={campaign_name:string;group_id:string;group_name:string;ad_id:string;ad_name:string;creative_id:string;objective:string;group_conflict:boolean;ad_conflict:boolean};

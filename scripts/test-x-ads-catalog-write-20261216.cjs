@@ -27,3 +27,22 @@ console.log('x ads catalog write + campaigns tab checks passed');
   assert(!new RegExp('^' + m[1] + '$').test('bad platform!'), 'invalid platform still rejected');
   console.log('platform code x accepted by campaign link save');
 }
+// X / LinkedIn campaigns must always be selectable in the report merge list: the later explicit key used to override the x/linkedin flag.
+{
+  const pc = fs.readFileSync('server/_publish-campaign-catalog.ts', 'utf8');
+  assert(/reportActivitySinceNovember:row\.provider==='x'\|\|row\.provider==='linkedin'\|\|activity\.has\(/.test(pc), 'x/linkedin always eligible for reports');
+  assert(!/\.\.\.\(row\.provider==='x'\|\|row\.provider==='linkedin'\?\{reportActivitySinceNovember:true\}:\{\}\)/.test(pc), 'no overridden spread left');
+  console.log('x/linkedin report eligibility checks passed');
+}
+{
+  const d = fs.readFileSync('src/marketing/reports/CampaignMergeDialog.tsx', 'utf8');
+  const sh = fs.readFileSync('shared/marketing-unified-report.ts', 'utf8');
+  assert(/selectablePlans=primaryReportPlans\(/.test(d), 'primary list uses December-onward filter');
+  assert(/REPORT_PRIMARY_PLAN_START='2026-12-01'/.test(sh) && /p\.from>=REPORT_PRIMARY_PLAN_START/.test(sh), 'primary plans start at December 2026');
+  console.log('primary campaign list starts at month 12');
+}
+{
+  const d = fs.readFileSync('src/marketing/reports/CampaignMergeDialog.tsx', 'utf8');
+  assert(/const visible=available\.filter\(c=>!legacyTaken\.has\(c\.key\)\|\|members\.includes\(c\.key\)\)/.test(d) && /const choices=visible\.filter/.test(d), 'already merged campaigns are not offered again');
+  console.log('merged campaigns hidden from the choices');
+}
