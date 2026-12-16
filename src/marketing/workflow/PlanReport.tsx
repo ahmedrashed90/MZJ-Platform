@@ -4,8 +4,8 @@ import { Empty, WorkAlert } from './components';
 import { showDate, useWorkQuery } from './api';
 import { PublicationTiming, planStatusName } from './PlanDetail';
 import { PlanExecutorDates } from './PlanExecutorDates';
+import { LifecycleTimeline, type LifecycleEntry } from './LifecycleTimeline';
 import { PlanStatusBadges, planDisplayState } from './PlanStatus';
-import { parseReviewNote } from '../../../shared/marketing-review-note-format';
 import { CampaignOverview, agendaPublicationSummary, agendaReportLinesByPlatform, campaignLinesByPlatform } from './campaignOverview';
 import { agendaPublicationRange, exportCampaignSummaryPdf, exportPlanSummaryPdf, inclusivePlanDays, planApprovalLabel } from './campaignPdfExport';
 import type { WorkPlanLine, WorkProduct } from '../../../shared/marketing-workflow';
@@ -25,7 +25,7 @@ type ReportPlan = {
 type ReportHistory = {
   action: string; note: string; actor_name: string; created_at: string; category_name: string;
 };
-type ReportData = { plan: ReportPlan; lines: WorkPlanLine[]; history: ReportHistory[]; platforms?: Array<{ name: string; code?: string }> };
+type ReportData = { plan: ReportPlan; lines: WorkPlanLine[]; history: ReportHistory[]; platforms?: Array<{ name: string; code?: string }>; timeline?: LifecycleEntry[] };
 
 /** Publication report for an approved agenda or campaign. The plan report is
  * read-only except for the separately permission-gated agenda idea-date editor. */
@@ -134,14 +134,8 @@ export function PlanReport({ id, onClose, onChanged }: { id: string; onClose: ()
         </section>}
         <div className="mkw-plan-progress"><span>جاهزية النشر: {plan.readiness}% · {published} من {lines.length} روابط نشر</span><progress max={100} value={plan.readiness}/></div>
         {plan.review_status === 'revision' && !!plan.review_note && <section className="mkw-plan-review-note"><strong>مطلوب تعديل</strong><p>{plan.review_note}</p></section>}
-        {!!query.data?.history.length && <details className="mkw-plan-history"><summary>سجل المراجعات والملاحظات السابقة ({query.data.history.length})</summary>
-          {query.data.history.map((entry, index) => <article key={index}>
-            <strong>{planStatusName(entry.action === 'approved' ? 'publishing' : entry.action === 'revision' ? 'revision' : 'submitted')} — {entry.actor_name}</strong>
-            <small>{showDate(entry.created_at, true)}</small>
-            {entry.category_name && <small>نوع الملاحظة: {entry.category_name}</small>}
-            {entry.note && <div className="mkw-review-document">{parseReviewNote(entry.note).map((block, i) => <p key={i}>{block.text}</p>)}</div>}
-          </article>)}
-        </details>}
+        {/* Full log from the first draft: creation, ideas added, every submission, revision and approval, with who did each. */}
+        <LifecycleTimeline entries={query.data?.timeline || []} title="سجل المراجعات والملاحظات"/>
         <PlanExecutorDates planId={id} defaultOpen={plan.review_status === 'revision'} onChanged={onChanged}/>
         <PlanProductsSection data={products.data} loading={products.loading} error={products.error}/>
         <section className="mkw-plan-report-list" aria-label="تفاصيل المنشورات">

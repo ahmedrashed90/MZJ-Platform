@@ -40,4 +40,7 @@ const cal = r('src/marketing/pages/ReceiptCalendarPage.tsx');
 assert(/is-all-done/.test(cal) && /is-open-work/.test(cal) && /\['approved', 'rejected'\]\.includes\(row\.status\)/.test(cal), 'calendar days are green when finished, red when open');
 assert(/\.mkw-calendar-day\.is-all-done/.test(r('src/marketing/workflow/workflow.css')) && /\.mkw-calendar-day\.is-open-work/.test(r('src/marketing/workflow/workflow.css')), 'calendar colors exist');
 assert(/is-finished' : 'is-unfinished'/.test(cal) && /\.mkw-task-card\.is-finished/.test(r('src/marketing/workflow/workflow.css')), 'requirement cards carry a light green/red edge');
+assert(/is-full':'is-low'/.test(rp) && /\.mkw-ratings-ranking \.mkw-rating-detail-row article\{display:grid/.test(r('src/marketing/workflow/workflow.css')), 'ranking requirement cards are tidy');
+const prp = r('src/marketing/workflow/PlanReport.tsx');
+assert(/<LifecycleTimeline entries=\{query\.data\?\.timeline \|\| \[\]\} title="سجل المراجعات والملاحظات"/.test(prp) && !/سجل المراجعات والملاحظات السابقة/.test(prp), 'report shows the full lifecycle log');
 console.log('capture review / ratings date / استكمال checks passed');

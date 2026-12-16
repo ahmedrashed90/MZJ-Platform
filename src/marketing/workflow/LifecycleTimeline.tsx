@@ -10,10 +10,10 @@ const labels: Record<string, string> = {
 const tone: Record<string, string> = { approved: 'ok', revision_requested: 'warn', plan_deleted: 'bad', draft_archived: 'bad' };
 
 /** Full lifecycle of an agenda or campaign, newest first: draft, review rounds, approval, deletion. */
-export function LifecycleTimeline({ entries, open }: { entries: LifecycleEntry[]; open?: boolean }) {
+export function LifecycleTimeline({ entries, open, title = 'السجل الكامل' }: { entries: LifecycleEntry[]; open?: boolean; title?: string }) {
   if (!entries?.length) return null;
   return <details className="mkw-plan-history mkw-lifecycle" open={open}>
-    <summary>السجل الكامل ({entries.length})</summary>
+    <summary>{title} ({entries.length})</summary>
     {entries.map((entry, index) => {
       const count = Number(entry.data?.count || 0);
       return <article key={index} className={`mkw-lifecycle-${tone[entry.event] || 'plain'}`}>

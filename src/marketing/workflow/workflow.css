@@ -1504,3 +1504,16 @@ button.mkw-plan-approval-tag{cursor:pointer}button.mkw-plan-approval-tag:hover{b
 /* Delivery calendar requirement cards: a light colored edge only (green finished, red unfinished) */
 .mkw-calendar-deliveries .mkw-task-card.is-finished{border-inline-start:5px solid #2e9e57;border-color:#cfe8d8;border-inline-start-color:#2e9e57}
 .mkw-calendar-deliveries .mkw-task-card.is-unfinished{border-inline-start:5px solid #d64545;border-color:#f1cccc;border-inline-start-color:#d64545}
+
+/* Ranking → «عرض المطلوبات»: tidy requirement cards (title + date, score badge, criteria chips in an even grid) */
+.mkw-ratings-ranking .mkw-rating-detail-row>td{padding:12px 14px;background:#fbf8f5}
+.mkw-ratings-ranking .mkw-rating-detail-row>td>div{display:grid;gap:12px}
+.mkw-ratings-ranking .mkw-rating-detail-row article{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px 14px;padding:14px 16px;background:#fff;border:1px solid #eadfd7;border-radius:12px}
+.mkw-ratings-ranking .mkw-rating-detail-row article>div:first-child{display:grid;gap:5px;min-width:0}
+.mkw-ratings-ranking .mkw-rating-detail-row article>div:first-child strong{font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.mkw-ratings-ranking .mkw-rating-detail-row article>div:first-child span{font-size:12px;color:#8b756d}
+.mkw-ratings-ranking .mkw-rating-detail-row article>b{align-self:start;padding:5px 12px;border-radius:999px;background:#f1e8e1;color:#4a211c;font-size:13px;white-space:nowrap}
+.mkw-ratings-ranking .mkw-rating-detail-row article>div:last-child{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;padding-top:10px;border-top:1px dashed #e6d9d0}
+.mkw-ratings-ranking .mkw-rating-detail-row article small{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid #eee3dc;border-radius:9px;background:#fcfaf8;font-size:12px;color:#5b4a44}
+.mkw-ratings-ranking .mkw-rating-detail-row article small b{font-size:12px;white-space:nowrap;color:#2e7d4f}
+.mkw-ratings-ranking .mkw-rating-detail-row article small.is-low b{color:#c0392b}
