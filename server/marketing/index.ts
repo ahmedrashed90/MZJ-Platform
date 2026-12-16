@@ -454,7 +454,7 @@ async function marketingMeta(sql: ReturnType<typeof getSql>, user: SessionUser, 
     sql<any[]>`select c.id::text,c.name,c.short_code,c.primary_department_id::text,cd.name as primary_department_name,coalesce(c.supported_publish_formats,'[]'::jsonb) as supported_publish_formats,c.is_active from marketing.creative_types c left join core.departments cd on cd.id=c.primary_department_id and cd.system_code='marketing' where c.is_active=true order by c.name`,
     sql<any[]>`select id::text,name,short_code,code_prefix,sequence_value,is_active from marketing.campaign_types where is_active=true order by name`,
     sql<any[]>`select id::text,code,name,is_active from marketing.platforms where is_active=true order by name`,
-    sql<any[]>`select p.id::text,p.platform_id::text,p.name,p.width,p.height from marketing.platform_post_types p where p.is_active=true order by p.name`,
+    sql<any[]>`select p.id::text,p.platform_id::text,p.name,p.width,p.height,pl.code as platform_code from marketing.platform_post_types p join marketing.platforms pl on pl.id=p.platform_id where p.is_active=true order by p.name`,
     sql<any[]>`select id::text,name,active,source,created_at from marketing.funnels where active=true order by created_at`,
     sql<any[]>`select to_regclass('marketing.production_dimensions') is not null as ready`,
   ]);

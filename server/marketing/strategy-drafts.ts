@@ -247,7 +247,7 @@ function entryState(kind: string, entry: Row, catalog: Map<string, CatalogType>)
   const entryDay = day(entry.scheduled_on) || day(entry.target_on);
   const allowed = (platformId: string, postTypeId: string) => {
     const type = catalog.get(postTypeId);
-    return Boolean(type && type.platformId === platformId && supportsWorkMediaOn(entry.media_kind, type.name, entryDay));
+    return Boolean(type && type.platformId === platformId && supportsWorkMediaOn(entry.media_kind, type.name, entryDay, type.platformCode));
   };
   const configured = Boolean(kind === 'agenda' ? entry.scheduled_on : entry.target_on) && platforms.length > 0 && platforms.every(platform =>
     list(platform.postTypes).length > 0 && list(platform.postTypes).every((type: any) => allowed(String(platform.platformId), String(type.postTypeId)) &&
@@ -514,7 +514,7 @@ export async function saveStrategyDraftEntry(sql: Sql, user: SessionUser, body: 
         seenTypes.add(postTypeId);
         const known = byId.get(postTypeId);
         if (!known || known.platformId !== platformId) throw new Error('نوع النشر غير متاح لهذه المنصة. حدّث الصفحة.');
-        if (!supportsWorkMediaOn(entry.media_kind, known.name, draft.kind === 'agenda' ? scheduledOn : targetOn)) throw new Error(`نوع النشر «${known.name}» لا يناسب ${entry.media_kind === 'video' ? 'الفيديو' : 'الصورة'}`);
+        if (!supportsWorkMediaOn(entry.media_kind, known.name, draft.kind === 'agenda' ? scheduledOn : targetOn, known.platformCode)) throw new Error(`نوع النشر «${known.name}» لا يناسب ${entry.media_kind === 'video' ? 'الفيديو' : 'الصورة'}`);
         if (draft.kind !== 'campaign') return { postTypeId, budget: 0 };
         if (type.budget === '' || type.budget == null) throw new Error('أدخل ميزانية مستقلة لكل نوع نشر داخل المنصة.');
         const budget = Number(type.budget);

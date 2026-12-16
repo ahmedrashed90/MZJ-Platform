@@ -11,7 +11,7 @@ export type CreativeType = {
 };
 export type CampaignType = { id: string; name: string; short_code: string; code_prefix: string; sequence_value: number };
 export type MarketingPlatform = { id: string; code: string; name: string };
-export type PlatformPostType = { id: string; platform_id: string; name: string; width?: number | null; height?: number | null };
+export type PlatformPostType = { id: string; platform_id: string; platform_code?: string; name: string; width?: number | null; height?: number | null };
 /** Platform-independent required output size; never duplicates by (width,height). */
 export type ProductionDimension = { id: string; width?: number | null; height?: number | null; media_type?: 'image' | 'video' | null; aspect_ratio?: string | null; orientation?: 'vertical' | 'horizontal' | 'square' | null; platform_codes?: string[] };
 export type Funnel = { id: string; name: string };

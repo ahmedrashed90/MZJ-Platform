@@ -190,7 +190,17 @@ const SPOTLIGHT_TYPE = /spotlight|\u0633\u0628\u0648\u062a\s*\u0644\u0627\u064a\
 /** Date-aware variant of supportsWorkMedia.
  *  - date before 2026-12-01 (legacy plans): identical to supportsWorkMedia.
  *  - date on/after 2026-12-01, or no date yet (new selections): Spotlight is video only. */
-export function supportsWorkMediaOn(kind: WorkMediaKind, postTypeName: string, date?: string | null): boolean {
+/** TikTok «ستوري» publishes the same video as «ريل/فيديو», so a video gets only one of them (no duplicate post).
+ *  Applies to new selections from this date; plans dated earlier keep their lines. */
+export const TIKTOK_VIDEO_STORY_BLOCKED_FROM = '2026-12-17';
+export function isDuplicateTikTokVideoStory(kind: WorkMediaKind, platformCode: unknown, postTypeName: string, date?: string | null): boolean {
+  const day = String(date || '').slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day < TIKTOK_VIDEO_STORY_BLOCKED_FROM) return false;
+  return kind === 'video' && /tik|\u062a\u064a\u0643/i.test(String(platformCode || '')) &&
+    /story|\u0633\u062a\u0648\u0631\u064a/i.test(String(postTypeName || ''));
+}
+export function supportsWorkMediaOn(kind: WorkMediaKind, postTypeName: string, date?: string | null, platformCode?: unknown): boolean {
+  if (platformCode !== undefined && isDuplicateTikTokVideoStory(kind, platformCode, postTypeName, date)) return false;
   const day = String(date || '').slice(0, 10);
   const legacy = /^\d{4}-\d{2}-\d{2}$/.test(day) && day < WORK_MEDIA_RULES_FROM;
   if (!legacy && SPOTLIGHT_TYPE.test(String(postTypeName || ''))) return kind === 'video';

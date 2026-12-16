@@ -31,4 +31,8 @@ assert(!/delivery_mode='files'/.test(sp), 'Products page (strategy tab) lists ph
 const pl = sd.slice(sd.indexOf('export async function strategyPlanProducts('));
 assert(/delivery_mode='files'/.test(pl), 'agenda/campaign composer still lists editor requirements only');
 assert(/i\.formats,i\.delivery_mode,i\.capture_url,/.test(wf), 'delivery calendar reads capture items readiness');
+const shared = r('shared/marketing-workflow.ts');
+assert(/isDuplicateTikTokVideoStory/.test(shared) && /tik\|/.test(shared), 'TikTok video story rule exists');
+assert(/known\.platformCode\)\) throw/.test(sd) && /type\.platformCode\)\)/.test(sd), 'draft save + state apply the TikTok rule');
+assert(/type\.platform_code\)\)/.test(r('src/marketing/workflow/planComposer.ts')), 'composer hides TikTok video story');
 console.log('capture review / ratings date / استكمال checks passed');

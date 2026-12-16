@@ -17,7 +17,7 @@ export function availablePlanProducts<T extends { id: string }>(products: T[], e
 }
 
 export function availablePlanPostTypes(postTypes: PlatformPostType[], mediaKind: WorkMediaKind | undefined, platformId: string, date?: string): PlatformPostType[] {
-  return mediaKind ? postTypes.filter(type => type.platform_id === platformId && supportsWorkMediaOn(mediaKind, type.name, date)) : [];
+  return mediaKind ? postTypes.filter(type => type.platform_id === platformId && supportsWorkMediaOn(mediaKind, type.name, date, type.platform_code)) : [];
 }
 
 export function addPlanPlatform(platformId: string, postTypes: PlatformPostType[], mediaKind: WorkMediaKind, date?: string): PlanPlatformDraft {
