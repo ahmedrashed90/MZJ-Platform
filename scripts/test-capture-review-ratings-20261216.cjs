@@ -36,4 +36,7 @@ const shared = r('shared/marketing-workflow.ts');
 assert(/isDuplicateTikTokVideoStory/.test(shared) && /tik\|/.test(shared), 'TikTok video story rule exists');
 assert(/known\.platformCode\)\) throw/.test(sd) && /type\.platformCode\)\)/.test(sd), 'draft save + state apply the TikTok rule');
 assert(/type\.platform_code\)\)/.test(r('src/marketing/workflow/planComposer.ts')), 'composer hides TikTok video story');
+const cal = r('src/marketing/pages/ReceiptCalendarPage.tsx');
+assert(/is-all-done/.test(cal) && /is-open-work/.test(cal) && /\['approved', 'rejected'\]\.includes\(row\.status\)/.test(cal), 'calendar days are green when finished, red when open');
+assert(/\.mkw-calendar-day\.is-all-done/.test(r('src/marketing/workflow/workflow.css')) && /\.mkw-calendar-day\.is-open-work/.test(r('src/marketing/workflow/workflow.css')), 'calendar colors exist');
 console.log('capture review / ratings date / استكمال checks passed');

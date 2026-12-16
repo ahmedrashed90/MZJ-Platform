@@ -54,9 +54,11 @@ export function ReceiptCalendarPage() {
           <div className="mkw-calendar-grid">
             {weekdays.map((name, index) => <div className="mkw-calendar-weekday" key={index}>{name}</div>)}
             {days.map((day, index) => day
-              ? (() => { const dueCount = rows.filter(row => row.due_on === day).length;
+              ? (() => { const dueRows = rows.filter(row => row.due_on === day), dueCount = dueRows.length;
+                // Green: every requirement due that day is finished (approved or rejected). Red: at least one is still open.
+                const dayState = !dueCount ? '' : dueRows.every(row => ['approved', 'rejected'].includes(row.status)) ? 'is-all-done' : 'is-open-work';
                 const events = planEvents.filter(event => event.event_on === day);
-                return <button type="button" key={day} className={`mkw-calendar-day ${day === selectedDay ? 'selected' : ''} ${day === localDay() ? 'today' : ''} ${events.length ? 'has-plan' : ''}`}
+                return <button type="button" key={day} className={`mkw-calendar-day ${day === selectedDay ? 'selected' : ''} ${day === localDay() ? 'today' : ''} ${events.length ? 'has-plan' : ''} ${dayState}`}
                   onClick={() => setSelectedDay(day)} aria-label={`${showDate(day)}${events.length ? ` — ${events.map(event => event.name).join('، ')}` : ''}`} title={events.map(event => `${event.kind === 'campaign' ? 'حملة' : 'أجندة'}: ${event.name}`).join(' — ')} aria-pressed={day === selectedDay}>
                   <strong>{Number(day.slice(-2))}</strong>{dueCount > 0 && <small>{dueCount}</small>}
                   {!!events.length && <span className="mkw-calendar-plan-hint">{events.length > 1 ? `${events[0].name} +${events.length - 1}` : events[0].name}</span>}

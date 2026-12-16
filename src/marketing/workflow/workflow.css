@@ -1493,3 +1493,10 @@ button.mkw-plan-approval-tag{cursor:pointer}button.mkw-plan-approval-tag:hover{b
 .mkw-complete-link-button.is-ready{border-color:#0f7a5a;background:#e3f6ee;color:#0b5c43}
 .mkw-complete-link-button.is-ready strong{background:#0f7a5a}
 .mkw-pending-link-box{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:8px}
+
+/* Delivery calendar: green = all requirements of the day finished, red = some still open */
+.mkw-calendar-day.is-all-done{background:#e7f6ec;border-color:#2e9e57;color:#14532d}
+.mkw-calendar-day.is-all-done small{background:#2e9e57;color:#fff}
+.mkw-calendar-day.is-open-work{background:#fdeaea;border-color:#d64545;color:#7f1d1d}
+.mkw-calendar-day.is-open-work small{background:#d64545;color:#fff}
+.mkw-calendar-day.is-all-done.selected,.mkw-calendar-day.is-open-work.selected{box-shadow:0 0 0 2px var(--brand)}
