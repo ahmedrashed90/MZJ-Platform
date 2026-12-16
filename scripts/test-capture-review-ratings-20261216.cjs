@@ -24,7 +24,8 @@ assert(/delivery_mode !== 'drive_link'\) \{/.test(ev), 'rating allowed for appro
 assert(/r\.requested_on >= \$\{from\}::date/.test(ev) && /r\.requested_on <= \$\{to\}::date/.test(ev), 'ratings period uses the requested date');
 assert(/periodDay\(row\)\.slice\(0,7\)/.test(rp), 'ratings page groups by requested date');
 // استكمال
-assert(/catalogHasAds \|\| String\(line\.strategy_funding_on \|\| line\.scheduled_on/.test(db), 'استكمال counts due posts only');
+assert(/const isPendingDue = /.test(db) && /group\.filter\(isPendingDue\)\.length/.test(db) && /\.filter\(isPendingDue\)/.test(db), 'استكمال count and list use due posts only');
+assert(!/catalogHasAds \|\| String/.test(db), 'old catalogHasAds shortcut removed from the count');
 const sd = r('server/marketing/strategy-drafts.ts');
 const sp = sd.slice(sd.indexOf('export async function strategyProducts('), sd.indexOf('export async function strategyProducts(') + 1500);
 assert(!/delivery_mode='files'/.test(sp), 'Products page (strategy tab) lists photographer requirements');

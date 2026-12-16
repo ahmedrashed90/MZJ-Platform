@@ -45,6 +45,9 @@ function DashboardBlock({ id, icon, title, count, open, onToggle, bodyClass = ''
 type ReviewState = 'in_progress' | 'revision' | 'submitted' | 'publishing' | 'published';
 
 /** Preserve the dashboard's public card-name contract with the shared task-title presenter. */
+const isPendingDue = (line: any) => Boolean(line.strategy_campaign_link?.pendingCreative) &&
+  String(line.strategy_funding_on || line.scheduled_on || '').slice(0, 10) <= saudiCalendarDay();
+
 export function executionCardName(name: string): string {
   return taskCategoryLabel(name);
 }
@@ -269,10 +272,9 @@ export function MarketingDashboardPage() {
             const visualStatus = planDisplayState(reviewStatus, readyLines, group.length);
             const readiness = Math.round(readyLines * 100 / group.length);
             const preparedLines = group.filter(isPublishContentPrepared).length;
-            // «استكمال» counts only what needs action now: posts whose due day has arrived, or whose ads already appeared for the campaign.
-            const pendingCreativeLines = group.filter(line => line.strategy_campaign_link?.pendingCreative &&
-              (line.strategy_campaign_link.catalogHasAds || String(line.strategy_funding_on || line.scheduled_on || '').slice(0, 10) <= saudiCalendarDay())).length;
-            const pendingReadyLines = group.filter(line => line.strategy_campaign_link?.pendingCreative && line.strategy_campaign_link.catalogHasAds).length;
+            // «استكمال» lists only posts whose planned day has arrived; upcoming ones («موعد قادم») wait for their day.
+            const pendingCreativeLines = group.filter(isPendingDue).length;
+            const pendingReadyLines = group.filter(line => isPendingDue(line) && line.strategy_campaign_link?.catalogHasAds).length;
             const platforms = uniqueValues(group.map(line => line.platform_name));
             const kinds = uniqueValues(group.map(line => line.post_type_name ? publishTypeFullLabel(line.post_type_name, line.media_kind) : line.post_type_name));
             const distinctProducts = new Set(group.map(line => line.product_id)).size;
@@ -476,7 +478,7 @@ export function MarketingDashboardPage() {
     {draftReportId && <StrategyDraftReport draftId={draftReportId} onClose={() => setDraftReportId('')}/>}
     {copyLine && <StrategyLineCopyModal line={copyLine} onClose={() => setCopyLine(null)} onChanged={async () => { await query.reload(); }}/>}
     {linkPlanId && <StrategyCampaignLinkModal canExceptTiming={!!query.data?.canExceptCampaignLinkTiming} lines={groups.get(linkPlanId) || []} onClose={() => setLinkPlanId('')} onChanged={() => void query.reload()}/>}
-    {completePlanId && <StrategyCampaignLinkModal focusPending canExceptTiming={!!query.data?.canExceptCampaignLinkTiming} lines={(groups.get(completePlanId) || []).filter(line => line.strategy_campaign_link?.pendingCreative)} onClose={() => setCompletePlanId('')} onChanged={() => void query.reload()}/>}
+    {completePlanId && <StrategyCampaignLinkModal focusPending canExceptTiming={!!query.data?.canExceptCampaignLinkTiming} lines={(groups.get(completePlanId) || []).filter(isPendingDue)} onClose={() => setCompletePlanId('')} onChanged={() => void query.reload()}/>}
     {linkPlatformKey !== null && <StrategyCampaignLinkModal canExceptTiming={!!query.data?.canExceptCampaignLinkTiming} lines={chooserSourceLines.filter(line=>campaignPreparationPlatform(line)===linkPlatformKey)} onClose={() => setLinkPlatformKey(null)} onChanged={() => { void query.reload(); }}/> }
     {prepareId && <PreparationModal id={prepareId} level={selectPlan ? 1 : 0} onClose={() => setPrepareId('')} onChanged={async () => { await query.reload(); }}/>}  
   </div>;
