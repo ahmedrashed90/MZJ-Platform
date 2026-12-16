@@ -46,3 +46,18 @@ console.log('x ads catalog write + campaigns tab checks passed');
   assert(/const visible=available\.filter\(c=>!legacyTaken\.has\(c\.key\)\|\|members\.includes\(c\.key\)\)/.test(d) && /const choices=visible\.filter/.test(d), 'already merged campaigns are not offered again');
   console.log('merged campaigns hidden from the choices');
 }
+{
+  const r = fs.readFileSync('src/marketing/workflow/PlanReport.tsx', 'utf8');
+  const section = r.slice(r.indexOf('تفاصيل النشر حسب المنصة'));
+  assert(!/<th scope="col">الكابشن<\/th>/.test(section) && !/<th scope="col">الهاشتاج<\/th>/.test(section), 'report publish table has no caption/hashtag columns');
+  assert(/تاريخ النشر الفعلي/.test(section) && /colSpan=\{9\}/.test(section) && !/colSpan=\{10\}/.test(section), 'report publish table shows the actual publish date');
+  assert(!/رابط المنشور/.test(section.slice(0, section.indexOf('</table>'))), 'post link column removed');
+  console.log('plan report publish table checks passed');
+}
+{
+  const sd = fs.readFileSync('server/marketing/strategy-drafts.ts', 'utf8');
+  assert(/classifyWorkPublicationTiming\(fundingOn \|\| row\.scheduled_on,Boolean\(link\)&&!pendingCreative,linkedOn,today\)/.test(sd), 'only a complete creative link counts as published');
+  const pd = fs.readFileSync('src/marketing/workflow/PlanDetail.tsx', 'utf8');
+  assert(/line\.kind === 'campaign' \? 'تأخر في النشر'/.test(pd), 'campaign unlinked past due shows تأخر في النشر');
+  console.log('creative-link timing rule checks passed');
+}

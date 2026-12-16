@@ -134,11 +134,11 @@ check('Agenda detail rows are grouped by platform, then scheduled date and post 
       }
       const cells=node.props?.children;
       if(Array.isArray(cells) && cells[0]?.type==='td') {
-        rows.push([getText(cells[0]),getText(cells[3]),getText(cells[4]),getText(cells[5])]);
+        rows.push([getText(cells[0]),getText(cells[4]),getText(cells[5]),getText(cells[6])]);
       }
     });
     assert.deepEqual(sections,[
-      ['انستجرام',11],['تيك توك',11],['سناب شات',11],['فيس بوك',11]
+      ['انستجرام',9],['تيك توك',9],['سناب شات',9],['فيس بوك',9]
     ],'one properly sized heading per platform, just like the campaign report');
     assert.deepEqual(rows,[
       ['2026-11-05','انستجرام','صورة · بوست صور','99.94'],
@@ -155,10 +155,10 @@ check('Agenda detail rows are grouped by platform, then scheduled date and post 
 });
 check('Agenda report keeps all publication details with the campaign-style columns',()=>{
   const source=read('src/marketing/workflow/PlanReport.tsx');
-  for(const label of ['تفاصيل النشر حسب المنصة ونوع المنشور','تاريخ النشر المخطط','المنتج','الفكرة (فكرة المطلوب)','المنصة','نوع النشر','الميزانية (ر.س)','الكابشن','الهاشتاج','الالتزام بالموعد','الحالة','رابط المنشور'])
+  for(const label of ['تفاصيل النشر حسب المنصة ونوع المنشور','تاريخ النشر المخطط','تاريخ النشر الفعلي','المنتج','الفكرة (فكرة المطلوب)','المنصة','نوع النشر','الميزانية (ر.س)','الالتزام بالموعد','الحالة'])
     assert(source.includes(label),label);
   assert.equal(byClass(view,'mkw-plan-report-table').length,1);
-  assert.equal((getText(byClass(view,'mkw-plan-report-table')[0]).match(/لم يُنشر بعد/g)||[]).length,3);
+  assert.equal((getText(byClass(view,'mkw-plan-report-table')[0]).match(/لم يُنشر بعد/g)||[]).length,0,'post link column removed');
 });
 check('Campaign report stays unchanged: no agenda-only summary in campaign',()=>{
   const original = data.plan;data.plan={...original,kind:'campaign',plan_no:'CMP-1'};

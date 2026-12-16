@@ -149,21 +149,20 @@ export function PlanReport({ id, onClose, onChanged }: { id: string; onClose: ()
           <div className="mkw-table-wrap mkw-plan-report-table"><table>
             <thead><tr>
               <th scope="col">تاريخ النشر المخطط</th>
+              <th scope="col">تاريخ النشر الفعلي</th>
               <th scope="col">المنتج</th>
               <th scope="col">الفكرة (فكرة المطلوب)</th>
               <th scope="col">المنصة</th>
               <th scope="col">نوع النشر</th>
               <th scope="col">الميزانية (ر.س)</th>
-              <th scope="col">الكابشن</th>
-              <th scope="col">الهاشتاج</th>
               <th scope="col">الالتزام بالموعد</th>
               <th scope="col">الحالة</th>
-              <th scope="col">رابط المنشور</th>
             </tr></thead>
             <tbody>{displayLines.map((line, index) => <Fragment key={line.id}>{(index === 0 || displayLines[index - 1]?.platform_name !== line.platform_name) &&
-              <tr className="mkw-platform-row-heading" key={`platform-${index}`}><th scope="rowgroup" colSpan={11}>{line.platform_name || 'منصة غير محددة'}</th></tr>}
+              <tr className="mkw-platform-row-heading" key={`platform-${index}`}><th scope="rowgroup" colSpan={9}>{line.platform_name || 'منصة غير محددة'}</th></tr>}
               <tr key={line.id}>
               <td>{showDate(line.scheduled_on)}{line.strategy_funding_on && <small className="mkw-muted" style={{ display: 'block' }}>تاريخ التمويل: {showDate(line.strategy_funding_on)}</small>}</td>
+              <td>{line.published_ready && line.published_on ? showDate(line.published_on) : <span className="mkw-muted">—</span>}</td>
               <td className="mkw-plan-report-product">{isCampaign&&['publishing','published'].includes(plan.review_status)?<button type="button" className="mkw-report-product-link" onClick={()=>setPreviewLine(line)}>{line.idea_name||'—'}</button>:<ProductReference title={line.idea_name} details={line}/>}</td>
               <td className="mkw-plan-idea-cell">{line.product_idea || '—'}</td>
               <td>{line.platform_name || '—'}</td>
@@ -171,13 +170,8 @@ export function PlanReport({ id, onClose, onChanged }: { id: string; onClose: ()
               <td className="mkw-budget-value">{isCampaign || Number(line.budget_amount || 0) !== 0
                 ? Number(line.budget_amount || 0).toLocaleString('ar-SA-u-nu-latn', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
                 : <span className="mkw-muted">—</span>}</td>
-              <td><div className="mkw-plan-report-copy" title={line.caption || 'لم يتم تجهيز الكابشن'}>{line.caption || 'لم يتم تجهيز الكابشن'}</div></td>
-              <td><div className="mkw-plan-report-copy" title={line.hashtags || 'لم يتم تجهيز الهاشتاج'}>{line.hashtags || 'لم يتم تجهيز الهاشتاج'}</div></td>
               <td><PublicationTiming line={line}/></td>
               <td>{line.published_ready ? 'تم النشر' : planStatusName(plan.status)}</td>
-              <td>{line.effective_post_url
-                ? <a className="mkw-plan-report-link" href={line.effective_post_url} target="_blank" rel="noopener noreferrer">فتح المنشور</a>
-                : <span className="mkw-muted">لم يُنشر بعد</span>}</td>
             </tr></Fragment>)}</tbody>
           </table></div>
         </section>

@@ -900,7 +900,9 @@ export async function decorateStrategyPlanLines<T extends Row>(sql: Sql, rows: T
     // Timing is judged by the day of the first (provisional) link, so completing the ad/creative later never makes the post late.
     const linkedOn = link ? day(link.linked_on) : null;
     const publishedReady = Boolean(row.published_ready) || (Boolean(link) && !pendingCreative);
-    const timing=classifyWorkPublicationTiming(fundingOn || row.scheduled_on,Boolean(link),linkedOn,today);
+    // Creative link rule: only a complete link (campaign + ad + creative) counts as published. A missing or provisional
+    // (creative pending) link past the due day is «تأخر في النشر»; before the due day it simply waits.
+    const timing=classifyWorkPublicationTiming(fundingOn || row.scheduled_on,Boolean(link)&&!pendingCreative,linkedOn,today);
     const exceptionReason=timing==='late'?exceptions.get(String(row.id)):undefined;
     return { ...row, strategy_draft_id: draftId, strategy_product_pending, strategy_funding_on: fundingOn,
       strategy_campaign_link: link ? { platform: link.platform, accountId: link.account_id, campaignId: link.campaign_id,

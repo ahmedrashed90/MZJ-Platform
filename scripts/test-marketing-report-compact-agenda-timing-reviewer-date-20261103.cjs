@@ -27,8 +27,8 @@ const server=read('server/marketing/workflow.ts'),dashboard=read('src/marketing/
   css=read('src/marketing/workflow/workflow.css'),execution=read('src/marketing/workflow/TaskDetail.tsx');
 let passed=0;const check=(name)=>{passed++;console.log('PASS',name);};
 assert.match(css,/\.mkw-plan-report-copy\s*\{[^}]*white-space:nowrap;[^}]*text-overflow:ellipsis/);
-assert.match(report,/className="mkw-plan-report-copy" title=\{line.caption/);
-assert.match(report,/className="mkw-plan-report-copy" title=\{line.hashtags/);
+assert.doesNotMatch(report,/className="mkw-plan-report-copy" title=\{line.caption/);
+assert.doesNotMatch(report,/className="mkw-plan-report-copy" title=\{line.hashtags/);
 check('Both report copy columns are one line with full-text title and without scrolling cells');
 assert.match(dashboard,/\(onTimePosts > 0 \|\| latePosts > 0\)/);
 assert.match(dashboard,/mkw-dashboard-plan-timing mkw-delivery-summary/);

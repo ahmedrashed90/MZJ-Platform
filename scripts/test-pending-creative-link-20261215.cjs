@@ -15,8 +15,8 @@ const w=fs.readFileSync('src/marketing/workflow/StrategyDrafts.tsx','utf8'),d=fs
 assert(/setCompletePlanId\(id\)/.test(d)&&/<StrategyCampaignLinkModal focusPending/.test(d),'استكمال opens the link wizard directly');
 assert(w.indexOf('function chooseCampaign')<w.indexOf('«استكمال»: open straight'),'focus effect declared after its dependencies');
 console.log('complete button opens wizard ok');
-assert(/counted\(line\)/.test(fs.readFileSync('src/marketing/workflow/publishingDaySummary.ts','utf8')),'provisional links keep on-time status');
-assert(/classifyWorkPublicationTiming\(fundingOn \|\| row\.scheduled_on,Boolean\(link\),linkedOn,today\)/.test(sd),'timing uses first link day');
+assert(/const counted = \(line: WorkPlanLine\) => line\.published_ready;/.test(fs.readFileSync('src/marketing/workflow/publishingDaySummary.ts','utf8')),'provisional links do not count as published');
+assert(/classifyWorkPublicationTiming\(fundingOn \|\| row\.scheduled_on,Boolean\(link\)&&!pendingCreative,linkedOn,today\)/.test(sd),'only a complete creative link counts');
 console.log('pending keeps timing ok');
 assert(/setLineIds\(\[\]\);\n\s*\}/.test(w),'no post preselected');
 assert(/lineAssignments:pendingTargets\.map/.test(w),'pending link carries chosen group');
