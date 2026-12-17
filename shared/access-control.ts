@@ -192,6 +192,7 @@ export const PERMISSION_CATALOG: CatalogPermission[] = [
   p("crm.reports.view", "مشاهدة تقارير CRM", "crm", "reports", "view", "page"),
   p("crm.kpi.view", "مشاهدة KPI", "crm", "kpi", "view", "page"),
   p("crm.sales_agent.view", "فتح صفحة مدير المبيعات الذكي", "crm", "sales_agent", "view", "page", "فتح الصفحة واللوحة الحية بدون أي تنفيذ أو تعديل", true),
+  p("crm.sales_agent.closures", "مدير المبيعات الذكي: تبويب تقرير الإقفالات", "crm", "sales_agent", "closures", "action", "أسباب إقفال العملاء غير المؤهلين مع ملاحظات المندوب والشات", true),
   p("crm.sales_agent.reps", "مدير المبيعات الذكي: تبويب المناديب", "crm", "sales_agent", "reps", "action", "متابعة أداء المناديب وإقفالاتهم ومبيعاتهم", true),
   p("crm.sales_agent.managers", "مدير المبيعات الذكي: تبويب المديرين", "crm", "sales_agent", "managers", "action", "متابعة الفروع ومديريها وتقييمهم لمناديبهم", true),
   p("crm.sales_agent.sales", "مدير المبيعات الذكي: تبويب تحليل المبيعات", "crm", "sales_agent", "sales", "action", "تحليل المبيعات حسب الفرع والقسم والمصدر والحالة", true),

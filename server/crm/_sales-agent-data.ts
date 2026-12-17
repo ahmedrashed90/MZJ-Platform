@@ -7,6 +7,7 @@ import { userScope, type Scope } from "../_crm-utils.js";
 import { hasPermission } from "../_access-control.js";
 import { loadCrmReportDataset } from "./reports.js";
 import { readKpiEvaluationData } from "./kpi.js";
+import { readSalesAgentSettings } from "./_sales-agent-settings.js";
 
 export const CLOSED_STATUS = "غير مؤهل";
 const TERMINAL_STATUSES = ["تم البيع", "غير مؤهل"];
@@ -38,7 +39,7 @@ export function periodFrom(query: Record<string, unknown>) {
   return { from, to };
 }
 
-function readOnly<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
+export function readOnly<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
   return getSql().begin("read only", (tx) => work(tx as unknown as Sql)) as Promise<T>;
 }
 
@@ -95,17 +96,17 @@ async function readOpenLeads(sql: Sql, scope: ScopeFilter) {
 }
 
 export type ClosureRow = {
-  lead_id: string; customer_name: string | null; closed_at: Date; registered_at: Date | null;
+  event_id: string; lead_id: string; customer_name: string | null; closed_at: Date; registered_at: Date | null;
   actor_id: string | null; actor_name: string | null; assigned_to: string | null; agent_name: string | null;
   branch_code: string | null; branch_name: string | null; note: string | null; human_messages_before: number;
 };
 
-async function readClosures(sql: Sql, scope: ScopeFilter, from: string, to: string) {
+export async function readClosures(sql: Sql, scope: ScopeFilter, from: string, to: string) {
   return sql<ClosureRow[]>`
     with scoped as (${scopedLeads(sql, scope)}),
     closed as (
       -- إقفال واحد لكل عميل: آخر انتقال له إلى «غير مؤهل» داخل الفترة.
-      select distinct on (e.lead_id) e.lead_id,e.created_at as closed_at,e.actor_id,e.actor_name,e.note
+      select distinct on (e.lead_id) e.id::text as event_id,e.lead_id,e.created_at as closed_at,e.actor_id,e.actor_name,e.note
       from crm.lead_events e
       join scoped s on s.id=e.lead_id
       where e.new_status=${CLOSED_STATUS} and e.old_status is distinct from ${CLOSED_STATUS}
@@ -113,7 +114,7 @@ async function readClosures(sql: Sql, scope: ScopeFilter, from: string, to: stri
         and e.created_at < ((${to}::date + 1)::timestamp at time zone 'Asia/Riyadh')
       order by e.lead_id,e.created_at desc
     )
-    select c.lead_id::text,s.customer_name,c.closed_at,s.registered_at,c.actor_id::text,
+    select c.event_id,c.lead_id::text,s.customer_name,c.closed_at,s.registered_at,c.actor_id::text,
       coalesce(actor.full_name,c.actor_name) as actor_name,s.assigned_to::text,u.full_name as agent_name,
       s.branch_code,b.name as branch_name,c.note,
       (select count(*)::int from crm.messages m join crm.conversations cv on cv.id=m.conversation_id
@@ -198,17 +199,17 @@ export async function loadLive(scope: ScopeFilter, now = new Date()) {
     overdue: overdue.slice(0, 200),
     windowClosing: closing.slice(0, 200),
     quickClosures: quick.slice(0, 200).map((row) => ({
-      id: row.lead_id, customer: row.customer_name || "بدون اسم", agent: row.agent_name || "غير موزع",
+      id: row.lead_id, eventId: row.event_id, customer: row.customer_name || "بدون اسم", agent: row.agent_name || "غير موزع",
       closedBy: row.actor_name || "—", branch: row.branch_name || row.branch_code || "—",
       hours: Math.floor((new Date(row.closed_at).getTime() - new Date(row.registered_at as Date).getTime()) / HOUR),
-      humanMessages: row.human_messages_before, note: row.note || "",
+      humanMessages: row.human_messages_before,
     })),
     bulkClosures: bulkCloseDays(closures),
   };
 }
 
 type Person = {
-  id: string; name: string; branch: string; branchCode: string;
+  id: string; name: string; branch: string; branchCode: string; isManager: boolean;
   open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number;
   sales: number; registered: number; conversion: number;
   kpi: null | { rate: number; rating: string; from: string; to: string };
@@ -219,7 +220,22 @@ function dateText(value: unknown) {
   return String(value || "").slice(0, 10);
 }
 
-export async function loadReps(user: any, from: string, to: string) {
+async function branchManagerIds() {
+  const rows = await readOnly((sql) => sql<{ id: string }[]>`
+    select u.id::text from core.users u
+    where u.is_active=true and coalesce(u.is_archived,false)=false
+      and (
+        exists (select 1 from core.user_systems us join core.roles r on r.id=us.role_id
+          where us.user_id=u.id and us.system_code='crm' and us.is_enabled=true and r.code='branch_manager')
+        or exists (select 1 from core.user_roles ur join core.roles r on r.id=ur.role_id
+          where ur.user_id=u.id and r.code='branch_manager')
+      )
+  `);
+  return new Set(rows.map((row) => row.id));
+}
+
+/** أداء كل من يستقبل عملاء في النطاق، ما عدا المستبعدين من المتابعة. مديرو الفروع معلَّمون بـ isManager. */
+async function loadPeople(user: any, from: string, to: string) {
   const scope = userScope(user);
   const dataset = await loadCrmReportDataset(user, { from, to });
   const { open, closures } = await readOnly(async (sql) => ({
@@ -229,10 +245,13 @@ export async function loadReps(user: any, from: string, to: string) {
   const showKpi = hasPermission(user, "crm.kpi.view");
   const kpiData = await readKpiEvaluationData(getSql(), user, from, to, "", "");
 
+  const [{ excludedUserIds }, managerIds] = await Promise.all([readSalesAgentSettings(), branchManagerIds()]);
+  const excluded = new Set(excludedUserIds);
   const people = new Map<string, Person>();
   for (const agent of kpiData.agents) {
+    if (excluded.has(String(agent.id))) continue;
     people.set(String(agent.id), {
-      id: String(agent.id), name: agent.full_name, branch: agent.branch_name || agent.branch_code || "—", branchCode: agent.branch_code || "",
+      id: String(agent.id), name: agent.full_name, branch: agent.branch_name || agent.branch_code || "—", branchCode: agent.branch_code || "", isManager: managerIds.has(String(agent.id)),
       open: 0, unanswered: 0, overdue: 0, closures: 0, quickClosures: 0, silentClosures: 0,
       sales: 0, registered: 0, conversion: 0, kpi: null,
     });
@@ -273,8 +292,13 @@ export async function loadReps(user: any, from: string, to: string) {
   return { from, to, showKpi, rows, evaluatedIds: [...new Set(kpiData.rows.map((row: any) => String(row.user_id)))] };
 }
 
+export async function loadReps(user: any, from: string, to: string) {
+  const data = await loadPeople(user, from, to);
+  return { from: data.from, to: data.to, showKpi: data.showKpi, rows: data.rows.filter((row) => !row.isManager) };
+}
+
 export async function loadManagers(user: any, from: string, to: string) {
-  const reps = await loadReps(user, from, to);
+  const reps = await loadPeople(user, from, to);
   const branchCodes = [...new Set(reps.rows.map((row) => row.branchCode).filter(Boolean))];
   const managers = branchCodes.length ? await readOnly((sql) => sql<{ id: string; full_name: string; branch_code: string }[]>`
     select distinct u.id::text,u.full_name,b.code as branch_code
@@ -293,18 +317,22 @@ export async function loadManagers(user: any, from: string, to: string) {
   `) : [];
   const evaluated = new Set(reps.evaluatedIds);
   const rows = branchCodes.map((code) => {
+    // الفريق كله (بالمدير) للأرقام المجمعة، والمناديب وحدهم للعدد والتقييم.
     const team = reps.rows.filter((row) => row.branchCode === code);
+    const members = team.filter((row) => !row.isManager);
     const sum = (pick: (row: Person) => number) => team.reduce((total, row) => total + pick(row), 0);
     const bosses = managers.filter((row) => row.branch_code === code);
     return {
       branchCode: code, branch: team[0]?.branch || code,
       managers: bosses.map((row) => row.full_name),
-      reps: team.length,
+      reps: members.length,
+      repNames: members.map((row) => row.name),
+      managerSales: team.filter((row) => row.isManager).reduce((total, row) => total + row.sales, 0),
       open: sum((row) => row.open), unanswered: sum((row) => row.unanswered), overdue: sum((row) => row.overdue),
       closures: sum((row) => row.closures), quickClosures: sum((row) => row.quickClosures), silentClosures: sum((row) => row.silentClosures),
       sales: sum((row) => row.sales),
-      evaluated: team.filter((row) => evaluated.has(row.id)).map((row) => row.name),
-      notEvaluated: team.filter((row) => !evaluated.has(row.id)).map((row) => row.name),
+      evaluated: members.filter((row) => evaluated.has(row.id)).map((row) => row.name),
+      notEvaluated: members.filter((row) => !evaluated.has(row.id)).map((row) => row.name),
       stuck: team.filter((row) => row.unanswered || row.overdue)
         .map((row) => ({ name: row.name, unanswered: row.unanswered, overdue: row.overdue }))
         .sort((a, b) => (b.unanswered + b.overdue) - (a.unanswered + a.overdue)),

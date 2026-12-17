@@ -2,15 +2,26 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { audit, clean, parseBody, requireCrmUser, userScope } from "../_crm-utils.js";
 import { hasPermission } from "../_access-control.js";
 import { isSystemAdministrator } from "../_notifications.js";
+import { getSql } from "../_db.js";
 import { loadLive, loadManagers, loadReps, loadSales, periodFrom } from "./_sales-agent-data.js";
+import { closureVerdicts, loadClosuresReport, notifyClosureFindings, refineWithAi, reviewPendingClosures } from "./_sales-agent-closures.js";
+import { readKpiEvaluationData } from "./kpi.js";
 import { readSalesAgentSettings, saveSalesAgentSettings } from "./_sales-agent-settings.js";
 
 const TAB_PERMISSIONS: Record<string, string> = {
   live: "crm.sales_agent.view",
+  closures: "crm.sales_agent.closures",
   reps: "crm.sales_agent.reps",
   managers: "crm.sales_agent.managers",
   sales: "crm.sales_agent.sales",
 };
+
+async function liveWithVerdicts(user: any) {
+  const live = await loadLive(userScope(user));
+  if (!hasPermission(user, "crm.sales_agent.closures")) return { ...live, quickClosures: [] };
+  const verdicts = await closureVerdicts(live.quickClosures.map((row) => row.eventId));
+  return { ...live, quickClosures: live.quickClosures.map((row) => ({ ...row, review: verdicts.get(row.eventId) || null })) };
+}
 
 export default async function handler(request: VercelRequest, response: VercelResponse) {
   response.setHeader("Cache-Control", "no-store");
@@ -23,7 +34,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const tab = clean(request.query.tab) || "live";
     if (tab === "settings") {
       if (!admin) return response.status(403).json({ ok: false, error: "إعدادات مدير المبيعات الذكي لمدير النظام فقط" });
-      return response.status(200).json({ ok: true, settings: await readSalesAgentSettings() });
+      const settings = await readSalesAgentSettings();
+      const today = periodFrom({}).to;
+      const { agents } = await readKpiEvaluationData(getSql(), user, today, today, "", "");
+      const staff = agents.map((agent: any) => ({ id: String(agent.id), name: agent.full_name, branch: agent.branch_name || agent.branch_code || "—" }));
+      return response.status(200).json({ ok: true, settings, staff });
     }
     const permission = TAB_PERMISSIONS[tab];
     if (!permission) return response.status(400).json({ ok: false, error: "تبويب غير صحيح" });
@@ -32,15 +47,30 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const data = tab === "reps" ? await loadReps(user, from, to)
       : tab === "managers" ? await loadManagers(user, from, to)
       : tab === "sales" ? await loadSales(user, from, to)
-      : await loadLive(userScope(user));
+      : tab === "closures" ? await loadClosuresReport(user, from, to)
+      : await liveWithVerdicts(user);
     return response.status(200).json({ ok: true, ...data });
   }
 
-  // الكتابة الوحيدة المسموح بها هنا: مفاتيح تشغيل الوكيل نفسه، ولمدير النظام فقط.
+  // مراجعة الإقفالات الآن: تكتب في جدول الوكيل فقط، ولمدير النظام فقط.
+  if (request.method === "POST") {
+    if (!admin) return response.status(403).json({ ok: false, error: "تشغيل المراجعة لمدير النظام فقط" });
+    const reviewed = await reviewPendingClosures();
+    const ai = await refineWithAi();
+    await notifyClosureFindings();
+    return response.status(200).json({ ok: true, ...reviewed, ...ai });
+  }
+
+  // إعدادات الوكيل نفسه، ولمدير النظام فقط.
   if (request.method === "PUT") {
     if (!admin) return response.status(403).json({ ok: false, error: "إعدادات مدير المبيعات الذكي لمدير النظام فقط" });
     const body = parseBody(request);
-    const patch: { apiEnabled?: boolean; alertsEnabled?: boolean } = {};
+    const patch: { apiEnabled?: boolean; alertsEnabled?: boolean; excludedUserIds?: string[] } = {};
+    if (Array.isArray(body.excludedUserIds)) {
+      const ids = body.excludedUserIds.map((value: unknown) => String(value));
+      if (!ids.every((id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) return response.status(400).json({ ok: false, error: "قائمة المستبعدين غير صحيحة" });
+      patch.excludedUserIds = [...new Set<string>(ids)];
+    }
     if (typeof body.apiEnabled === "boolean") patch.apiEnabled = body.apiEnabled;
     if (typeof body.alertsEnabled === "boolean") patch.alertsEnabled = body.alertsEnabled;
     if (!Object.keys(patch).length) return response.status(400).json({ ok: false, error: "لا يوجد إعداد صحيح للحفظ" });

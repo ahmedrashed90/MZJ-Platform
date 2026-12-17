@@ -641,6 +641,7 @@ insert into core.permissions(code,name,system_code,page_code,action_code,name_ar
 ('crm.sales_agent.reps','مدير المبيعات الذكي: تبويب المناديب','crm','sales_agent','reps','مدير المبيعات الذكي: تبويب المناديب','متابعة أداء المناديب وإقفالاتهم ومبيعاتهم','action',true,996,true),
 ('crm.sales_agent.managers','مدير المبيعات الذكي: تبويب المديرين','crm','sales_agent','managers','مدير المبيعات الذكي: تبويب المديرين','متابعة الفروع ومديريها وتقييمهم لمناديبهم','action',true,997,true),
 ('crm.sales_agent.sales','مدير المبيعات الذكي: تبويب تحليل المبيعات','crm','sales_agent','sales','مدير المبيعات الذكي: تبويب تحليل المبيعات','تحليل المبيعات حسب الفرع والقسم والمصدر والحالة','action',true,998,true),
+('crm.sales_agent.closures','مدير المبيعات الذكي: تبويب تقرير الإقفالات','crm','sales_agent','closures','مدير المبيعات الذكي: تبويب تقرير الإقفالات','أسباب إقفال العملاء غير المؤهلين مع ملاحظات المندوب والشات','action',true,999,true),
 ('operations.sales_orders_followup.view','مشاهدة متابعة طلبات البيع','operations','sales_orders_followup','view','مشاهدة متابعة طلبات البيع','التحكم في فتح صفحة متابعة طلبات البيع داخل سيستم العمليات','page',false,865,true),
 ('marketing.engagement.view','مشاهدة تفاعل النشر','marketing','engagement','view','مشاهدة تفاعل النشر','التحكم في فتح صفحة تفاعل النشر داخل سيستم التسويق','page',false,1501,true),
 ('marketing.subscriptions.view','مشاهدة الاشتراكات','marketing','subscriptions','view','مشاهدة الاشتراكات','فتح صفحة الاشتراكات والخدمات داخل سيستم التسويق','page',true,1541,true),
@@ -727,7 +728,7 @@ where r.code in ('admin','system_admin')
 on conflict do nothing;
 
 insert into core.role_permissions(role_id,permission_id)
-select r.id,p.id from core.roles r join core.permissions p on p.code in ('crm.sales_agent.view','crm.sales_agent.reps','crm.sales_agent.managers','crm.sales_agent.sales')
+select r.id,p.id from core.roles r join core.permissions p on p.code in ('crm.sales_agent.view','crm.sales_agent.closures','crm.sales_agent.reps','crm.sales_agent.managers','crm.sales_agent.sales')
 where r.code in ('admin','system_admin')
 on conflict do nothing;
 
@@ -920,7 +921,7 @@ async function requiredPagePermissionCatalogReady() {
       and exists(select 1 from core.system_pages where system_code='marketing' and code='lead_forms' and is_active=true)
       and exists(select 1 from core.system_pages where system_code='marketing' and code='agent' and is_active=true)
       and exists(select 1 from core.system_pages where system_code='crm' and code='sales_agent' and is_active=true)
-      and (select count(*) from core.permissions where is_active=true and code in ('crm.sales_agent.view','crm.sales_agent.reps','crm.sales_agent.managers','crm.sales_agent.sales'))=4
+      and (select count(*) from core.permissions where is_active=true and code in ('crm.sales_agent.view','crm.sales_agent.closures','crm.sales_agent.reps','crm.sales_agent.managers','crm.sales_agent.sales'))=5
       and not exists(
         select 1 from core.roles r
         where r.code in ('admin','system_admin')

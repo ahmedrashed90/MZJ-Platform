@@ -6,11 +6,12 @@ const data = read('server/crm/_sales-agent-data.ts');
 const settings = read('server/crm/_sales-agent-settings.ts');
 const handler = read('server/crm/sales-agent.ts');
 const alerts = read('server/crm/_sales-agent-alerts.ts');
+const closures = read('server/crm/_sales-agent-closures.ts');
 
 // قراءة فقط: لا كتابة على أي جدول، والاستعلامات داخل معاملة READ ONLY.
 assert.match(data, /begin\("read only"/);
 assert.doesNotMatch(data, /\b(insert\s+into|delete\s+from|update\s+(crm|core)\.)/i);
-for (const source of [settings, handler, alerts]) {
+for (const source of [settings, handler, alerts, closures]) {
   assert.doesNotMatch(source, /\b(insert\s+into|delete\s+from|update)\s+crm\.(leads|lead_events|messages|conversations|sales_transactions|kpi_evaluations)\b/i);
 }
 
@@ -22,14 +23,20 @@ assert.match(handler, /request\.method === "PUT"\) \{\s*if \(!admin\)/);
 assert.match(handler, /isSystemAdministrator\(user\)/);
 
 // الإشعارات لمدير النظام فقط.
-assert.match(alerts, /ADMIN_ONLY_AUDIENCE = \["00000000-0000-4000-8000-000000000000"\]/);
+assert.match(read('server/crm/_sales-agent-audience.ts'), /ADMIN_ONLY_AUDIENCE = \["00000000-0000-4000-8000-000000000000"\]/);
+assert.match(closures, /audienceUserIds: ADMIN_ONLY_AUDIENCE/);
+assert.equal((closures.match(/createNotification\(\{/g) || []).length, (closures.match(/\.\.\.base,/g) || []).length);
+// الكتابة في تقرير الإقفالات على جدول الوكيل فقط، وتشغيل المراجعة لمدير النظام فقط.
+for (const table of closures.matchAll(/(?:insert into|update)\s+((?:crm|core)\.\w+)/g)) assert.equal(table[1], 'crm.sales_agent_closure_reviews');
+assert.match(handler, /request\.method === "POST"\) \{\s*if \(!admin\)/);
+assert.match(closures, /if \(!key \|\| !\(await isSalesAgentApiEnabled\(\)\)\) return/);
 assert.match(alerts, /audienceUserIds: ADMIN_ONLY_AUDIENCE/);
 assert.equal((alerts.match(/createNotification\(\{/g) || []).length, (alerts.match(/\.\.\.base,/g) || []).length);
 
 // صلاحية لكل تبويب، مسجلة في الكتالوج وفي القاعدة، وممنوحة لمدير النظام فقط افتراضياً.
 const catalog = read('shared/access-control.ts');
 const schema = read('server/_access-control-schema.ts');
-for (const code of ['view', 'reps', 'managers', 'sales'].map((key) => `crm.sales_agent.${key}`)) {
+for (const code of ['view', 'closures', 'reps', 'managers', 'sales'].map((key) => `crm.sales_agent.${key}`)) {
   assert.ok(catalog.includes(`p("${code}"`), code);
   assert.ok(schema.includes(`('${code}',`), code);
   assert.ok(handler.includes(`"${code}"`), code);

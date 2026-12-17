@@ -4,8 +4,7 @@ import { ensureCrmSchema } from "../_crm-schema.js";
 import { loadLive, riyadhToday, SYSTEM_SCOPE } from "./_sales-agent-data.js";
 import { readSalesAgentSettings } from "./_sales-agent-settings.js";
 
-// جمهور لا يطابق أي مستخدم: مدير النظام يرى كل الإشعارات، ولا يراها أحد غيره.
-export const ADMIN_ONLY_AUDIENCE = ["00000000-0000-4000-8000-000000000000"];
+import { ADMIN_ONLY_AUDIENCE } from "./_sales-agent-audience.js";
 
 export async function runSalesAgentAlerts(now = new Date()) {
   await ensureCrmSchema();

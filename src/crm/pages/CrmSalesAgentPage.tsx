@@ -1,141 +1,346 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowClockwise, Brain, Broadcast, ChartLineUp, Gear, UserFocus, UsersThree } from "@phosphor-icons/react";
+import {
+  ArrowClockwise, Brain, Broadcast, CalendarBlank, CaretDown, ChartLineUp, ChatCircleDots, CheckCircle, ClipboardText,
+  ClockCountdown, Gear, HourglassMedium, Lightning, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
+} from "@phosphor-icons/react";
+import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { hasPermission } from "../../systemAccess";
 import { crmFetch, formatDate, queryString } from "../api";
 import "./CrmSalesAgentPage.css";
+
+type Category = "finance" | "not_customer" | "unavailable" | "used" | "unreachable" | "bought_elsewhere" | "no_reason" | "other";
+type Verdict = "review" | "alternative" | "sound" | "praise" | "not_counted";
+
+const CATEGORY_LABELS: Record<Category, string> = {
+  finance: "تمويل أو ميزانية", not_customer: "ليس عميلاً أصلاً", unavailable: "السيارة غير متوفرة", used: "يريد سيارة مستعملة",
+  unreachable: "لا يرد أو الجوال مغلق", bought_elsewhere: "اشترى من جهة أخرى", no_reason: "بدون سبب مكتوب", other: "سبب جديد",
+};
+const VERDICT_LABELS: Record<Verdict, string> = {
+  review: "محتاج مراجعة", alternative: "كان ممكن يتعرض بديل", sound: "إقفال سليم", praise: "شغل ممتاز", not_counted: "لا يُحسب على المندوب",
+};
+const VERDICT_ORDER: Verdict[] = ["review", "alternative", "praise", "sound", "not_counted"];
 
 type LeadCard = { id: string; customer: string; status: string; agent: string; branch: string; hours: number };
 type LiveData = {
   generatedAt: string;
   totals: { open: number; unanswered: number; overdue: number; windowClosing: number; closuresToday: number; salesToday: number; quickClosures7d: number };
   unanswered: LeadCard[]; overdue: LeadCard[]; windowClosing: LeadCard[];
-  quickClosures: Array<{ id: string; customer: string; agent: string; closedBy: string; branch: string; hours: number; humanMessages: number; note: string }>;
+  quickClosures: Array<{ id: string; customer: string; agent: string; closedBy: string; branch: string; hours: number; review: null | { category: Category; verdict: Verdict } }>;
   bulkClosures: Array<{ day: string; actorId: string; actorName: string; count: number }>;
 };
-type RepsData = {
-  showKpi: boolean;
-  rows: Array<{ id: string; name: string; branch: string; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; registered: number; conversion: number; kpi: null | { rate: number; rating: string; from: string; to: string } }>;
-};
+type Person = { id: string; name: string; branch: string; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; registered: number; conversion: number; kpi: null | { rate: number; rating: string; from: string; to: string } };
+type RepsData = { showKpi: boolean; rows: Person[] };
 type ManagersData = {
   showKpi: boolean;
-  rows: Array<{ branchCode: string; branch: string; managers: string[]; reps: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; evaluated: string[]; notEvaluated: string[]; stuck: Array<{ name: string; unanswered: number; overdue: number }> }>;
+  rows: Array<{ branchCode: string; branch: string; managers: string[]; reps: number; repNames: string[]; managerSales: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; evaluated: string[]; notEvaluated: string[]; stuck: Array<{ name: string; unanswered: number; overdue: number }> }>;
 };
 type Breakdown = Array<{ name: string; customers: number; sold: number; notQualified: number; conversion: number }>;
 type SalesData = {
   totals: { customers: number; sold: number; notQualified: number; conversion: number; earlierBuyers: number };
   branches: Breakdown; departments: Breakdown; sources: Breakdown; statuses: Array<{ name: string; count: number }>;
 };
-type Settings = { apiEnabled: boolean; alertsEnabled: boolean; updatedAt: string | null; updatedByName: string | null };
+type ClosureCase = {
+  id: string; customer: string; agent: string; closedBy: string; branch: string; closedAt: string;
+  category: Category; reason: string; verdict: Verdict; summary: string; source: string;
+  notes: string; messages: Array<{ at: string; inbound: boolean; human: boolean; body: string; by: string }>;
+};
+type ClosuresData = { total: number; pending: number; cases: ClosureCase[] };
+type Settings = { apiEnabled: boolean; alertsEnabled: boolean; excludedUserIds: string[]; updatedAt: string | null; updatedByName: string | null };
+type Staff = Array<{ id: string; name: string; branch: string }>;
 
-type Tab = "live" | "reps" | "managers" | "sales" | "settings";
+type Tab = "live" | "closures" | "reps" | "managers" | "sales" | "settings";
 
 function today() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(new Date());
 }
 
+function plural(n: number, one: string, two: string, few: string, many: string) {
+  if (n === 1) return one;
+  if (n === 2) return two;
+  return n >= 3 && n <= 10 ? `${n} ${few}` : `${n} ${many}`;
+}
+
 function duration(hours: number) {
   if (hours < 1) return "أقل من ساعة";
-  if (hours < 24) return `${hours} ساعة`;
-  return `${Math.floor(hours / 24)} يوم`;
+  if (hours < 24) return plural(hours, "ساعة", "ساعتين", "ساعات", "ساعة");
+  return plural(Math.floor(hours / 24), "يوم", "يومين", "أيام", "يوم");
 }
 
-function Card({ label, value, tone }: { label: string; value: ReactNode; tone?: "danger" | "warning" }) {
-  return <div className="sales-agent-card" data-tone={tone}><span>{label}</span><strong>{value}</strong></div>;
+function dateTime(value: string) {
+  return new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "Asia/Riyadh", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
 }
 
-function Section({ title, hint, empty, headers, rows }: { title: string; hint?: string; empty: string; headers: string[]; rows: ReactNode[][] }) {
+function Avatar({ name }: { name: string }) {
+  return <i className="sa-avatar" aria-hidden="true">{name.trim().charAt(0) || "؟"}</i>;
+}
+
+function Stat({ label, value, icon, tone, hint }: { label: string; value: ReactNode; icon: ReactNode; tone?: "danger" | "warning" | "good"; hint?: string }) {
   return (
-    <section className="sales-agent-section">
-      <header><h2>{title}</h2>{hint ? <small>{hint}</small> : null}</header>
-      {rows.length ? (
-        <div className="sales-agent-table">
-          <table>
-            <thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
-            <tbody>{rows.map((cells, index) => <tr key={index}>{cells.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody>
-          </table>
-        </div>
-      ) : <div className="sales-agent-empty">{empty}</div>}
+    <div className="sa-stat" data-tone={tone}>
+      <span className="sa-stat-icon">{icon}</span>
+      <strong>{value}</strong>
+      <span className="sa-stat-label">{label}</span>
+      {hint ? <small>{hint}</small> : null}
+    </div>
+  );
+}
+
+function Panel({ title, sub, count, children }: { title: string; sub?: string; count?: number; children: ReactNode }) {
+  return (
+    <section className="sa-panel">
+      <header>
+        <div><h2>{title}</h2>{sub ? <p>{sub}</p> : null}</div>
+        {count !== undefined ? <b>{count}</b> : null}
+      </header>
+      {children}
     </section>
   );
 }
 
-function LiveTab({ data }: { data: LiveData }) {
-  const t = data.totals;
-  const leadRows = (rows: LeadCard[]) => rows.map((row) => [row.customer, row.agent, row.branch, row.status, duration(row.hours)]);
+function Empty({ text }: { text: string }) {
+  return <div className="sa-empty"><CheckCircle size={26} weight="duotone" /><span>{text}</span></div>;
+}
+
+function VerdictBadge({ verdict }: { verdict: Verdict }) {
+  return <span className="sa-badge" data-verdict={verdict}>{VERDICT_LABELS[verdict]}</span>;
+}
+
+function LeadList({ rows, empty, verb }: { rows: LeadCard[]; empty: string; verb: string }) {
+  const [all, setAll] = useState(false);
+  if (!rows.length) return <Empty text={empty} />;
+  const shown = all ? rows : rows.slice(0, 6);
   return (
     <>
-      <div className="sales-agent-cards">
-        <Card label="عملاء مستنيين رد" value={t.unanswered} tone={t.unanswered ? "danger" : undefined} />
-        <Card label="متابعات فات ميعادها" value={t.overdue} tone={t.overdue ? "warning" : undefined} />
-        <Card label="نافذة الرد قربت تقفل" value={t.windowClosing} tone={t.windowClosing ? "warning" : undefined} />
-        <Card label="عملاء مفتوحين" value={t.open} />
-        <Card label="اتقفلوا النهارده" value={t.closuresToday} />
-        <Card label="مبيعات النهارده" value={t.salesToday} />
-        <Card label="إقفال سريع آخر 7 أيام" value={t.quickClosures7d} tone={t.quickClosures7d ? "danger" : undefined} />
+      <ul className="sa-list">
+        {shown.map((row) => (
+          <li key={row.id}>
+            <Avatar name={row.agent} />
+            <div><b>{row.customer}</b><span>{row.agent} · {row.branch} · {row.status}</span></div>
+            <em data-hot={row.hours >= 72}>{verb} {duration(row.hours)}</em>
+          </li>
+        ))}
+      </ul>
+      {rows.length > 6 ? <button type="button" className="sa-more" onClick={() => setAll(!all)}>{all ? "عرض أقل" : `عرض الكل (${rows.length})`}</button> : null}
+    </>
+  );
+}
+
+function LiveTab({ data, onOpenClosures }: { data: LiveData; onOpenClosures: (() => void) | null }) {
+  const t = data.totals;
+  return (
+    <>
+      <div className="sa-stats">
+        <Stat label="عملاء مستنيين رد" value={t.unanswered} tone={t.unanswered ? "danger" : "good"} icon={<ChatCircleDots size={20} weight="duotone" />} />
+        <Stat label="متابعات اتأخرت" value={t.overdue} tone={t.overdue ? "warning" : "good"} icon={<ClockCountdown size={20} weight="duotone" />} />
+        <Stat label="هيكملوا يوم بدون رد" value={t.windowClosing} tone={t.windowClosing ? "warning" : undefined} icon={<HourglassMedium size={20} weight="duotone" />} />
+        <Stat label="عملاء مفتوحين" value={t.open} icon={<UsersThree size={20} weight="duotone" />} />
+        <Stat label="اتقفلوا النهارده" value={t.closuresToday} icon={<XCircle size={20} weight="duotone" />} />
+        <Stat label="مبيعات النهارده" value={t.salesToday} tone={t.salesToday ? "good" : undefined} icon={<ShoppingBag size={20} weight="duotone" />} />
       </div>
       {data.bulkClosures.length ? (
-        <Section title="إقفال بالجملة" hint="15 عميل أو أكثر اتحولوا «غير مؤهل» من نفس المستخدم في نفس اليوم، آخر 7 أيام" empty=""
-          headers={["اليوم", "مين قفل", "عدد العملاء"]} rows={data.bulkClosures.map((row) => [row.day, row.actorName, row.count])} />
+        <Panel title="إقفال عدد كبير في يوم واحد" sub="15 عميل أو أكثر اتقفلوا من نفس الموظف في نفس اليوم">
+          <ul className="sa-list">
+            {data.bulkClosures.map((row) => (
+              <li key={row.actorId + row.day}><Avatar name={row.actorName} /><div><b>{row.actorName}</b><span>{row.day}</span></div><em data-hot="true">{row.count} عميل</em></li>
+            ))}
+          </ul>
+        </Panel>
       ) : null}
-      <Section title="عملاء بعتوا ومحدش رد عليهم" hint="آخر رسالة من العميل ومفيش بعدها رد من موظف. المكالمات مش ظاهرة هنا." empty="مفيش عملاء مستنيين رد"
-        headers={["العميل", "المندوب", "الفرع", "الحالة", "مستني من"]} rows={leadRows(data.unanswered)} />
-      <Section title="نافذة الرد قربت تقفل" hint="عدى 18 ساعة أو أكثر على رسالة العميل بدون رد" empty="مفيش نوافذ قربت تقفل"
-        headers={["العميل", "المندوب", "الفرع", "الحالة", "مستني من"]} rows={leadRows(data.windowClosing)} />
-      <Section title="متابعات فات ميعادها" empty="مفيش متابعات فايتة"
-        headers={["العميل", "المندوب", "الفرع", "الحالة", "متأخرة"]} rows={leadRows(data.overdue)} />
-      <Section title="إقفال سريع" hint="اتحولوا «غير مؤهل» خلال 48 ساعة من التسجيل، آخر 7 أيام" empty="مفيش إقفال سريع"
-        headers={["العميل", "المندوب", "مين قفل", "الفرع", "اتقفل بعد", "رسائل الموظفين قبلها", "ملاحظة الإقفال"]}
-        rows={data.quickClosures.map((row) => [row.customer, row.agent, row.closedBy, row.branch, duration(row.hours), row.humanMessages, row.note || "—"])} />
+      <div className="sa-grid2">
+        <Panel title="بعتوا ومحدش رد عليهم" sub="آخر رسالة في الشات من العميل" count={data.unanswered.length}>
+          <LeadList rows={data.unanswered} empty="كل العملاء اترد عليهم" verb="مستني" />
+        </Panel>
+        <Panel title="متابعات اتأخرت" sub="ميعاد المتابعة عدى" count={data.overdue.length}>
+          <LeadList rows={data.overdue} empty="مفيش متابعات متأخرة" verb="من" />
+        </Panel>
+      </div>
+      {onOpenClosures ? (
+        <Panel title="إقفال سريع" sub="اتقفلوا «غير مؤهل» خلال يومين من التسجيل، آخر 7 أيام" count={t.quickClosures7d}>
+          {data.quickClosures.length ? (
+            <>
+              <ul className="sa-list">
+                {data.quickClosures.slice(0, 6).map((row) => (
+                  <li key={row.id}>
+                    <Avatar name={row.agent} />
+                    <div><b>{row.customer}</b><span>{row.agent} · {row.branch} · اتقفل بعد {duration(row.hours)}{row.review ? ` · ${CATEGORY_LABELS[row.review.category]}` : ""}</span></div>
+                    {row.review ? <VerdictBadge verdict={row.review.verdict} /> : <span className="sa-badge">لسه ما اتراجعش</span>}
+                  </li>
+                ))}
+              </ul>
+              <button type="button" className="sa-more" onClick={onOpenClosures}>افتح تقرير الإقفالات</button>
+            </>
+          ) : <Empty text="مفيش إقفال سريع" />}
+        </Panel>
+      ) : null}
+    </>
+  );
+}
+
+function CaseCard({ item }: { item: ClosureCase }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="sa-case" data-verdict={item.verdict}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Avatar name={item.agent} />
+        <div>
+          <b>{item.agent}<span> مع {item.customer}</span></b>
+          <p>{item.summary}</p>
+          <small>{CATEGORY_LABELS[item.category]} · {item.branch} · {dateTime(item.closedAt)}{item.closedBy !== item.agent ? ` · قفله ${item.closedBy}` : ""}</small>
+        </div>
+        <VerdictBadge verdict={item.verdict} />
+        <CaretDown size={16} className="sa-caret" />
+      </button>
+      {open ? (
+        <div className="sa-evidence">
+          {item.reason ? <div><h4>السبب المسجل</h4><p>{item.reason}</p></div> : null}
+          <div><h4>ملاحظات المندوب</h4>{item.notes ? <p>{item.notes}</p> : <p className="muted">مفيش ملاحظات</p>}</div>
+          <div>
+            <h4>الشات</h4>
+            {item.messages.length ? (
+              <ol>{item.messages.map((message, index) => (
+                <li key={index} data-in={message.inbound}>
+                  <span>{message.inbound ? "العميل" : message.human ? message.by || "موظف" : "رد آلي"} · {dateTime(message.at)}</span>
+                  {message.body || "مرفق"}
+                </li>
+              ))}</ol>
+            ) : <p className="muted">مفيش رسائل</p>}
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function ClosuresTab({ data, admin, running, onRun }: { data: ClosuresData; admin: boolean; running: boolean; onRun: () => void }) {
+  const [verdict, setVerdict] = useState<Verdict | "">("");
+  const [category, setCategory] = useState<Category | "">("");
+  const [agent, setAgent] = useState("");
+  const count = <K,>(pick: (item: ClosureCase) => K) => {
+    const map = new Map<K, number>();
+    for (const item of data.cases) map.set(pick(item), (map.get(pick(item)) || 0) + 1);
+    return map;
+  };
+  const byVerdict = count((item) => item.verdict);
+  const categories = [...count((item) => item.category).entries()].sort((a, b) => b[1] - a[1]);
+  const agents = [...new Set(data.cases.map((item) => item.agent))].sort((a, b) => a.localeCompare(b, "ar"));
+  const cases = data.cases
+    .filter((item) => (!verdict || item.verdict === verdict) && (!category || item.category === category) && (!agent || item.agent === agent))
+    .sort((a, b) => VERDICT_ORDER.indexOf(a.verdict) - VERDICT_ORDER.indexOf(b.verdict) || b.closedAt.localeCompare(a.closedAt));
+  const max = categories[0]?.[1] || 1;
+  return (
+    <>
+      {data.pending ? (
+        <div className="sa-callout">
+          <span>{data.pending} إقفال في الفترة لسه ما اتراجعوش. المراجعة بتشتغل لوحدها كل ساعة.</span>
+          {admin ? <button type="button" onClick={onRun} disabled={running}>{running ? "جاري المراجعة..." : "راجعهم دلوقتي"}</button> : null}
+        </div>
+      ) : null}
+      <div className="sa-verdicts">
+        {VERDICT_ORDER.map((key) => (
+          <button key={key} type="button" data-verdict={key} aria-pressed={verdict === key} onClick={() => setVerdict(verdict === key ? "" : key)}>
+            <strong>{byVerdict.get(key) || 0}</strong><span>{VERDICT_LABELS[key]}</span>
+          </button>
+        ))}
+      </div>
+      <Panel title="اتقفلوا ليه" sub="دوس على السبب علشان تشوف العملاء بتوعه" count={data.cases.length}>
+        {categories.length ? (
+          <ul className="sa-bars">
+            {categories.map(([key, total]) => (
+              <li key={key}>
+                <button type="button" aria-pressed={category === key} data-new={key === "other"} onClick={() => setCategory(category === key ? "" : key)}>
+                  <span>{CATEGORY_LABELS[key]}</span>
+                  <i><u style={{ width: `${(total / max) * 100}%` }} /></i>
+                  <b>{total}</b>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty text="مفيش إقفالات متراجعة في الفترة" />}
+      </Panel>
+      <Panel title="الحالات" sub="دوس على أي حالة علشان تشوف الملاحظات والشات" count={cases.length}>
+        <div className="sa-filters">
+          <select value={agent} onChange={(event) => setAgent(event.target.value)} aria-label="المندوب">
+            <option value="">كل المناديب</option>
+            {agents.map((name) => <option key={name}>{name}</option>)}
+          </select>
+          {verdict || category || agent ? <button type="button" onClick={() => { setVerdict(""); setCategory(""); setAgent(""); }}>مسح الفلاتر</button> : null}
+        </div>
+        {cases.length ? <ul className="sa-cases">{cases.map((item) => <CaseCard key={item.id} item={item} />)}</ul> : <Empty text="مفيش حالات بالفلتر ده" />}
+      </Panel>
     </>
   );
 }
 
 function RepsTab({ data }: { data: RepsData }) {
+  if (!data.rows.length) return <Empty text="مفيش مناديب في نطاقك" />;
+  const best = Math.max(1, ...data.rows.map((row) => row.sales));
   return (
-    <>
-      <Section title="المناديب" empty="مفيش مناديب في نطاقك"
-        headers={["المندوب", "الفرع", "المبيعات", "عملاء الفترة", "التحويل", "مفتوحين الآن", "مستنيين رد", "متابعات فايتة", "اتقفلوا في الفترة", "إقفال سريع", "إقفال بدون رسالة", ...(data.showKpi ? ["آخر KPI"] : [])]}
-        rows={data.rows.map((row) => [row.name, row.branch, row.sales, row.registered, `${row.conversion}%`, row.open, row.unanswered, row.overdue, row.closures, row.quickClosures, row.silentClosures,
-          ...(data.showKpi ? [row.kpi ? `${row.kpi.rate}% ${row.kpi.rating}` : "بدون تقييم"] : [])])} />
-      <p className="sales-agent-note">
-        المبيعات وعملاء الفترة بنفس حساب صفحة التقارير. التحويل = المبيعات ÷ عملاء الفترة.
-        «إقفال بدون رسالة» = العميل اتحول غير مؤهل ومفيش ولا رسالة خارجة من موظف قبلها في الشات (ممكن يكون اتكلم تليفون).
-        «مفتوحين الآن» و«مستنيين رد» و«متابعات فايتة» حالة اللحظة دي، مش مربوطين بالفترة.
-      </p>
-    </>
+    <div className="sa-people">
+      {data.rows.map((row) => (
+        <article key={row.id}>
+          <header>
+            <Avatar name={row.name} />
+            <div><h3>{row.name}</h3><span>{row.branch}</span></div>
+            {data.showKpi ? <b className="sa-kpi">{row.kpi ? `KPI ${row.kpi.rate}%` : "بدون تقييم"}</b> : null}
+          </header>
+          <div className="sa-sales">
+            <div><strong>{row.sales}</strong><span>مبيعات</span></div>
+            <div><strong>{row.registered}</strong><span>عملاء</span></div>
+            <div><strong>{row.conversion}%</strong><span>تحويل</span></div>
+          </div>
+          <i className="sa-track"><u style={{ width: `${(row.sales / best) * 100}%` }} /></i>
+          <dl>
+            <div><dt>مفتوحين دلوقتي</dt><dd>{row.open}</dd></div>
+            <div data-tone={row.unanswered ? "danger" : undefined}><dt>مستنيين رده</dt><dd>{row.unanswered}</dd></div>
+            <div data-tone={row.overdue ? "warning" : undefined}><dt>متابعات اتأخرت</dt><dd>{row.overdue}</dd></div>
+            <div><dt>قفلهم في الفترة</dt><dd>{row.closures}</dd></div>
+            <div><dt>منهم في أول يومين</dt><dd>{row.quickClosures}</dd></div>
+            <div><dt>منهم بدون رسالة في الشات</dt><dd>{row.silentClosures}</dd></div>
+          </dl>
+        </article>
+      ))}
+    </div>
   );
 }
 
 function ManagersTab({ data }: { data: ManagersData }) {
-  if (!data.rows.length) return <div className="sales-agent-section"><div className="sales-agent-empty">مفيش فروع في نطاقك</div></div>;
+  if (!data.rows.length) return <Empty text="مفيش فروع في نطاقك" />;
   return (
-    <div className="sales-agent-managers">
+    <div className="sa-people sa-branches">
       {data.rows.map((row) => (
-        <article className="sales-agent-manager" key={row.branchCode}>
-          <h3>{row.branch}<small>{row.managers.length ? `مدير الفرع: ${row.managers.join("، ")}` : "مفيش مستخدم بدور مدير فرع على الفرع ده"}</small></h3>
+        <article key={row.branchCode}>
+          <header>
+            <Avatar name={row.branch.replace(/^ال/, "")} />
+            <div><h3>{row.branch}</h3><span>{row.managers.length ? `المدير: ${row.managers.join("، ")}` : "مفيش مدير فرع متسجل"}</span></div>
+            <b className="sa-kpi">{plural(row.reps, "مندوب واحد", "مندوبين", "مناديب", "مندوب")}{row.managers.length ? " + المدير" : ""}</b>
+          </header>
+          <div className="sa-sales">
+            <div><strong>{row.sales}</strong><span>مبيعات الفرع</span></div>
+            <div><strong>{row.sales - row.managerSales}</strong><span>من المناديب</span></div>
+            <div><strong>{row.managerSales}</strong><span>من المدير</span></div>
+          </div>
           <dl>
-            <div><dt>مبيعات المناديب</dt><dd>{row.sales}</dd></div>
-            <div><dt>مناديب</dt><dd>{row.reps}</dd></div>
-            <div><dt>مفتوحين الآن</dt><dd>{row.open}</dd></div>
-            <div><dt>مستنيين رد</dt><dd>{row.unanswered}</dd></div>
-            <div><dt>متابعات فايتة</dt><dd>{row.overdue}</dd></div>
+            <div><dt>مفتوحين دلوقتي</dt><dd>{row.open}</dd></div>
+            <div data-tone={row.unanswered ? "danger" : undefined}><dt>مستنيين رد</dt><dd>{row.unanswered}</dd></div>
+            <div data-tone={row.overdue ? "warning" : undefined}><dt>متابعات اتأخرت</dt><dd>{row.overdue}</dd></div>
             <div><dt>اتقفلوا في الفترة</dt><dd>{row.closures}</dd></div>
-            <div><dt>إقفال سريع</dt><dd>{row.quickClosures}</dd></div>
-            <div><dt>إقفال بدون رسالة</dt><dd>{row.silentClosures}</dd></div>
+            <div><dt>منهم في أول يومين</dt><dd>{row.quickClosures}</dd></div>
+            <div><dt>منهم بدون رسالة في الشات</dt><dd>{row.silentClosures}</dd></div>
           </dl>
-          {data.showKpi ? (
-            <p>
-              <b>قيّم في الفترة:</b> {row.evaluated.length ? row.evaluated.join("، ") : "ولا مندوب"}<br />
-              <b>ما قيّمش:</b> {row.notEvaluated.length ? row.notEvaluated.join("، ") : "مفيش"}
-            </p>
-          ) : null}
-          {row.stuck.length ? (
-            <div>
-              <p><b>الواقف في الفرع:</b></p>
-              <ul>{row.stuck.map((item) => <li key={item.name}>{item.name}: {item.unanswered} مستني رد، {item.overdue} متابعة فايتة</li>)}</ul>
-            </div>
-          ) : <p>مفيش حاجة واقفة في الفرع دلوقتي.</p>}
+          <div className="sa-team">
+            <h4>المناديب</h4>
+            {row.repNames.length ? <ul>{row.repNames.map((name) => {
+              const stuck = row.stuck.find((item) => item.name === name);
+              return (
+                <li key={name}>
+                  <span>{name}</span>
+                  {data.showKpi ? <em data-ok={row.evaluated.includes(name)}>{row.evaluated.includes(name) ? "اتقيّم" : "ما اتقيّمش"}</em> : null}
+                  {stuck ? <small>{[stuck.unanswered ? `${stuck.unanswered} مستني رد` : "", stuck.overdue ? `${stuck.overdue} متابعة متأخرة` : ""].filter(Boolean).join(" · ")}</small> : null}
+                </li>
+              );
+            })}</ul> : <p>مفيش مناديب على الفرع</p>}
+          </div>
         </article>
       ))}
     </div>
@@ -143,71 +348,110 @@ function ManagersTab({ data }: { data: ManagersData }) {
 }
 
 function SalesTab({ data }: { data: SalesData }) {
-  const table = (title: string, first: string, rows: Breakdown) => (
-    <Section title={title} empty="مفيش بيانات في الفترة" headers={[first, "العملاء", "المبيعات", "غير مؤهل", "التحويل"]}
-      rows={rows.map((row) => [row.name, row.customers, row.sold, row.notQualified, `${row.conversion}%`])} />
-  );
   const t = data.totals;
+  const table = (title: string, rows: Breakdown) => {
+    const best = Math.max(1, ...rows.map((row) => row.customers));
+    return (
+      <Panel title={title}>
+        {rows.length ? (
+          <ul className="sa-breakdown">
+            {rows.map((row) => (
+              <li key={row.name}>
+                <div><b>{row.name}</b><span>{row.sold} بيع من {row.customers} عميل · {row.conversion}%</span></div>
+                <i className="sa-track"><u style={{ width: `${(row.customers / best) * 100}%` }} /></i>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty text="مفيش بيانات في الفترة" />}
+      </Panel>
+    );
+  };
   return (
     <>
-      <div className="sales-agent-cards">
-        <Card label="عملاء الفترة" value={t.customers} />
-        <Card label="المبيعات" value={t.sold} />
-        <Card label="التحويل" value={`${t.conversion}%`} />
-        <Card label="غير مؤهل" value={t.notQualified} tone={t.notQualified ? "warning" : undefined} />
-        <Card label="مشترين من فترات سابقة" value={t.earlierBuyers} />
+      <div className="sa-stats">
+        <Stat label="عملاء الفترة" value={t.customers} icon={<UsersThree size={20} weight="duotone" />} />
+        <Stat label="المبيعات" value={t.sold} tone="good" icon={<ShoppingBag size={20} weight="duotone" />} />
+        <Stat label="التحويل" value={`${t.conversion}%`} icon={<ChartLineUp size={20} weight="duotone" />} />
+        <Stat label="غير مؤهل" value={t.notQualified} tone={t.notQualified ? "warning" : undefined} icon={<XCircle size={20} weight="duotone" />} />
+        <Stat label="اشتروا ومسجلين من قبل الفترة" value={t.earlierBuyers} icon={<CalendarBlank size={20} weight="duotone" />} />
       </div>
-      <div className="sales-agent-grid2">
-        {table("حسب الفرع", "الفرع", data.branches)}
-        {table("حسب القسم", "القسم", data.departments)}
-        {table("حسب المصدر", "المصدر", data.sources)}
-        <Section title="عملاء الفترة وصلوا لفين" empty="مفيش بيانات في الفترة" headers={["الحالة", "العدد", "النسبة"]}
-          rows={data.statuses.map((row) => [row.name, row.count, `${t.customers ? Math.round((row.count / t.customers) * 100) : 0}%`])} />
+      <div className="sa-grid2">
+        {table("حسب الفرع", data.branches)}
+        {table("حسب القسم", data.departments)}
+        {table("حسب المصدر", data.sources)}
+        <Panel title="العملاء وصلوا لفين">
+          {data.statuses.length ? (
+            <ul className="sa-breakdown">
+              {data.statuses.map((row) => (
+                <li key={row.name}>
+                  <div><b>{row.name}</b><span>{row.count} عميل · {t.customers ? Math.round((row.count / t.customers) * 100) : 0}%</span></div>
+                  <i className="sa-track"><u style={{ width: `${t.customers ? (row.count / t.customers) * 100 : 0}%` }} /></i>
+                </li>
+              ))}
+            </ul>
+          ) : <Empty text="مفيش بيانات في الفترة" />}
+        </Panel>
       </div>
-      <p className="sales-agent-note">نفس بيانات صفحة تقارير CRM لنفس الفترة. عملاء الفترة = المسجلين فيها + اللي اشتروا فيها وهما مسجلين قبلها.</p>
     </>
   );
 }
 
-function SettingsTab({ settings, saving, onToggle }: { settings: Settings; saving: boolean; onToggle: (patch: Partial<Settings>) => void }) {
-  const row = (key: "apiEnabled" | "alertsEnabled", title: string, text: string) => (
-    <div className="sales-agent-switch">
-      <div><b>{title}</b><span>{text}</span></div>
-      <button type="button" role="switch" aria-checked={settings[key]} aria-label={title} disabled={saving} onClick={() => onToggle({ [key]: !settings[key] })}><i /></button>
-    </div>
+function SettingsTab({ settings, staff, saving, onSave }: { settings: Settings; staff: Staff; saving: boolean; onSave: (patch: Partial<Settings>) => void }) {
+  const toggle = (label: string, checked: boolean, onClick: () => void) => (
+    <button type="button" role="switch" className="sa-switch" aria-checked={checked} aria-label={label} disabled={saving} onClick={onClick}><i /></button>
   );
+  const excluded = new Set(settings.excludedUserIds);
   return (
-    <div className="sales-agent-settings">
-      {row("apiEnabled", settings.apiEnabled ? "تشغيل الـAPI: شغال" : "تشغيل الـAPI: مقفول",
-        "يتحكم في تحليل الشاتات والمقترحات والمحادثة (المرحلة الجاية). وهو مقفول مفيش أي طلب يروح لـClaude ومفيش أي تكلفة. اللوحة والمناديب والمديرين وتحليل المبيعات بيشتغلوا من غيره.")}
-      {row("alertsEnabled", settings.alertsEnabled ? "التنبيهات: شغالة" : "التنبيهات: مقفولة",
-        "ملخص يومي بعد 9 الصبح، وتنبيه لو مستخدم قفل 15 عميل أو أكثر في يوم. بيتحسبوا بالكود بدون API، وبيوصلوا لمدير النظام فقط.")}
-      {settings.updatedAt ? <p className="sales-agent-note">آخر تغيير: {formatDate(settings.updatedAt)}{settings.updatedByName ? ` — ${settings.updatedByName}` : ""}</p> : null}
-      <p className="sales-agent-note">الوكيل للقراءة فقط: مش بيرد على عميل، ومش بيغير حالة، ومش بينقل عميل، ومش بيعدل تقييم.</p>
+    <div className="sa-settings">
+      <Panel title="التشغيل">
+        <div className="sa-setting">
+          <div><b>تحليل Claude (API): {settings.apiEnabled ? "شغال" : "مقفول"}</b><span>وهو شغال، Claude يقرا الإقفالات الجديدة ويصنفها بدقة أعلى، وده له تكلفة. وهو مقفول التقرير يكمل بالتصنيف العادي من غير أي تكلفة.</span></div>
+          {toggle("تحليل Claude", settings.apiEnabled, () => onSave({ apiEnabled: !settings.apiEnabled }))}
+        </div>
+        <div className="sa-setting">
+          <div><b>التنبيهات: {settings.alertsEnabled ? "شغالة" : "مقفولة"}</b><span>إقفال محتاج مراجعة، سبب إقفال جديد، إقفال عدد كبير في يوم، وملخص يومي. بتوصل لمدير النظام فقط.</span></div>
+          {toggle("التنبيهات", settings.alertsEnabled, () => onSave({ alertsEnabled: !settings.alertsEnabled }))}
+        </div>
+      </Panel>
+      <Panel title="مين بنتابعه" sub="اقفل المفتاح قدام أي حد استقال أو مش عايزه يظهر في المناديب والمديرين. حسابه ما بيتغيرش.">
+        {staff.length ? staff.map((person) => (
+          <div className="sa-setting" key={person.id}>
+            <Avatar name={person.name} />
+            <div><b>{person.name}</b><span>{person.branch}{excluded.has(person.id) ? " · خارج المتابعة" : ""}</span></div>
+            {toggle(person.name, !excluded.has(person.id), () => onSave({
+              excludedUserIds: excluded.has(person.id) ? settings.excludedUserIds.filter((id) => id !== person.id) : [...settings.excludedUserIds, person.id],
+            }))}
+          </div>
+        )) : <Empty text="مفيش موظفين مبيعات" />}
+      </Panel>
+      {settings.updatedAt ? <p className="sa-foot">آخر تغيير: {formatDate(settings.updatedAt)}{settings.updatedByName ? ` — ${settings.updatedByName}` : ""}</p> : null}
     </div>
   );
 }
 
 export function CrmSalesAgentPage() {
   const { user } = useAuth();
+  const [params] = useSearchParams();
   const admin = Boolean(user?.permissions?.includes("platform.superadmin") || user?.roleCodes?.some((code) => ["admin", "system_admin"].includes(code)));
+  const canClosures = hasPermission(user, "crm.sales_agent.closures");
   const tabs = ([
     { key: "live", label: "اللوحة الحية", icon: Broadcast, show: true },
+    { key: "closures", label: "تقرير الإقفالات", icon: ClipboardText, show: canClosures },
     { key: "reps", label: "المناديب", icon: UserFocus, show: hasPermission(user, "crm.sales_agent.reps") },
     { key: "managers", label: "المديرين", icon: UsersThree, show: hasPermission(user, "crm.sales_agent.managers") },
     { key: "sales", label: "تحليل المبيعات", icon: ChartLineUp, show: hasPermission(user, "crm.sales_agent.sales") },
     { key: "settings", label: "الإعدادات", icon: Gear, show: admin },
   ] as const).filter((item) => item.show);
 
-  const [tab, setTab] = useState<Tab>("live");
+  const [tab, setTab] = useState<Tab>(() => tabs.find((item) => item.key === params.get("tab"))?.key || "live");
   const [from, setFrom] = useState(() => `${today().slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
   const [data, setData] = useState<{ tab: Tab; value: any } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const requestRef = useRef(0);
-  const hasPeriod = tab === "reps" || tab === "managers" || tab === "sales";
+  const hasPeriod = tab === "closures" || tab === "reps" || tab === "managers" || tab === "sales";
 
   const load = useCallback(async (silent = false) => {
     const id = ++requestRef.current;
@@ -232,49 +476,65 @@ export function CrmSalesAgentPage() {
     return () => window.clearInterval(timer);
   }, [tab, load]);
 
-  async function toggle(patch: Partial<Settings>) {
-    setSaving(true); setError("");
+  async function save(patch: Partial<Settings>) {
+    setBusy(true); setError("");
     requestRef.current += 1;
     try {
       const result = await crmFetch<{ settings: Settings }>("/api/crm/sales-agent", { method: "PUT", body: JSON.stringify(patch) });
-      setData({ tab: "settings", value: result });
+      setData((previous) => ({ tab: "settings", value: { ...(previous?.tab === "settings" ? previous.value : {}), settings: result.settings } }));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "تعذر حفظ الإعداد");
     } finally {
-      setSaving(false);
+      setBusy(false);
+    }
+  }
+
+  async function runReview() {
+    setBusy(true); setError("");
+    try {
+      await crmFetch("/api/crm/sales-agent", { method: "POST", body: "{}" });
+      await load(true);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "تعذر تنفيذ المراجعة");
+    } finally {
+      setBusy(false);
     }
   }
 
   const current = data?.tab === tab ? data.value : null;
   return (
-    <div className="crm-page sales-agent">
-      <div className="sales-agent-head">
+    <div className="crm-page sa">
+      <div className="sa-head">
+        <span className="sa-logo"><Brain size={26} weight="duotone" /></span>
         <div>
-          <h1><Brain size={24} weight="duotone" /> مدير المبيعات الذكي</h1>
-          <p>يتابع المناديب والمديرين والمبيعات. قراءة فقط، ولا يأخذ أي قرار.</p>
+          <h1>مدير المبيعات الذكي</h1>
+          <p>بيتابع وينبهك. ما بيغيرش أي حاجة عند العملاء أو المناديب.</p>
         </div>
-        <button type="button" onClick={() => void load()} disabled={loading}><ArrowClockwise size={17} /> تحديث</button>
+        <button type="button" onClick={() => void load()} disabled={loading} aria-label="تحديث"><ArrowClockwise size={17} /> تحديث</button>
       </div>
-      <div className="sales-agent-tabs" role="tablist">
+      <nav className="sa-tabs" role="tablist">
         {tabs.map(({ key, label, icon: Icon }) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
-            <Icon size={17} weight="duotone" /> {label}
+            <Icon size={18} weight={tab === key ? "fill" : "regular"} /> <span>{label}</span>
           </button>
         ))}
-      </div>
+      </nav>
       {hasPeriod ? (
-        <div className="sales-agent-period">
+        <div className="sa-period">
+          <CalendarBlank size={18} weight="duotone" />
           <label>من<input type="date" value={from} max={to} onChange={(event) => event.target.value && setFrom(event.target.value)} /></label>
           <label>إلى<input type="date" value={to} min={from} onChange={(event) => event.target.value && setTo(event.target.value)} /></label>
         </div>
       ) : null}
-      {error ? <div className="sales-agent-error" role="alert">{error}</div> : null}
+      {error ? <div className="sa-error" role="alert"><WarningCircle size={18} weight="fill" /> {error}</div> : null}
       {!current ? (loading ? <div className="crm-loading-panel">جاري التحميل...</div> : null)
-        : tab === "live" ? <LiveTab data={current as LiveData} />
+        : tab === "live" ? <LiveTab data={current as LiveData} onOpenClosures={canClosures ? () => setTab("closures") : null} />
+        : tab === "closures" ? <ClosuresTab data={current as ClosuresData} admin={admin} running={busy} onRun={() => void runReview()} />
         : tab === "reps" ? <RepsTab data={current as RepsData} />
         : tab === "managers" ? <ManagersTab data={current as ManagersData} />
         : tab === "sales" ? <SalesTab data={current as SalesData} />
-        : <SettingsTab settings={current.settings as Settings} saving={saving} onToggle={(patch) => void toggle(patch)} />}
+        : <SettingsTab settings={current.settings as Settings} staff={(current.staff || []) as Staff} saving={busy} onSave={(patch) => void save(patch)} />}
+      {tab === "live" && current ? <p className="sa-foot"><Lightning size={14} /> بتتحدث لوحدها كل دقيقتين. المكالمات والواتساب الشخصي مش ظاهرين هنا.</p> : null}
     </div>
   );
 }

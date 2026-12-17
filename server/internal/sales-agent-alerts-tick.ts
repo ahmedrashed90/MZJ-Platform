@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { safeSecretEquals } from "../_auth.js";
 import { runSalesAgentAlerts } from "../crm/_sales-agent-alerts.js";
+import { notifyClosureFindings, refineWithAi, reviewPendingClosures } from "../crm/_sales-agent-closures.js";
 
 export default async function handler(request: VercelRequest, response: VercelResponse) {
   response.setHeader("Cache-Control", "no-store");
@@ -11,7 +12,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
   if (!secret) return response.status(503).json({ ok: false, error: "CRON_SECRET is required" });
   if (!token || !safeSecretEquals(token, secret)) return response.status(401).json({ ok: false, error: "Unauthorized" });
   try {
-    const result = await runSalesAgentAlerts();
+    const alerts = await runSalesAgentAlerts();
+    const reviewed = await reviewPendingClosures();
+    const ai = await refineWithAi();
+    const findings = await notifyClosureFindings();
+    const result = { ...alerts, ...reviewed, ...ai, closureAlerts: findings.created };
     console.info("Sales agent alerts tick", JSON.stringify(result));
     return response.status(200).json({ ok: true, ...result });
   } catch (error) {
