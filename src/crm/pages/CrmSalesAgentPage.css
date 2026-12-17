@@ -127,14 +127,61 @@
 .sa-setting > div { flex: 1; min-width: 0; }
 .sa-setting b { display: block; font-size: 13px; color: var(--brand); }
 .sa-setting > div span { display: block; margin-top: 4px; font-size: 11px; line-height: 1.8; color: var(--muted); }
+.sa-setting > .sa-schedule { flex: 0 1 auto; padding: 6px 10px; border-radius: 10px; background: var(--surface-soft); color: var(--muted); font-size: 11px; font-weight: 800; text-align: center; }
+.sa-setting > .sa-schedule[data-missing="true"] { background: #fdf0e4; color: #9a5b12; }
 .sa-switch { position: relative; flex: 0 0 auto; width: 52px; height: 30px; border: 0; border-radius: 999px; background: #cfc6c2; cursor: pointer; transition: background .18s; direction: ltr; }
 .sa-switch i { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); transition: transform .18s; }
 .sa-switch[aria-checked="true"] { background: #2e8b57; }
 .sa-switch[aria-checked="true"] i { transform: translateX(22px); }
 .sa-switch:disabled { opacity: .55; cursor: default; }
+.sa-decision { display: grid; gap: 8px; padding: 12px; border: 1px dashed var(--line, #e7ddd8); border-radius: 14px; }
+.sa-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.sa-choices button { min-height: 34px; padding: 0 12px; border: 1px solid var(--line, #e7ddd8); border-radius: 999px; background: #fff; color: var(--muted); font-size: 11px; font-weight: 800; cursor: pointer; }
+.sa-choices button[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
+.sa-decision textarea, .sa-ask textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--line, #e7ddd8); border-radius: 12px; background: #fff; font: inherit; font-size: 13px; resize: vertical; }
+.sa-actions { display: flex; gap: 8px; }
+.sa-actions button, .sa-week button { min-height: 38px; padding: 0 16px; border: 0; border-radius: 11px; background: var(--brand); color: #fff; font-size: 12px; font-weight: 800; cursor: pointer; }
+.sa-actions button.ghost, .sa-week button { background: var(--surface-soft); color: var(--brand); }
+.sa-actions button:disabled, .sa-week button:disabled { opacity: .4; cursor: default; }
+.sa-week { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px; border-radius: 16px; background: #fff; border: 1px solid var(--line, #e7ddd8); }
+.sa-week > div { display: grid; gap: 2px; text-align: center; }
+.sa-week span { color: var(--muted); font-size: 11px; }
+.sa-weekly { display: grid; gap: 12px; align-content: start; padding: 16px; border-radius: 20px; background: #fff; border: 1px solid var(--line, #e7ddd8); }
+.sa-weekly header { display: flex; align-items: center; gap: 10px; }
+.sa-weekly h3 { margin: 0; font-size: 15px; }
+.sa-weekly header span { color: var(--muted); font-size: 11px; }
+.sa-weekly dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; }
+.sa-weekly dl > div { padding: 9px; border-radius: 12px; background: var(--surface-soft); }
+.sa-weekly dl > div[data-tone="good"] { background: #e9f4ee; }
+.sa-weekly dl > div[data-tone="warning"] { background: #fdf0e4; }
+.sa-weekly dt { color: var(--muted); font-size: 10px; font-weight: 700; }
+.sa-weekly dd { margin: 3px 0 0; display: flex; align-items: baseline; gap: 6px; font-size: 18px; font-weight: 900; }
+.sa-weekly dd small { color: var(--muted); font-size: 10px; font-weight: 700; }
+.sa-notes h4 { margin: 0 0 6px; font-size: 12px; }
+.sa-notes[data-kind="good"] h4 { color: #2e7d4f; }
+.sa-notes[data-kind="focus"] h4 { color: #9a5b12; }
+.sa-notes ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 12px; line-height: 1.7; }
+.sa-quiet { margin: 0; color: var(--muted); font-size: 12px; }
+.sa-ask { display: grid; gap: 14px; }
+.sa-ask ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 14px; }
+.sa-ask li { display: grid; gap: 8px; }
+.sa-ask .q { justify-self: start; max-width: 85%; padding: 10px 14px; border-radius: 16px; background: var(--brand); color: #fff; font-size: 13px; line-height: 1.7; white-space: pre-wrap; }
+.sa-ask .a { display: flex; gap: 10px; padding: 12px 14px; border-radius: 16px; background: #fff; border: 1px solid var(--line, #e7ddd8); color: var(--brand); }
+.sa-ask .a svg { flex: 0 0 auto; margin-top: 5px; }
+.sa-ask .a p { margin: 0; color: #2b211e; font-size: 13px; line-height: 1.9; white-space: pre-wrap; }
+.sa-examples { display: grid; gap: 8px; justify-items: start; }
+.sa-examples span { color: var(--muted); font-size: 12px; }
+.sa-examples button { padding: 10px 14px; border: 1px solid var(--line, #e7ddd8); border-radius: 999px; background: #fff; font-size: 12px; font-weight: 700; cursor: pointer; }
+.sa-ask form { display: flex; gap: 8px; align-items: end; }
+.sa-ask form button { flex: 0 0 auto; width: 46px; height: 46px; display: grid; place-items: center; border: 0; border-radius: 14px; background: var(--brand); color: #fff; cursor: pointer; }
+.sa-ask form button:disabled { opacity: .4; cursor: default; }
 @media (max-width: 640px) {
+  .sa-weekly dl { grid-template-columns: repeat(2, 1fr); }
+  .sa-week { flex-wrap: wrap; }
+  .sa-setting > .sa-schedule { flex-basis: 100%; }
   .sa-grid2, .sa-people, .sa-branches { grid-template-columns: 1fr; }
   .sa-head p { display: none; }
+  .sa-setting { flex-wrap: wrap; }
   .sa-case > button { flex-wrap: wrap; }
   .sa-bars button { grid-template-columns: 120px 1fr 28px; gap: 8px; }
 }

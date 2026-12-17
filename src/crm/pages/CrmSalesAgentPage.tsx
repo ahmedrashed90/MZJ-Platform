@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowClockwise, Brain, Broadcast, CalendarBlank, CaretDown, ChartLineUp, ChatCircleDots, CheckCircle, ClipboardText,
-  ClockCountdown, Gear, HourglassMedium, Lightning, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
+  ClockCountdown, Gear, HourglassMedium, Lightning, PaperPlaneRight, Sparkle, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
 } from "@phosphor-icons/react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
@@ -24,7 +24,7 @@ const VERDICT_ORDER: Verdict[] = ["review", "alternative", "praise", "sound", "n
 type LeadCard = { id: string; customer: string; status: string; agent: string; branch: string; hours: number };
 type LiveData = {
   generatedAt: string;
-  totals: { open: number; unanswered: number; overdue: number; windowClosing: number; closuresToday: number; salesToday: number; quickClosures7d: number };
+  totals: { open: number; unanswered: number; offHours: number; overdue: number; windowClosing: number; closuresToday: number; salesToday: number; quickClosures7d: number };
   unanswered: LeadCard[]; overdue: LeadCard[]; windowClosing: LeadCard[];
   quickClosures: Array<{ id: string; customer: string; agent: string; closedBy: string; branch: string; hours: number; review: null | { category: Category; verdict: Verdict } }>;
   bulkClosures: Array<{ day: string; actorId: string; actorName: string; count: number }>;
@@ -42,14 +42,21 @@ type SalesData = {
 };
 type ClosureCase = {
   id: string; customer: string; agent: string; closedBy: string; branch: string; closedAt: string;
-  category: Category; reason: string; verdict: Verdict; summary: string; source: string;
+  category: Category; reason: string; verdict: Verdict; agentVerdict: Verdict; decided: boolean; note: string; summary: string; source: string;
   notes: string; messages: Array<{ at: string; inbound: boolean; human: boolean; body: string; by: string }>;
 };
 type ClosuresData = { total: number; pending: number; cases: ClosureCase[] };
 type Settings = { apiEnabled: boolean; alertsEnabled: boolean; excludedUserIds: string[]; updatedAt: string | null; updatedByName: string | null };
-type Staff = Array<{ id: string; name: string; branch: string }>;
+type Staff = Array<{ id: string; name: string; branch: string; schedule: string | null }>;
 
-type Tab = "live" | "closures" | "reps" | "managers" | "sales" | "settings";
+type WeeklyNumbers = { registered: number; sales: number; closures: number; quickClosures: number; silentClosures: number; review: number; alternative: number; praise: number; responseMinutes: number | null; responses: number };
+type WeeklyData = {
+  offset: number; from: string; to: string; previous: { from: string; to: string };
+  rows: Array<{ id: string; name: string; branch: string; now: WeeklyNumbers; before: WeeklyNumbers; good: string[]; focus: string[]; cases: Array<{ customer: string; summary: string; verdict: Verdict }> }>;
+};
+type AskData = { apiEnabled: boolean; items: Array<{ id: string; question: string; answer: string; at: string }> };
+
+type Tab = "live" | "closures" | "weekly" | "reps" | "managers" | "sales" | "ask" | "settings";
 
 function today() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(new Date());
@@ -106,7 +113,7 @@ function VerdictBadge({ verdict }: { verdict: Verdict }) {
   return <span className="sa-badge" data-verdict={verdict}>{VERDICT_LABELS[verdict]}</span>;
 }
 
-function LeadList({ rows, empty, verb }: { rows: LeadCard[]; empty: string; verb: string }) {
+function LeadList({ rows, empty, verb, working }: { rows: LeadCard[]; empty: string; verb: string; working?: boolean }) {
   const [all, setAll] = useState(false);
   if (!rows.length) return <Empty text={empty} />;
   const shown = all ? rows : rows.slice(0, 6);
@@ -117,7 +124,7 @@ function LeadList({ rows, empty, verb }: { rows: LeadCard[]; empty: string; verb
           <li key={row.id}>
             <Avatar name={row.agent} />
             <div><b>{row.customer}</b><span>{row.agent} · {row.branch} · {row.status}</span></div>
-            <em data-hot={row.hours >= 72}>{verb} {duration(row.hours)}</em>
+            <em data-hot={row.hours >= (working ? 9 : 72)}>{verb} {working ? (row.hours < 1 ? "أقل من ساعة دوام" : `${row.hours} ساعة دوام`) : duration(row.hours)}</em>
           </li>
         ))}
       </ul>
@@ -131,7 +138,7 @@ function LiveTab({ data, onOpenClosures }: { data: LiveData; onOpenClosures: (()
   return (
     <>
       <div className="sa-stats">
-        <Stat label="عملاء مستنيين رد" value={t.unanswered} tone={t.unanswered ? "danger" : "good"} icon={<ChatCircleDots size={20} weight="duotone" />} />
+        <Stat label="عملاء مستنيين رد" hint={t.offHours ? `+ ${t.offHours} بعتوا بره الدوام` : undefined} value={t.unanswered} tone={t.unanswered ? "danger" : "good"} icon={<ChatCircleDots size={20} weight="duotone" />} />
         <Stat label="متابعات اتأخرت" value={t.overdue} tone={t.overdue ? "warning" : "good"} icon={<ClockCountdown size={20} weight="duotone" />} />
         <Stat label="هيكملوا يوم بدون رد" value={t.windowClosing} tone={t.windowClosing ? "warning" : undefined} icon={<HourglassMedium size={20} weight="duotone" />} />
         <Stat label="عملاء مفتوحين" value={t.open} icon={<UsersThree size={20} weight="duotone" />} />
@@ -148,8 +155,8 @@ function LiveTab({ data, onOpenClosures }: { data: LiveData; onOpenClosures: (()
         </Panel>
       ) : null}
       <div className="sa-grid2">
-        <Panel title="بعتوا ومحدش رد عليهم" sub="آخر رسالة في الشات من العميل" count={data.unanswered.length}>
-          <LeadList rows={data.unanswered} empty="كل العملاء اترد عليهم" verb="مستني" />
+        <Panel title="بعتوا ومحدش رد عليهم" sub="الانتظار محسوب بساعات دوام المندوب" count={data.unanswered.length}>
+          <LeadList rows={data.unanswered} empty="مفيش عميل مستني رد في ساعات الدوام" verb="مستني" working />
         </Panel>
         <Panel title="متابعات اتأخرت" sub="ميعاد المتابعة عدى" count={data.overdue.length}>
           <LeadList rows={data.overdue} empty="مفيش متابعات متأخرة" verb="من" />
@@ -177,7 +184,30 @@ function LiveTab({ data, onOpenClosures }: { data: LiveData; onOpenClosures: (()
   );
 }
 
-function CaseCard({ item }: { item: ClosureCase }) {
+type Decide = (eventId: string, verdict: Verdict | null, note: string) => Promise<boolean>;
+
+function Decision({ item, saving, onDecide }: { item: ClosureCase; saving: boolean; onDecide: Decide }) {
+  const [verdict, setVerdict] = useState<Verdict>(item.verdict);
+  const [note, setNote] = useState(item.note);
+  return (
+    <div className="sa-decision">
+      <h4>قرارك</h4>
+      {item.decided ? <p className="muted">حكم المدير الذكي كان: {VERDICT_LABELS[item.agentVerdict]}</p> : null}
+      <div className="sa-choices" role="group" aria-label="الحكم">
+        {VERDICT_ORDER.map((key) => (
+          <button key={key} type="button" aria-pressed={verdict === key} onClick={() => setVerdict(key)}>{VERDICT_LABELS[key]}</button>
+        ))}
+      </div>
+      <textarea value={note} maxLength={500} rows={2} placeholder="ليه؟ (اختياري) — ده اللي هيتعلم منه" onChange={(event) => setNote(event.target.value)} />
+      <div className="sa-actions">
+        <button type="button" disabled={saving} onClick={() => void onDecide(item.id, verdict, note)}>{verdict === item.agentVerdict && !item.decided ? "موافق على الحكم" : "احفظ قراري"}</button>
+        {item.decided ? <button type="button" className="ghost" disabled={saving} onClick={() => void onDecide(item.id, null, "").then((ok) => { if (ok) { setVerdict(item.agentVerdict); setNote(""); } })}>الغي قراري</button> : null}
+      </div>
+    </div>
+  );
+}
+
+function CaseCard({ item, admin, saving, onDecide }: { item: ClosureCase; admin: boolean; saving: boolean; onDecide: Decide }) {
   const [open, setOpen] = useState(false);
   return (
     <li className="sa-case" data-verdict={item.verdict}>
@@ -186,7 +216,7 @@ function CaseCard({ item }: { item: ClosureCase }) {
         <div>
           <b>{item.agent}<span> مع {item.customer}</span></b>
           <p>{item.summary}</p>
-          <small>{CATEGORY_LABELS[item.category]} · {item.branch} · {dateTime(item.closedAt)}{item.closedBy !== item.agent ? ` · قفله ${item.closedBy}` : ""}</small>
+          <small>{CATEGORY_LABELS[item.category]} · {item.branch} · {dateTime(item.closedAt)}{item.closedBy !== item.agent ? ` · قفله ${item.closedBy}` : ""}{item.decided ? " · بقرارك" : ""}</small>
         </div>
         <VerdictBadge verdict={item.verdict} />
         <CaretDown size={16} className="sa-caret" />
@@ -206,13 +236,14 @@ function CaseCard({ item }: { item: ClosureCase }) {
               ))}</ol>
             ) : <p className="muted">مفيش رسائل</p>}
           </div>
+          {admin ? <Decision item={item} saving={saving} onDecide={onDecide} /> : null}
         </div>
       ) : null}
     </li>
   );
 }
 
-function ClosuresTab({ data, admin, running, onRun }: { data: ClosuresData; admin: boolean; running: boolean; onRun: () => void }) {
+function ClosuresTab({ data, admin, running, onRun, onDecide }: { data: ClosuresData; admin: boolean; running: boolean; onRun: () => void; onDecide: Decide }) {
   const [verdict, setVerdict] = useState<Verdict | "">("");
   const [category, setCategory] = useState<Category | "">("");
   const [agent, setAgent] = useState("");
@@ -266,7 +297,7 @@ function ClosuresTab({ data, admin, running, onRun }: { data: ClosuresData; admi
           </select>
           {verdict || category || agent ? <button type="button" onClick={() => { setVerdict(""); setCategory(""); setAgent(""); }}>مسح الفلاتر</button> : null}
         </div>
-        {cases.length ? <ul className="sa-cases">{cases.map((item) => <CaseCard key={item.id} item={item} />)}</ul> : <Empty text="مفيش حالات بالفلتر ده" />}
+        {cases.length ? <ul className="sa-cases">{cases.map((item) => <CaseCard key={item.id} item={item} admin={admin} saving={running} onDecide={onDecide} />)}</ul> : <Empty text="مفيش حالات بالفلتر ده" />}
       </Panel>
     </>
   );
@@ -347,6 +378,80 @@ function ManagersTab({ data }: { data: ManagersData }) {
   );
 }
 
+function WeeklyTab({ data, onWeek }: { data: WeeklyData; onWeek: (offset: number) => void }) {
+  const cell = (label: string, now: number, before: number, lowerIsBetter = false) => (
+    <div data-tone={now === before ? undefined : (now < before) === lowerIsBetter ? "good" : "warning"}>
+      <dt>{label}</dt><dd>{now}<small>كان {before}</small></dd>
+    </div>
+  );
+  return (
+    <>
+      <div className="sa-week">
+        <button type="button" disabled={data.offset >= 26} onClick={() => onWeek(data.offset + 1)}>الأسبوع الأقدم</button>
+        <div><b>{data.offset === 0 ? "الأسبوع ده لحد النهارده" : data.offset === 1 ? "آخر أسبوع كامل" : `من ${data.offset} أسابيع`}</b><span>من {data.from} إلى {data.to} · المقارنة بالأسبوع اللي قبله</span></div>
+        <button type="button" disabled={data.offset <= 0} onClick={() => onWeek(data.offset - 1)}>الأسبوع الأحدث</button>
+      </div>
+      {data.rows.length ? (
+        <div className="sa-grid2">
+          {data.rows.map((row) => (
+            <article className="sa-weekly" key={row.id}>
+              <header><Avatar name={row.name} /><div><h3>{row.name}</h3><span>{row.branch}</span></div></header>
+              <dl>
+                {cell("عملاء جداد", row.now.registered, row.before.registered)}
+                {cell("مبيعات", row.now.sales, row.before.sales)}
+                {cell("اتقفلوا", row.now.closures, row.before.closures, true)}
+                {cell("قفلهم في أول يومين", row.now.quickClosures, row.before.quickClosures, true)}
+                {cell("إقفال محتاج مراجعة", row.now.review, row.before.review, true)}
+                <div><dt>أول رد (ساعات دوامه)</dt><dd>{row.now.responseMinutes === null ? "—" : row.now.responseMinutes < 60 ? `${row.now.responseMinutes} د` : `${Math.round(row.now.responseMinutes / 6) / 10} س`}</dd></div>
+              </dl>
+              {row.good.length ? <div className="sa-notes" data-kind="good"><h4>ماشي كويس</h4><ul>{row.good.map((line) => <li key={line}>{line}</li>)}</ul></div> : null}
+              {row.focus.length ? <div className="sa-notes" data-kind="focus"><h4>اتكلم معاه في</h4><ul>{row.focus.map((line) => <li key={line}>{line}</li>)}</ul></div> : null}
+              {row.cases.length ? <div className="sa-notes"><h4>حالات من أسبوعه</h4><ul>{row.cases.map((item, index) => <li key={index}><VerdictBadge verdict={item.verdict} /> <b>{item.customer}</b> — {item.summary}</li>)}</ul></div> : null}
+              {!row.good.length && !row.focus.length && !row.cases.length ? <p className="sa-quiet">مفيش حاجة لافتة الأسبوع ده.</p> : null}
+            </article>
+          ))}
+        </div>
+      ) : <Empty text="مفيش مناديب في نطاقك" />}
+    </>
+  );
+}
+
+const ASK_EXAMPLES = ["مين أكتر مندوب محتاج تدريب الأسبوع ده وليه؟", "إيه الفرق بين فرع القادسية وفرع الملتقى الشهر ده؟", "أقولهم إيه في اجتماع السبت؟"];
+
+function AskTab({ data, sending, onAsk }: { data: AskData; sending: boolean; onAsk: (question: string) => Promise<boolean> }) {
+  const [text, setText] = useState("");
+  const send = () => {
+    const question = text.trim();
+    if (!question || sending || !data.apiEnabled) return;
+    void onAsk(question).then((ok) => { if (ok) setText(""); });
+  };
+  return (
+    <div className="sa-ask">
+      {!data.apiEnabled ? <div className="sa-callout"><span>تحليل Claude مقفول. شغله من تبويب الإعدادات علشان تقدر تسأل.</span></div> : null}
+      {data.items.length ? (
+        <ol>{data.items.map((item) => (
+          <li key={item.id}>
+            <div className="q">{item.question}</div>
+            <div className="a"><Sparkle size={16} weight="fill" /><p>{item.answer}</p></div>
+          </li>
+        ))}</ol>
+      ) : (
+        <div className="sa-examples">
+          <span>اسأل عن أي مندوب أو فرع أو رقم. مثلاً:</span>
+          {ASK_EXAMPLES.map((example) => <button key={example} type="button" onClick={() => setText(example)}>{example}</button>)}
+        </div>
+      )}
+      {sending ? <p className="sa-quiet">بيقرا الأرقام وبيجهز الرد...</p> : null}
+      <form onSubmit={(event) => { event.preventDefault(); send(); }}>
+        <textarea value={text} maxLength={1500} rows={2} placeholder="اكتب سؤالك" disabled={!data.apiEnabled || sending}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
+        <button type="submit" disabled={!data.apiEnabled || sending || !text.trim()} aria-label="إرسال"><PaperPlaneRight size={19} weight="fill" /></button>
+      </form>
+    </div>
+  );
+}
+
 function SalesTab({ data }: { data: SalesData }) {
   const t = data.totals;
   const table = (title: string, rows: Breakdown) => {
@@ -413,11 +518,12 @@ function SettingsTab({ settings, staff, saving, onSave }: { settings: Settings; 
           {toggle("التنبيهات", settings.alertsEnabled, () => onSave({ alertsEnabled: !settings.alertsEnabled }))}
         </div>
       </Panel>
-      <Panel title="مين بنتابعه" sub="اقفل المفتاح قدام أي حد استقال أو مش عايزه يظهر في المناديب والمديرين. حسابه ما بيتغيرش.">
+      <Panel title="مين بنتابعه" sub="الدوام ويوم الإجازة بيتقروا من إعدادات الحضور والانصراف. لو عايز تعدلهم عدلهم هناك. والمفتاح تقفله لأي حد استقال.">
         {staff.length ? staff.map((person) => (
           <div className="sa-setting" key={person.id}>
             <Avatar name={person.name} />
             <div><b>{person.name}</b><span>{person.branch}{excluded.has(person.id) ? " · خارج المتابعة" : ""}</span></div>
+            {!excluded.has(person.id) ? <span className="sa-schedule" data-missing={!person.schedule}>{person.schedule || "مالوش جدول في الحضور (بنحسب 9–12 و3–9)"}</span> : null}
             {toggle(person.name, !excluded.has(person.id), () => onSave({
               excludedUserIds: excluded.has(person.id) ? settings.excludedUserIds.filter((id) => id !== person.id) : [...settings.excludedUserIds, person.id],
             }))}
@@ -437,15 +543,18 @@ export function CrmSalesAgentPage() {
   const tabs = ([
     { key: "live", label: "اللوحة الحية", icon: Broadcast, show: true },
     { key: "closures", label: "تقرير الإقفالات", icon: ClipboardText, show: canClosures },
+    { key: "weekly", label: "التقرير الأسبوعي", icon: CalendarBlank, show: hasPermission(user, "crm.sales_agent.reps") },
     { key: "reps", label: "المناديب", icon: UserFocus, show: hasPermission(user, "crm.sales_agent.reps") },
     { key: "managers", label: "المديرين", icon: UsersThree, show: hasPermission(user, "crm.sales_agent.managers") },
     { key: "sales", label: "تحليل المبيعات", icon: ChartLineUp, show: hasPermission(user, "crm.sales_agent.sales") },
+    { key: "ask", label: "اسأل المدير", icon: Sparkle, show: admin },
     { key: "settings", label: "الإعدادات", icon: Gear, show: admin },
   ] as const).filter((item) => item.show);
 
   const [tab, setTab] = useState<Tab>(() => tabs.find((item) => item.key === params.get("tab"))?.key || "live");
   const [from, setFrom] = useState(() => `${today().slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
+  const [week, setWeek] = useState(1);
   const [data, setData] = useState<{ tab: Tab; value: any } | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -457,7 +566,7 @@ export function CrmSalesAgentPage() {
     const id = ++requestRef.current;
     if (!silent) setLoading(true);
     try {
-      const value = await crmFetch<any>(`/api/crm/sales-agent${queryString(hasPeriod ? { tab, from, to } : { tab })}`);
+      const value = await crmFetch<any>(`/api/crm/sales-agent${queryString(hasPeriod ? { tab, from, to } : tab === "weekly" ? { tab, week: String(week) } : { tab })}`);
       if (id !== requestRef.current) return;
       setData({ tab, value });
       setError("");
@@ -467,7 +576,7 @@ export function CrmSalesAgentPage() {
     } finally {
       if (id === requestRef.current) setLoading(false);
     }
-  }, [tab, from, to, hasPeriod]);
+  }, [tab, from, to, week, hasPeriod]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -501,6 +610,34 @@ export function CrmSalesAgentPage() {
     }
   }
 
+  const decide: Decide = async (eventId, verdict, note) => {
+    setBusy(true); setError("");
+    try {
+      await crmFetch("/api/crm/sales-agent", { method: "POST", body: JSON.stringify({ action: "feedback", eventId, verdict, note }) });
+      await load(true);
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "تعذر حفظ القرار");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  async function ask(question: string) {
+    setBusy(true); setError("");
+    try {
+      const value = await crmFetch<AskData>("/api/crm/sales-agent", { method: "POST", body: JSON.stringify({ action: "ask", question }) });
+      setData((previous) => (previous?.tab === "ask" ? { tab: "ask", value } : previous));
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "تعذر إرسال السؤال");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const current = data?.tab === tab ? data.value : null;
   return (
     <div className="crm-page sa">
@@ -529,7 +666,9 @@ export function CrmSalesAgentPage() {
       {error ? <div className="sa-error" role="alert"><WarningCircle size={18} weight="fill" /> {error}</div> : null}
       {!current ? (loading ? <div className="crm-loading-panel">جاري التحميل...</div> : null)
         : tab === "live" ? <LiveTab data={current as LiveData} onOpenClosures={canClosures ? () => setTab("closures") : null} />
-        : tab === "closures" ? <ClosuresTab data={current as ClosuresData} admin={admin} running={busy} onRun={() => void runReview()} />
+        : tab === "closures" ? <ClosuresTab data={current as ClosuresData} admin={admin} running={busy} onRun={() => void runReview()} onDecide={decide} />
+        : tab === "weekly" ? <WeeklyTab data={current as WeeklyData} onWeek={setWeek} />
+        : tab === "ask" ? <AskTab data={current as AskData} sending={busy} onAsk={ask} />
         : tab === "reps" ? <RepsTab data={current as RepsData} />
         : tab === "managers" ? <ManagersTab data={current as ManagersData} />
         : tab === "sales" ? <SalesTab data={current as SalesData} />

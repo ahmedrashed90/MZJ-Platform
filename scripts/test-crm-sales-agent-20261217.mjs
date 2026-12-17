@@ -50,4 +50,19 @@ assert.match(read('api/index.ts'), /\["crm\/sales-agent", crmSalesAgentHandler\]
 assert.match(read('api/index.ts'), /\["internal\/sales-agent-alerts-tick"/);
 assert.ok(JSON.parse(read('vercel.json')).crons.some((job) => job.path === '/api/internal/sales-agent-alerts-tick'));
 
+// المرحلة 3: الدوام من سيستم الحضور، وكل كتابة جديدة في جداول الوكيل فقط.
+const hours = read('server/crm/_sales-agent-hours.ts');
+assert.match(hours, /core\.attendance_user_schedules/);
+assert.match(hours, /resolveAssignedPeriodTimes/);
+assert.doesNotMatch(hours, /\b(insert\s+into|delete\s+from|update\s+(crm|core)\.)/i);
+assert.doesNotMatch(read('server/crm/_sales-agent-weekly.ts'), /\b(insert\s+into|delete\s+from|update\s+(crm|core)\.)/i);
+for (const [file, own] of [['_sales-agent-feedback.ts', 'crm.sales_agent_feedback'], ['_sales-agent-ask.ts', 'crm.sales_agent_questions']]) {
+  for (const table of read(`server/crm/${file}`).matchAll(/(?:insert into|delete from|update)\s+((?:crm|core)\.\w+)/g)) assert.equal(table[1], own);
+}
+const ask = read('server/crm/_sales-agent-ask.ts');
+assert.match(ask, /if \(!\(await isSalesAgentApiEnabled\(\)\)\) throw/);
+assert.doesNotMatch(ask, /\btools\s*:/);
+assert.match(handler, /tab === "ask"\) \{\s*if \(!admin\)/);
+assert.match(handler, /weekly: "crm\.sales_agent\.reps"/);
+
 console.log('crm sales agent: ok');
