@@ -29,6 +29,8 @@ import marketingUnifiedReportsHandler from "../server/marketing/unified-reports.
 import campaignAdLinksHandler from "../server/campaign-ad-links.js";
 import crmDataReviewHandler from "../server/crm/data-review.js";
 import crmKpiHandler from "../server/crm/kpi.js";
+import crmSalesAgentHandler from "../server/crm/sales-agent.js";
+import internalSalesAgentAlertsTickHandler from "../server/internal/sales-agent-alerts-tick.js";
 import crmTransferHandler from "../server/crm/transfer.js";
 import crmSettingsHandler from "../server/crm/settings.js";
 import crmInboxAgentHandler from "../server/crm/inbox-agent.js";
@@ -133,6 +135,7 @@ const routes = new Map<string, ApiHandler>([
   ["campaign-ad-links", campaignAdLinksHandler],
   ["crm/data-review", crmDataReviewHandler],
   ["crm/kpi", crmKpiHandler],
+  ["crm/sales-agent", crmSalesAgentHandler],
   ["crm/transfer", crmTransferHandler],
   ["crm/settings", crmSettingsHandler],
   ["crm/inbox-agent", crmInboxAgentHandler],
@@ -164,6 +167,7 @@ const routes = new Map<string, ApiHandler>([
   ["internal/crm-window-reminder-tick", internalCrmWindowReminderTickHandler],
   ["internal/inbox-agent-tick", internalInboxAgentTickHandler],
   ["internal/agent-alerts-tick", internalAgentAlertsTickHandler],
+  ["internal/sales-agent-alerts-tick", internalSalesAgentAlertsTickHandler],
   ["internal/agent-idea-tick", internalAgentIdeaTickHandler],
   ["internal/inbox-auto-assign-tick", internalInboxAutoAssignTickHandler],
   ["attendance", attendanceHandler],

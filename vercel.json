@@ -56,6 +56,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/internal/sales-agent-alerts-tick",
+      "schedule": "17 * * * *"
+    },
+    {
       "path": "/api/internal/agent-alerts-tick",
       "schedule": "0 * * * *"
     },

@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import {
+  Brain,
   ChartBar,
   ChatCircleDots,
   ClipboardText,
@@ -25,6 +26,7 @@ const items = [
   { href: "/crm/inbox-agent", label: "وكيل صندوق الوارد", icon: Robot, permission: "crm.inbox_agent.view" },
   { href: "/crm/reports", label: "التقارير", icon: ChartBar, permission: "crm.reports.view" },
   { href: "/crm/kpi", label: "تقييم المناديب KPI", icon: ChatCircleDots, permission: "crm.kpi.view" },
+  { href: "/crm/sales-agent", label: "مدير المبيعات الذكي", icon: Brain, permission: "crm.sales_agent.view" },
 ];
 
 export function CrmLayout() {

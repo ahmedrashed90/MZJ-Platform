@@ -68,6 +68,7 @@ const mobileSystems = [
       ["/crm/inbox-agent", "وكيل صندوق الوارد", "crm.inbox_agent.view"],
       ["/crm/reports", "التقارير", "crm.reports.view"],
       ["/crm/kpi", "تقييم المناديب KPI", "crm.kpi.view"],
+      ["/crm/sales-agent", "مدير المبيعات الذكي", "crm.sales_agent.view"],
     ],
   },
   {

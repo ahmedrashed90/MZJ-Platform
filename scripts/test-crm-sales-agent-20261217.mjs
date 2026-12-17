@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
+const data = read('server/crm/_sales-agent-data.ts');
+const settings = read('server/crm/_sales-agent-settings.ts');
+const handler = read('server/crm/sales-agent.ts');
+const alerts = read('server/crm/_sales-agent-alerts.ts');
+
+// قراءة فقط: لا كتابة على أي جدول، والاستعلامات داخل معاملة READ ONLY.
+assert.match(data, /begin\("read only"/);
+assert.doesNotMatch(data, /\b(insert\s+into|delete\s+from|update\s+(crm|core)\.)/i);
+for (const source of [settings, handler, alerts]) {
+  assert.doesNotMatch(source, /\b(insert\s+into|delete\s+from|update)\s+crm\.(leads|lead_events|messages|conversations|sales_transactions|kpi_evaluations)\b/i);
+}
+
+// الـAPI مقفول افتراضياً، والإعدادات لمدير النظام فقط.
+assert.match(settings, /api_enabled boolean not null default false/);
+assert.match(settings, /catch \{ return false; \}/);
+assert.match(handler, /if \(tab === "settings"\) \{\s*if \(!admin\)/);
+assert.match(handler, /request\.method === "PUT"\) \{\s*if \(!admin\)/);
+assert.match(handler, /isSystemAdministrator\(user\)/);
+
+// الإشعارات لمدير النظام فقط.
+assert.match(alerts, /ADMIN_ONLY_AUDIENCE = \["00000000-0000-4000-8000-000000000000"\]/);
+assert.match(alerts, /audienceUserIds: ADMIN_ONLY_AUDIENCE/);
+assert.equal((alerts.match(/createNotification\(\{/g) || []).length, (alerts.match(/\.\.\.base,/g) || []).length);
+
+// صلاحية لكل تبويب، مسجلة في الكتالوج وفي القاعدة، وممنوحة لمدير النظام فقط افتراضياً.
+const catalog = read('shared/access-control.ts');
+const schema = read('server/_access-control-schema.ts');
+for (const code of ['view', 'reps', 'managers', 'sales'].map((key) => `crm.sales_agent.${key}`)) {
+  assert.ok(catalog.includes(`p("${code}"`), code);
+  assert.ok(schema.includes(`('${code}',`), code);
+  assert.ok(handler.includes(`"${code}"`), code);
+}
+assert.match(schema, /'crm\.sales_agent\.sales'\)\nwhere r\.code in \('admin','system_admin'\)/);
+assert.match(read('server/_api-permissions.ts'), /route === "crm\/sales-agent"/);
+assert.match(read('src/App.tsx'), /path="sales-agent" element=\{<PermissionGuard permission="crm\.sales_agent\.view"/);
+assert.match(read('src/crm/CrmLayout.tsx'), /\/crm\/sales-agent/);
+assert.match(read('src/components/Sidebar.tsx'), /\/crm\/sales-agent/);
+assert.match(read('api/index.ts'), /\["crm\/sales-agent", crmSalesAgentHandler\]/);
+assert.match(read('api/index.ts'), /\["internal\/sales-agent-alerts-tick"/);
+assert.ok(JSON.parse(read('vercel.json')).crons.some((job) => job.path === '/api/internal/sales-agent-alerts-tick'));
+
+console.log('crm sales agent: ok');
