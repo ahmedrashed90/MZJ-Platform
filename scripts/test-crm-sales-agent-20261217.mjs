@@ -65,4 +65,10 @@ assert.doesNotMatch(ask, /\btools\s*:/);
 assert.match(handler, /tab === "ask"\) \{\s*if \(!admin\)/);
 assert.match(handler, /weekly: "crm\.sales_agent\.reps"/);
 
+// التحويل = عملاء اشتروا ÷ عملاء، لا سيارات ÷ عملاء.
+assert.match(data, /metrics\.buyers \/ metrics\.total/);
+assert.doesNotMatch(data, /conversion: metrics\.salesQuality/);
+assert.match(data, /person\.buyers \/ person\.registered/);
+assert.doesNotMatch(read('server/crm/_sales-agent-insights.ts'), /getSql|fetch\(/);
+
 console.log('crm sales agent: ok');

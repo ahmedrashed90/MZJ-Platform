@@ -21,7 +21,7 @@ const VERDICT_LABELS: Record<Verdict, string> = {
 };
 const VERDICT_ORDER: Verdict[] = ["review", "alternative", "praise", "sound", "not_counted"];
 
-type LeadCard = { id: string; customer: string; status: string; agent: string; branch: string; hours: number };
+type LeadCard = { id: string; customer: string; status: string; agent: string; branch: string; hours: number; days?: number };
 type LiveData = {
   generatedAt: string;
   totals: { open: number; unanswered: number; offHours: number; overdue: number; windowClosing: number; closuresToday: number; salesToday: number; quickClosures7d: number };
@@ -35,9 +35,10 @@ type ManagersData = {
   showKpi: boolean;
   rows: Array<{ branchCode: string; branch: string; managers: string[]; reps: number; repNames: string[]; managerSales: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; evaluated: string[]; notEvaluated: string[]; stuck: Array<{ name: string; unanswered: number; overdue: number }> }>;
 };
-type Breakdown = Array<{ name: string; customers: number; sold: number; notQualified: number; conversion: number }>;
+type Breakdown = Array<{ name: string; customers: number; buyers: number; sold: number; notQualified: number; conversion: number }>;
 type SalesData = {
-  totals: { customers: number; sold: number; notQualified: number; conversion: number; earlierBuyers: number };
+  totals: { customers: number; buyers: number; sold: number; notQualified: number; conversion: number; earlierBuyers: number };
+  insights: Array<{ tone: "good" | "warning" | "danger"; title: string; detail: string; action: string }>;
   branches: Breakdown; departments: Breakdown; sources: Breakdown; statuses: Array<{ name: string; count: number }>;
 };
 type ClosureCase = {
@@ -66,6 +67,18 @@ function plural(n: number, one: string, two: string, few: string, many: string) 
   if (n === 1) return one;
   if (n === 2) return two;
   return n >= 3 && n <= 10 ? `${n} ${few}` : `${n} ${many}`;
+}
+
+function waitingLabel(row: LeadCard) {
+  if (row.hours < 1) return "مستني أقل من ساعة";
+  if (row.hours < 9) return `مستني ${plural(row.hours, "ساعة", "ساعتين", "ساعات", "ساعة")}`;
+  return `مستني من ${plural(Math.max(1, row.days || 0), "يوم", "يومين", "أيام", "يوم")}`;
+}
+
+function workDuration(minutes: number) {
+  if (minutes < 60) return `${Math.max(1, minutes)} دقيقة`;
+  if (minutes < 540) return plural(Math.round(minutes / 60), "ساعة", "ساعتين", "ساعات", "ساعة");
+  return `${plural(Math.round(minutes / 540), "يوم", "يومين", "أيام", "يوم")} شغل`;
 }
 
 function duration(hours: number) {
@@ -124,7 +137,7 @@ function LeadList({ rows, empty, verb, working }: { rows: LeadCard[]; empty: str
           <li key={row.id}>
             <Avatar name={row.agent} />
             <div><b>{row.customer}</b><span>{row.agent} · {row.branch} · {row.status}</span></div>
-            <em data-hot={row.hours >= (working ? 9 : 72)}>{verb} {working ? (row.hours < 1 ? "أقل من ساعة دوام" : `${row.hours} ساعة دوام`) : duration(row.hours)}</em>
+            <em data-hot={row.hours >= (working ? 9 : 72)}>{working ? waitingLabel(row) : `${verb} ${duration(row.hours)}`}</em>
           </li>
         ))}
       </ul>
@@ -155,7 +168,7 @@ function LiveTab({ data, onOpenClosures }: { data: LiveData; onOpenClosures: (()
         </Panel>
       ) : null}
       <div className="sa-grid2">
-        <Panel title="بعتوا ومحدش رد عليهم" sub="الانتظار محسوب بساعات دوام المندوب" count={data.unanswered.length}>
+        <Panel title="بعتوا ومحدش رد عليهم" sub="ما بنعدش الليل والراحة وإجازة المندوب، ولا رسايل «تمام» و«شكراً»" count={data.unanswered.length}>
           <LeadList rows={data.unanswered} empty="مفيش عميل مستني رد في ساعات الدوام" verb="مستني" working />
         </Panel>
         <Panel title="متابعات اتأخرت" sub="ميعاد المتابعة عدى" count={data.overdue.length}>
@@ -402,7 +415,7 @@ function WeeklyTab({ data, onWeek }: { data: WeeklyData; onWeek: (offset: number
                 {cell("اتقفلوا", row.now.closures, row.before.closures, true)}
                 {cell("قفلهم في أول يومين", row.now.quickClosures, row.before.quickClosures, true)}
                 {cell("إقفال محتاج مراجعة", row.now.review, row.before.review, true)}
-                <div><dt>أول رد (ساعات دوامه)</dt><dd>{row.now.responseMinutes === null ? "—" : row.now.responseMinutes < 60 ? `${row.now.responseMinutes} د` : `${Math.round(row.now.responseMinutes / 6) / 10} س`}</dd></div>
+                <div title="الوقت المعتاد من أول رسالة للعميل لحد أول رد من المندوب، من غير الليل والراحة والإجازة"><dt>العميل بيستنى أول رد</dt><dd className="sa-wait">{row.now.responseMinutes === null ? "—" : workDuration(row.now.responseMinutes)}</dd></div>
               </dl>
               {row.good.length ? <div className="sa-notes" data-kind="good"><h4>ماشي كويس</h4><ul>{row.good.map((line) => <li key={line}>{line}</li>)}</ul></div> : null}
               {row.focus.length ? <div className="sa-notes" data-kind="focus"><h4>اتكلم معاه في</h4><ul>{row.focus.map((line) => <li key={line}>{line}</li>)}</ul></div> : null}
@@ -455,15 +468,14 @@ function AskTab({ data, sending, onAsk }: { data: AskData; sending: boolean; onA
 function SalesTab({ data }: { data: SalesData }) {
   const t = data.totals;
   const table = (title: string, rows: Breakdown) => {
-    const best = Math.max(1, ...rows.map((row) => row.customers));
     return (
-      <Panel title={title}>
+      <Panel title={title} sub="البار = نسبة العملاء اللي اشتروا">
         {rows.length ? (
           <ul className="sa-breakdown">
             {rows.map((row) => (
               <li key={row.name}>
-                <div><b>{row.name}</b><span>{row.sold} بيع من {row.customers} عميل · {row.conversion}%</span></div>
-                <i className="sa-track"><u style={{ width: `${(row.customers / best) * 100}%` }} /></i>
+                <div><b>{row.name}</b><span>{row.buyers} اشتروا من {row.customers} عميل · {row.conversion}%{row.sold !== row.buyers ? ` · ${plural(row.sold, "سيارة", "سيارتين", "سيارات", "سيارة")}` : ""}</span></div>
+                <i className="sa-track"><u style={{ width: `${Math.min(100, row.conversion)}%` }} /></i>
               </li>
             ))}
           </ul>
@@ -475,11 +487,24 @@ function SalesTab({ data }: { data: SalesData }) {
     <>
       <div className="sa-stats">
         <Stat label="عملاء الفترة" value={t.customers} icon={<UsersThree size={20} weight="duotone" />} />
-        <Stat label="المبيعات" value={t.sold} tone="good" icon={<ShoppingBag size={20} weight="duotone" />} />
-        <Stat label="التحويل" value={`${t.conversion}%`} icon={<ChartLineUp size={20} weight="duotone" />} />
+        <Stat label="سيارات اتباعت" value={t.sold} tone="good" icon={<ShoppingBag size={20} weight="duotone" />} />
+        <Stat label="عملاء اشتروا" hint={`${t.buyers} من ${t.customers}`} value={`${t.conversion}%`} icon={<ChartLineUp size={20} weight="duotone" />} />
         <Stat label="غير مؤهل" value={t.notQualified} tone={t.notQualified ? "warning" : undefined} icon={<XCircle size={20} weight="duotone" />} />
         <Stat label="اشتروا ومسجلين من قبل الفترة" value={t.earlierBuyers} icon={<CalendarBlank size={20} weight="duotone" />} />
       </div>
+      {data.insights?.length ? (
+        <Panel title="التحليل والمقترحات" sub="أهم اللي في الفترة دي، وتعمل فيه إيه">
+          <ul className="sa-insights">
+            {data.insights.map((item) => (
+              <li key={item.title} data-tone={item.tone}>
+                <b>{item.title}</b>
+                <p>{item.detail}</p>
+                <div><Lightning size={15} weight="fill" /><span>{item.action}</span></div>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
       <div className="sa-grid2">
         {table("حسب الفرع", data.branches)}
         {table("حسب القسم", data.departments)}

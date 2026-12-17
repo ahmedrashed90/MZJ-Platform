@@ -175,6 +175,15 @@
 .sa-ask form { display: flex; gap: 8px; align-items: end; }
 .sa-ask form button { flex: 0 0 auto; width: 46px; height: 46px; display: grid; place-items: center; border: 0; border-radius: 14px; background: var(--brand); color: #fff; cursor: pointer; }
 .sa-ask form button:disabled { opacity: .4; cursor: default; }
+.sa-weekly dd.sa-wait { font-size: 13px; }
+.sa-insights { margin: 0; padding: 14px; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; }
+.sa-insights li { display: grid; gap: 8px; align-content: start; padding: 13px; border-radius: 14px; background: var(--surface-soft); border-inline-start: 4px solid #9a5b12; }
+.sa-insights li[data-tone="good"] { border-inline-start-color: #2e7d4f; }
+.sa-insights li[data-tone="danger"] { border-inline-start-color: #b3261e; }
+.sa-insights b { font-size: 13px; line-height: 1.6; }
+.sa-insights p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.sa-insights li > div { display: flex; gap: 8px; padding: 10px; border-radius: 11px; background: #fff; color: var(--brand); font-size: 12px; font-weight: 700; line-height: 1.8; }
+.sa-insights svg { flex: 0 0 auto; margin-top: 4px; }
 @media (max-width: 640px) {
   .sa-weekly dl { grid-template-columns: repeat(2, 1fr); }
   .sa-week { flex-wrap: wrap; }
