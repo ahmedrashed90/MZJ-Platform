@@ -7,7 +7,6 @@ import { validateCampaignReportRange } from '../shared/campaign-report.js';
 import { adMetric } from '../shared/campaign-ad-details.js';
 import { windsorDirectPeriod } from './_direct-windsor-snapchat.js';
 import { adMoneySar } from '../shared/campaign-ad-details.js';
-import { REPORT_CAMPAIGN_START } from '../shared/marketing-unified-report.js';
 import { syncTrackingCatalog } from './_forward-ad-tracking.js';
 import type { getSql } from './_db.js';
 
@@ -203,7 +202,6 @@ export async function windsorAdsCampaignDetails(query: Query) {
 }
 
 type Sql = ReturnType<typeof getSql>;
-const todayRiyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const CATALOG_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 
 /** X and LinkedIn expose no ad-group ID through Windsor, so the campaign is its own single group.
@@ -211,12 +209,23 @@ const CATALOG_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 export async function syncWindsorAdsCatalog(sql: Sql, platform: WindsorAdsPlatform, fresh = false) {
   if (!windsorAdsConfigured(platform)) return { synced: 0, skipped: true };
   const config = WINDSOR_ADS_CONFIG[platform];
-  const since = REPORT_CAMPAIGN_START, until = todayRiyadh();
-  const totals = await read(platform, config.totals, since, until, fresh);
-  const adRows = await optional(platform, config.ads, since, until, fresh, [], 'إعلانات الحملات');
-  const campaigns = indexUnique(totals, campaignKey, config.totals);
+  // The list must equal what Direct Publish shows for the accounts, with no reporting-date floor: read the same
+  // default window Direct Publish uses (last 30 days) and the widest one (365 days), and keep every campaign found.
+  const windows = [windsorDirectPeriod({ datePreset: 'last_30d' }), windsorDirectPeriod({ datePreset: 'maximum' })];
+  const campaignsByKey = new Map<string, Row>();
+  const adRows: Row[] = [];
+  let firstFailure: unknown = null, anyRead = false;
+  for (const window of windows) {
+    try {
+      const totals = await read(platform, config.totals, window.since, window.until, fresh);
+      anyRead = true;
+      for (const [key, row] of indexUnique(totals, campaignKey, config.totals)) if (!campaignsByKey.has(key)) campaignsByKey.set(key, row);
+      adRows.push(...await optional(platform, config.ads, window.since, window.until, fresh, [], 'إعلانات الحملات'));
+    } catch (error) { firstFailure = firstFailure || error; }
+  }
+  if (!anyRead) throw firstFailure instanceof Error ? firstFailure : new Error('تعذرت قراءة حملات Windsor.ai');
   let synced = 0;
-  for (const [key, t] of campaigns) {
+  for (const [key, t] of campaignsByKey) {
     const [accountId, campaignId] = JSON.parse(key) as string[];
     const name = str(t.campaign) || campaignId;
     // One source per campaign: never add Windsor's campaign-as-group rows next to X's real ad groups.
@@ -236,26 +245,34 @@ export async function syncWindsorAdsCatalog(sql: Sql, platform: WindsorAdsPlatfo
   return { synced, skipped: false };
 }
 
-/** Refresh X / LinkedIn identities at most every two hours; a failure keeps the saved catalog. */
-export async function ensureWindsorAdsCatalog(sql: Sql, only?: unknown) {
+/** Refresh X / LinkedIn identities at most every two hours; a failure keeps the saved catalog.
+ * Each platform reports what happened, so a caller can show the real reason instead of an empty list. */
+export type WindsorCatalogOutcome = { platform: WindsorAdsPlatform; status: 'ok' | 'fresh' | 'skipped' | 'failed'; synced: number; reason: string };
+export async function ensureWindsorAdsCatalog(sql: Sql, only?: unknown, force = false): Promise<WindsorCatalogOutcome[]> {
   const wanted = (['x', 'linkedin'] as const).filter(p => !only || only === '' || only === p);
+  const outcomes: WindsorCatalogOutcome[] = [];
   for (const platform of wanted) {
     try {
       if (platform === 'x') {
         // Connected X Ads gives real ad groups (line items) and ads (promoted posts): use it instead of Windsor's campaign-as-group.
         const direct = await import('./_direct-x-ads.js');
-        if (await direct.xAdsConnected(sql) && await direct.ensureXAdsCatalog(sql)) continue; // X direct is the primary source; Windsor only when it failed
+        if (await direct.xAdsConnected(sql) && await direct.ensureXAdsCatalog(sql)) { outcomes.push({ platform, status: 'ok', synced: 0, reason: '' }); continue; } // X direct is the primary source; Windsor only when it failed
       }
     } catch { /* fall through to Windsor */ }
-    if (!windsorAdsConfigured(platform)) continue;
+    if (!windsorAdsConfigured(platform)) { outcomes.push({ platform, status: 'skipped', synced: 0, reason: `مفتاح ${WINDSOR_ADS_CONFIG[platform].keyEnv} غير مضبوط` }); continue; }
     try {
       const [state] = await sql<{ ready: boolean; age: number | null }[]>`select to_regclass('marketing.ad_tracking_catalog') is not null as ready,
         (select extract(epoch from now() - max(refreshed_at)) * 1000 from marketing.ad_tracking_catalog where provider=${platform}) as age`;
-      if (!state?.ready) continue;
-      if (state.age !== null && Number(state.age) < CATALOG_MAX_AGE_MS) continue;
-      await syncWindsorAdsCatalog(sql, platform);
-    } catch { /* keep the last saved identities */ }
+      if (!state?.ready) { outcomes.push({ platform, status: 'skipped', synced: 0, reason: 'جدول مرجع الإعلانات غير جاهز' }); continue; }
+      if (!force && state.age !== null && Number(state.age) < CATALOG_MAX_AGE_MS) { outcomes.push({ platform, status: 'fresh', synced: 0, reason: '' }); continue; }
+      const result = await syncWindsorAdsCatalog(sql, platform, force);
+      outcomes.push({ platform, status: 'ok', synced: result.synced, reason: result.synced ? '' : 'لم يرجع Windsor أي حملة في الفترة' });
+    } catch (error) {
+      // Keep the last saved identities; the message never carries the URL or key (read() builds clean messages).
+      outcomes.push({ platform, status: 'failed', synced: 0, reason: error instanceof Error ? error.message : 'تعذر تحديث المرجع' });
+    }
   }
+  return outcomes;
 }
 
 /** Report metrics: spend in SAR and interactions (X engagements; LinkedIn clicks), from Windsor only. */

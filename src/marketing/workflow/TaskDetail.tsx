@@ -367,7 +367,24 @@ function CaptureItemEditor({ item, capabilities, categories, refresh }: { item: 
   const savedUrl = item.capture_url || '';
   const safeUrl = /^https:\/\/(drive|docs)\.google\.com\//i.test(savedUrl) ? savedUrl : '';
   const revisionNotes = [...(item.review_notes || [])].sort((x, y) => (x.revision_number || 0) - (y.revision_number || 0));
-  const canResubmit = own && item.status === 'revision' && Boolean(savedUrl);
+  // Same rule as every other executor: the photographer first accepts or declines the requested revision;
+  // only after accepting does the requirement reopen for a corrected link.
+  const hasUnansweredRevision = (item.review_notes || []).some(entry => !entry.executor_response);
+  const canRespondRevision = own && item.status === 'revision' && hasUnansweredRevision;
+  const canResubmit = own && item.status === 'editing' && Boolean(savedUrl);
+  const [declineEditor, setDeclineEditor] = useState(false), [declineReason, setDeclineReason] = useState('');
+  async function respondRevision(accept: boolean) {
+    if (busy) return;
+    setBusy(true); setError('');
+    try {
+      await workPost(accept ? 'accept_revision' : 'decline_revision', accept
+        ? { itemId: item.id, version: item.version }
+        : { itemId: item.id, version: item.version, reason: declineReason.trim() });
+      setDeclineEditor(false); setDeclineReason('');
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : 'تعذر حفظ الرد على التعديل'); }
+    finally { setBusy(false); }
+  }
   const canReviewLink = capabilities.review && item.status === 'submitted' && Boolean(safeUrl);
   const canAskRevision = canReviewLink && revisionNotes.length < 3;
   const [noteType, setNoteType] = useState(''), [note, setNote] = useState(''), [revising, setRevising] = useState(false);
@@ -435,7 +452,7 @@ function CaptureItemEditor({ item, capabilities, categories, refresh }: { item: 
     <section className="mkw-capture-link-section"><h4>رابط ملفات التصوير — Google Drive</h4>
       {safeUrl && <><a href={safeUrl} target="_blank" rel="noopener noreferrer">فتح ملفات التصوير على Google Drive</a>
           <small>تم تسليم الرابط بتاريخ {showDate(item.capture_submitted_at,true)}</small></>}
-      {canResubmit || (!safeUrl && own && item.status !== 'inquiry') ? <div className="mkw-capture-link-form"><p>{canResubmit ? 'طلب المراجع تعديلًا على ملفات التصوير. عدّل الملفات على Google Drive ثم أرسل رابط المشاركة من جديد.' : 'ارفع ملفات التصوير على Google Drive ثم ضع رابط المشاركة هنا، ثم يراجعه المراجع مثل باقي المطلوبات.'}</p>
+      {canResubmit || (!safeUrl && own && item.status !== 'inquiry') ? <div className="mkw-capture-link-form"><p>{canResubmit ? 'قبلت التعديل المطلوب على ملفات التصوير. عدّل الملفات على Google Drive ثم أرسل رابط المشاركة من جديد.' : 'ارفع ملفات التصوير على Google Drive ثم ضع رابط المشاركة هنا، ثم يراجعه المراجع مثل باقي المطلوبات.'}</p>
           <input type="url" dir="ltr" aria-label="رابط ملفات التصوير" value={url} placeholder="https://drive.google.com/drive/folders/..." disabled={busy}
             onChange={event => setUrl(event.target.value)} maxLength={1500}/>
           <button type="button" className="primary" disabled={busy || !url.trim()} onClick={() => void submit()}>
@@ -449,8 +466,25 @@ function CaptureItemEditor({ item, capabilities, categories, refresh }: { item: 
         <article key={entry.id} className="mkw-review-revision-record">
           <header><strong>التعديل {entry.revision_number || index + 1}</strong><span>{entry.category_name || W.reviewNote}</span></header>
           <ReviewNoteDocument text={entry.note}/>
-          <footer>{entry.author_name} · {showDate(entry.created_at, true)}</footer>
+          <footer>{entry.author_name} · {showDate(entry.created_at, true)}
+            {entry.executor_response === 'accepted' ? ' · المنفذ قبل التعديل' :
+             entry.executor_response === 'declined' ? ' · المنفذ رفض التعديل' :
+             item.status === 'revision' ? ' · بانتظار رد المنفذ' : ''}
+          </footer>
         </article>)}</div> : <span className="mkw-muted">لا توجد تعديلات محفوظة لهذا المطلوب.</span>}
+      {canRespondRevision && <div className="mkw-revision-decline-action">
+        <div className="mkw-actions"><button type="button" className="primary" disabled={busy} onClick={() => void respondRevision(true)}>قبول التعديل · قيد التعديل</button>
+          {!declineEditor && <button type="button" className="secondary danger" disabled={busy}
+            onClick={() => setDeclineEditor(true)}>رفض التعديل · قيد المراجعة</button>}</div>
+        {declineEditor && <div className="mkw-revision-decline-form"><strong>رفض التعديل المطلوب</strong>
+          <p>سيعود رابط التصوير الحالي للمراجعة، ويكون قرار اعتماده أو رفضه للمراجع.</p>
+          <label>سبب الرفض<textarea rows={3} value={declineReason} maxLength={2000} disabled={busy}
+            onChange={event => setDeclineReason(event.target.value)}/></label>
+          <div className="mkw-actions"><button type="button" className="primary" disabled={busy}
+            onClick={() => void respondRevision(false)}>تأكيد الرفض وإرسال للمراجعة</button>
+            <button type="button" className="secondary" disabled={busy}
+              onClick={() => { setDeclineEditor(false); setDeclineReason(''); }}>إلغاء</button></div></div>}
+      </div>}
       {canReviewLink && !revising && <div className="mkw-actions">
         <button type="button" className="primary" disabled={busy} onClick={() => void decide('approve')}>اعتماد 100%</button>
         {canAskRevision && <button type="button" className="secondary" disabled={busy} onClick={() => { setRevising(true); setError(''); }}>+ إضافة تعديل</button>}

@@ -1337,8 +1337,9 @@ async function submitCaptureLink(sql: Sql, body: Row, user: SessionUser) {
     await tx`select id from marketing.work_tasks where id=${visible.task_id}::uuid for update`;
     const [item]=await tx<any[]>`select * from marketing.work_items where id=${itemId}::uuid for update`;
     if(!item || item.version!==Number(body.version))throw new Error(W.conflict);
-    // First delivery (in progress) or a new link after the reviewer asked for a revision. The first delivery time is kept.
-    const resubmission=item.status==='revision'&&Boolean(item.capture_url);
+    // First delivery (in progress) or a corrected link after the photographer ACCEPTED the requested revision
+    // (status 'editing'), exactly like other executors. The first delivery time is kept.
+    const resubmission=item.status==='editing'&&Boolean(item.capture_url);
     if(item.delivery_mode!=='drive_link'||!(item.status==='in_progress'&&!item.capture_url&&!item.capture_submitted_at||resubmission))
       throw new Error('تم تسجيل رابط التصوير بالفعل أو حالة المطلوب لا تسمح بالتسليم');
     await tx`update marketing.work_items set capture_url=${raw},capture_submitted_at=coalesce(capture_submitted_at,now()),
@@ -4021,10 +4022,10 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
       // transaction and must never write.
       if (!hasPermission(user,'marketing.dashboard.view') && !hasPermission(user,'marketing.publish_prep.view') && !(await canReviewPlan(sql,user))) throw new Error(W.denied);
       const platform=text(body.platform);
-      if (platform!=='x' && platform!=='linkedin') throw new Error('منصة غير مدعومة');
+      if (platform && platform!=='x' && platform!=='linkedin') throw new Error('منصة غير مدعومة');
       const {ensureWindsorAdsCatalog}=await import('../_direct-windsor-ads.js');
-      await ensureWindsorAdsCatalog(sql,platform);
-      result={ok:true};
+      const outcomes=await ensureWindsorAdsCatalog(sql,platform,body.force===true);
+      result={ok:true,outcomes};
     }
     else if (action === 'work_strategy_link_campaign') result = await linkStrategyCampaign(sql, user, body, strategyDraftDeps);
     else if (action === 'work_save_item_copy') result = await saveItemCopy(sql, body, user);

@@ -29,7 +29,7 @@ try {
   assert.equal(m.mergeXDetails(empty, { ads: [] }), empty);
 } finally { fs.rmSync(out, { force: true }); }
 const read = (f) => fs.readFileSync(f, 'utf8');
-assert(/ensureXAdsCatalog\(sql\)\) continue/.test(read('server/_direct-windsor-ads.ts')), 'Windsor catalog is used only when the direct catalog failed');
+assert(/ensureXAdsCatalog\(sql\)\) \{[\s\S]*?continue/.test(read('server/_direct-windsor-ads.ts')), 'Windsor catalog is used only when the direct catalog failed');
 assert(/group_id<>campaign_id/.test(read('server/_direct-windsor-ads.ts')), 'Windsor never adds campaign-as-group rows beside real X groups');
 assert(/c\.group_id=c\.campaign_id/.test(read('server/_publish-campaign-catalog.ts')) && /c\.group_id=c\.campaign_id/.test(read('server/_marketing-report-data.ts')), 'readers hide Windsor shadow rows when real groups exist');
 assert(/catch\(directError\)/.test(read('server/marketing/unified-reports.ts')), 'report falls back to Windsor for one campaign');

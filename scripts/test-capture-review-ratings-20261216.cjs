@@ -10,7 +10,7 @@ assert(/const total = items\.length;/.test(sh), 'capture requirements are counte
 // review + resubmission
 assert(/if \(locked\.delivery_mode === 'drive_link'\) \{[\s\S]*?captureLink: true/.test(wf), 'review works on capture items');
 assert(!/التصوير يُسلّم برابط ولا يخضع لمراجعة الملفات النهائية/.test(wf), 'capture items are no longer excluded from review');
-assert(/resubmission=item\.status==='revision'&&Boolean\(item\.capture_url\)/.test(wf) && /capture_submitted_at=coalesce\(capture_submitted_at,now\(\)\)/.test(wf), 'new link after a revision keeps the first delivery time');
+assert(/resubmission=item\.status==='editing'&&Boolean\(item\.capture_url\)/.test(wf) && /capture_submitted_at=coalesce\(capture_submitted_at,now\(\)\)/.test(wf), 'new link after an accepted revision keeps the first delivery time');
 // products page only
 assert(/capture_product:isCaptureProduct\(row\)/.test(wf), 'capture product flagged');
 assert(/!product\.capture_product/.test(r('src/marketing/workflow/CreatePage.tsx')) && /!product\.capture_product/.test(r('src/marketing/workflow/PlanDetail.tsx')), 'not offered when creating an agenda/campaign');

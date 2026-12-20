@@ -477,15 +477,25 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     const controller=new AbortController();
     setLoading(true);setError('');
     // X / LinkedIn identities are refreshed by a write request first; the catalog read itself never writes.
-    const prepare=singlePlatform==='x'||singlePlatform==='linkedin'
-      ?marketingFetch('/api/marketing',{method:'POST',body:JSON.stringify({action:'work_refresh_ads_catalog',platform:singlePlatform})}).catch(()=>null)
-      :Promise.resolve(null);
-    void prepare.then(()=>workGet<PublishCatalogList>('publish_campaign_catalog',{platform:singlePlatform},controller.signal))
+    // A multi-platform campaign (one with X or LinkedIn among its platforms) needs the same refresh.
+    const prepare=platformCodes.some(code=>code==='x'||code==='linkedin')
+      ?refreshAdsCatalog(singlePlatform,false):Promise.resolve('');
+    void prepare.then(note=>{if(!controller.signal.aborted)setDiscoveryNote(note);}).then(()=>workGet<PublishCatalogList>('publish_campaign_catalog',{platform:singlePlatform},controller.signal))
       .then(result=>{if(!controller.signal.aborted)setCatalog(result);})
       .catch(failure=>{if(!controller.signal.aborted){setCatalog(null);setError(failure instanceof Error?failure.message:'تعذر قراءة مرجع النشر المباشر');}})
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
   },[singlePlatform,reloadKey]);
+  /** X / LinkedIn identities come from Windsor.ai. Returns a note naming the real reason when one of the
+   * campaign's platforms could not be refreshed, so an empty list is never left unexplained. */
+  async function refreshAdsCatalog(platform:string,force:boolean):Promise<string>{
+    const names:Record<string,string>={x:'X',linkedin:'لينكد إن'};
+    try{
+      const result=await marketingFetch<{outcomes?:{platform:string;status:string;reason:string}[]}>('/api/marketing',{method:'POST',body:JSON.stringify({action:'work_refresh_ads_catalog',platform:platform==='x'||platform==='linkedin'?platform:'',force})});
+      return (result?.outcomes||[]).filter(o=>(platformCodes as string[]).includes(o.platform)&&(o.status==='failed'||o.status==='skipped'||(o.status==='ok'&&o.reason)))
+        .map(o=>`${names[o.platform]||o.platform}: ${o.reason||'تعذر تحديث المرجع'}`).join(' · ');
+    }catch(failure){return `تعذر تحديث مرجع X ولينكد إن: ${failure instanceof Error?failure.message:'خطأ غير معروف'}`;}
+  }
   /** Reads every campaign identity straight from the ad platforms (never limited by a reporting period)
    * and stores it in the catalog, so newly created campaigns appear without opening Direct Publish first. */
   async function discoverCampaigns(){
@@ -495,7 +505,9 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     const results=await Promise.allSettled(providers.map(provider=>marketingFetch('/api/marketing/direct-publish',{method:'POST',
       body:JSON.stringify({action:'ads',provider,forceRefresh:true,...(provider==='snapchat'?{datePreset:'maximum'}:{})})})));
     const failed=results.map((r,i)=>r.status==='rejected'?providers[i]:'').filter(Boolean);
-    if(failed.length)setDiscoveryNote(`تعذر تحديث: ${failed.join('، ')} — تظهر آخر المعرفات المحفوظة لهذه المنصات.`);
+    const adsNote=platformCodes.some(code=>code==='x'||code==='linkedin')?await refreshAdsCatalog('',true):'';
+    const notes=[failed.length?`تعذر تحديث: ${failed.join('، ')} — تظهر آخر المعرفات المحفوظة لهذه المنصات.`:'',adsNote].filter(Boolean);
+    setDiscoveryNote(notes.join(' '));
     setDiscovering(false);setReloadKey(n=>n+1);
   }
   const available=(catalog?.rows||[]).filter(row=>allowedPlatforms.has(row.platform));

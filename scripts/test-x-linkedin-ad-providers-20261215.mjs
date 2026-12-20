@@ -11,7 +11,7 @@ assert.match(read('src/marketing/reports/CampaignMergeDialog.tsx'), /x:'X',linke
 // Metrics and catalog refresh are wired in for both providers.
 assert.match(read('server/marketing/unified-reports.ts'), /c\.provider==='x'\|\|c\.provider==='linkedin'.*windsorAdsUnifiedReportMetrics/);
 assert.match(read('server/_marketing-report-data.ts'), /ensureWindsorAdsCatalog\(sql\)/);
-assert.match(read('server/marketing/workflow.ts'), /ensureWindsorAdsCatalog\(sql,platform\)/); // written by work_refresh_ads_catalog, never by the read-only catalog GET
+assert.match(read('server/marketing/workflow.ts'), /ensureWindsorAdsCatalog\(sql,platform,body\.force===true\)/); // written by work_refresh_ads_catalog, never by the read-only catalog GET
 // The migration widens every provider CHECK and is idempotent.
 const sql = read('database/migrations/20261215_x_linkedin_ad_providers.sql');
 assert.match(sql, /''x'',''linkedin''/); assert.match(sql, /!~ '''linkedin'''/);
