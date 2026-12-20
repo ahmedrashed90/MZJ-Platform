@@ -90,7 +90,7 @@ check('Manual links are authoritative; captions and hashtags are optional in pre
   assert.doesNotMatch(client,/<textarea required value=\{caption\}/);
   assert.doesNotMatch(client,/<textarea required value=\{hashtags\}/);
   assert.doesNotMatch(server,/if \(!caption \|\| !hashtags\) throw new Error\(W.requiredFields\)/);
-  assert.match(server,/if \(!text\(schedule.caption\) \|\| !text\(schedule.hashtags\)\) throw new Error\(W.requiredFields\)/);
+  assert.match(server,/if \(\(!text\(schedule.caption\) \|\| !text\(schedule.hashtags\)\) && !publishCopyOptional\(schedule.platform_code, schedule.post_type_name\)\) throw new Error\(W.requiredFields\)/);
   assert.match(server,/manual_published_on=\(now\(\) at time zone 'Asia\/Riyadh'\)::date/);
 });
 check('Ratings default to current Riyadh month; apply button uses brand style', () => {

@@ -128,7 +128,7 @@ export function bulkPublishContent(platform: BulkPublishPlatform, caption: strin
   if (platform === 'snapchat') {
     if (postType === 'story') return { content: '', truncated: false }; // Snapchat Story does not send a caption.
     const chars = Array.from(full);
-    if (!chars.length) throw new Error('الكابشن مطلوب لـ Snapchat Spotlight');
+    if (!chars.length) return { content: '', truncated: false }; // Spotlight is published without a caption or hashtags.
     if (chars.length <= spec.charLimit) return { content: full, truncated: false };
     const cut = chars.slice(0, spec.charLimit).join('');
     const lastSpace = cut.lastIndexOf(' ');

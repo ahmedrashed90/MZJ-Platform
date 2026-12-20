@@ -92,6 +92,7 @@ export async function liveSnapshot() {
       from marketing.work_plan_items l join marketing.work_plans p on p.id=l.plan_id join marketing.work_items i on i.id=l.product_id
       where l.is_deleted=false and p.is_deleted=false and p.kind='agenda'
         and l.scheduled_on >= ${today}::date and l.scheduled_on <= ${weekEnd}::date and btrim(coalesce(l.caption,''))=''
+        and not exists(select 1 from marketing.platform_post_types spt join marketing.platforms spf on spf.id=spt.platform_id where spt.id=l.post_type_id and lower(spf.code) like '%snap%' and spt.name ~* 'spotlight|سبوت[[:space:]]*لايت')
       order by l.scheduled_on asc, i.idea_name limit 60`,
     sql<{ n: string }[]>`select count(*)::text as n from marketing.work_tasks where is_deleted=false and status='active'`,
   ]);

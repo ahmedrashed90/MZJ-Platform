@@ -16,6 +16,7 @@ import { createNotification } from '../_notifications.js';
 import { createUploadUrl, headMediaObject, mediaStorageConfigured, buildMarketingStorageKey } from '../_media-storage.js';
 import { createGoogleDriveResumableUpload, verifyGoogleDriveUploadedFile } from '../_google-drive-storage.js';
 import { normalizeMarketingPublishFormat } from '../../shared/marketing-publishing.js';
+import { publishCopyOptional } from '../../shared/marketing-publish-preparation.js';
 import { normalizeYouTubePublishOptions } from '../../shared/youtube-publishing.js';
 import { WORK_INQUIRY_RETURN_STATES } from '../../shared/marketing-workflow.js';
 import { workBulkPublishKey, finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workPlatformUsesBulkPublish, workPlatformPublishable, workManualOnlyPublish, WORK_BULKPUBLISH_PLATFORM_CODES, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
@@ -3256,7 +3257,7 @@ async function publishTarget(sql: Sql, user: SessionUser, body: Row, services: W
           and plan.is_deleted=false and line.is_deleted=false and task.is_deleted=false`;
       if (!activePlan) throw new Error('النشر غير مفعل أو تم إلغاء جدول النشر');
       if (!workPlatformPublishable(schedule.platform_code)) throw new Error(W.invalid);
-      if (!text(schedule.caption) || !text(schedule.hashtags)) throw new Error(W.requiredFields);
+      if ((!text(schedule.caption) || !text(schedule.hashtags)) && !publishCopyOptional(schedule.platform_code, schedule.post_type_name)) throw new Error(W.requiredFields);
       if (workPlatformUsesBulkPublish(schedule.platform_code)) {
         // «at_time» posts reach this point only when their hour has come; BulkPublish then publishes within a few minutes.
         if (bulkPublishSettingFor(await getBulkPublishSettings(sql), schedule.platform_code)?.mode === 'at_time') {
@@ -3465,7 +3466,7 @@ async function setLineAutoPublish(sql: Sql, user: SessionUser, body: Row, on: bo
       join marketing.work_plan_items l on l.plan_id=p.id where l.id=${lineId}::uuid for update of p`;
     if (!plan || plan.is_deleted) throw new Error(W.notFound);
     if (plan.review_status !== 'publishing') throw new Error('يجب اعتماد الحملة أو الأجندة قبل تفعيل النشر');
-    const [row] = await tx<any[]>`select s.id,s.status,s.caption,s.hashtags,s.publish_options,s.publish_date::text,platform.code as platform_code,
+    const [row] = await tx<any[]>`select s.id,s.status,s.caption,s.hashtags,s.publish_options,s.publish_date::text,platform.code as platform_code,(select pt.name from marketing.platform_post_types pt where pt.id=s.post_type_id) as post_type_name,
       l.manual_post_url,
       exists(select 1 from marketing.work_publish_files f where f.schedule_id=s.id) as has_files
       from marketing.work_publish_targets target join marketing.publish_schedule s on s.id=target.schedule_id
@@ -3484,7 +3485,7 @@ async function setLineAutoPublish(sql: Sql, user: SessionUser, body: Row, on: bo
     if (row.status !== 'waiting') throw new Error('المنشور ليس في حالة انتظار');
     if (coalesce(row.manual_post_url)) throw new Error('تم تسجيل رابط هذا المنشور بالفعل');
     if (row.publish_options?.manualOnly === true || !row.has_files) throw new Error('لا توجد ملفات معتمدة بمقاس متوافق مع هذه المنصة ونوع النشر؛ لا يمكن النشر التلقائي.');
-    if (!text(row.caption) || !text(row.hashtags)) throw new Error('احفظ الكابشن والهاشتاج أولًا');
+    if ((!text(row.caption) || !text(row.hashtags)) && !publishCopyOptional(row.platform_code, row.post_type_name)) throw new Error('احفظ الكابشن والهاشتاج أولًا');
     await tx`update marketing.publish_schedule set publish_options=(publish_options-'autoActivationOff') || ${tx.json({ autoPublish: true, activatedBy: user.id, activatedAt: new Date().toISOString(), ...(publishNow ? { publishNow: true } : {}), ...(body.automatic === true ? { autoActivated: true } : {}) })}::jsonb,
       updated_at=now() where id=${row.id}::uuid`;
     return { ok: true, scheduleId: String(row.id), message: `تم تفعيل النشر التلقائي: ${row.publish_date} الساعة ${text(row.publish_options?.publishTime) || '—'} بتوقيت السعودية` };
@@ -3589,7 +3590,7 @@ export async function runAutoActivation(sql: Sql, services: WorkflowServices) {
     where pl.kind='agenda' and pl.review_status='publishing' and pl.is_deleted=false and l.is_deleted=false and t.is_deleted=false
       and l.post_type_id is not null
       and l.scheduled_on between (now() at time zone 'Asia/Riyadh')::date and (now() at time zone 'Asia/Riyadh')::date + 7
-      and coalesce(l.manual_post_url,'')='' and btrim(coalesce(l.caption,''))<>'' and btrim(coalesce(l.hashtags,''))<>''
+      and coalesce(l.manual_post_url,'')='' and ((btrim(coalesce(l.caption,''))<>'' and btrim(coalesce(l.hashtags,''))<>'') or (lower(pf.code) like '%snap%' and pt.name ~* 'spotlight|سبوت[[:space:]]*لايت'))
       and exists(select 1 from marketing.work_item_files jf join marketing.files f on f.id=jf.file_id
         where jf.item_id=i.id and jf.category='final' and f.status='ready')
       and not exists(select 1 from marketing.work_publish_targets stopped join marketing.publish_schedule ss on ss.id=stopped.schedule_id

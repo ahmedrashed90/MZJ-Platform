@@ -11,6 +11,7 @@ import { ProductReference } from './ProductReference';
 import { PublishMediaPreview } from './PublishMediaPreview';
 import { PublishingPlatformIcon } from './PublishingWorkspace';
 import { publishTypeFullLabel, publishTargetFullLabel } from '../../../shared/marketing-publish-kinds';
+import { publishCopyOptional } from '../../../shared/marketing-publish-preparation';
 import type { WorkCapabilities, WorkPlanLine, WorkProduct, WorkFormat } from '../../../shared/marketing-workflow';
 import { workPlatformUsesBulkPublish, workPlatformPublishable, workManualOnlyPublish, matchingWorkflowPublishFiles, fallbackWorkPublishFiles } from '../../../shared/marketing-workflow';
 import { normalizeYouTubePublishOptions, YOUTUBE_CATEGORY_FALLBACKS, type YouTubePublishOptions, type YouTubePublishSettings, type YouTubeOptionItem } from '../../../shared/youtube-publishing';
@@ -168,6 +169,8 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     ? [...data.product.formats, data.plannedFormat] : data.product.formats;
   const [formatIds, setFormatIds] = useState(initialSelected.length ? initialSelected : (data.draftFormatIds?.length ? data.draftFormatIds : data.product.formats.map(format => format.id)));
   const [caption, setCaption] = useState(data.line.caption || ''), [hashtags, setHashtags] = useState(data.line.hashtags || '');
+  // Snapchat «فيديو · Spotlight» is published without a caption or hashtags.
+  const copyOptional = publishCopyOptional(data.line.platform_code || data.line.platform_name || data.plannedFormat?.platform_code, data.line.post_type_name || data.plannedFormat?.name);
   const [postUrl, setPostUrl] = useState(data.line.effective_post_url || data.line.manual_post_url || '');
   // The link can arrive after this editor opened (automatic publishing records it on the schedule): follow the server value until the person types their own.
   const savedPostUrl = data.line.effective_post_url || data.line.manual_post_url || '';
@@ -215,7 +218,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     setBusy(true); setError(''); setMessage('');
     try {
       // Re-save first so the files linked to this post follow the current platform sizes (a size change after the first save would otherwise leave stale files).
-      if (data.capabilities.prepare && !locked && formatIds.length && caption.trim() && hashtags.trim()) await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube });
+      if (data.capabilities.prepare && !locked && formatIds.length && (copyOptional || (caption.trim() && hashtags.trim()))) await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube });
       const result = await workPost<{ message?: string }>('publish_line_now', { lineId: data.line.id }); await refresh(); setMessage(result?.message || W.published); }
     catch (failure) { await refresh().catch(() => undefined); setError(failure instanceof Error ? failure.message : W.invalid); }
     finally { setBusy(false); }
@@ -234,7 +237,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
   };
   async function savePrepAndPublishNow() {
     if (busy) return;
-    if (!caption.trim() || !hashtags.trim()) { setError('احفظ الكابشن والهاشتاج أولًا'); return; }
+    if (!copyOptional && (!caption.trim() || !hashtags.trim())) { setError('احفظ الكابشن والهاشتاج أولًا'); return; }
     setBusy(true); setError(''); setMessage('');
     try {
       await workPost('save_prep', { lineId: data.line.id, version: data.line.version, formatIds, caption, hashtags, youtubeOptions: youtube });
@@ -344,7 +347,7 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     ? (data.bulkSchedule.mode === 'at_time' ? 'عند الموعد: تحتفظ به المنصة وترسله عند حلول الساعة ثم ينشر خلال دقائق' : 'إرسال مسبق: يُرسل لـBulkPublish فور التفعيل وينشره في موعده')
     : 'تحتفظ به المنصة وتنشره عند حلول الموعد';
   const captionSaved = Boolean(data.line.caption?.trim() && caption === data.line.caption), hashtagsSaved = Boolean(data.line.hashtags?.trim() && hashtags === data.line.hashtags);
-  const copyReady = Boolean(data.line.caption?.trim() && data.line.hashtags?.trim());
+  const copyReady = copyOptional || Boolean(data.line.caption?.trim() && data.line.hashtags?.trim());
   const dateLabel = data.line.kind === 'agenda' ? W.publishDate : W.fundingDate;
   return <form className="mkw mkp" onSubmit={save}><WorkAlert>{error}</WorkAlert><WorkAlert success>{message}</WorkAlert>
     <header className="mkp-head">
@@ -366,9 +369,11 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
     <div className="mkp-grid">
       <div className="mkp-editor-fields">
       <section className="mkp-card mkp-copy" aria-label="الكابشن والهاشتاج">
-        <div className="mkp-card-title"><h3><PencilSimple size={21}/>النص المنشور</h3><span className={`mkp-state ${copyReady && captionSaved && hashtagsSaved ? 'is-ok' : ''}`}>{copyReady && captionSaved && hashtagsSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : 'بانتظار الحفظ'}</span></div>
+        <div className="mkp-card-title"><h3><PencilSimple size={21}/>النص المنشور</h3><span className={`mkp-state ${copyReady && (copyOptional || (captionSaved && hashtagsSaved)) ? 'is-ok' : ''}`}>{copyReady && (copyOptional || (captionSaved && hashtagsSaved)) ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : 'بانتظار الحفظ'}</span></div>
+        {copyOptional ? <p className="mkp-copy-optional">فيديو Spotlight على سناب شات يُنشر بدون كابشن وهاشتاج.</p> : <>
         <div className="mkw-publish-copy-field"><div className="mkw-publish-field-state"><strong>{W.caption}</strong><span className={captionSaved ? 'is-saved' : ''}>{captionSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : caption.trim() ? 'غير محفوظ' : 'لم يُكتب'}</span></div><Field label={W.caption}><textarea value={caption} rows={6} maxLength={10000} readOnly={!data.capabilities.prepare || locked} disabled={busy} onChange={event => setCaption(event.target.value)} /></Field><small className="mkp-count">{caption.length.toLocaleString('en-US')} / 10,000</small></div>
         <div className="mkw-publish-copy-field"><div className="mkw-publish-field-state"><strong>{W.hashtags}</strong><span className={hashtagsSaved ? 'is-saved' : ''}>{hashtagsSaved ? <><CheckCircle size={16} weight="fill"/> محفوظ</> : hashtags.trim() ? 'غير محفوظ' : 'لم يُكتب'}</span></div><Field label={W.hashtags}><textarea value={hashtags} rows={3} maxLength={3000} readOnly={!data.capabilities.prepare || locked} disabled={busy} onChange={event => setHashtags(event.target.value)} /></Field><small className="mkp-count">{hashtags.length.toLocaleString('en-US')} / 3,000</small></div>
+        </>}
         {data.capabilities.prepare && !locked && <footer className="mkp-card-footer"><button type="submit" className="primary" disabled={busy}>{busy ? W.loading : W.save}</button></footer>}
       </section>
       <section className="mkp-card mkp-publish" aria-label="النشر">
@@ -395,15 +400,15 @@ function PreparationEditor({ data, refresh, onDateCorrected }: { data: PrepData;
             : <>
                 <small>سيُنشر يوم {String(data.line.scheduled_on).slice(0, 10)} الساعة {formatPublishTime12Hour(autoTarget.publish_options?.publishTime)} بتوقيت السعودية بعد التفعيل.</small>
                 <div className="mkp-actions">
-                  <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void toggleAuto(true)}>تفعيل النشر</button>
-                  <button type="button" className="secondary" disabled={busy || !data.autoPublish?.canActivate || !data.line.caption || !data.line.hashtags} onClick={() => void publishNow()}>نشر الآن</button>
+                  <button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || (!copyOptional && (!data.line.caption || !data.line.hashtags))} onClick={() => void toggleAuto(true)}>تفعيل النشر</button>
+                  <button type="button" className="secondary" disabled={busy || !data.autoPublish?.canActivate || (!copyOptional && (!data.line.caption || !data.line.hashtags))} onClick={() => void publishNow()}>نشر الآن</button>
                 </div>
               </>}
         </div>}
         {!hasLiveTarget && selectedPublishable && !linkFinalized && data.autoPublish?.enabled && <div className="mkw-auto-publish" data-testid="line-publish-now-unsaved">
           <strong>النشر التلقائي من المنصة</strong>
           <small>يحفظ التجهيز الحالي ثم ينشر فورًا، دون انتظار موعد النشر المعتمد.</small>
-          <div className="mkp-actions"><button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || !caption.trim() || !hashtags.trim()} onClick={() => void savePrepAndPublishNow()}>نشر الآن</button></div>
+          <div className="mkp-actions"><button type="button" className="primary" disabled={busy || !data.autoPublish?.canActivate || (!copyOptional && (!caption.trim() || !hashtags.trim()))} onClick={() => void savePrepAndPublishNow()}>نشر الآن</button></div>
         </div>}
         {!linkFinalized && manualFormats.map(format => { const files = manualFiles(format); return <div className="mkw-auto-publish" data-testid="manual-publish-files" key={`manual-${format.id}`}>
           <strong>{format.platform_name} - {publishTypeFullLabel(format.name, data.product.media_kind)}: يُنشر يدويًا</strong>

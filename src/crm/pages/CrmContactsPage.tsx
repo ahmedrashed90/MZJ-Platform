@@ -240,7 +240,7 @@ export function CrmContactsPage() {
   const [appliedQ, setAppliedQ] = useState(searchParams.get("q") || "");
   const [page, setPage] = useState(Math.max(1, Number(searchParams.get("page") || 1)));
   const [loading, setLoading] = useState(true);
-  const [statsLoading, setStatsLoading] = useState(true);
+  const [statsLoading, setStatsLoading] = useState(false);
   const [statsReady, setStatsReady] = useState(false);
   const [statsError, setStatsError] = useState("");
   const [error, setError] = useState("");
@@ -306,7 +306,7 @@ export function CrmContactsPage() {
   async function loadList(refreshStats = false) {
     // Only fetch the visible page. Counts run independently, so the table never
     // waits for the six global CRM statistics or a whole-database count.
-    if (refreshStats) void loadStats();
+    if (refreshStats && statsReady) void loadStats();
     const requestId = ++listRequestSequence.current;
     listAbort.current?.abort();
     const controller = new AbortController();
@@ -346,8 +346,11 @@ export function CrmContactsPage() {
     return () => { ++listRequestSequence.current; listAbort.current?.abort(); };
   }, [appliedQ, page]);
   useEffect(() => {
+    // Counters are heavy (whole-database count + six global statistics), so they
+    // never run on their own: only when the user presses «تحميل الإحصائيات».
     setStatsReady(false);
-    void loadStats();
+    setStatsLoading(false);
+    setStatsError("");
     return () => { ++statsRequestSequence.current; statsAbort.current?.abort(); };
   }, [appliedQ]);
   useEffect(() => {
@@ -653,7 +656,8 @@ export function CrmContactsPage() {
     {error ? <div className="crm-error-banner">{error}</div> : null}
     {statsError ? <div className="crm-error-banner">تعذر تحميل الإحصائيات: {statsError} <button type="button" className="crm-secondary-button compact" onClick={() => void loadStats()}>إعادة المحاولة</button></div> : null}
 
-    <section className="crm-contact-overview-grid" aria-busy={!statsReady}>
+    {!statsReady ? <div className="crm-contact-stats-lazy"><button type="button" className="crm-secondary-button compact" disabled={statsLoading} onClick={() => void loadStats()}>{statsLoading ? "جاري تحميل الإحصائيات…" : "تحميل الإحصائيات والإجمالي"}</button></div> : null}
+    <section className="crm-contact-overview-grid" aria-busy={statsLoading}>
       <SummaryCard icon={AddressBook} label="إجمالي جهات الاتصال" value={statsReady ? number.format(Number(summary.total_contacts || 0)) : "—"} />
       <SummaryCard icon={ClockCounterClockwise} label="لديها طلبات مفتوحة" value={statsReady ? number.format(Number(summary.open_contacts || 0)) : "—"} />
       <SummaryCard icon={CheckCircle} label="لديها طلبات منتهية" value={statsReady ? number.format(Number(summary.completed_contacts || 0)) : "—"} />
@@ -667,7 +671,7 @@ export function CrmContactsPage() {
         <label><MagnifyingGlass size={20} /><input value={q} onChange={(event) => setQ(event.target.value)} aria-label="بحث عن جهة اتصال" placeholder="ابحث بالاسم، رقم الجوال، الحالة، طلب البيع أو الملاحظات" /></label>
         <button type="submit" className="crm-primary-button"><MagnifyingGlass size={17} /> بحث</button>
         <button type="button" className="crm-secondary-button" onClick={() => void loadList(true)} disabled={loading}><ArrowClockwise size={18} className={loading ? "crm-contacts-spin" : ""} />تحديث</button>
-        <span className="crm-contact-result-count">النتائج <strong>{statsReady && !statsLoading ? number.format(total) : "…"}</strong></span>
+        <span className="crm-contact-result-count">النتائج <strong>{statsReady && !statsLoading ? number.format(total) : "—"}</strong></span>
       </form>
 
       <div className="crm-contact-list-heading">
@@ -694,7 +698,7 @@ export function CrmContactsPage() {
         </table>
       </div>
 
-      <footer className="crm-contact-pagination"><button type="button" disabled={page <= 1 || loading} onClick={() => changePage(page - 1)}>السابق</button><span>{statsLoading ? `صفحة ${number.format(page)} · جاري حساب الإجمالي…` : statsReady ? `صفحة ${number.format(page)} من ${number.format(totalPages)}` : `صفحة ${number.format(page)} · العدد غير متاح`}</span><button type="button" disabled={!nextPageAvailable || loading} onClick={() => changePage(page + 1)}>التالي</button></footer>
+      <footer className="crm-contact-pagination"><button type="button" disabled={page <= 1 || loading} onClick={() => changePage(page - 1)}>السابق</button><span>{statsLoading ? `صفحة ${number.format(page)} · جاري حساب الإجمالي…` : statsReady ? `صفحة ${number.format(page)} من ${number.format(totalPages)}` : `صفحة ${number.format(page)}`}</span><button type="button" disabled={!nextPageAvailable || loading} onClick={() => changePage(page + 1)}>التالي</button></footer>
     </section>
 
     {contactId ? <div className="crm-contact-profile-backdrop">
