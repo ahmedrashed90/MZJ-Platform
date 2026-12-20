@@ -20,7 +20,8 @@
   ],
   "functions": {
     "api/index.ts": {
-      "maxDuration": 120
+      "maxDuration": 120,
+      "includeFiles": "node_modules/.pnpm/@ffmpeg-installer+linux-x64@*/node_modules/@ffmpeg-installer/linux-x64/**"
     },
     "api/meta-engagement-webhook.ts": {
       "maxDuration": 120

@@ -77,6 +77,6 @@ globalThis.fetch = realFetch;
 
 const src = fs.readFileSync('server/_marketing-bulkpublish.ts', 'utf8');
 assert.match(src, /MAX_STREAMED_VIDEO_BYTES = 512/);
-assert.match(src, /headerBytes > MAX_MEDIA_BYTES\) return multipartVideo/, 'large videos use the multipart upload');
+assert.match(src, /headerBytes > MAX_MEDIA_BYTES && !convertSpotlight\) return multipartVideo/, 'large videos use the multipart upload');
 assert.ok(!/filename\*/.test(src), 'no RFC 5987 filename*');
 console.log('bulkpublish large video (multipart) OK');

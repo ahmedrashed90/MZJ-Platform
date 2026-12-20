@@ -264,7 +264,7 @@ async function multipartVideo(key: string, file: FinalMedia, response: Response,
   }
 }
 
-async function uploadFinalMedia(key: string, file: FinalMedia, kind: Kind): Promise<number> {
+async function uploadFinalMedia(key: string, file: FinalMedia, kind: Kind, spotlight = false): Promise<number> {
   let url: URL;
   try { url = new URL(file.fileUrl); }
   catch { throw new Error('رابط الملف المعتمد غير صالح'); }
@@ -272,9 +272,17 @@ async function uploadFinalMedia(key: string, file: FinalMedia, kind: Kind): Prom
   const response = await fetch(url, { signal: AbortSignal.timeout(kind === 'video' ? STREAM_WINDOW_MS : 90_000) });
   if (!response.ok) throw new Error('تعذر تنزيل الملف النهائي المعتمد من المخزن');
   const headerBytes = Number(response.headers.get('content-length')) || 0;
-  if (kind === 'video' && headerBytes > MAX_MEDIA_BYTES) return multipartVideo(key, file, response, headerBytes);
-  if (headerBytes > MAX_MEDIA_BYTES) { await response.body?.cancel(); throw new Error('حجم الملف أكبر من حد الرفع المباشر (100 ميجابايت)'); }
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  // Snapchat Spotlight: the copy sent to BulkPublish is converted to 720×1280 / 30 fps (the stored file is never changed).
+  // A file that cannot be converted in time is published as it is.
+  const convertSpotlight = spotlight && kind === 'video' && headerBytes > 0 && headerBytes <= MAX_STREAMED_VIDEO_BYTES;
+  if (kind === 'video' && headerBytes > MAX_MEDIA_BYTES && !convertSpotlight) return multipartVideo(key, file, response, headerBytes);
+  if (headerBytes > MAX_MEDIA_BYTES && !convertSpotlight) { await response.body?.cancel(); throw new Error('حجم الملف أكبر من حد الرفع المباشر (100 ميجابايت)'); }
+  let bytes: Uint8Array = new Uint8Array(await response.arrayBuffer());
+  if (convertSpotlight && bytes.byteLength) {
+    const converted = await (await import('./_spotlight-transcode.js')).transcodeSpotlightVideo(bytes);
+    if (converted) bytes = converted;
+    else if (bytes.byteLength > MAX_MEDIA_BYTES) throw new Error('تعذر تحويل فيديو Spotlight إلى 720p و30 فريم، والملف الأصلي أكبر من حد الرفع المباشر (100 ميجابايت)');
+  }
   if (!bytes.byteLength || bytes.byteLength > MAX_MEDIA_BYTES) throw new Error('الملف فارغ أو حجمه أكبر من 100 ميجابايت');
   const detectedType = mediaMime(bytes, kind);
   // Node's Blob constructor owns its bytes. Do not retain media buffers across uploads.
@@ -339,7 +347,7 @@ async function createScheduledPost(key: string, channel: { channelId: number; pl
   const mediaIds: number[] = [];
   let result: Record<string, any>;
   try {
-    for (const file of files) mediaIds.push(await uploadFinalMedia(key, file, kind));
+    for (const file of files) mediaIds.push(await uploadFinalMedia(key, file, kind, platform === 'snapchat' && postType === 'spotlight'));
     const specific = platformSpecific(platform);
     result = await request('POST', '/api/posts', key, JSON.stringify({
       ...(content ? { content } : {}),

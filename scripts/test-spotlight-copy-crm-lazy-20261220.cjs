@@ -16,4 +16,11 @@ assert(!/disabled=\{busy \|\| !data\.autoPublish\?\.canActivate \|\| !data\.line
 const crm = r('src/crm/pages/CrmContactsPage.tsx');
 assert(!/mode: "stats"|loadStats|crm-contact-overview-grid|statsReady/.test(crm), 'crm contacts page has no stats blocks or stats query');
 assert(/mode: "rows"/.test(crm), 'crm contacts page still loads rows');
-console.log('spotlight copy / crm no-stats checks passed');
+const bp = r('server/_marketing-bulkpublish.ts'), tc = r('server/_spotlight-transcode.ts');
+assert(/uploadFinalMedia\(key, file, kind, platform === 'snapchat' && postType === 'spotlight'\)/.test(bp) && /import\('\.\/_spotlight-transcode\.js'\)\)\.transcodeSpotlightVideo\(bytes\)/.test(bp), 'spotlight upload converts the copy');
+assert(/scale=\$\{SPOTLIGHT_WIDTH\}:\$\{SPOTLIGHT_HEIGHT\}/.test(tc) && /SPOTLIGHT_WIDTH = 720/.test(tc) && /SPOTLIGHT_HEIGHT = 1280/.test(tc) && /SPOTLIGHT_FPS = 30/.test(tc), '720x1280 30fps');
+assert(!/^import .*ffmpeg-installer/m.test(tc) && /await import\('@ffmpeg-installer\/ffmpeg'\)/.test(tc), 'ffmpeg loaded lazily');
+assert(/ffmpeg-installer\+linux-x64/.test(r('vercel.json')), 'binary included in the function');
+const ct = r('server/crm/contacts.ts');
+assert(/with latest as \(\s*select distinct on \(x\.canon_id\)/.test(ct) && /left join latest on latest\.canon_id=c\.id/.test(ct) && !/left join lateral \(\s*select l\.id,l\.customer_name,l\.status_label/.test(ct), 'contacts list computes latest lead once');
+console.log('spotlight copy / crm no-stats / spotlight transcode / contacts query checks passed');

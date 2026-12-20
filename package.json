@@ -14,6 +14,7 @@
     "test:marketing-workflow": "node scripts/check-marketing-workflow-v2.cjs"
   },
   "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
     "@phosphor-icons/react": "^2.1.10",
     "@vercel/functions": "^3.7.5",
     "postgres": "^3.4.7",

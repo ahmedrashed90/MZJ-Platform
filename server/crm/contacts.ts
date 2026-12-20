@@ -319,6 +319,19 @@ async function listContacts(request: VercelRequest, response: VercelResponse, us
   const [rows, countResult, summaryResult] = await Promise.all([
     // Main listing — lightweight: latest lead + assigned user only
     mode === "stats" ? Promise.resolve([] as any[]) : sql<any[]>`
+      -- Latest lead per contact (merged contacts count for their canonical contact), computed ONCE for all leads.
+      -- The previous per-contact lateral with an OR/exists condition could not use an index and rescanned the leads for every contact.
+      with latest as (
+        select distinct on (x.canon_id) x.canon_id,x.id,x.customer_name,x.status_label,x.department_code,x.branch_code,x.source_code,x.source_name,x.assigned_to,x.created_at,x.updated_at
+        from (
+          select l.id,l.customer_name,l.status_label,l.department_code,l.branch_code,l.source_code,l.source_name,l.assigned_to,l.created_at,l.updated_at,
+            coalesce(cm.canonical_contact_id,l.contact_id) as canon_id
+          from crm.leads l
+          left join crm.contact_merge_links cm on cm.merged_contact_id=l.contact_id
+          where l.is_deleted=false
+        ) x
+        order by x.canon_id,coalesce(x.updated_at,x.created_at) desc
+      )
       select
         c.id::text,c.display_name,c.primary_phone,c.primary_phone_normalized,c.is_active,c.created_at,c.updated_at,
         coalesce((select array_agg(distinct a.phone_normalized) from crm.contact_phone_aliases a where a.contact_id=c.id),'{}'::text[]) as all_phones,
@@ -327,12 +340,7 @@ async function listContacts(request: VercelRequest, response: VercelResponse, us
         sales.full_name as assigned_name,
         coalesce(latest.updated_at,latest.created_at,c.updated_at) as last_activity_at
       from crm.contacts c
-      left join lateral (
-        select l.id,l.customer_name,l.status_label,l.department_code,l.branch_code,l.source_code,l.source_name,l.assigned_to,l.created_at,l.updated_at
-        from crm.leads l
-        where (l.contact_id=c.id or exists(select 1 from crm.contact_merge_links cm where cm.canonical_contact_id=c.id and cm.merged_contact_id=l.contact_id)) and l.is_deleted=false
-        order by coalesce(l.updated_at,l.created_at) desc limit 1
-      ) latest on true
+      left join latest on latest.canon_id=c.id
       left join core.users sales on sales.id=latest.assigned_to
       where not exists(select 1 from crm.contact_merge_links cm where cm.merged_contact_id=c.id) and (
         ${scope.all}::boolean
