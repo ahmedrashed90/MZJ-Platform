@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowClockwise, Brain, Broadcast, CalendarBlank, CaretDown, ChartLineUp, ChatCircleDots, CheckCircle, ClipboardText,
-  ClockCountdown, Gear, HourglassMedium, Lightning, PaperPlaneRight, Sparkle, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
+  ClockCountdown, Gear, HourglassMedium, Lightning, Notebook, PaperPlaneRight, Sparkle, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
 } from "@phosphor-icons/react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
@@ -57,7 +57,15 @@ type WeeklyData = {
 };
 type AskData = { apiEnabled: boolean; items: Array<{ id: string; question: string; answer: string; at: string }> };
 
-type Tab = "live" | "closures" | "weekly" | "reps" | "managers" | "sales" | "ask" | "settings";
+type DailyNumbers = { works: boolean; open: number; registered: number; sales: number; closures: number; messagesSent: number; waiting: Array<{ customer: string }>; late: Array<{ customer: string }> };
+type DailyData = {
+  day: string; previous: string; isToday: boolean;
+  summary: { reps: number; needFollowUp: number; sales: number; registered: number; waiting: number; late: number; top: Array<{ name: string; branch: string; line: string }> };
+  branches: Array<{ branchCode: string; branch: string; managers: string[]; numbers: { reps: number; registered: number; sales: number; closures: number }; salesYesterday: number; good: string[]; focus: string[]; managerOwn: Array<{ name: string; good: string[]; focus: string[] }> }>;
+  reps: Array<{ id: string; name: string; branch: string; numbers: DailyNumbers; salesYesterday: number; good: string[]; focus: string[]; cases: Array<{ customer: string; summary: string; verdict: Verdict }> }>;
+};
+
+type Tab = "live" | "closures" | "weekly" | "daily" | "reps" | "managers" | "sales" | "ask" | "settings";
 
 function today() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(new Date());
@@ -391,6 +399,93 @@ function ManagersTab({ data }: { data: ManagersData }) {
   );
 }
 
+function shiftDay(day: string, delta: number) {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + delta * 86_400_000).toISOString().slice(0, 10);
+}
+
+function DailyNotes({ good, focus }: { good: string[]; focus: string[] }) {
+  return (
+    <>
+      {good.length ? <div className="sa-notes" data-kind="good"><h4>ماشي كويس</h4><ul>{good.map((line) => <li key={line}>{line}</li>)}</ul></div> : null}
+      {focus.length ? <div className="sa-notes" data-kind="focus"><h4>تتصرف فيه</h4><ul>{focus.map((line) => <li key={line}>{line}</li>)}</ul></div> : null}
+    </>
+  );
+}
+
+function DailyTab({ data, onDay }: { data: DailyData; onDay: (day: string) => void }) {
+  const s = data.summary;
+  const quiet = data.reps.filter((row) => !row.focus.length && !row.good.length && !row.cases.length);
+  const shown = data.reps.filter((row) => row.focus.length || row.good.length || row.cases.length);
+  const cell = (label: string, value: number, now: number, before?: number) => (
+    <div data-tone={before === undefined || now === before ? undefined : now > before ? "good" : "warning"}><dt>{label}</dt><dd>{value}{before === undefined ? null : <small>أمس {before}</small>}</dd></div>
+  );
+  return (
+    <>
+      <div className="sa-week">
+        <button type="button" onClick={() => onDay(shiftDay(data.day, -1))}>اليوم اللي قبله</button>
+        <div><b>{data.isToday ? "النهارده" : data.day}</b><span>{data.day}{data.isToday ? " · الأرقام لحد دلوقتي" : ""}</span></div>
+        <button type="button" disabled={data.isToday} onClick={() => onDay(shiftDay(data.day, 1))}>اليوم اللي بعده</button>
+      </div>
+      <div className="sa-stats">
+        <Stat label="مناديب محتاجين متابعة" value={s.needFollowUp} hint={`من ${s.reps}`} tone={s.needFollowUp ? "warning" : "good"} icon={<UserFocus size={20} weight="duotone" />} />
+        <Stat label="سيارات اتباعت" value={s.sales} tone="good" icon={<ShoppingBag size={20} weight="duotone" />} />
+        <Stat label="عملاء جداد" value={s.registered} icon={<UsersThree size={20} weight="duotone" />} />
+        {data.isToday ? <Stat label="عملاء مستنيين رد" value={s.waiting} tone={s.waiting ? "danger" : undefined} icon={<HourglassMedium size={20} weight="duotone" />} /> : null}
+        {data.isToday ? <Stat label="متابعات فات ميعادها" value={s.late} tone={s.late ? "warning" : undefined} icon={<ClockCountdown size={20} weight="duotone" />} /> : null}
+      </div>
+      {s.top.length ? (
+        <Panel title="أهم حاجات تبدأ بيها" sub="أكتر المناديب اللي عندهم ملاحظات">
+          <ul className="sa-insights">
+            {s.top.map((item) => (
+              <li key={item.name} data-tone="warning"><b>{item.name} · {item.branch}</b><p>{item.line}</p></li>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
+      <Panel title="مديرو الفروع" sub="كل فرع واللي يتصرف فيه مديره">
+        {data.branches.length ? (
+          <div className="sa-grid2">
+            {data.branches.map((row) => (
+              <article className="sa-weekly" key={row.branchCode}>
+                <header><Avatar name={row.branch} /><div><h3>{row.branch}</h3><span>{row.managers.length ? row.managers.join("، ") : "مفيش مدير فرع"} · {row.numbers.reps} مندوب</span></div></header>
+                <dl>
+                  {cell("مبيعات", row.numbers.sales, row.numbers.sales, row.salesYesterday)}
+                  {cell("عملاء جداد", row.numbers.registered, row.numbers.registered)}
+                  {cell("اتقفلوا", row.numbers.closures, row.numbers.closures)}
+                </dl>
+                <DailyNotes good={row.good} focus={row.focus} />
+                {row.managerOwn.map((own) => (
+                  <div className="sa-notes" key={own.name}><h4>{own.name} (شغله الشخصي)</h4><ul>{[...own.good, ...own.focus].map((line) => <li key={line}>{line}</li>)}</ul></div>
+                ))}
+                {!row.good.length && !row.focus.length ? <p className="sa-quiet">مفيش حاجة لافتة في الفرع النهارده.</p> : null}
+              </article>
+            ))}
+          </div>
+        ) : <Empty text="مفيش فروع في النطاق" />}
+      </Panel>
+      <Panel title="المناديب" sub="اللي ما لقيناش عنده حاجة لافتة بيظهر في الآخر بس" count={shown.length}>
+        {shown.length ? (
+          <div className="sa-grid2">
+            {shown.map((row) => (
+              <article className="sa-weekly" key={row.id}>
+                <header><Avatar name={row.name} /><div><h3>{row.name}</h3><span>{row.branch}</span></div></header>
+                <dl>
+                  {cell("مبيعات", row.numbers.sales, row.numbers.sales, row.salesYesterday)}
+                  {cell("عملاء جداد", row.numbers.registered, row.numbers.registered)}
+                  {cell("رسايل بعتها", row.numbers.messagesSent, row.numbers.messagesSent)}
+                </dl>
+                <DailyNotes good={row.good} focus={row.focus} />
+                {row.cases.length ? <div className="sa-notes"><h4>حالات النهارده</h4><ul>{row.cases.map((item, index) => <li key={index}><VerdictBadge verdict={item.verdict} /> <b>{item.customer}</b> — {item.summary}</li>)}</ul></div> : null}
+              </article>
+            ))}
+          </div>
+        ) : <Empty text="مفيش مناديب عندهم ملاحظات النهارده" />}
+        {quiet.length ? <p className="sa-quiet">مفيش حاجة لافتة عند: {quiet.map((row) => row.name).join("، ")}.</p> : null}
+      </Panel>
+    </>
+  );
+}
+
 function WeeklyTab({ data, onWeek }: { data: WeeklyData; onWeek: (offset: number) => void }) {
   const cell = (label: string, now: number, before: number, lowerIsBetter = false) => (
     <div data-tone={now === before ? undefined : (now < before) === lowerIsBetter ? "good" : "warning"}>
@@ -569,6 +664,7 @@ export function CrmSalesAgentPage() {
     { key: "live", label: "اللوحة الحية", icon: Broadcast, show: true },
     { key: "closures", label: "تقرير الإقفالات", icon: ClipboardText, show: canClosures },
     { key: "weekly", label: "التقرير الأسبوعي", icon: CalendarBlank, show: hasPermission(user, "crm.sales_agent.reps") },
+    { key: "daily", label: "التقرير اليومي", icon: Notebook, show: admin },
     { key: "reps", label: "المناديب", icon: UserFocus, show: hasPermission(user, "crm.sales_agent.reps") },
     { key: "managers", label: "المديرين", icon: UsersThree, show: hasPermission(user, "crm.sales_agent.managers") },
     { key: "sales", label: "تحليل المبيعات", icon: ChartLineUp, show: hasPermission(user, "crm.sales_agent.sales") },
@@ -580,6 +676,7 @@ export function CrmSalesAgentPage() {
   const [from, setFrom] = useState(() => `${today().slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
   const [week, setWeek] = useState(1);
+  const [day, setDay] = useState(() => (/^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? String(params.get("day")) : today()));
   const [data, setData] = useState<{ tab: Tab; value: any } | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -591,7 +688,7 @@ export function CrmSalesAgentPage() {
     const id = ++requestRef.current;
     if (!silent) setLoading(true);
     try {
-      const value = await crmFetch<any>(`/api/crm/sales-agent${queryString(hasPeriod ? { tab, from, to } : tab === "weekly" ? { tab, week: String(week) } : { tab })}`);
+      const value = await crmFetch<any>(`/api/crm/sales-agent${queryString(hasPeriod ? { tab, from, to } : tab === "weekly" ? { tab, week: String(week) } : tab === "daily" ? { tab, day } : { tab })}`);
       if (id !== requestRef.current) return;
       setData({ tab, value });
       setError("");
@@ -601,7 +698,7 @@ export function CrmSalesAgentPage() {
     } finally {
       if (id === requestRef.current) setLoading(false);
     }
-  }, [tab, from, to, week, hasPeriod]);
+  }, [tab, from, to, week, day, hasPeriod]);
 
   useEffect(() => { void load(); }, [load]);
   const autoRefresh = tab === "live" || (tab === "sales" && to >= today());
@@ -693,6 +790,7 @@ export function CrmSalesAgentPage() {
         : tab === "live" ? <LiveTab data={current as LiveData} onOpenClosures={canClosures ? () => setTab("closures") : null} />
         : tab === "closures" ? <ClosuresTab data={current as ClosuresData} admin={admin} running={busy} onRun={() => void runReview()} onDecide={decide} />
         : tab === "weekly" ? <WeeklyTab data={current as WeeklyData} onWeek={setWeek} />
+        : tab === "daily" ? <DailyTab data={current as DailyData} onDay={setDay} />
         : tab === "ask" ? <AskTab data={current as AskData} sending={busy} onAsk={ask} />
         : tab === "reps" ? <RepsTab data={current as RepsData} />
         : tab === "managers" ? <ManagersTab data={current as ManagersData} />

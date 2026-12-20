@@ -194,3 +194,8 @@
   .sa-case > button { flex-wrap: wrap; }
   .sa-bars button { grid-template-columns: 120px 1fr 28px; gap: 8px; }
 }
+
+/* التقرير اليومي: كروت داخل لوحة */
+.sa-panel > .sa-grid2 { padding: 4px 16px 16px; }
+.sa-panel > .sa-grid2 + .sa-quiet, .sa-panel > .sa-quiet { padding: 0 16px 16px; }
+.sa-panel > .sa-grid2 .sa-weekly { background: var(--surface-soft); border-color: transparent; }

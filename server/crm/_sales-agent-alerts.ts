@@ -46,5 +46,18 @@ export async function runSalesAgentAlerts(now = new Date()) {
     });
     if (id) created += 1;
   }
+  // التقرير اليومي بيتجهز بعد نهاية الدوام (9 مساءً)؛ التنبيه مرة واحدة في اليوم ولمدير النظام فقط.
+  // الأرقام الكاملة بتتحسب لحظة فتح التقرير، والتنبيه بيلخص اللي ظاهر من اللوحة الحية.
+  if (hour >= 21) {
+    const t = live.totals;
+    const id = await createNotification({
+      ...base, eventType: "sales_agent_daily_report", severity: t.unanswered || t.overdue ? "warning" : "info",
+      actionUrl: `/crm/sales-agent?tab=daily&day=${today}`,
+      title: "التقرير اليومي للمناديب والمديرين جاهز",
+      body: `${t.salesToday} سيارات اتباعت النهارده · ${t.closuresToday} عميل اتقفل · ${t.unanswered} عميل لسه مستني رد · ${t.overdue} متابعة فات ميعادها. افتح التقرير تشوف ملاحظات كل مندوب وكل فرع.`,
+      dedupeKey: `sales-agent:daily:${today}`,
+    });
+    if (id) created += 1;
+  }
   return { enabled: true, created };
 }

@@ -9,6 +9,7 @@ import { readKpiEvaluationData } from "./kpi.js";
 import { describeSchedule, loadWorkCalendars } from "./_sales-agent-hours.js";
 import { readSalesAgentSettings, saveSalesAgentSettings } from "./_sales-agent-settings.js";
 import { loadWeekly } from "./_sales-agent-weekly.js";
+import { loadDaily } from "./_sales-agent-daily.js";
 import { parseFeedback, saveFeedback } from "./_sales-agent-feedback.js";
 import { AskError, askSalesAgent, loadQuestions } from "./_sales-agent-ask.js";
 
@@ -49,6 +50,10 @@ export default async function handler(request: VercelRequest, response: VercelRe
     if (tab === "ask") {
       if (!admin) return response.status(403).json({ ok: false, error: "سؤال المدير الذكي لمدير النظام فقط" });
       return response.status(200).json({ ok: true, ...(await loadQuestions(user.id)) });
+    }
+    if (tab === "daily") {
+      if (!admin) return response.status(403).json({ ok: false, error: "التقارير اليومية لمدير النظام فقط" });
+      return response.status(200).json({ ok: true, ...(await loadDaily(user, request.query.day)) });
     }
     const permission = TAB_PERMISSIONS[tab];
     if (!permission) return response.status(400).json({ ok: false, error: "تبويب غير صحيح" });

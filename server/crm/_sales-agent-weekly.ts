@@ -30,7 +30,7 @@ export function median(values: number[]) {
 }
 
 /** وسيط أول رد بشري (بدقائق دوام المندوب) على العملاء الذين أرسلوا أول رسالة لهم داخل الفترة. */
-async function firstResponses(user: any, from: string, to: string, calendars: WorkCalendars) {
+export async function firstResponses(user: any, from: string, to: string, calendars: WorkCalendars) {
   const scope = userScope(user);
   const rows = await readOnly((sql) => sql<{ assigned_to: string; first_in: Date; first_out: Date }[]>`
     with firsts as (
@@ -62,9 +62,9 @@ async function firstResponses(user: any, from: string, to: string, calendars: Wo
   return byUser;
 }
 
-type CoachCase = { customer: string; summary: string; verdict: Verdict };
+export type CoachCase = { customer: string; summary: string; verdict: Verdict };
 
-async function verdictsByRep(user: any, from: string, to: string) {
+export async function verdictsByRep(user: any, from: string, to: string) {
   await ensureClosureReviews();
   await ensureSalesAgentFeedback();
   const rows = await readOnly(async (sql) => {

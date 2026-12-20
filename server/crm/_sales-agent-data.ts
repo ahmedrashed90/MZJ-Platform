@@ -80,7 +80,7 @@ export type OpenLeadRow = {
   follow_up_at: Date | null; last_in: Date | null; last_human_out: Date | null;
 };
 
-async function readOpenLeads(sql: Sql, scope: ScopeFilter) {
+export async function readOpenLeads(sql: Sql, scope: ScopeFilter) {
   return sql<OpenLeadRow[]>`
     with open_leads as (
       select * from (${scopedLeads(sql, scope)}) s

@@ -71,4 +71,12 @@ assert.doesNotMatch(data, /conversion: metrics\.salesQuality/);
 assert.match(data, /person\.buyers \/ person\.registered/);
 assert.doesNotMatch(read('server/crm/_sales-agent-insights.ts'), /getSql|fetch\(/);
 
+// التقرير اليومي: لمدير النظام فقط، قراءة فقط، بدون API، وتنبيهه لمدير النظام فقط.
+const daily = read('server/crm/_sales-agent-daily.ts');
+assert.doesNotMatch(daily, /\b(insert\s+into|delete\s+from|update\s+(crm|core)\.)/i);
+assert.doesNotMatch(daily, /fetch\(|api\.anthropic/);
+assert.match(handler, /tab === "daily"\) \{\s*if \(!admin\)/);
+assert.match(read('server/crm/_sales-agent-alerts.ts'), /sales_agent_daily_report[\s\S]*ADMIN_ONLY_AUDIENCE|ADMIN_ONLY_AUDIENCE[\s\S]*sales_agent_daily_report/);
+assert.match(read('src/crm/pages/CrmSalesAgentPage.tsx'), /key: "daily", label: "التقرير اليومي", icon: Notebook, show: admin/);
+
 console.log('crm sales agent: ok');
