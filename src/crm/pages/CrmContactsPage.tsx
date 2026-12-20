@@ -234,15 +234,10 @@ export function CrmContactsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const contactId = searchParams.get("contact") || "";
   const [rows, setRows] = useState<ContactRow[]>([]);
-  const [summary, setSummary] = useState<any>({});
-  const [total, setTotal] = useState(0);
   const [q, setQ] = useState(searchParams.get("q") || "");
   const [appliedQ, setAppliedQ] = useState(searchParams.get("q") || "");
   const [page, setPage] = useState(Math.max(1, Number(searchParams.get("page") || 1)));
   const [loading, setLoading] = useState(true);
-  const [statsLoading, setStatsLoading] = useState(false);
-  const [statsReady, setStatsReady] = useState(false);
-  const [statsError, setStatsError] = useState("");
   const [error, setError] = useState("");
   const [profile, setProfile] = useState<ContactProfile | null>(null);
   const [conversationLead, setConversationLead] = useState<CrmLead | null>(null);
@@ -271,9 +266,7 @@ export function CrmContactsPage() {
   const openedFromList = useRef(false);
   const listScroll = useRef(0);
   const listRequestSequence = useRef(0);
-  const statsRequestSequence = useRef(0);
   const listAbort = useRef<AbortController | null>(null);
-  const statsAbort = useRef<AbortController | null>(null);
 
   useEscapeToClose(Boolean(contactId && !conversationLead && !purgeOpen && !editingOrder && !creatingOrder && !deletingOrder), () => closeProfile());
   useEscapeToClose(purgeOpen, () => setPurgeOpen(false));
@@ -281,32 +274,9 @@ export function CrmContactsPage() {
   useEscapeToClose(creatingOrder, () => { setCreatingOrder(false); setCreateOrderDraft(null); setCreateOrderError(""); });
   useEscapeToClose(Boolean(deletingOrder), () => { setDeletingOrder(null); setDeleteOrderConfirmation(""); setDeleteOrderError(""); });
 
-  async function loadStats() {
-    const requestId = ++statsRequestSequence.current;
-    statsAbort.current?.abort();
-    const controller = new AbortController();
-    statsAbort.current = controller;
-    setStatsLoading(true);
-    setStatsError("");
-    try {
-      const result = await crmFetch<{ total: number; summary: any }>(`/api/crm/contacts${queryString({ q: appliedQ, mode: "stats" })}`, { signal: controller.signal });
-      if (requestId !== statsRequestSequence.current) return;
-      setTotal(Number(result.total || 0));
-      setSummary(result.summary || {});
-      setStatsReady(true);
-    } catch (failure) {
-      if (requestId === statsRequestSequence.current) {
-        setStatsError(failure instanceof Error ? failure.message : "تعذر تحديث عدادات جهات الاتصال");
-      }
-    } finally {
-      if (requestId === statsRequestSequence.current) { statsAbort.current = null; setStatsLoading(false); }
-    }
-  }
-
-  async function loadList(refreshStats = false) {
+  async function loadList() {
     // Only fetch the visible page. Counts run independently, so the table never
     // waits for the six global CRM statistics or a whole-database count.
-    if (refreshStats && statsReady) void loadStats();
     const requestId = ++listRequestSequence.current;
     listAbort.current?.abort();
     const controller = new AbortController();
@@ -346,14 +316,6 @@ export function CrmContactsPage() {
     return () => { ++listRequestSequence.current; listAbort.current?.abort(); };
   }, [appliedQ, page]);
   useEffect(() => {
-    // Counters are heavy (whole-database count + six global statistics), so they
-    // never run on their own: only when the user presses «تحميل الإحصائيات».
-    setStatsReady(false);
-    setStatsLoading(false);
-    setStatsError("");
-    return () => { ++statsRequestSequence.current; statsAbort.current?.abort(); };
-  }, [appliedQ]);
-  useEffect(() => {
     setConversationLead(null);
     if (contactId) void loadProfile(contactId);
     else {
@@ -387,7 +349,7 @@ export function CrmContactsPage() {
   }
 
   function changePage(nextPage: number) {
-    const maxPage = statsReady && !statsLoading ? Math.max(1, Math.ceil(total / pageSize)) : page + (rows.length === pageSize ? 1 : 0);
+    const maxPage = page + (rows.length === pageSize ? 1 : 0);
     const safe = Math.max(1, Math.min(maxPage, nextPage));
     const next = new URLSearchParams(searchParams);
     next.set("page", String(safe));
@@ -485,7 +447,7 @@ export function CrmContactsPage() {
       });
       setCreatingOrder(false);
       setCreateOrderDraft(null);
-      await Promise.all([loadProfile(profile.contact.id), loadList(true)]);
+      await Promise.all([loadProfile(profile.contact.id), loadList()]);
       setExpandedOrderId(result.orderId);
     } catch (failure) {
       setCreateOrderError(failure instanceof Error ? failure.message : "تعذر إنشاء طلب البيع");
@@ -514,7 +476,7 @@ export function CrmContactsPage() {
       const next = new URLSearchParams(searchParams);
       next.delete("contact");
       setSearchParams(next, { replace: true });
-      await loadList(true);
+      await loadList();
     } catch (failure) {
       setPurgeError(failure instanceof Error ? failure.message : "تعذر حذف الملف");
     } finally {
@@ -595,7 +557,7 @@ export function CrmContactsPage() {
       const updatedOrderId = editingOrder.id;
       setEditingOrder(null);
       setOrderDraft(null);
-      await Promise.all([loadProfile(profile.contact.id), loadList(true)]);
+      await Promise.all([loadProfile(profile.contact.id), loadList()]);
       setExpandedOrderId(updatedOrderId);
     } catch (failure) {
       setOrderEditError(failure instanceof Error ? failure.message : "تعذر تعديل طلب البيع");
@@ -627,7 +589,7 @@ export function CrmContactsPage() {
       });
       setDeletingOrder(null);
       setDeleteOrderConfirmation("");
-      await Promise.all([loadProfile(profile.contact.id), loadList(true)]);
+      await Promise.all([loadProfile(profile.contact.id), loadList()]);
     } catch (failure) {
       setDeleteOrderError(failure instanceof Error ? failure.message : "تعذر حذف طلب البيع");
     } finally {
@@ -645,38 +607,24 @@ export function CrmContactsPage() {
     }
   }
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const firstVisible = rows.length ? (page - 1) * pageSize + 1 : 0;
   const lastVisible = rows.length ? (page - 1) * pageSize + rows.length : 0;
-  const nextPageAvailable = statsReady && !statsLoading ? page < totalPages : rows.length === pageSize;
+  const nextPageAvailable = rows.length === pageSize;
   const lead = latestLead(profile);
   const contactName = profile ? text(profile.contact.display_name || lead?.customer_name) : "";
 
   return <div className="crm-page crm-contacts-page-v2">
     {error ? <div className="crm-error-banner">{error}</div> : null}
-    {statsError ? <div className="crm-error-banner">تعذر تحميل الإحصائيات: {statsError} <button type="button" className="crm-secondary-button compact" onClick={() => void loadStats()}>إعادة المحاولة</button></div> : null}
-
-    {!statsReady ? <div className="crm-contact-stats-lazy"><button type="button" className="crm-secondary-button compact" disabled={statsLoading} onClick={() => void loadStats()}>{statsLoading ? "جاري تحميل الإحصائيات…" : "تحميل الإحصائيات والإجمالي"}</button></div> : null}
-    <section className="crm-contact-overview-grid" aria-busy={statsLoading}>
-      <SummaryCard icon={AddressBook} label="إجمالي جهات الاتصال" value={statsReady ? number.format(Number(summary.total_contacts || 0)) : "—"} />
-      <SummaryCard icon={ClockCounterClockwise} label="لديها طلبات مفتوحة" value={statsReady ? number.format(Number(summary.open_contacts || 0)) : "—"} />
-      <SummaryCard icon={CheckCircle} label="لديها طلبات منتهية" value={statsReady ? number.format(Number(summary.completed_contacts || 0)) : "—"} />
-      <SummaryCard icon={ChatCircleDots} label="لديها محادثات" value={statsReady ? number.format(Number(summary.contacts_with_conversations || 0)) : "—"} />
-      <SummaryCard icon={Car} label="إجمالي السيارات المباعة" value={statsReady ? number.format(Number(summary.total_sold_vehicles || 0)) : "—"} />
-      <SummaryCard icon={Receipt} label="إجمالي طلبات البيع" value={statsReady ? number.format(Number(summary.total_sales_orders || 0)) : "—"} />
-    </section>
-
     <section className="crm-contact-list-shell">
       <form className="crm-contact-search-v2" onSubmit={(event) => { event.preventDefault(); applySearch(); }}>
         <label><MagnifyingGlass size={20} /><input value={q} onChange={(event) => setQ(event.target.value)} aria-label="بحث عن جهة اتصال" placeholder="ابحث بالاسم، رقم الجوال، الحالة، طلب البيع أو الملاحظات" /></label>
         <button type="submit" className="crm-primary-button"><MagnifyingGlass size={17} /> بحث</button>
-        <button type="button" className="crm-secondary-button" onClick={() => void loadList(true)} disabled={loading}><ArrowClockwise size={18} className={loading ? "crm-contacts-spin" : ""} />تحديث</button>
-        <span className="crm-contact-result-count">النتائج <strong>{statsReady && !statsLoading ? number.format(total) : "—"}</strong></span>
+        <button type="button" className="crm-secondary-button" onClick={() => void loadList()} disabled={loading}><ArrowClockwise size={18} className={loading ? "crm-contacts-spin" : ""} />تحديث</button>
       </form>
 
       <div className="crm-contact-list-heading">
         <div className="crm-contact-list-label"><span><UsersThree size={19} weight="duotone" /></span><div><strong>سجل العملاء</strong><small>اختر أي عميل لعرض ملفه الكامل</small></div></div>
-        <span className="crm-contact-list-range" aria-live="polite">{loading ? "جاري تجهيز العملاء الظاهرين…" : rows.length ? `عرض ${number.format(firstVisible)}–${number.format(lastVisible)}${statsReady && !statsLoading ? ` من ${number.format(total)}` : " · جاري حساب الإجمالي"}` : "لا توجد نتائج مطابقة"}</span>
+        <span className="crm-contact-list-range" aria-live="polite">{loading ? "جاري تجهيز العملاء الظاهرين…" : rows.length ? `عرض ${number.format(firstVisible)}–${number.format(lastVisible)}` : "لا توجد نتائج مطابقة"}</span>
       </div>
 
       <div className="crm-table-wrap crm-contacts-table-wrap" aria-busy={loading}>
@@ -698,7 +646,7 @@ export function CrmContactsPage() {
         </table>
       </div>
 
-      <footer className="crm-contact-pagination"><button type="button" disabled={page <= 1 || loading} onClick={() => changePage(page - 1)}>السابق</button><span>{statsLoading ? `صفحة ${number.format(page)} · جاري حساب الإجمالي…` : statsReady ? `صفحة ${number.format(page)} من ${number.format(totalPages)}` : `صفحة ${number.format(page)}`}</span><button type="button" disabled={!nextPageAvailable || loading} onClick={() => changePage(page + 1)}>التالي</button></footer>
+      <footer className="crm-contact-pagination"><button type="button" disabled={page <= 1 || loading} onClick={() => changePage(page - 1)}>السابق</button><span>{`صفحة ${number.format(page)}`}</span><button type="button" disabled={!nextPageAvailable || loading} onClick={() => changePage(page + 1)}>التالي</button></footer>
     </section>
 
     {contactId ? <div className="crm-contact-profile-backdrop">
