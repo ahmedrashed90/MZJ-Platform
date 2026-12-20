@@ -23,4 +23,5 @@ assert(!/^import .*ffmpeg-installer/m.test(tc) && /await import\('@ffmpeg-instal
 assert(/ffmpeg-installer\+linux-x64/.test(r('vercel.json')), 'binary included in the function');
 const ct = r('server/crm/contacts.ts');
 assert(/with latest as \(\s*select distinct on \(x\.canon_id\)/.test(ct) && /left join latest on latest\.canon_id=c\.id/.test(ct) && !/left join lateral \(\s*select l\.id,l\.customer_name,l\.status_label/.test(ct), 'contacts list computes latest lead once');
+assert(/reason: 'أداة ffmpeg غير موجودة/.test(tc) && /\$\{converted\.reason\}/.test(bp) && /ultrafast/.test(tc), 'transcode failure reason is reported');
 console.log('spotlight copy / crm no-stats / spotlight transcode / contacts query checks passed');

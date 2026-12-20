@@ -11,7 +11,7 @@ import { join } from 'node:path';
 export const SPOTLIGHT_WIDTH = 720;
 export const SPOTLIGHT_HEIGHT = 1280;
 export const SPOTLIGHT_FPS = 30;
-const TRANSCODE_TIMEOUT_MS = 40_000;
+const TRANSCODE_TIMEOUT_MS = 85_000;
 
 const canRun = (file: string) => access(file, constants.X_OK).then(() => true, () => false);
 
@@ -39,25 +39,32 @@ export function spotlightFfmpegArgs(input: string, output: string): string[] {
     '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', output];
 }
 
-export async function transcodeSpotlightVideo(bytes: Uint8Array): Promise<Uint8Array | null> {
+export type SpotlightTranscode = { bytes: Uint8Array } | { reason: string };
+
+/** Large sources (high bit-rate / 4K) use the fastest preset so the conversion fits the function's time window. */
+export async function transcodeSpotlightVideo(bytes: Uint8Array): Promise<SpotlightTranscode> {
   let dir = '';
   try {
     const binary = await ffmpegBinary();
-    if (!binary) return null;
+    if (!binary) return { reason: 'أداة ffmpeg غير موجودة في السيرفر' };
     dir = await mkdtemp(join(tmpdir(), 'spotlight-'));
     const input = join(dir, 'in.mp4'), output = join(dir, 'out.mp4');
     await writeFile(input, bytes);
-    const ok = await new Promise<boolean>(resolve => {
-      const child = spawn(binary, spotlightFfmpegArgs(input, output), { stdio: ['ignore', 'ignore', 'ignore'] });
-      const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(false); }, TRANSCODE_TIMEOUT_MS);
-      child.on('error', () => { clearTimeout(timer); resolve(false); });
-      child.on('close', code => { clearTimeout(timer); resolve(code === 0); });
+    const args = spotlightFfmpegArgs(input, output);
+    if (bytes.byteLength > 60 * 1024 * 1024) args[args.indexOf('veryfast')] = 'ultrafast';
+    const outcome = await new Promise<string>(resolve => {
+      let errorText = '';
+      const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      child.stderr?.on('data', chunk => { errorText = (errorText + String(chunk)).slice(-300); });
+      const timer = setTimeout(() => { child.kill('SIGKILL'); resolve('انتهت مهلة التحويل'); }, TRANSCODE_TIMEOUT_MS);
+      child.on('error', error => { clearTimeout(timer); resolve(`تعذر تشغيل ffmpeg (${error.message})`); });
+      child.on('close', code => { clearTimeout(timer); resolve(code === 0 ? '' : `فشل ffmpeg: ${errorText.replace(/\s+/g, ' ').trim() || code}`); });
     });
-    if (!ok) return null;
+    if (outcome) return { reason: outcome };
     const result = new Uint8Array(await readFile(output));
-    return result.byteLength > 1024 ? result : null;
-  } catch {
-    return null;
+    return result.byteLength > 1024 ? { bytes: result } : { reason: 'ناتج التحويل فارغ' };
+  } catch (error) {
+    return { reason: error instanceof Error ? error.message : 'خطأ غير معروف' };
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }

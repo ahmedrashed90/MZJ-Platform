@@ -280,8 +280,8 @@ async function uploadFinalMedia(key: string, file: FinalMedia, kind: Kind, spotl
   let bytes: Uint8Array = new Uint8Array(await response.arrayBuffer());
   if (convertSpotlight && bytes.byteLength) {
     const converted = await (await import('./_spotlight-transcode.js')).transcodeSpotlightVideo(bytes);
-    if (converted) bytes = converted;
-    else if (bytes.byteLength > MAX_MEDIA_BYTES) throw new Error('تعذر تحويل فيديو Spotlight إلى 720p و30 فريم، والملف الأصلي أكبر من حد الرفع المباشر (100 ميجابايت)');
+    if ('bytes' in converted) bytes = converted.bytes;
+    else if (bytes.byteLength > MAX_MEDIA_BYTES) throw new Error(`تعذر تحويل فيديو Spotlight إلى 720p و30 فريم (${converted.reason})، والملف الأصلي أكبر من حد الرفع المباشر (100 ميجابايت)`);
   }
   if (!bytes.byteLength || bytes.byteLength > MAX_MEDIA_BYTES) throw new Error('الملف فارغ أو حجمه أكبر من 100 ميجابايت');
   const detectedType = mediaMime(bytes, kind);
