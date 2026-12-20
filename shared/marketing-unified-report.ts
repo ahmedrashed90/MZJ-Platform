@@ -1,3 +1,4 @@
+import { campaignQualityGrade } from './marketing-publisher-rating.js';
 /** Report data contract. Verified ad IDs plus explicitly approved report-only CRM aliases. */
 export type ReportMetrics = { spend: number|null; interactions: number|null };
 export type ReportStat = { customers:number; unqualified:number; qualified:number; sold:number; other:number };
@@ -40,7 +41,7 @@ export function sumMetrics(rows:ReportMetrics[]):ReportMetrics {
 export function reportSummary(metrics:ReportMetrics,stat:ReportStat,products:number):ReportSummary {
   return {spend:metrics.spend,interactions:metrics.interactions,...stat,products,cpl:metrics.spend!==null&&stat.customers>0?metrics.spend/stat.customers:null,quality:stat.customers>0?100*stat.sold/stat.customers:null};
 }
-export function qualityLevel(v:number|null){return v===null?'غير متاح':v>=30?'جيد':v>=20?'متوسط':v>=10?'ضعيف':'أقل من 10%';}
+export function qualityLevel(v:number|null){return campaignQualityGrade(v)?.label??'غير متاح';}
 export type RawReportCustomer = { leadId:string; requestId:string; occurredAt:string; eventKey:string; key:string; platform:string; groupId:string; adId:string; status:string|null; legacy?:boolean };
 /** One customer per selected report. Prefer verified attribution over report-only aliases, then the acquisition with a linked request;
  * among those pick the earliest event, never duplicate a sale across campaigns. */

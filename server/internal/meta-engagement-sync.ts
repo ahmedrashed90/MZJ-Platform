@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { safeSecretEquals } from '../_auth.js';
 import { getSql } from '../_db.js';
 import { syncMetaEngagement } from '../_marketing-meta-sync.js';
+import { autoSavePublishedPostLinks } from '../marketing/auto-post-links.js';
 
 /** Scheduled read-only-to-Meta discovery; CRM and scheduled publishing are untouched. */
 export default async function handler(request: VercelRequest, response: VercelResponse) {
@@ -14,6 +15,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
   if (!token || !safeSecretEquals(token, secret)) return response.status(401).json({ ok: false, error: 'Unauthorized' });
   try {
     const result = await syncMetaEngagement(getSql(), { scheduled: true });
+    // Published links are saved automatically from each platform's own published post (independent of the Meta result).
+    const links = await autoSavePublishedPostLinks(getSql()).catch(error => { console.error('Auto post links failed', error instanceof Error ? error.message : 'unknown'); return { saved: 0 }; });
+    if (links.saved) console.info('Auto post links saved', links.saved);
     // Only operational counts and durations are logged, never Graph tokens or URLs.
     console.info('Meta engagement scheduler completed', JSON.stringify({
       elapsedMs: result.elapsedMs, imported: result.imported,

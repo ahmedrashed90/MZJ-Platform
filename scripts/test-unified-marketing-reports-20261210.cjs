@@ -60,7 +60,7 @@ const mig='database/migrations/20261210_marketing_report_merges.sql';
  const metrics=[{key:meta,total:{spend:100,interactions:80},rows:['facebook','instagram'].flatMap((p,i)=>[mr(p,'','',i?40:60,i?30:50),mr(p,'g1','',i?40:60,i?30:50),mr(p,'g1','a1',i?40:60,i?30:50)]),warnings:[],incomplete:false},{key:snap,total:{spend:200,interactions:20},rows:[mr('','g1','',200,20),mr('','g1','a1',200,20)],warnings:[],incomplete:false}];
  const r=buildUnifiedReport(base,metrics);
  assert.deepEqual(r.total,{spend:300,interactions:100,customers:4,unqualified:1,qualified:2,sold:1,other:0,products:2,cpl:75,quality:25});
- assert.equal(qualityLevel(r.total.quality),'متوسط');assert.equal(r.sections.reduce((n,x)=>n+x.summary.customers,0),4);assert.equal(r.sections.reduce((n,x)=>n+x.summary.spend,0),300);
+ assert.equal(qualityLevel(r.total.quality),'جيد');for(const [v,l] of [[0,'سيئ'],[4.9,'سيئ'],[5,'ضعيف'],[9.9,'ضعيف'],[10,'متوسط'],[19.9,'متوسط'],[20,'جيد'],[null,'غير متاح']])assert.equal(qualityLevel(v),l);assert.equal(r.sections.reduce((n,x)=>n+x.summary.customers,0),4);assert.equal(r.sections.reduce((n,x)=>n+x.summary.spend,0),300);
  // Shared provider ad on multiple different products: spend/customer rows stay unique.
  const sharedProducts=[...base.products,{...base.products[0],lineId:'p3a',productId:'p3',name:'Product 3'},{...base.products[0],lineId:'p3b',productId:'p3',name:'Product 3'}];
  const sharedReport=buildUnifiedReport({...base,products:sharedProducts},metrics);

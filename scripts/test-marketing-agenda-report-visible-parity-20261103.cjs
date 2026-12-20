@@ -36,6 +36,7 @@ const stubs = {
   './PlanDetail': {PublicationTiming:'PublicationTiming', planStatusName: name => ({publishing:'جاري النشر',published:'تم النشر'})[name] || name},
   './AgendaIdeaDateEditor': {AgendaIdeaDateEditor: 'AgendaIdeaDateEditor'},
   './PlanExecutorDates': {PlanExecutorDates: 'PlanExecutorDates'},
+  './PublisherRating': {PublisherRating: 'PublisherRating'},
   './api': {showDate: value => value ? String(value).slice(0, 10) : '—', useWorkQuery: () => ({data,loading:false,error:''})},
 };
 const load = createLoader(process.cwd(), stubs);

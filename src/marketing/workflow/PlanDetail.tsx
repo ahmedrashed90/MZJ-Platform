@@ -8,6 +8,7 @@ import { availablePlanPostTypes } from './planComposer';
 import { PlanStatusBadges, planStateLabels } from './PlanStatus';
 import { CampaignOverview } from './campaignOverview';
 import { PlanExecutorDates } from './PlanExecutorDates';
+import { PublisherRating, type PublisherRatingData } from './PublisherRating';
 import { isWorkDate } from '../../../shared/marketing-workflow';
 import type { WorkPlanLine, WorkProduct } from '../../../shared/marketing-workflow';
 import { ProductReference } from './ProductReference';
@@ -24,7 +25,7 @@ type Plan = {
   review_status: PlanState; review_note: string; review_note_category_id?: string | null; review_revision: number; status: PlanState;
   readiness: number; canReview: boolean; canEditGoals?: boolean; platform_goals?: CampaignPlatformGoals[] | null; canEdit: boolean; canEditFunding?: boolean; canEditAgendaWindow?: boolean; canReopenDraft?: boolean; canSaveLinks: boolean; canRescheduleIdeas?: boolean; funding_from?: string | null; funding_to?: string | null; agenda_from?: string | null; agenda_to?: string | null; activated_at?: string | null;
 };
-type PlanData = { plan: Plan; lines: WorkPlanLine[]; history: Array<{ action: string; note: string; actor_name: string; created_at: string; category_name: string }>; timeline?: LifecycleEntry[] };
+type PlanData = { plan: Plan; publisherRating?: PublisherRatingData; lines: WorkPlanLine[]; history: Array<{ action: string; note: string; actor_name: string; created_at: string; category_name: string }>; timeline?: LifecycleEntry[] };
 type EditableLine = { id: string; date: string; productId: string; postTypeId: string; budget: string };
 export function planStatusName(status: string) { return planStateLabels[status as PlanState] || status; }
 
@@ -183,6 +184,7 @@ export function PlanDetail({ id, onClose, onChanged, onOpenDraft }: { id: string
       {plan!.review_status === 'revision' && <section className="mkw-plan-review-note"><strong>مطلوب تعديل</strong><p>{plan!.review_note}</p></section>}
       {plan!.review_status === 'revision' && plan!.canReopenDraft && <section className="mkw-panel mkw-plan-reopen-draft"><p>لإضافة منصات أو تعديل الأهداف والميزانيات: ارجع بـ{plan!.kind === 'campaign' ? 'الحملة' : 'الأجندة'} لمسودة بنفس اختياراتها الحالية، عدّل اللي مطلوب، ثم أعد إرسالها للمراجعة.</p>
         <button type="button" className="primary" disabled={busy} onClick={() => void reopenAsDraft()}>إرجاع كمسودة للتعديل</button></section>}
+      {['publishing', 'published'].includes(plan!.review_status) && <PublisherRating planId={id} kind={plan!.kind} canRate={plan!.canReview} data={query.data.publisherRating} onSaved={() => void query.reload()}/>}
       <PlanExecutorDates planId={id} defaultOpen={plan!.review_status === 'revision'} onChanged={onChanged}/>
       {plan!.canReview && ['in_progress', 'submitted'].includes(plan!.review_status) && <section className="mkw-plan-review-actions"><label>نوع الملاحظة (اختياري)<input type="text" list="mkw-plan-note-types" maxLength={100} value={noteType} onChange={e => setNoteType(e.target.value)} placeholder="عام — أو اكتب نوع الملاحظة بحرية"/><datalist id="mkw-plan-note-types">{(settings.data?.categories || []).filter(category => category.is_active).map(category => <option key={category.id} value={category.name}/>)}</datalist></label>
         <label>ملاحظة التعديل<div className="mkw-actions"><button type="button" className="secondary" onClick={() => setNote(old => `${old}**نص مهم**`)}>غامق</button><button type="button" className="secondary" onClick={() => setNote(old => `${old}\n• نقطة تعديل`)}>نقطة</button></div><textarea value={note} maxLength={10000} onChange={e => setNote(e.target.value)} placeholder="اكتب المطلوب تعديله في المنتجات أو الجدول أو فترة التمويل" /></label>

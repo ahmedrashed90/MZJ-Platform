@@ -1517,3 +1517,17 @@ button.mkw-plan-approval-tag{cursor:pointer}button.mkw-plan-approval-tag:hover{b
 .mkw-ratings-ranking .mkw-rating-detail-row article small{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid #eee3dc;border-radius:9px;background:#fcfaf8;font-size:12px;color:#5b4a44}
 .mkw-ratings-ranking .mkw-rating-detail-row article small b{font-size:12px;white-space:nowrap;color:#2e7d4f}
 .mkw-ratings-ranking .mkw-rating-detail-row article small.is-low b{color:#c0392b}
+
+/* تقييم منفذ النشر + ألوان الدرجات */
+.mkw-grade { display:inline-flex; align-items:center; border-radius:999px; padding:2px 12px; font-weight:700; font-size:13px; border:1px solid transparent; }
+.mkw-grade.is-bad, .mkw-grade-choice.is-bad.is-selected { background:#fde7e5; color:#9b1c14; border-color:#f3a9a3; }
+.mkw-grade.is-weak, .mkw-grade-choice.is-weak.is-selected { background:#ffe9d2; color:#9a4a00; border-color:#f0b878; }
+.mkw-grade.is-mid, .mkw-grade-choice.is-mid.is-selected { background:#fff3c4; color:#7a5b00; border-color:#ecd06a; }
+.mkw-grade.is-good, .mkw-grade-choice.is-good.is-selected { background:#dff3e6; color:#1d6a3f; border-color:#8fcfa8; }
+.mkw-publisher-rating-list { display:grid; gap:10px; margin:10px 0; }
+.mkw-publisher-rating-row { display:grid; grid-template-columns:minmax(150px,1fr) auto auto; align-items:center; gap:10px; }
+.mkw-publisher-rating-choices { display:flex; flex-wrap:wrap; gap:6px; }
+.mkw-grade-choice { border:1px solid var(--line,#d9c8bc); background:#fff; border-radius:8px; padding:5px 10px; cursor:pointer; font:inherit; font-size:13px; }
+.mkw-grade-choice:disabled { cursor:default; opacity:.7; }
+.mkw-publisher-rating-footer { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+@media (max-width:720px) { .mkw-publisher-rating-row { grid-template-columns:1fr; } }

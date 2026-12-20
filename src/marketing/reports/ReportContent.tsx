@@ -1,5 +1,6 @@
 import type { ReportBase, ReportDetail, ReportMetricResult, ReportSummary } from '../../../shared/marketing-unified-report';
-import { buildUnifiedReport, qualityLevel, reportPlatformLabels } from '../../../shared/marketing-unified-report';
+import { buildUnifiedReport, reportPlatformLabels } from '../../../shared/marketing-unified-report';
+import { campaignQualityGrade } from '../../../shared/marketing-publisher-rating';
 
 const number = (value: number | null, digits = 0) => value === null ? '—' : value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 const money = (value: number | null) => value === null ? '—' : `${number(value, 2)} ر.س`;
@@ -53,10 +54,11 @@ function DetailTable({ rows, kind }: { rows: ReportDetail[]; kind: 'group' | 'ad
 export function ReportContent({ base, metrics, loading }: { base: ReportBase; metrics: ReportMetricResult[]; loading: boolean }) {
   const report = buildUnifiedReport(base, metrics);
   const quality = report.total.quality;
+  const grade = campaignQualityGrade(quality);
   return <div className="mr-report">
     <section className="mr-total">
-      <header className="mr-total-header"><div><small>تقرير الحملة</small><h2 dir="auto">{base.plan.name}</h2><small>فترة التمويل: {base.plan.from} — {base.plan.to}</small></div><div className="mr-quality"><span>نسبة جودة الحملة</span><strong>{quality === null ? '—' : `${number(quality, 1)}%`}</strong><small>{qualityLevel(quality)}</small></div></header>
-      <div className="mr-total-body"><h3>الإجمالي</h3><Summary value={report.total}/><p className="mr-formula">نسبة جودة الحملة = تم البيع ÷ إجمالي عدد العملاء × 100 · جيد: 30% فأكثر · متوسط: 20% إلى أقل من 30% · ضعيف: 10% إلى أقل من 20%</p></div>
+      <header className="mr-total-header"><div><small>تقرير الحملة</small><h2 dir="auto">{base.plan.name}</h2><small>فترة التمويل: {base.plan.from} — {base.plan.to}</small></div><div className="mr-quality"><span>نسبة جودة الحملة</span><strong>{quality === null ? '—' : `${number(quality, 1)}%`}</strong><em className={`mr-grade is-${grade?.tone || 'none'}`}>{grade ? `التقييم: ${grade.label}` : 'التقييم: غير متاح'}</em><small className="mr-grade-score">{grade ? `الدرجة: ${grade.score} من 3` : 'الدرجة: —'}</small></div></header>
+      <div className="mr-total-body"><h3>الإجمالي</h3><Summary value={report.total}/><p className="mr-formula">نسبة جودة الحملة = تم البيع ÷ إجمالي عدد العملاء × 100 · سيئ: 0% إلى 4% (الدرجة 0) · ضعيف: 5% إلى 9% (الدرجة 1) · متوسط: 10% إلى 19% (الدرجة 2) · جيد: 20% فأكثر (الدرجة 3)</p></div>
     </section>
     {report.sections.map(section => <section className="mr-platform" data-platform={section.platform} key={section.platform}>
       <header className="mr-platform-header"><h2>{reportPlatformLabels[section.platform] || section.platform.replace(/^crm:(?:code|name):/, '')}</h2><div className="mr-original-names">{section.campaigns.map(c => <span key={c.key} dir="auto" title={c.name}>{c.name}</span>)}</div></header>
@@ -86,6 +88,8 @@ h2,h3,h4,p{margin:6px 0}
 .mr-platform-header,.mr-table th{background:var(--mr-platform-tint,#f3e8dc);color:var(--mr-platform-ink,#4a211c)}
 .mr-platform-header{border-top:3px solid var(--mr-platform-ink,#4a211c)}
 .mr-quality{display:grid;text-align:center;flex-shrink:0}.mr-quality strong{font-size:22px}
+.mr-grade{font-style:normal;font-weight:700;border-radius:999px;padding:2px 10px;margin-top:4px;background:#fff;color:#4a211c}
+.mr-grade.is-bad{background:#fde7e5;color:#9b1c14}.mr-grade.is-weak{background:#ffe9d2;color:#9a4a00}.mr-grade.is-mid{background:#fff3c4;color:#7a5b00}.mr-grade.is-good{background:#dff3e6;color:#1d6a3f}
 .mr-total-body,.mr-platform-body{padding:10px 0}
 .mr-summary{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;break-inside:avoid}
 .mr-stat{border:1px solid #d9c8bc;padding:7px;border-radius:4px;background:#faf4ec;break-inside:avoid}

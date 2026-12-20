@@ -22,6 +22,7 @@ import { WORK_INQUIRY_RETURN_STATES } from '../../shared/marketing-workflow.js';
 import { workBulkPublishKey, finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workPlatformUsesBulkPublish, workPlatformPublishable, workManualOnlyPublish, WORK_BULKPUBLISH_PLATFORM_CODES, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { assertFinalMediaDimensions, ENFORCE_FINAL_MEDIA_DIMENSIONS } from '../../shared/marketing-media-dimensions.js';
+import { publisherCriteria, publisherRatingResult, isPublisherScore, type PublisherScores } from '../../shared/marketing-publisher-rating.js';
 import { mediaByteRange } from './media-range.js';
 import { classifyWorkPublicationTiming, saudiCalendarDay } from '../../shared/marketing-publication-timing.js';
 import { buildCalendarPlanEvents, type CalendarPlanRow } from '../../shared/marketing-plan-calendar.js';
@@ -239,7 +240,7 @@ async function loadItems(db: any, taskId: string, onlyUser = ''): Promise<WorkIt
     coalesce((select h.data->>'explanation' from marketing.work_history h where h.item_id=i.id
       and h.action in ('created','edited') and h.data ? 'explanation'
       order by h.created_at desc,h.id desc limit 1),'') as explanation,
-    case when i.delivery_mode='drive_link' and i.capture_submitted_at is not null then
+    case when i.delivery_mode='drive_link' and i.status='approved' and i.approved_at is not null and i.capture_submitted_at is not null then
       case when i.due_on is null then null when (i.capture_submitted_at at time zone 'Asia/Riyadh')::date <= i.due_on then 'on_time' else 'late' end
       when i.status='approved' and i.approved_at is not null and i.submitted_at is not null then
       case when exists(select 1 from marketing.work_item_deadline_exceptions de where de.item_id=i.id and de.status='approved') then 'exception_approved'
@@ -407,9 +408,10 @@ async function taskList(sql: Sql, user: SessionUser, activeOnly = false) {
     count(i.id) filter(where i.delivery_mode='files' and i.status='approved' and i.approved_at is not null and i.submitted_at is not null
       and (i.submitted_at at time zone 'Asia/Riyadh')::date > i.due_on
       and not exists(select 1 from marketing.work_item_deadline_exceptions de where de.item_id=i.id and de.status='approved'))::int as submitted_late_count,
-    count(i.id) filter(where i.delivery_mode='drive_link' and i.capture_submitted_at is not null
+    -- Photography counts only after the reviewer approves the Drive link, like every other executor.
+    count(i.id) filter(where i.delivery_mode='drive_link' and i.status='approved' and i.approved_at is not null and i.capture_submitted_at is not null
       and (i.capture_submitted_at at time zone 'Asia/Riyadh')::date <= i.due_on)::int as capture_on_time_count,
-    count(i.id) filter(where i.delivery_mode='drive_link' and i.capture_submitted_at is not null
+    count(i.id) filter(where i.delivery_mode='drive_link' and i.status='approved' and i.approved_at is not null and i.capture_submitted_at is not null
       and (i.capture_submitted_at at time zone 'Asia/Riyadh')::date > i.due_on)::int as capture_late_count,
     min(i.due_on)::text as due_from,max(i.due_on)::text as due_to
     from marketing.work_tasks t join marketing.campaign_types ct on ct.id=t.type_id
@@ -2731,6 +2733,41 @@ async function deleteWorkflowPlan(sql: Sql, user: SessionUser, planId: string) {
     return { ok:true,id:planId,message:'تم حذف الحملة أو الأجندة التجريبية نهائيًا دون حذف المنتجات والتاسكات' };
   });
 }
+async function publisherRatingTableReady(sql: Sql) {
+  const [row] = await sql<{ present: boolean }[]>`select to_regclass('marketing.plan_publisher_ratings') is not null as present`;
+  return Boolean(row?.present);
+}
+async function publisherRatingFor(sql: Sql, planId: string) {
+  if (!(await publisherRatingTableReady(sql))) return { migrationRequired: true, rating: null };
+  const [rating] = await sql<any[]>`select scores,percentage::float8 as percentage,rated_by_name,updated_at from marketing.plan_publisher_ratings where plan_id=${planId}::uuid`;
+  return { migrationRequired: false, rating: rating || null };
+}
+/** «تقييم منفذ النشر»: only a plan reviewer, only after the agenda/campaign is approved (publishing or published). */
+async function savePlanPublisherRating(sql: Sql, user: SessionUser, body: Row) {
+  const planId = id(body.planId);
+  if (!(await canReviewPlan(sql, user))) throw new Error(W.denied);
+  if (!(await publisherRatingTableReady(sql))) throw new Error('يلزم تشغيل ملف تحديث تقييم منفذ النشر أولًا');
+  const [plan] = await sql<any[]>`select kind,review_status from marketing.work_plans where id=${planId}::uuid`;
+  if (!plan) throw new Error(W.notFound);
+  if (!['publishing', 'published'].includes(plan.review_status)) throw new Error('التقييم متاح بعد اعتماد الحملة أو الأجندة');
+  const kind = plan.kind === 'campaign' ? 'campaign' : 'agenda';
+  const input = body.scores && typeof body.scores === 'object' ? body.scores as Record<string, unknown> : {};
+  const allowed = new Set<string>(publisherCriteria(kind).map(criterion => criterion.key));
+  if (Object.keys(input).some(key => !allowed.has(key))) throw new Error('بند تقييم غير صالح');
+  const scores: PublisherScores = {};
+  for (const criterion of publisherCriteria(kind)) {
+    const value = input[criterion.key];
+    if (value === null || value === undefined || value === '') continue;
+    if (!isPublisherScore(value)) throw new Error('درجة كل بند يجب أن تكون من 0 إلى 3');
+    scores[criterion.key] = value;
+  }
+  const result = publisherRatingResult(kind, scores);
+  await sql`insert into marketing.plan_publisher_ratings(plan_id,scores,percentage,rated_by,rated_by_name)
+    values(${planId}::uuid,${sql.json(scores as any)},${result.percentage},${user.id}::uuid,${user.fullName || ''})
+    on conflict(plan_id) do update set scores=excluded.scores,percentage=excluded.percentage,
+      rated_by=excluded.rated_by,rated_by_name=excluded.rated_by_name,updated_at=now()`;
+  return { ok: true, percentage: result.percentage, message: W.saved };
+}
 async function planDetails(sql: Sql, user: SessionUser, planId: string) {
   const lines = await planLines(sql, user, planId);
   if (!lines.length) throw new Error(W.notFound);
@@ -2753,7 +2790,8 @@ async function planDetails(sql: Sql, user: SessionUser, planId: string) {
   });
   const complete = lines.every(line => line.published_ready);
   const platforms = await sql<{ name: string; code: string }[]>`select name,code from marketing.platforms order by name`;
-  return { ok:true, platforms, plan: { ...plan, status:plan.review_status === 'publishing' && complete ? 'published' : plan.review_status,
+  const publisherRating = await publisherRatingFor(sql, planId);
+  return { ok:true, platforms, publisherRating, plan: { ...plan, status:plan.review_status === 'publishing' && complete ? 'published' : plan.review_status,
     readiness: Math.round(lines.filter(line => line.published_ready).length * 100 / lines.length), canReview:await canReviewPlan(sql,user),
     canEditGoals: plan.kind === 'campaign' && await canReviewPlan(sql,user),
     // Funding metadata may be corrected for legacy, already approved campaigns,
@@ -3992,6 +4030,7 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
     else if (action === 'work_save_item_copy') result = await saveItemCopy(sql, body, user);
     else if (action === 'work_approve_plan_executor_dates') result = await approvePlanExecutorDateChanges(sql, user, body);
     else if (action === 'work_plan_review') result = await changePlanReview(sql, user, body);
+    else if (action === 'work_save_plan_publisher_rating') result = await savePlanPublisherRating(sql, user, body);
     else if (action === 'work_save_plan_reviewers') result = await savePlanReviewers(sql, user, body);
     else if (action === 'work_save_campaign_goal') result = await manageCampaignGoal(sql,user,body);
     else if (action === 'work_delete_campaign_goal') result = await manageCampaignGoal(sql,user,body,true);

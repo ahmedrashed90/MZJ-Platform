@@ -19,8 +19,11 @@
 .mr-total,.mr-platform { border: 1px solid var(--mr-border); background: var(--mr-paper); border-radius: 11px; overflow: hidden; min-width: 0; }
 .mr-total-header { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 19px 22px; background: var(--mr-ink); color: #f9ecdd; }
 .mr-total-header h2 { font-size: 21px; line-height: 1.5; overflow-wrap: anywhere; }.mr-total-header small { font-size: 11px; opacity: .88; }
-.mr-quality { display: grid; gap: 3px; justify-items: center; flex: 0 0 150px; border-inline-start: 1px solid #f3e8dc55; padding-inline-start: 14px; }
-.mr-quality span { font-size: 12px; }.mr-quality strong { font-size: 27px; font-variant-numeric: tabular-nums; }
+.mr-quality { display: grid; gap: 3px; justify-items: center; flex: 0 0 170px; border-inline-start: 1px solid #f3e8dc55; padding-inline-start: 14px; }
+.mr-quality span { font-size: 12px; }
+.mr-grade { font-style: normal; font-weight: 700; font-size: 13px; border-radius: 999px; padding: 2px 12px; margin-top: 4px; background: #fff; color: #4a211c; }
+.mr-grade.is-bad { background: #fde7e5; color: #9b1c14; }.mr-grade.is-weak { background: #ffe9d2; color: #9a4a00; }.mr-grade.is-mid { background: #fff3c4; color: #7a5b00; }.mr-grade.is-good { background: #dff3e6; color: #1d6a3f; }
+.mr-grade-score { font-size: 12px; font-weight: 700; }.mr-quality strong { font-size: 27px; font-variant-numeric: tabular-nums; }
 .mr-total-body,.mr-platform-body { padding: 16px; display: grid; gap: 10px; min-width: 0; }
 .mr-report h3 { font-size: 15px; font-weight: 800; }.mr-report h4 { font-size: 13px; font-weight: 750; }
 .mr-summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 7px; }
