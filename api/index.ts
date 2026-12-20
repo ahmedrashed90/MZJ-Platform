@@ -82,6 +82,8 @@ import strategyAssignmentsHandler from "../server/strategy-assignments.js";
 import marketingLeadFormsHandler from "../server/marketing/lead-forms.js";
 import platformConnectionsHandler from "../server/marketing/platform-connections.js";
 import directPublishHandler, { directSocialCallback, metaDataDeletionHandler } from "../server/marketing/direct-publish.js";
+import { publisherCallbackHandler, publisherHandler } from "../server/_publisher.js";
+import internalPublisherCleanupHandler from "../server/internal/publisher-cleanup.js";
 import instagramMediaHandler from "../server/marketing/instagram-media.js";
 import googleDriveMediaHandler from "../server/marketing/google-drive-media.js";
 import activityHandler from "../server/activity.js";
@@ -206,6 +208,10 @@ const routes = new Map<string, ApiHandler>([
   ["youtube/callback", directSocialCallback("youtube")],
   ["google-ads/callback", directSocialCallback("google_ads")],
   ["x-ads-callback", directSocialCallback("x_ads")],
+  // MZJ Publisher (public multi-user TikTok posting): visitors authenticate with TikTok inside the handler, not with a platform account.
+  ["publisher", publisherHandler],
+  ["publisher/callback", publisherCallbackHandler],
+  ["internal/publisher-cleanup", internalPublisherCleanupHandler],
   ["meta/data-deletion", metaDataDeletionHandler],
   ["activity", activityHandler],
   ["notifications", notificationsHandler],

@@ -52,6 +52,9 @@ const MarketingDatabasePage = lazy(() => import("./marketing/pages/MarketingData
 const PackagesPage = lazy(() => import("./marketing/pages/PackagesPage").then((module) => ({ default: module.PackagesPage })));
 const PublishPrepPage = lazy(() => import("./marketing/pages/PublishPrepPage").then((module) => ({ default: module.PublishPrepPage })));
 const EngagementPage = lazy(() => import("./marketing/pages/EngagementPage").then((module) => ({ default: module.EngagementPage })));
+const PublisherPage = lazy(() => import("./publisher/PublisherPage").then((module) => ({ default: module.PublisherPage })));
+const PublisherPrivacyPage = lazy(() => import("./publisher/PublisherLegalPages").then((module) => ({ default: module.PublisherPrivacyPage })));
+const PublisherTermsPage = lazy(() => import("./publisher/PublisherLegalPages").then((module) => ({ default: module.PublisherTermsPage })));
 const DirectPublishPage = lazy(() => import("./marketing/pages/DirectPublishPage").then((module) => ({ default: module.DirectPublishPage })));
 const DataDeletionPage = lazy(() => import("./pages/DataDeletionPage").then((module) => ({ default: module.DataDeletionPage })));
 const ReceiptCalendarPage = lazy(() => import("./marketing/pages/ReceiptCalendarPage").then((module) => ({ default: module.ReceiptCalendarPage })));
@@ -203,8 +206,21 @@ export default function App() {
   const isPublicOwners = ["/club", "/club/", "/owners", "/owners/"].includes(location.pathname) || location.pathname.startsWith("/club/invite/") || location.pathname.startsWith("/owners/invite/");
   const isPublicCashQr = location.pathname === "/cash-register" || location.pathname === "/cash-register/";
   const isPublicLegal = ["/privacy", "/privacy/", "/terms", "/terms/", "/data-deletion", "/data-deletion/"].includes(location.pathname);
+  const isPublicPublisher = ["/publisher", "/publisher/", "/publisher/privacy", "/publisher/privacy/", "/publisher/terms", "/publisher/terms/"].includes(location.pathname);
   const isPublicLeadForm = /^\/forms\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/.test(location.pathname);
 
+  if (isPublicPublisher) {
+    // MZJ Publisher is the public TikTok posting product: its visitors never sign in to the platform.
+    return (
+      <Suspense fallback={<div className="crm-loading-panel">Loading…</div>}>
+        <Routes>
+          <Route path="/publisher" element={<PublisherPage />} />
+          <Route path="/publisher/privacy" element={<PublisherPrivacyPage />} />
+          <Route path="/publisher/terms" element={<PublisherTermsPage />} />
+        </Routes>
+      </Suspense>
+    );
+  }
   if (isPublicLegal) {
     return (
       <Routes>

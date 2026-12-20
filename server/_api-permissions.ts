@@ -243,6 +243,8 @@ export function resolveApiPermission(route: string, request: VercelRequest): Api
   }
   // OAuth return URLs and Meta's signed data-deletion callback authenticate inside their handlers.
   if (route === "tiktok/callback" || route === "tiktok-ads/callback" || route === "snapchat/callback" || route === "youtube/callback" || route === "google-ads/callback" || route === "x-ads-callback" || route === "meta/callback" || route === "meta/data-deletion") return null;
+  // MZJ Publisher is the public TikTok posting product: visitors authenticate with TikTok inside its own handler, never with a platform account.
+  if (route === "publisher" || route === "publisher/callback") return null;
   if (route.startsWith("tracking/")) return trackingRequirement(route, request);
   return null;
 }
