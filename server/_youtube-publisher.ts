@@ -15,10 +15,6 @@ const YOUTUBE_PLAYLIST_SCOPES = new Set([
 ]);
 
 function clean(value: unknown) { return String(value ?? "").trim(); }
-function positiveInteger(value: unknown) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
-}
 function connectionScopes(connection: any) {
   if (Array.isArray(connection?.scopes)) return connection.scopes.map(clean).filter(Boolean);
   return clean(connection?.scopes).split(/[\s,]+/).map(clean).filter(Boolean);
@@ -78,8 +74,8 @@ async function openUploadSource(sql: Sql, file: any): Promise<UploadSource> {
     throw new Error(`مزود التخزين لم يرجع محتوى الفيديو الفعلي ${clean(file.original_name) || ""}`);
   }
   const mimeType = videoMimeType(file, responseContentType);
-  const contentLength = positiveInteger(response.headers.get("content-length")) || positiveInteger(file.file_size);
-  if (response.body && contentLength) return { body: response.body as BodyInit, contentLength, mimeType };
+  // Read the file fully: a streamed Response body cannot be re-sent when the upload connection is retried
+  // ("Response body object should not be disturbed or locked").
   const bytes = Buffer.from(await response.arrayBuffer());
   if (!bytes.byteLength) throw new Error(`ملف الفيديو ${clean(file.original_name) || ""} فارغ`);
   return { body: bytes as BodyInit, contentLength: bytes.byteLength, mimeType };
@@ -163,7 +159,7 @@ export async function publishYouTubeVideo(sql: Sql, file: any, options: YouTubeP
   if (!startResponse.ok) throw await apiError(startResponse, "تعذر بدء رفع الفيديو إلى YouTube");
   const uploadUrl = clean(startResponse.headers.get("location"));
   if (!uploadUrl) throw new Error("YouTube لم يرجع رابط جلسة رفع الفيديو");
-  const uploadRequest: RequestInit & { duplex: "half" } = {
+  const uploadRequest: RequestInit = {
     method: "PUT",
     redirect: "manual",
     headers: {
@@ -172,7 +168,6 @@ export async function publishYouTubeVideo(sql: Sql, file: any, options: YouTubeP
       "Content-Length": String(source.contentLength),
     },
     body: source.body,
-    duplex: "half",
   };
   const uploadResponse = await fetch(uploadUrl, uploadRequest);
   if (!uploadResponse.ok) throw await apiError(uploadResponse, "تعذر رفع الفيديو إلى YouTube");
