@@ -853,6 +853,26 @@ async function ensurePersistentLoginSchema() {
   });
 }
 
+async function pbxExtensionSchemaReady() {
+  const sql = getSql();
+  const [state] = await sql<{ ready: boolean }[]>`
+    select
+      exists(select 1 from information_schema.columns where table_schema='core' and table_name='users' and column_name='pbx_extension')
+      and to_regclass('core.core_users_pbx_extension_unique') is not null as ready
+  `;
+  return Boolean(state?.ready);
+}
+
+async function ensurePbxExtensionSchema() {
+  if (await pbxExtensionSchemaReady()) return;
+  await withDatabaseAdvisoryLock('mzj:user-pbx-extension:v1', async () => {
+    if (await pbxExtensionSchemaReady()) return;
+    await getSql()`alter table core.users add column if not exists pbx_extension text`;
+    await getSql()`create unique index if not exists core_users_pbx_extension_unique on core.users(pbx_extension) where pbx_extension is not null`;
+    if (!(await pbxExtensionSchemaReady())) throw new Error('PBX_EXTENSION_SCHEMA_NOT_READY');
+  });
+}
+
 async function requiredPagePermissionCatalogReady() {
   const sql = getSql();
   const [state] = await sql<{ ready: boolean }[]>`
@@ -1041,6 +1061,7 @@ export function ensureAccessControlSchema() {
       }
       await ensurePersistentLoginSchema();
       await ensureMersalUserLinkSchema();
+      await ensurePbxExtensionSchema();
       await ensureRequiredPagePermissionCatalog();
       await ensureOperationsInventoryPermissionCatalog();
       await ensureMarketingWorkflowAccess();

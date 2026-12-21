@@ -57,6 +57,7 @@ create table if not exists core.users (
   email text unique,
   mobile text unique,
   next_erp_user_id text,
+  pbx_extension text,
   password_hash text,
   must_change_password boolean not null default true,
   persistent_login boolean not null default false,
@@ -626,3 +627,5 @@ create table if not exists audit.activity_log (
   ip_address inet,
   created_at timestamptz not null default now()
 );
+
+create unique index if not exists core_users_pbx_extension_unique on core.users(pbx_extension) where pbx_extension is not null;

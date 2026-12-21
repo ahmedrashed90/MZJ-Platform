@@ -131,6 +131,15 @@ function accessPayloadSignature(roleIds: string[], systems: any[], overrides: an
   });
 }
 
+function normalizePbxExtension(value: unknown) {
+  const digits = clean(value)
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0));
+  if (!digits) return null;
+  if (!/^\d{2,6}$/.test(digits)) throw Object.assign(new Error("رقم التحويلة أرقام فقط (من 2 إلى 6)"), { status: 400 });
+  return digits;
+}
+
 async function userSnapshot(userId: string) {
   const sql = getSql();
   const [row] = await sql<any[]>`
@@ -155,7 +164,7 @@ async function userSnapshot(userId: string) {
 async function listUsers() {
   const sql = getSql();
   return sql<any[]>`
-    select u.id::text,u.employee_no,u.full_name,u.email,u.mobile,u.next_erp_user_id,u.mersal_user_id,u.is_active,u.is_archived,u.can_receive_leads,u.can_receive_tasks,
+    select u.id::text,u.employee_no,u.full_name,u.email,u.mobile,u.next_erp_user_id,u.mersal_user_id,u.pbx_extension,u.is_active,u.is_archived,u.can_receive_leads,u.can_receive_tasks,
       u.last_login_at,u.created_at,u.updated_at,u.permission_version,u.persistent_login,
       coalesce((select string_agg(r.name,'، ' order by r.name) from core.user_roles ur join core.roles r on r.id=ur.role_id where ur.user_id=u.id),'') as roles,
       coalesce((select string_agg(b.name,'، ' order by b.sort_order,b.name) from core.user_branches ub join core.branches b on b.id=ub.branch_id where ub.user_id=u.id),'') as branches,
@@ -173,7 +182,7 @@ async function listUsers() {
 async function userDetail(userId: string) {
   const sql = getSql();
   const [userRows, roles, systems, overrides, access] = await Promise.all([
-    sql<any[]>`select id::text,employee_no,full_name,email,mobile,next_erp_user_id,mersal_user_id,is_active,is_archived,can_receive_leads,can_receive_tasks,last_login_at,created_at,updated_at,permission_version from core.users where id=${userId}::uuid and coalesce(disabled_reason,'') not like 'ACCOUNT_DELETED:%'`,
+    sql<any[]>`select id::text,employee_no,full_name,email,mobile,next_erp_user_id,mersal_user_id,pbx_extension,is_active,is_archived,can_receive_leads,can_receive_tasks,last_login_at,created_at,updated_at,permission_version from core.users where id=${userId}::uuid and coalesce(disabled_reason,'') not like 'ACCOUNT_DELETED:%'`,
     sql<any[]>`select r.id::text,r.code,r.name from core.user_roles ur join core.roles r on r.id=ur.role_id where ur.user_id=${userId}::uuid order by r.name`,
     sql<any[]>`
       select us.system_code,us.is_enabled,us.role_id::text,us.data_scope,
@@ -247,6 +256,16 @@ async function saveUser(request: VercelRequest, actor: PermissionUser, body: Rec
   const before = creating ? null : await userSnapshot(userId);
   if (!creating && (!before || isDeletedAccount(before))) throw Object.assign(new Error("المستخدم غير موجود"), { status: 404 });
   const beforeUser = before?.user || {};
+  // A request that does not send the field keeps the stored extension.
+  const pbxExtension = input.pbxExtension === undefined
+    ? clean(beforeUser.pbx_extension) || null
+    : normalizePbxExtension(input.pbxExtension);
+  if (pbxExtension) {
+    const [holder] = await sql<{ full_name: string }[]>`
+      select full_name from core.users where pbx_extension=${pbxExtension} and (${userId}='' or id::text<>${userId}) limit 1
+    `;
+    if (holder) throw Object.assign(new Error(`رقم التحويلة ${pbxExtension} مسجل بالفعل للمستخدم ${holder.full_name}`), { status: 409 });
+  }
   const profileChanged = creating
     || clean(beforeUser.full_name) !== fullName
     || clean(beforeUser.employee_no) !== clean(employeeNo)
@@ -254,6 +273,7 @@ async function saveUser(request: VercelRequest, actor: PermissionUser, body: Rec
     || clean(beforeUser.mobile) !== clean(mobile)
     || clean(beforeUser.next_erp_user_id).toLowerCase() !== clean(nextErpUserId).toLowerCase()
     || clean(beforeUser.mersal_user_id) !== clean(mersalUserId)
+    || clean(beforeUser.pbx_extension) !== clean(pbxExtension)
     || Boolean(beforeUser.can_receive_leads) !== canReceiveLeads
     || Boolean(beforeUser.can_receive_tasks) !== canReceiveTasks
     || Boolean(password);
@@ -319,14 +339,14 @@ async function saveUser(request: VercelRequest, actor: PermissionUser, body: Rec
     let id = userId;
     if (creating) {
       const [created] = await tx<any[]>`
-        insert into core.users(employee_no,full_name,email,mobile,next_erp_user_id,mersal_user_id,password_hash,must_change_password,is_active,is_archived,archived_at,archived_by,can_receive_leads,can_receive_tasks)
-        values(${employeeNo},${fullName},${email},${mobile},${nextErpUserId},${mersalUserId},crypt(${password},gen_salt('bf')),true,${isActive},${isArchived},case when ${isArchived} then now() else null end,case when ${isArchived} then ${actor.id}::uuid else null end,${canReceiveLeads},${canReceiveTasks})
+        insert into core.users(employee_no,full_name,email,mobile,next_erp_user_id,mersal_user_id,pbx_extension,password_hash,must_change_password,is_active,is_archived,archived_at,archived_by,can_receive_leads,can_receive_tasks)
+        values(${employeeNo},${fullName},${email},${mobile},${nextErpUserId},${mersalUserId},${pbxExtension},crypt(${password},gen_salt('bf')),true,${isActive},${isArchived},case when ${isArchived} then now() else null end,case when ${isArchived} then ${actor.id}::uuid else null end,${canReceiveLeads},${canReceiveTasks})
         returning id::text
       `;
       id = created.id;
     } else if (password) {
       await tx`
-        update core.users set employee_no=${employeeNo},full_name=${fullName},email=${email},mobile=${mobile},next_erp_user_id=${nextErpUserId},mersal_user_id=${mersalUserId},
+        update core.users set employee_no=${employeeNo},full_name=${fullName},email=${email},mobile=${mobile},next_erp_user_id=${nextErpUserId},mersal_user_id=${mersalUserId},pbx_extension=${pbxExtension},
           password_hash=crypt(${password},gen_salt('bf')),must_change_password=true,password_changed_at=null,is_active=${isActive},is_archived=${isArchived},
           archived_at=case when ${isArchived} then coalesce(archived_at,now()) else null end,archived_by=case when ${isArchived} then ${actor.id}::uuid else null end,
           disabled_at=case when ${isActive} then null else now() end,disabled_by=case when ${isActive} then null else ${actor.id}::uuid end,disabled_reason=case when ${isActive} then null else ${reason} end,
@@ -335,7 +355,7 @@ async function saveUser(request: VercelRequest, actor: PermissionUser, body: Rec
       `;
     } else {
       await tx`
-        update core.users set employee_no=${employeeNo},full_name=${fullName},email=${email},mobile=${mobile},next_erp_user_id=${nextErpUserId},mersal_user_id=${mersalUserId},is_active=${isActive},is_archived=${isArchived},
+        update core.users set employee_no=${employeeNo},full_name=${fullName},email=${email},mobile=${mobile},next_erp_user_id=${nextErpUserId},mersal_user_id=${mersalUserId},pbx_extension=${pbxExtension},is_active=${isActive},is_archived=${isArchived},
           archived_at=case when ${isArchived} then coalesce(archived_at,now()) else null end,archived_by=case when ${isArchived} then ${actor.id}::uuid else null end,
           disabled_at=case when ${isActive} then null else coalesce(disabled_at,now()) end,disabled_by=case when ${isActive} then null else ${actor.id}::uuid end,disabled_reason=case when ${isActive} then null else ${reason} end,
           can_receive_leads=${canReceiveLeads},can_receive_tasks=${canReceiveTasks},updated_at=now()
@@ -469,6 +489,7 @@ async function deleteUser(request: VercelRequest, actor: PermissionUser, body: R
         mobile=null,
         next_erp_user_id=null,
         mersal_user_id=null,
+        pbx_extension=null,
         password_hash=null,
         must_change_password=true,
         is_active=false,
@@ -683,7 +704,7 @@ export default async function handler(request: VercelRequest,response: VercelRes
     console.error('Access control API failed',error);
     const status=Number(error?.status)|| (error?.code==='23505'?409:error?.code==='23503'?400:500);
     const message=error?.code==='23505'
-      ? (clean(error?.constraint).includes('mersal_user_id') ? 'مستخدم مرسال مربوط بحساب آخر في البلاتفورم' : 'الكود أو البريد أو الجوال مستخدم بالفعل')
+      ? (clean(error?.constraint).includes('mersal_user_id') ? 'مستخدم مرسال مربوط بحساب آخر في البلاتفورم' : clean(error?.constraint).includes('pbx_extension') ? 'رقم التحويلة مسجل بالفعل لمستخدم آخر' : 'الكود أو البريد أو الجوال مستخدم بالفعل')
       : clean(error?.message)||'تعذر تنفيذ عملية الصلاحيات';
     const attemptedAction=request.method==='POST'?clean(bodyObject(request).action):(clean(request.query.resource)||'read');
     await logSecurityEvent({request,user:actor,systemCode:'core',pageCode:'settings',permissionCode:null,action:`access_control_${attemptedAction||'unknown'}`,entityType:'access_control',result:status<500?'denied':'failure',reason:message,ipAddress:requestIp(request)}).catch(()=>undefined);
