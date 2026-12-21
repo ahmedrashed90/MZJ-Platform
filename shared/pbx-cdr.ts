@@ -46,6 +46,25 @@ function parseCsv(text: string) {
   return rows;
 }
 
+/**
+ * رد cdrapi من السنترال (JSON) بنفس أعمدة ملف CSV: كل عنصر في cdr_root مكالمة،
+ * وأطرافها جوه main_cdr و sub_cdr_N (أو العنصر نفسه لو طرف واحد).
+ */
+export function rowsFromCdrApi(root: unknown): CdrRow[] {
+  const rows: CdrRow[] = [];
+  const text = (value: unknown) => String(value ?? "").trim();
+  const walk = (node: any, key: string) => {
+    if (!node || typeof node !== "object") return;
+    if (node.start !== undefined && node.src !== undefined) {
+      rows.push([key || text(node.session) || text(node.uniqueid), text(node.uniqueid), text(node.src), text(node.dst), text(node.start), text(node.billsec), text(node.disposition), text(node.action_type), text(node.dstchannel_ext)]);
+      return;
+    }
+    for (const child of Object.values(node)) walk(child, key);
+  };
+  for (const call of Array.isArray(root) ? root : []) walk(call, text((call as any)?.cdr));
+  return rows;
+}
+
 export function readCdrCsv(text: string): CdrRow[] {
   const [header, ...rows] = parseCsv(text.replace(/^\uFEFF/, ""));
   const indexes = CDR_COLUMNS.map((name) => (header || []).findIndex((cell) => cell.trim() === name));
@@ -114,7 +133,7 @@ export function classifyCdr(rows: CdrRow[], extensions: Iterable<string>): PbxCa
     }
 
     // داخلة من عميل: نعرف مين رد من صف التحويلة نفسها (مش القائمة الصوتية ولا المجموعة ولا البريد الصوتي).
-    const humans = legs.filter((row) => answered(row) && row[7] !== "VM" && /^\d{2,6}$/.test(row[3]) && row[8] === row[3] && !/^IVR/.test(row[7]) && !isPbxService(row, legs));
+    const humans = legs.filter((row) => answered(row) && row[7] !== "VM" && /^\d{2,6}$/.test(row[3]) && (!row[8] || row[8] === row[3]) && !/^IVR/.test(row[7]) && !isPbxService(row, legs));
     if (!humans.length) {
       result.push({ callKey, extension: "", direction: "missed", answered: false, startedAt, talkSeconds: 0, phone: callerPhone });
       continue;

@@ -8,7 +8,7 @@ type Call = {
   startedAt: string; talkSeconds: number; phone: string; customer: string; inCrm: boolean; needsCallback: boolean;
 };
 export type CallsData = {
-  startDate: string; missedToCall: number; lastCallAt: string | null; lastImportAt: string | null; calls: Call[];
+  agentSeenAt: string | null; startDate: string; missedToCall: number; lastCallAt: string | null; lastImportAt: string | null; calls: Call[];
   reps: Array<{ id: string; name: string; extension: string; inAnswered: number; outTotal: number; outAnswered: number; talkSeconds: number; needsCallback: number }>;
 };
 type Summary = {
@@ -101,12 +101,20 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
     && (filter === "all" || (filter === "callback" && call.needsCallback) || (filter === "missed" && call.direction === "missed") || (filter === "new" && !call.inCrm)));
   const savable = pending ? pending.preview.total - pending.preview.beforeStart : 0;
 
+  // البرنامج بيبعت كل 5 دقايق؛ سكوت نص ساعة معناه إنه واقف.
+  const agentStopped = data.agentSeenAt ? Date.now() - Date.parse(data.agentSeenAt) > 30 * 60_000 : false;
+
   return (
     <>
+      {data.agentSeenAt ? (
+        <div className={agentStopped ? "sa-callout" : "sa-agent-ok"}>
+          <span>{agentStopped ? "السحب التلقائي واقف. اتأكد إن جهاز المكتب شغال. " : "السحب التلقائي شغال. "}آخر اتصال: {when(data.agentSeenAt)}</span>
+        </div>
+      ) : null}
       <section className="sa-panel">
         <header>
           <div>
-            <h2>رفع سجل المكالمات</h2>
+            <h2>رفع سجل المكالمات (احتياطي)</h2>
             <p>من السنترال: CDR ← Download All Records (أو نتيجة البحث). بيتحفظ من {data.startDate} وبعده بس.{data.lastCallAt ? ` آخر مكالمة محفوظة: ${when(data.lastCallAt)}.` : ""}</p>
           </div>
         </header>

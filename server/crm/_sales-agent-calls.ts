@@ -40,6 +40,7 @@ export function ensurePbxCallsSchema() {
         `;
         await tx`create index if not exists crm_pbx_calls_time_idx on crm.pbx_calls(started_at desc)`;
         await tx`create index if not exists crm_pbx_calls_phone_idx on crm.pbx_calls(customer_phone, started_at desc)`;
+        await tx`create table if not exists crm.pbx_agent_state (id text primary key, last_seen_at timestamptz not null)`;
       });
     })().catch((error) => { schemaPromise = null; throw error; });
   }
@@ -81,7 +82,7 @@ function summarize(all: PbxCall[], users: Array<{ name: string; extension: strin
   };
 }
 
-export async function importCalls(actorId: string, rawRows: unknown, dryRun: boolean) {
+export async function importCalls(actorId: string | null, rawRows: unknown, dryRun: boolean) {
   await ensurePbxCallsSchema();
   const users = await linkedUsers();
   if (!users.length) throw new CallsError("مفيش أي مستخدم مربوط برقم تحويلة. ضيف الرقم من «المستخدمون والصلاحيات» الأول.", 409);
@@ -107,6 +108,8 @@ export async function importCalls(actorId: string, rawRows: unknown, dryRun: boo
       select x."callKey",x.extension,x."userId",x.direction,x.answered,x."startedAt",x."talkSeconds",x.phone,${actorId}::uuid
       from jsonb_to_recordset(${getSql().json(payload as any)}::jsonb)
         as x("callKey" text,extension text,"userId" uuid,direction text,answered boolean,"startedAt" timestamptz,"talkSeconds" integer,phone text)
+      -- نفس المكالمة ممكن تيجي من الملف ومن البرنامج؛ ما تتسجلش مرتين حتى لو المعرف اختلف.
+      where not exists(select 1 from crm.pbx_calls p where p.extension=x.extension and p.customer_phone=x.phone and p.started_at=x."startedAt")
       on conflict (call_key,extension) do nothing
       returning extension
     `;
@@ -114,6 +117,15 @@ export async function importCalls(actorId: string, rawRows: unknown, dryRun: boo
   }
   const summary = summarize(current, users);
   return { saved, duplicates: summary.total - saved, beforeStart, ...summary };
+}
+
+/** نبضة برنامج السنترال: تتسجل حتى لو مفيش مكالمات جديدة علشان الشاشة تبين لو وقف. */
+export async function markAgentSeen() {
+  await ensurePbxCallsSchema();
+  await getSql()`
+    insert into crm.pbx_agent_state(id,last_seen_at) values ('office',now())
+    on conflict (id) do update set last_seen_at=excluded.last_seen_at
+  `;
 }
 
 export async function loadCalls(from: string, to: string) {
@@ -159,7 +171,9 @@ export async function loadCalls(from: string, to: string) {
     };
   });
   const [last] = await sql<any[]>`select max(started_at) as last_call, max(imported_at) as last_import from crm.pbx_calls`;
+  const [agentState] = await sql<any[]>`select last_seen_at from crm.pbx_agent_state where id='office'`;
   return {
+    agentSeenAt: agentState?.last_seen_at ? new Date(agentState.last_seen_at).toISOString() : null,
     startDate: PBX_CALLS_START.slice(0, 10), reps, calls,
     missedToCall: new Set(calls.filter((call) => call.direction === "missed" && call.needsCallback).map((call) => call.phone)).size,
     lastCallAt: last?.last_call ? new Date(last.last_call).toISOString() : null,

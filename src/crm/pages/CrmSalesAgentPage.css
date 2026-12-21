@@ -291,3 +291,4 @@
 .sa-upload-preview ul { margin: 0 0 10px; padding-inline-start: 18px; line-height: 1.9; }
 .sa-call-icon { flex: 0 0 auto; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 11px; background: var(--surface-soft); color: var(--brand); }
 .sa-call-icon[data-answered="false"] { background: #fdeceb; color: #9a211b; }
+.sa-agent-ok { font-size: 12px; font-weight: 700; color: var(--muted); }

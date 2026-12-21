@@ -54,3 +54,19 @@ assert.ok(server.includes('PBX_CALLS_START = "2027-01-01T00:00:00+03:00"'));
 assert.ok(server.includes("if (dryRun) return"));
 assert.ok(read("server/crm/sales-agent.ts").includes('body.action === "calls_import"'));
 console.log("ok PBX calls import");
+
+// رد cdrapi (البرنامج التلقائي) لازم يتصنف زي ملف CSV بالظبط.
+const toLeg=(r)=>({session:r[0],uniqueid:r[1],src:r[2],dst:r[3],start:r[4],billsec:r[5],disposition:r[6],action_type:r[7],dstchannel_ext:r[8]});
+const root=[
+ {cdr:"a",main_cdr:toLeg(rows[0]),sub_cdr_1:toLeg(rows[1]),sub_cdr_2:toLeg(rows[2]),sub_cdr_3:toLeg(rows[3]),sub_cdr_4:toLeg(rows[4])},
+ {cdr:"d",legs:[toLeg(rows.find((r)=>r[0]==="d"))]},
+];
+assert.deepEqual(classifyCdr(mod.exports.rowsFromCdrApi(root),["4007","3002"]),[by.a,by.d]);
+assert.deepEqual(mod.exports.rowsFromCdrApi(undefined),[]);
+
+const ingest=read("server/internal/pbx-ingest.ts");
+for(const needle of ["PBX_INGEST_KEY","safeSecretEquals","body.dryRun !== false"]) assert.ok(ingest.includes(needle),needle);
+assert.ok(read("api/index.ts").includes('["internal/pbx-ingest"'));
+const agent=read("tools/pbx-agent/pbx-agent.ps1");
+assert.ok(!/action = '(deleteCDR|applyChanges|update|delete|add)/.test(agent) && !/\bdelete\s*=/.test(agent),"agent is read-only on the PBX");
+console.log("ok PBX automatic pull");
