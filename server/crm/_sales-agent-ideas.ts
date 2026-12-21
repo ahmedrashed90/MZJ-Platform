@@ -211,7 +211,7 @@ export async function collectIdeas(now = new Date(), options: { perRun?: number 
       insert into crm.sales_agent_ideas(lead_id,outcome,ended_at,status,agent_id,branch_code,department_code,wants,car,payment,blocker,trigger_text,rep_move,missed,topics,model,input_tokens,output_tokens,raw_text)
       values (${base.lead_id}::uuid,${base.outcome},${base.ended_at},${card ? "done" : emptyAnswer ? "empty" : "failed"},${base.agent}::uuid,${base.branch},${base.dept},
         ${card?.wants ?? ""},${card?.car ?? ""},${card?.payment ?? "غير محدد"},${card?.blocker ?? ""},${card?.trigger ?? ""},${card?.repMove ?? ""},${card?.missed ?? ""},
-        ${card?.topics ?? []}::text[],${model},${tokens.input},${tokens.output},${card ? "" : `[${stopReason || "?"}] ${mask(rawText)}`.slice(0, 600)})
+        ${card?.topics ?? []}::text[],${model},${tokens.input},${tokens.output},${card ? "" : emptyAnswer ? `[empty] ${lines.join(" ⏎ ")}`.slice(0, 700) : `[${stopReason || "?"}] ${mask(rawText)}`.slice(0, 600)})
       on conflict (lead_id) do update set status=excluded.status, analyzed_at=now(), wants=excluded.wants, car=excluded.car, payment=excluded.payment,
         blocker=excluded.blocker, trigger_text=excluded.trigger_text, rep_move=excluded.rep_move, missed=excluded.missed, topics=excluded.topics, model=excluded.model,
         input_tokens=crm.sales_agent_ideas.input_tokens+excluded.input_tokens, output_tokens=crm.sales_agent_ideas.output_tokens+excluded.output_tokens,
@@ -255,8 +255,8 @@ export async function loadIdeas(now = new Date()) {
       left join core.branches b on b.code=i.branch_code
       where i.status='done' order by i.analyzed_at desc limit 40
     `;
-    const failures = await sql<{ raw_text: string; attempts: number }[]>`
-      select raw_text, attempts from crm.sales_agent_ideas where status='failed' order by analyzed_at desc limit 3
+    const failures = await sql<{ raw_text: string; attempts: number; status: string }[]>`
+      select raw_text, attempts, status from crm.sales_agent_ideas where status in ('failed','empty') and raw_text<>'' order by analyzed_at desc limit 6
     `;
     const pending = await candidatesQuery(sql, since, 5000);
     // الجدولين دول بيتعملوا أول استخدام؛ نتأكد إنهم موجودين قبل القراءة (الخطأ جوه transaction بيبوّظها كلها).
@@ -283,7 +283,7 @@ export async function loadIdeas(now = new Date()) {
       },
     },
     topics: data.topics,
-    failures: data.failures.map((row) => ({ sample: row.raw_text || "(رد فاضي)", attempts: Number(row.attempts || 1) })),
+    failures: data.failures.map((row) => ({ sample: row.raw_text, attempts: Number(row.attempts || 1), kind: row.status === "empty" ? "empty" : "failed" })),
     cards: data.cards.map((row) => ({
       id: row.id, outcome: row.outcome, endedAt: new Date(row.ended_at).toISOString(), customer: row.customer_name || "بدون اسم", agent: row.agent || "—", branch: row.branch || "—",
       wants: row.wants, car: row.car, payment: row.payment, blocker: row.blocker, trigger: row.trigger_text, repMove: row.rep_move, missed: row.missed, topics: row.topics || [],

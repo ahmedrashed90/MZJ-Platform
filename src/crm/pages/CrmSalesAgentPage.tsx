@@ -69,7 +69,7 @@ type IdeasData = {
   enabled: boolean; apiEnabled: boolean; dailyLimit: number; lookbackDays: number; model: string;
   usage: { today: number; total: number; done: number; skipped: number; failed: number; empty: number; monthInputTokens: number; monthOutputTokens: number; pending: number; otherToday: { closureReviews: number; closureLimit: number; questions: number; questionLimit: number } };
   topics: Array<{ topic: string; sold: number; closed: number }>;
-  failures: Array<{ sample: string; attempts: number }>;
+  failures: Array<{ sample: string; attempts: number; kind: "empty" | "failed" }>;
   cards: Array<{ id: string; outcome: "sold" | "closed"; endedAt: string; customer: string; agent: string; branch: string; wants: string; car: string; payment: string; blocker: string; trigger: string; repMove: string; missed: string; topics: string[] }>;
 };
 
@@ -437,8 +437,8 @@ function IdeasTab({ data, admin, running, onRun }: { data: IdeasData; admin: boo
         </dl>
         {admin && data.failures?.length ? (
           <details className="sa-failures">
-            <summary>عينة من ردود Claude اللي ما اتقرتش</summary>
-            {data.failures.map((row, index) => <pre key={index}>{row.sample}</pre>)}
+            <summary>عينات للمراجعة: شات طلع فاضي أو رد ما اتقراش</summary>
+            {data.failures.map((row, index) => <pre key={index}><b>{row.kind === "empty" ? "الشات اللي اتبعت (طلع فاضي):" : "رد Claude اللي ما اتقراش:"}</b>{"\n"}{row.sample}</pre>)}
           </details>
         ) : null}
         {admin ? <div className="sa-actions"><button type="button" onClick={onRun} disabled={running || off}>{running ? "جاري التحليل..." : "حلل 5 عملاء دلوقتي"}</button></div> : null}
@@ -462,11 +462,11 @@ function IdeasTab({ data, admin, running, onRun }: { data: IdeasData; admin: boo
             {data.cards.map((card) => (
               <article className="sa-weekly" key={card.id}>
                 <header><Avatar name={card.customer} /><div><h3>{card.customer}</h3><span>{card.agent} · {card.branch} · {card.outcome === "sold" ? "اشترى" : "اتقفل"}</span></div></header>
-                <div className="sa-notes"><h4>عايز إيه</h4><ul><li>{card.wants}{card.car ? ` (${card.car})` : ""}{card.payment !== "غير محدد" ? ` · ${card.payment}` : ""}</li></ul></div>
-                {card.blocker ? <div className="sa-notes" data-kind="focus"><h4>اللي وقفه</h4><ul><li>{card.blocker}</li></ul></div> : null}
-                {card.trigger ? <div className="sa-notes" data-kind="good"><h4>اللي دفعه</h4><ul><li>{card.trigger}</li></ul></div> : null}
-                {card.repMove ? <div className="sa-notes"><h4>المندوب عمل إيه</h4><ul><li>{card.repMove}</li></ul></div> : null}
-                {card.missed ? <div className="sa-notes" data-kind="focus"><h4>كان ممكن</h4><ul><li>{card.missed}</li></ul></div> : null}
+                <div className="sa-notes sa-idea" data-k="wants"><h4>عايز إيه</h4><ul><li>{card.wants}{card.car ? ` (${card.car})` : ""}{card.payment !== "غير محدد" ? ` · ${card.payment}` : ""}</li></ul></div>
+                {card.blocker ? <div className="sa-notes sa-idea" data-k="blocker"><h4>اللي وقفه</h4><ul><li>{card.blocker}</li></ul></div> : null}
+                {card.trigger ? <div className="sa-notes sa-idea" data-k="trigger"><h4>اللي دفعه</h4><ul><li>{card.trigger}</li></ul></div> : null}
+                {card.repMove ? <div className="sa-notes sa-idea" data-k="rep"><h4>المندوب عمل إيه</h4><ul><li>{card.repMove}</li></ul></div> : null}
+                {card.missed ? <div className="sa-notes sa-idea" data-k="missed"><h4>كان ممكن</h4><ul><li>{card.missed}</li></ul></div> : null}
                 {card.topics.length ? <p className="sa-quiet">{card.topics.join(" · ")}</p> : null}
               </article>
             ))}
