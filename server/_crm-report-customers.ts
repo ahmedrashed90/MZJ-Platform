@@ -62,6 +62,9 @@ export function reportColumnOf(customer: any, notContactedStatuses: Set<string>)
 }
 
 export const QUALIFIED_GROUP_FILTER = "__qualified__";
+/** The «إجمالي العملاء» status option is the new-customer status: «عميل جديد» (a blank status is shown as that too). */
+export const TOTAL_CUSTOMERS_FILTER = "إجمالي العملاء";
+export const NEW_CUSTOMER_STATUS = "عميل جديد";
 
 /**
  * The customer list behind one report row, built from the same customers and
@@ -111,6 +114,7 @@ export function buildReportCustomerRows(input: {
     : input.rowCustomers.map(describe);
 
   if (input.status === QUALIFIED_GROUP_FILTER) rows = rows.filter((row) => reportColumnOf(row, input.notContactedStatuses) === "qualified");
+  else if (input.status === TOTAL_CUSTOMERS_FILTER) rows = rows.filter((row) => !row.bought && (!String(row.status_label || "").trim() || String(row.status_label).trim() === NEW_CUSTOMER_STATUS));
   else if (input.status && !soldView) rows = rows.filter((row) => !row.bought && row.status_label === input.status);
 
   const term = input.search.trim().toLowerCase();

@@ -10005,3 +10005,51 @@ button.operations-tajyeer-badge.editable:focus-visible { outline: 2px solid #7a3
 }
 .legal-en{direction:ltr;text-align:left;color:#6f5a51}
 .crm-contact-stats-lazy{display:flex;justify-content:flex-end;margin-bottom:8px}
+
+/* ===== CRM customer conversation workspace — professional layout (desktop) ===== */
+@media (min-width: 1051px) {
+  .crm-customer-workspace { background: #efe7de; }
+  .crm-customer-workspace-head { min-height: 76px; padding: 0 28px; background: #fff; border-bottom: 1px solid #e2d5c6; gap: 16px; }
+  .crm-customer-workspace-head .crm-customer-title { gap: 14px; }
+  .crm-customer-workspace-head .crm-customer-avatar { width: 46px; height: 46px; background: #4a211c; color: #f3e8dc; }
+  .crm-customer-workspace-head .crm-customer-title > div > span { display: block; font-size: 11px; color: #8a5a4d; }
+  .crm-customer-workspace-head .crm-customer-title h2 { margin: 1px 0 3px; font-size: 21px; color: #4a211c; line-height: 1.2; }
+  .crm-customer-workspace-head .crm-customer-title p { font-size: 14px; color: #6b5750; }
+  .crm-customer-workspace-head .crm-customer-head-meta > span { padding: 7px 12px; border: 0; background: #f6efe7; color: #6b5750; font-size: 13px; border-radius: 8px; }
+  .crm-customer-workspace-head .crm-customer-head-meta b { color: #241512; }
+
+  .crm-customer-workspace-grid { grid-template-columns: minmax(0,1fr) 470px; gap: 20px; padding: 20px 28px 24px; min-height: 0; }
+  .crm-customer-conversation { min-height: 0; background: #fff; border: 1px solid #e2d5c6; border-radius: 18px; overflow: hidden; }
+  .crm-customer-conversation > header { padding: 14px 22px; border-bottom: 1px solid #efe3d6; }
+  .crm-customer-conversation > header span { font-size: 12px; color: #8a5a4d; }
+  .crm-customer-conversation > header strong { margin-top: 2px; font-size: 18px; color: #4a211c; }
+  .crm-customer-conversation > header small { font-size: 12px; }
+  .crm-customer-conversation .crm-messages-list { padding: 24px 28px; gap: 18px; background: #f8f3ec; }
+  .crm-customer-conversation .crm-message { max-width: 70%; padding: 13px 18px; box-shadow: none; }
+  .crm-customer-conversation .crm-message.in { border-radius: 18px 18px 18px 4px; border: 1px solid #e7d9c9; }
+  .crm-customer-conversation .crm-message.out { border-radius: 18px 18px 4px 18px; background: #4a211c; box-shadow: 0 3px 10px rgba(74,33,28,.2); }
+  .crm-customer-conversation .crm-message p { font-size: 16px; line-height: 1.7; }
+  .crm-customer-conversation .crm-message small { font-size: 11px; margin-top: 8px; }
+  .crm-customer-conversation .crm-message-composer-shell { padding: 0; border-top: 1px solid #efe3d6; }
+  .crm-customer-conversation .crm-message-composer { padding: 14px 22px 18px; gap: 10px; }
+  .crm-customer-conversation .crm-message-route-note { font-size: 12px; color: #6b5750; }
+  .crm-customer-conversation .crm-message-composer textarea { min-height: 88px; font-size: 15px; border: 1.5px solid #d9c7b5; border-radius: 14px; background: #fffdfa; }
+  .crm-customer-conversation .crm-message-composer button { min-height: 46px; border-radius: 12px; font-size: 16px; font-weight: 700; background: #4a211c; }
+  .crm-customer-conversation .crm-attachment-button { min-height: 46px; border-radius: 12px; font-size: 15px; }
+
+  .crm-customer-details-panel { min-height: 0; padding: 0; border: 0; background: transparent; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+  .crm-customer-details-title { margin: 0; padding: 14px 18px; border: 0; border-radius: 18px; background: #4a211c; color: #fff; }
+  .crm-customer-details-heading > div > span { color: #e8d3c6; font-size: 12px; }
+  .crm-customer-details-title h3 { color: #fff; font-size: 20px; }
+  .crm-customer-department-pill { background: #f3e8dc; color: #4a211c; border: 0; font-size: 13px; padding: 0 16px; }
+  .crm-customer-details-summary { margin: 0; padding: 12px 14px; border: 1px solid #e2d5c6; border-radius: 18px; box-shadow: none; }
+  .crm-customer-summary-main small { font-size: 11px; }
+  .crm-customer-summary-main strong { font-size: 15px; }
+  .crm-customer-summary-meta > span { font-size: 14px; background: #f6efe7; border: 0; }
+  .crm-customer-summary-meta b { font-size: 11px; }
+  .crm-customer-details-form-shell { padding: 18px; border: 1px solid #e2d5c6; border-radius: 18px; }
+  .crm-customer-details-panel .crm-form-grid { gap: 12px 14px; }
+  .crm-customer-details-panel .crm-form-grid label > span { font-size: 12px; font-weight: 500; color: #6b5750; }
+  .crm-customer-details-panel .crm-form-grid input,.crm-customer-details-panel .crm-form-grid select { min-height: 38px; font-size: 15px; border-radius: 10px; border: 1px solid #d9c7b5; background: #fffdfa; }
+  .crm-customer-details-panel .crm-form-grid input[readonly] { background: #f6efe7; color: #6b5750; }
+}

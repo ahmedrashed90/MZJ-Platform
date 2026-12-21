@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+const code = ts.transpileModule(readFileSync('server/_crm-report-customers.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+vm.runInNewContext(`(function(exports,module){${code}\n})`, { Date, Set, Map })(module.exports, module);
+const { buildReportCustomerRows } = module.exports;
+const lead = (id, status, bought = false) => ({ id, status_label: status, bought, registered_at: '2026-12-01T09:00:00+03:00', customer_name: id });
+const customers = [lead('n1', 'عميل جديد'), lead('n2', ''), lead('q', 'مؤهل'), lead('w', 'مؤجل'), lead('b', 'تم البيع', true)];
+const build = (status) => buildReportCustomerRows({ rowCustomers: customers, rowSales: [], customers, notContactedStatuses: new Set(['عميل جديد']), status, search: '', page: 1, pageSize: 50 });
+assert.equal(build('').total, 5, 'no filter lists every customer');
+assert.equal(build('إجمالي العملاء').rows.map((r) => r.id).sort().join(), 'n1,n2', '«إجمالي العملاء» filter = status «عميل جديد»');
+assert.equal(build('مؤهل').total, 1, 'other statuses still match exactly');
+console.log('PASS: إجمالي العملاء filter is the new-customer status');

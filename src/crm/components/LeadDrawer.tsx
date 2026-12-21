@@ -862,7 +862,8 @@ export function LeadDrawer({ lead, meta, onClose, onSaved, onRead, mode = "works
     const draftText = messageText;
     const draftTemplate = selectedTemplate;
     const draftFile = pendingFile;
-    const tempId = `temp-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const startedAt = Date.now();
+    const tempId = `temp-${startedAt}-${Math.random().toString(16).slice(2)}`;
     const tempMessage: CrmMessage = {
       id: tempId,
       direction: "out",
@@ -897,11 +898,26 @@ export function LeadDrawer({ lead, meta, onClose, onSaved, onRead, mode = "works
       window.setTimeout(() => void loadConversation(activeForm.id, conversationId, true), 1200);
       window.setTimeout(() => void loadConversation(activeForm.id, conversationId, true), 3500);
     } catch (error) {
-      setMessages((current) => current.filter((message) => message.id !== tempId));
-      setMessageText((current) => current.trim() ? current : draftText);
-      setSelectedTemplate((current) => current || draftTemplate);
-      setPendingFile((current) => current || draftFile);
-      setNotice(error instanceof Error ? error.message : "فشل إرسال الرسالة");
+      const reason = error instanceof Error ? error.message : "فشل إرسال الرسالة";
+      // The server stores the message before the provider answers, and the provider may deliver it even when the
+      // request itself fails (timeout, gateway error). Read the real conversation before deciding what to show.
+      let storedOnServer = false;
+      try {
+        const fresh = await crmFetch<{ ok: boolean; messages: CrmMessage[] }>(`/api/crm/conversations?conversationId=${encodeURIComponent(conversationId)}&limit=300`);
+        const list = fresh.messages || [];
+        storedOnServer = list.some((message) => isOutboundMessage(message)
+          && new Date(message.created_at).getTime() >= startedAt - 5000
+          && (draftText.trim() ? String(message.body || "").trim() === draftText.trim() : Boolean(message.attachment_type || message.file_name)));
+        setMessages(list);
+      } catch {
+        setMessages((current) => current.filter((message) => message.id !== tempId));
+      }
+      if (!storedOnServer) {
+        setMessageText((current) => current.trim() ? current : draftText);
+        setSelectedTemplate((current) => current || draftTemplate);
+        setPendingFile((current) => current || draftFile);
+      }
+      setNotice(storedOnServer ? `${reason} — الرسالة محفوظة في المحادثة وتظهر بحالتها الفعلية` : reason);
     } finally {
       setSending(false);
     }
