@@ -70,6 +70,7 @@ type IdeasData = {
   usage: { today: number; total: number; done: number; skipped: number; failed: number; empty: number; monthInputTokens: number; monthOutputTokens: number; pending: number; otherToday: { closureReviews: number; closureLimit: number; questions: number; questionLimit: number } };
   topics: Array<{ topic: string; sold: number; closed: number }>;
   failures: Array<{ sample: string; attempts: number; kind: "empty" | "failed" }>;
+  patterns: { latest: null | { id: string; createdAt: string; cardCount: number; summary: { headline: string; patterns: Array<{ title: string; evidence: string; repTip: string; marketingIdea: string }>; soldVsClosed: string } }; usedToday: number; dailyLimit: number; minCards: number };
   cards: Array<{ id: string; outcome: "sold" | "closed"; endedAt: string; customer: string; agent: string; branch: string; wants: string; car: string; payment: string; blocker: string; trigger: string; repMove: string; missed: string; topics: string[] }>;
 };
 
@@ -409,15 +410,24 @@ function ManagersTab({ data }: { data: ManagersData }) {
 
 const number = (value: number) => value.toLocaleString("ar-EG");
 
-function IdeasTab({ data, admin, running, onRun }: { data: IdeasData; admin: boolean; running: boolean; onRun: () => void }) {
+function IdeasTab({ data, admin, running, onRun, onPatterns }: { data: IdeasData; admin: boolean; running: boolean; onRun: () => void; onPatterns: () => void }) {
+  const [topic, setTopic] = useState("");
+  const [branch, setBranch] = useState("");
+  const [agent, setAgent] = useState("");
+  const [outcome, setOutcome] = useState<"" | "sold" | "closed">("");
   const u = data.usage;
   const off = !data.apiEnabled || !data.enabled;
   const widest = Math.max(1, ...data.topics.map((row) => row.sold + row.closed));
+  const branches = [...new Set(data.cards.map((card) => card.branch))].sort();
+  const agents = [...new Set(data.cards.map((card) => card.agent))].sort();
+  const shown = data.cards.filter((card) => (!topic || card.topics.includes(topic)) && (!branch || card.branch === branch) && (!agent || card.agent === agent) && (!outcome || card.outcome === outcome));
+  const filtered = Boolean(topic || branch || agent || outcome);
+  const pat = data.patterns;
   return (
     <>
       {off ? (
         <div className="sa-callout">
-          <span>{!data.apiEnabled ? "تحليل Claude مقفول، فمفيش أفكار بتتجمع. شغله من الإعدادات." : "جمع أفكار العملاء مقفول. شغله من الإعدادات وهيبدأ يحلل العملاء اللي اتباعوا واتقفلوا."}</span>
+          <span>{!data.apiEnabled ? "تحليل Claude مقفول، فمفيش أفكار بتتجمع. شغله من الإعدادات." : "جمع تفكير العملاء مقفول. شغله من الإعدادات وهيبدأ يحلل العملاء اللي اتباعوا واتقفلوا."}</span>
         </div>
       ) : null}
       <div className="sa-stats sa-stats-compact">
@@ -443,23 +453,59 @@ function IdeasTab({ data, admin, running, onRun }: { data: IdeasData; admin: boo
           {data.failures.map((row, index) => <pre key={index}><b>{row.kind === "empty" ? "الشات اللي اتبعت (طلع فاضي):" : "رد Claude اللي ما اتقراش:"}</b>{"\n"}{row.sample}</pre>)}
         </details>
       ) : null}
-      <Panel title="أكتر المواضيع اللي بتظهر" sub="كام عميل اشترى وكام اتقفل وكان الموضوع ده في كلامه" count={data.topics.length}>
+      <Panel title="ملخص الأنماط" sub="المدير بيقرا البطاقات ويطلعلك الأنماط المتكررة واقتراحات للمندوب وللتسويق" count={pat.latest?.summary.patterns.length}>
+        <div className="sa-patterns">
+          {admin ? (
+            <div className="sa-run">
+              <button type="button" onClick={onPatterns} disabled={running || !data.apiEnabled || data.usage.done < pat.minCards || pat.usedToday >= pat.dailyLimit}>{running ? "جاري التلخيص..." : "لخّص الأنماط دلوقتي"}</button>
+              <small>{data.usage.done < pat.minCards ? `محتاج ${pat.minCards} بطاقة على الأقل (عندك ${data.usage.done})` : `النهارده ${pat.usedToday} من ${pat.dailyLimit} · بيقرا آخر 150 بطاقة`}</small>
+            </div>
+          ) : null}
+          {pat.latest ? (
+            <>
+              <p className="sa-pattern-head"><b>{pat.latest.summary.headline}</b><small>من {pat.latest.cardCount} بطاقة · {new Date(pat.latest.createdAt).toLocaleString("ar-SA-u-nu-latn", { dateStyle: "medium", timeStyle: "short" })}</small></p>
+              <div className="sa-pattern-grid">
+                {pat.latest.summary.patterns.map((row, index) => (
+                  <article key={index} className="sa-pattern">
+                    <h3><i>{index + 1}</i>{row.title}</h3>
+                    {row.evidence ? <p data-k="evidence">{row.evidence}</p> : null}
+                    {row.repTip ? <p data-k="rep"><b>للمندوب</b>{row.repTip}</p> : null}
+                    {row.marketingIdea ? <p data-k="marketing"><b>للتسويق</b>{row.marketingIdea}</p> : null}
+                  </article>
+                ))}
+              </div>
+              {pat.latest.summary.soldVsClosed ? <p className="sa-pattern-vs"><b>اشتروا مقابل اتقفلوا</b>{pat.latest.summary.soldVsClosed}</p> : null}
+            </>
+          ) : <Empty text="لسه مفيش ملخص. دوس «لخّص الأنماط» لما يتجمع عدد كافي من البطاقات" />}
+        </div>
+      </Panel>
+      <Panel title="أكتر المواضيع اللي بتظهر" sub="دوس على موضوع علشان تشوف عملاءه تحت" count={data.topics.length}>
         {data.topics.length ? (
-          <ul className="sa-topics">
+          <div className="sa-topic-chips">
             {data.topics.map((row) => (
-              <li key={row.topic}>
+              <button type="button" key={row.topic} className="sa-topic-chip" data-on={topic === row.topic ? "1" : undefined} onClick={() => setTopic(topic === row.topic ? "" : row.topic)}>
                 <b>{row.topic}</b>
+                <strong>{row.sold + row.closed}</strong>
                 <span className="sa-topic-bar" aria-hidden="true"><i data-kind="sold" style={{ width: `${(row.sold / widest) * 100}%` }} /><i data-kind="closed" style={{ width: `${(row.closed / widest) * 100}%` }} /></span>
                 <small>{row.sold} اشتروا · {row.closed} اتقفلوا</small>
-              </li>
+              </button>
             ))}
-          </ul>
+          </div>
         ) : <Empty text="لسه مفيش بطاقات كفاية" />}
       </Panel>
-      <Panel title="آخر البطاقات" sub="طريقة تفكير كل عميل، بدون أرقام تليفونات" count={data.cards.length}>
-        {data.cards.length ? (
+      <Panel title="آخر البطاقات" sub="طريقة تفكير كل عميل، بدون أرقام تليفونات" count={shown.length}>
+        <div className="sa-filters">
+          <select value={branch} onChange={(event) => setBranch(event.target.value)} aria-label="الفرع"><option value="">كل الفروع</option>{branches.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+          <select value={agent} onChange={(event) => setAgent(event.target.value)} aria-label="المندوب"><option value="">كل المناديب</option>{agents.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+          <div className="sa-seg" role="group" aria-label="النتيجة">
+            {([["", "الكل"], ["sold", "اشتروا"], ["closed", "اتقفلوا"]] as const).map(([value, label]) => <button type="button" key={value} data-on={outcome === value ? "1" : undefined} onClick={() => setOutcome(value)}>{label}</button>)}
+          </div>
+          {topic ? <span className="sa-filter-tag">الموضوع: {topic}</span> : null}
+          {filtered ? <button type="button" className="sa-filter-clear" onClick={() => { setTopic(""); setBranch(""); setAgent(""); setOutcome(""); }}>مسح الفلاتر</button> : null}
+        </div>
+        {shown.length ? (
           <div className="sa-kanban">
-            {data.cards.map((card) => (
+            {shown.map((card) => (
               <article className="sa-weekly" key={card.id}>
                 <header><Avatar name={card.customer} /><div><h3>{card.customer}</h3><span>{card.agent} · {card.branch} · {card.outcome === "sold" ? "اشترى" : "اتقفل"}</span></div></header>
                 <div className="sa-notes sa-idea" data-k="wants"><h4>عايز إيه</h4><ul><li>{card.wants}{card.car ? ` (${card.car})` : ""}{card.payment !== "غير محدد" ? ` · ${card.payment}` : ""}</li></ul></div>
@@ -467,11 +513,11 @@ function IdeasTab({ data, admin, running, onRun }: { data: IdeasData; admin: boo
                 {card.trigger ? <div className="sa-notes sa-idea" data-k="trigger"><h4>اللي دفعه</h4><ul><li>{card.trigger}</li></ul></div> : null}
                 {card.repMove ? <div className="sa-notes sa-idea" data-k="rep"><h4>المندوب عمل إيه</h4><ul><li>{card.repMove}</li></ul></div> : null}
                 {card.missed ? <div className="sa-notes sa-idea" data-k="missed"><h4>كان ممكن</h4><ul><li>{card.missed}</li></ul></div> : null}
-                {card.topics.length ? <p className="sa-quiet">{card.topics.join(" · ")}</p> : null}
+                {card.topics.length ? <div className="sa-idea-topics"><span>المواضيع</span>{card.topics.map((name) => <button type="button" key={name} data-on={topic === name ? "1" : undefined} onClick={() => setTopic(topic === name ? "" : name)}>{name}</button>)}</div> : null}
               </article>
             ))}
           </div>
-        ) : <Empty text="لسه مفيش بطاقات" />}
+        ) : <Empty text={filtered ? "مفيش بطاقات بالفلاتر دي" : "لسه مفيش بطاقات"} />}
       </Panel>
     </>
   );
@@ -724,8 +770,8 @@ function SettingsTab({ settings, staff, saving, onSave }: { settings: Settings; 
           {toggle("التنبيهات", settings.alertsEnabled, () => onSave({ alertsEnabled: !settings.alertsEnabled }))}
         </div>
         <div className="sa-setting">
-          <div><b>جمع أفكار العملاء: {settings.ideasEnabled ? "شغال" : "مقفول"}</b><span>بيحلل كل عميل اتباع أو اتقفل مرة واحدة بس، ويطلع بطاقة عن اللي كان عايزه واللي وقفه. محتاج «تحليل Claude» شغال، وله تكلفة في حدود اللي تحدده تحت.</span></div>
-          {toggle("جمع أفكار العملاء", settings.ideasEnabled, () => onSave({ ideasEnabled: !settings.ideasEnabled }))}
+          <div><b>جمع تفكير العملاء: {settings.ideasEnabled ? "شغال" : "مقفول"}</b><span>بيحلل كل عميل اتباع أو اتقفل مرة واحدة بس، ويطلع بطاقة عن اللي كان عايزه واللي وقفه. محتاج «تحليل Claude» شغال، وله تكلفة في حدود اللي تحدده تحت.</span></div>
+          {toggle("جمع تفكير العملاء", settings.ideasEnabled, () => onSave({ ideasEnabled: !settings.ideasEnabled }))}
         </div>
         <div className="sa-setting">
           <div><b>الحد اليومي للأفكار</b><span>أقصى عدد عملاء بيتحللوا في اليوم (من 0 إلى 200). لو وصل له بيقف لحد بكرة.</span></div>
@@ -765,7 +811,7 @@ export function CrmSalesAgentPage() {
     { key: "closures", label: "تقرير الإقفالات", icon: ClipboardText, show: canClosures },
     { key: "weekly", label: "التقرير الأسبوعي", icon: CalendarBlank, show: hasPermission(user, "crm.sales_agent.reps") },
     { key: "daily", label: "التقرير اليومي", icon: Notebook, show: admin },
-    { key: "ideas", label: "أفكار العملاء", icon: Lightbulb, show: admin },
+    { key: "ideas", label: "تفكير العملاء", icon: Lightbulb, show: admin },
     { key: "reps", label: "المناديب", icon: UserFocus, show: hasPermission(user, "crm.sales_agent.reps") },
     { key: "managers", label: "المديرين", icon: UsersThree, show: hasPermission(user, "crm.sales_agent.managers") },
     { key: "sales", label: "تحليل المبيعات", icon: ChartLineUp, show: hasPermission(user, "crm.sales_agent.sales") },
@@ -817,6 +863,18 @@ export function CrmSalesAgentPage() {
       setData((previous) => ({ tab: "settings", value: { ...(previous?.tab === "settings" ? previous.value : {}), settings: result.settings } }));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "تعذر حفظ الإعداد");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runPatterns() {
+    setBusy(true); setError("");
+    try {
+      const value = await crmFetch<IdeasData>("/api/crm/sales-agent", { method: "POST", body: JSON.stringify({ action: "patterns" }) });
+      setData({ tab: "ideas", value });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "تعذر تلخيص الأنماط");
     } finally {
       setBusy(false);
     }
@@ -902,7 +960,7 @@ export function CrmSalesAgentPage() {
         : tab === "live" ? <LiveTab data={current as LiveData} onOpenClosures={canClosures ? () => setTab("closures") : null} />
         : tab === "closures" ? <ClosuresTab data={current as ClosuresData} admin={admin} running={busy} onRun={() => void runReview()} onDecide={decide} />
         : tab === "weekly" ? <WeeklyTab data={current as WeeklyData} onWeek={setWeek} />
-        : tab === "ideas" ? <IdeasTab data={current as IdeasData} admin={admin} running={busy} onRun={() => void runIdeas()} />
+        : tab === "ideas" ? <IdeasTab data={current as IdeasData} admin={admin} running={busy} onRun={() => void runIdeas()} onPatterns={() => void runPatterns()} />
         : tab === "daily" ? <DailyTab data={current as DailyData} onDay={setDay} />
         : tab === "ask" ? <AskTab data={current as AskData} sending={busy} onAsk={ask} />
         : tab === "reps" ? <RepsTab data={current as RepsData} />

@@ -10,7 +10,7 @@ import { describeSchedule, loadWorkCalendars } from "./_sales-agent-hours.js";
 import { readSalesAgentSettings, saveSalesAgentSettings } from "./_sales-agent-settings.js";
 import { loadWeekly } from "./_sales-agent-weekly.js";
 import { loadDaily } from "./_sales-agent-daily.js";
-import { collectIdeas, loadIdeas } from "./_sales-agent-ideas.js";
+import { collectIdeas, loadIdeas, synthesizePatterns, PatternsError } from "./_sales-agent-ideas.js";
 import { parseFeedback, saveFeedback } from "./_sales-agent-feedback.js";
 import { AskError, askSalesAgent, loadQuestions } from "./_sales-agent-ask.js";
 
@@ -53,7 +53,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       return response.status(200).json({ ok: true, ...(await loadQuestions(user.id)) });
     }
     if (tab === "ideas") {
-      if (!admin) return response.status(403).json({ ok: false, error: "أفكار العملاء لمدير النظام فقط" });
+      if (!admin) return response.status(403).json({ ok: false, error: "تفكير العملاء لمدير النظام فقط" });
       return response.status(200).json({ ok: true, ...(await loadIdeas()) });
     }
     if (tab === "daily") {
@@ -90,6 +90,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
         if (error instanceof AskError) return response.status(error.status).json({ ok: false, error: error.message });
         throw error;
       }
+    }
+    if (body.action === "patterns") {
+      try {
+        await synthesizePatterns(user.id);
+      } catch (error) {
+        if (error instanceof PatternsError) return response.status(error.status).json({ ok: false, error: error.message });
+        throw error;
+      }
+      return response.status(200).json({ ok: true, ...(await loadIdeas()) });
     }
     if (body.action === "ideas") {
       const run = await collectIdeas(new Date(), { perRun: 5 });

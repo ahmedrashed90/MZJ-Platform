@@ -79,16 +79,21 @@ assert.match(handler, /tab === "daily"\) \{\s*if \(!admin\)/);
 assert.match(read('server/crm/_sales-agent-alerts.ts'), /sales_agent_daily_report[\s\S]*ADMIN_ONLY_AUDIENCE|ADMIN_ONLY_AUDIENCE[\s\S]*sales_agent_daily_report/);
 assert.match(read('src/crm/pages/CrmSalesAgentPage.tsx'), /key: "daily", label: "التقرير اليومي", icon: Notebook, show: admin/);
 
-// أفكار العملاء: لمدير النظام فقط، جدولها الخاص فقط، مفتاحها مغلق افتراضياً، ويعتمد على تشغيل الـAPI.
+// تفكير العملاء: لمدير النظام فقط، جدولها الخاص فقط، مفتاحها مغلق افتراضياً، ويعتمد على تشغيل الـAPI.
 const ideas = read('server/crm/_sales-agent-ideas.ts');
-for (const table of ideas.matchAll(/(?:insert into|delete from|update)\s+((?:crm|core)\.\w+)/g)) assert.equal(table[1], 'crm.sales_agent_ideas');
+for (const table of ideas.matchAll(/(?:insert into|delete from|update)\s+((?:crm|core)\.\w+)/g)) assert.ok(['crm.sales_agent_ideas', 'crm.sales_agent_idea_patterns'].includes(table[1]), table[1]);
 assert.match(ideas, /isSalesAgentApiEnabled|apiEnabled/);
 assert.match(ideas, /ideasEnabled/);
 assert.match(ideas, /on conflict \(lead_id\) do update[\s\S]*where crm\.sales_agent_ideas\.status='failed' and crm\.sales_agent_ideas\.attempts<2/);
 assert.match(ideas, /raw_text/);
+assert.match(ideas, /create table if not exists crm\.sales_agent_idea_patterns/);
+assert.match(ideas, /PATTERN_DAILY_LIMIT/);
+assert.match(handler, /body\.action === "patterns"/);
+assert.match(read('src/crm/pages/CrmSalesAgentPage.tsx'), /sa-topic-chip/);
+assert.match(read('src/crm/pages/CrmSalesAgentPage.tsx'), /لخّص الأنماط دلوقتي/);
 assert.match(handler, /tab === "ideas"\) \{\s*if \(!admin\)/);
 assert.match(read('server/internal/sales-agent-alerts-tick.ts'), /collectIdeas/);
 assert.match(read('server/crm/_sales-agent-settings.ts'), /ideas_enabled boolean[^,]*default false/i);
-assert.match(read('src/crm/pages/CrmSalesAgentPage.tsx'), /key: "ideas", label: "أفكار العملاء", icon: Lightbulb, show: admin/);
+assert.match(read('src/crm/pages/CrmSalesAgentPage.tsx'), /key: "ideas", label: "تفكير العملاء", icon: Lightbulb, show: admin/);
 
 console.log('crm sales agent: ok');
