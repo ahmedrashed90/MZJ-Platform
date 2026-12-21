@@ -226,6 +226,17 @@ export default async function handler(request: VercelRequest, response: VercelRe
         from crm.messages m left join core.users u on u.id=m.sent_by
         left join crm.media_assets a on a.message_id=m.id
         where m.conversation_id=${conversationId}::uuid
+          or (
+            -- Messages the team sent through this channel while the customer only had a non-messaging conversation
+            -- (e.g. the website-form one) belong to the same chat once the customer replies and a channel conversation exists.
+            ${conversation.lead_id ? sql`true` : sql`false`}
+            and m.direction='out'
+            and m.metadata->>'deliveryRoute'=${clean(conversation.channel_code)}
+            and m.conversation_id in (
+              select sc.id from crm.conversations sc
+              where sc.lead_id=${conversation.lead_id || null}::uuid and sc.id<>${conversationId}::uuid and sc.channel_code<>${clean(conversation.channel_code)}
+            )
+          )
         order by m.created_at asc limit ${limit}
       `;
       if (conversation.lead_id) await markCrmLeadRead(sql, conversation.lead_id);
