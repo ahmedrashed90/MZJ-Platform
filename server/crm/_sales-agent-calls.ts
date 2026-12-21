@@ -119,11 +119,11 @@ export async function importCalls(actorId: string | null, rawRows: unknown, dryR
   return { saved, duplicates: summary.total - saved, beforeStart, ...summary };
 }
 
-/** نبضة برنامج السنترال: تتسجل حتى لو مفيش مكالمات جديدة علشان الشاشة تبين لو وقف. */
-export async function markAgentSeen() {
+/** نبضة السحب التلقائي (office = برنامج المكتب، email = سجل بالإيميل): تتسجل حتى لو مفيش مكالمات جديدة علشان الشاشة تبين لو وقف. */
+export async function markAgentSeen(source: "office" | "email") {
   await ensurePbxCallsSchema();
   await getSql()`
-    insert into crm.pbx_agent_state(id,last_seen_at) values ('office',now())
+    insert into crm.pbx_agent_state(id,last_seen_at) values (${source},now())
     on conflict (id) do update set last_seen_at=excluded.last_seen_at
   `;
 }
@@ -171,9 +171,10 @@ export async function loadCalls(from: string, to: string) {
     };
   });
   const [last] = await sql<any[]>`select max(started_at) as last_call, max(imported_at) as last_import from crm.pbx_calls`;
-  const [agentState] = await sql<any[]>`select last_seen_at from crm.pbx_agent_state where id='office'`;
+  const [agentState] = await sql<any[]>`select id,last_seen_at from crm.pbx_agent_state order by last_seen_at desc limit 1`;
   return {
     agentSeenAt: agentState?.last_seen_at ? new Date(agentState.last_seen_at).toISOString() : null,
+    agentSource: agentState?.id === "email" ? "email" : "office",
     startDate: PBX_CALLS_START.slice(0, 10), reps, calls,
     missedToCall: new Set(calls.filter((call) => call.direction === "missed" && call.needsCallback).map((call) => call.phone)).size,
     lastCallAt: last?.last_call ? new Date(last.last_call).toISOString() : null,

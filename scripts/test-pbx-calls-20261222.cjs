@@ -70,3 +70,8 @@ assert.ok(read("api/index.ts").includes('["internal/pbx-ingest"'));
 const agent=read("tools/pbx-agent/pbx-agent.ps1");
 assert.ok(!/action = '(deleteCDR|applyChanges|update|delete|add)/.test(agent) && !/\bdelete\s*=/.test(agent),"agent is read-only on the PBX");
 console.log("ok PBX automatic pull");
+for(const needle of ["readCdrCsv","batchCdrRows","fromEmail"]) assert.ok(ingest.includes(needle),needle);
+const gs=read("tools/pbx-email/Code.gs");
+new Function(gs);
+assert.ok(gs.includes("if (!SENDER) throw"),"only mail from the PBX is accepted");
+console.log("ok PBX emailed CDR");
