@@ -215,3 +215,6 @@
 .sa-topic-bar i[data-kind="closed"] { background: #c4893b; }
 .sa-number { width: 84px; height: 36px; border: 1px solid var(--line); border-radius: 10px; text-align: center; font: inherit; background: #fff; }
 @media (max-width: 720px) { .sa-topics li { grid-template-columns: 1fr; } }
+
+.sa-failures { margin: 12px 16px 0; font-size: 12px; }
+.sa-failures pre { white-space: pre-wrap; word-break: break-word; direction: rtl; background: #fdf8f5; border-radius: 8px; padding: 8px 10px; margin: 6px 0 0; }

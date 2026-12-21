@@ -54,6 +54,8 @@ export function ensureIdeas() {
           output_tokens integer not null default 0
         )
       `;
+      await sql`alter table crm.sales_agent_ideas add column if not exists raw_text text not null default ''`;
+      await sql`alter table crm.sales_agent_ideas add column if not exists attempts integer not null default 1`;
       await sql`create index if not exists sales_agent_ideas_analyzed_idx on crm.sales_agent_ideas(analyzed_at desc)`;
     })().catch((error) => { schemaPromise = null; throw error; });
   }
@@ -68,9 +70,11 @@ const field = (value: unknown, max = 220) => mask(String(value ?? "").replace(/\
 
 export function parseIdea(text: string): IdeaCard | null {
   try {
-    const value = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+    const clean = text.replace(/```(?:json)?/gi, "");
+    const value = JSON.parse(clean.slice(clean.indexOf("{"), clean.lastIndexOf("}") + 1));
     const wants = field(value.wants);
-    if (!wants) return null;
+    // نقبل البطاقة لو فيها أي معلومة مفيدة؛ «wants» الفاضي معناه إن الشات ما وضّحش، مش إن الرد باظ.
+    if (!wants && !["blocker", "trigger", "rep_move", "missed"].some((key) => field(value[key]))) return null;
     const payment = ["كاش", "قسط"].includes(String(value.payment)) ? (String(value.payment) as "كاش" | "قسط") : "غير محدد";
     const raw: unknown[] = Array.isArray(value.topics) ? value.topics : [];
     const topics = [...new Set(raw.map((item) => String(item)))]
@@ -100,7 +104,7 @@ const candidatesQuery = (sql: Sql, since: Date, take: number) => sql<Candidate[]
   )
   select p.lead_id::text, p.outcome, p.ended_at, l.assigned_to::text, l.branch_code, l.department_code, l.notes
   from pick p join crm.leads l on l.id=p.lead_id and coalesce(l.is_deleted,false)=false
-  where not exists (select 1 from crm.sales_agent_ideas i where i.lead_id=p.lead_id)
+  where not exists (select 1 from crm.sales_agent_ideas i where i.lead_id=p.lead_id and (i.status<>'failed' or i.attempts>=2))
   order by (p.outcome='sold') desc, p.ended_at desc limit ${take}
 `;
 
@@ -163,6 +167,7 @@ export async function collectIdeas(now = new Date(), options: { perRun?: number 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25_000);
     let card: IdeaCard | null = null;
+    let rawText = "";
     let tokens = { input: 0, output: 0 };
     try {
       const response = await fetch("https://api.anthropic.com/v1/messages", {
@@ -177,18 +182,23 @@ export async function collectIdeas(now = new Date(), options: { perRun?: number 
       if (!response.ok) { console.warn("Sales agent ideas failed", response.status); break; }
       const payload: any = await response.json();
       tokens = { input: Number(payload.usage?.input_tokens || 0) + Number(payload.usage?.cache_read_input_tokens || 0) + Number(payload.usage?.cache_creation_input_tokens || 0), output: Number(payload.usage?.output_tokens || 0) };
-      card = parseIdea((payload.content || []).map((block: any) => block.text || "").join(""));
+      rawText = (payload.content || []).map((block: any) => block.text || "").join("");
+      card = parseIdea(rawText);
     } catch (error) {
       console.warn("Sales agent ideas failed", error instanceof Error ? error.message : error);
       break;
     } finally { clearTimeout(timer); }
     // الطلب اتحسب حتى لو الرد غير صالح، علشان ما نعيدش ندفع على نفس العميل.
     await sql`
-      insert into crm.sales_agent_ideas(lead_id,outcome,ended_at,status,agent_id,branch_code,department_code,wants,car,payment,blocker,trigger_text,rep_move,missed,topics,model,input_tokens,output_tokens)
+      insert into crm.sales_agent_ideas(lead_id,outcome,ended_at,status,agent_id,branch_code,department_code,wants,car,payment,blocker,trigger_text,rep_move,missed,topics,model,input_tokens,output_tokens,raw_text)
       values (${base.lead_id}::uuid,${base.outcome},${base.ended_at},${card ? "done" : "failed"},${base.agent}::uuid,${base.branch},${base.dept},
         ${card?.wants ?? ""},${card?.car ?? ""},${card?.payment ?? "غير محدد"},${card?.blocker ?? ""},${card?.trigger ?? ""},${card?.repMove ?? ""},${card?.missed ?? ""},
-        ${card?.topics ?? []}::text[],${model},${tokens.input},${tokens.output})
-      on conflict (lead_id) do nothing
+        ${card?.topics ?? []}::text[],${model},${tokens.input},${tokens.output},${card ? "" : mask(rawText).slice(0, 600)})
+      on conflict (lead_id) do update set status=excluded.status, analyzed_at=now(), wants=excluded.wants, car=excluded.car, payment=excluded.payment,
+        blocker=excluded.blocker, trigger_text=excluded.trigger_text, rep_move=excluded.rep_move, missed=excluded.missed, topics=excluded.topics, model=excluded.model,
+        input_tokens=crm.sales_agent_ideas.input_tokens+excluded.input_tokens, output_tokens=crm.sales_agent_ideas.output_tokens+excluded.output_tokens,
+        raw_text=excluded.raw_text, attempts=crm.sales_agent_ideas.attempts+1
+      where crm.sales_agent_ideas.status='failed' and crm.sales_agent_ideas.attempts<2
     `;
     analyzed += 1;
   }
@@ -226,6 +236,9 @@ export async function loadIdeas(now = new Date()) {
       left join core.branches b on b.code=i.branch_code
       where i.status='done' order by i.analyzed_at desc limit 40
     `;
+    const failures = await sql<{ raw_text: string; attempts: number }[]>`
+      select raw_text, attempts from crm.sales_agent_ideas where status='failed' order by analyzed_at desc limit 3
+    `;
     const pending = await candidatesQuery(sql, since, 5000);
     // الجدولين دول بيتعملوا أول استخدام؛ نتأكد إنهم موجودين قبل القراءة (الخطأ جوه transaction بيبوّظها كلها).
     const [exists] = await sql<{ closures: boolean; questions: boolean }[]>`
@@ -237,7 +250,7 @@ export async function loadIdeas(now = new Date()) {
     const [questions] = exists?.questions
       ? await sql<{ n: number }[]>`select count(*)::int as n from crm.sales_agent_questions where created_at >= (${today}::date::timestamp at time zone 'Asia/Riyadh')`
       : [{ n: 0 }];
-    return { usage, topics, cards, pending: pending.length, closures: Number(closures?.n || 0), questions: Number(questions?.n || 0) };
+    return { usage, topics, cards, failures, pending: pending.length, closures: Number(closures?.n || 0), questions: Number(questions?.n || 0) };
   });
   return {
     enabled: settings.ideasEnabled, apiEnabled: settings.apiEnabled, dailyLimit: settings.ideasDailyLimit, lookbackDays: settings.ideasLookbackDays,
@@ -251,6 +264,7 @@ export async function loadIdeas(now = new Date()) {
       },
     },
     topics: data.topics,
+    failures: data.failures.map((row) => ({ sample: row.raw_text || "(رد فاضي)", attempts: Number(row.attempts || 1) })),
     cards: data.cards.map((row) => ({
       id: row.id, outcome: row.outcome, endedAt: new Date(row.ended_at).toISOString(), customer: row.customer_name || "بدون اسم", agent: row.agent || "—", branch: row.branch || "—",
       wants: row.wants, car: row.car, payment: row.payment, blocker: row.blocker, trigger: row.trigger_text, repMove: row.rep_move, missed: row.missed, topics: row.topics || [],

@@ -69,6 +69,7 @@ type IdeasData = {
   enabled: boolean; apiEnabled: boolean; dailyLimit: number; lookbackDays: number; model: string;
   usage: { today: number; total: number; done: number; skipped: number; failed: number; monthInputTokens: number; monthOutputTokens: number; pending: number; otherToday: { closureReviews: number; closureLimit: number; questions: number; questionLimit: number } };
   topics: Array<{ topic: string; sold: number; closed: number }>;
+  failures: Array<{ sample: string; attempts: number }>;
   cards: Array<{ id: string; outcome: "sold" | "closed"; endedAt: string; customer: string; agent: string; branch: string; wants: string; car: string; payment: string; blocker: string; trigger: string; repMove: string; missed: string; topics: string[] }>;
 };
 
@@ -433,6 +434,12 @@ function IdeasTab({ data, admin, running, onRun }: { data: IdeasData; admin: boo
           <div><dt>اتجاوزوا (مفيش كلام كفاية)</dt><dd>{number(u.skipped)}</dd></div>
           <div><dt>فشل تحليلهم</dt><dd>{number(u.failed)}</dd></div>
         </dl>
+        {admin && data.failures?.length ? (
+          <details className="sa-failures">
+            <summary>عينة من ردود Claude اللي ما اتقرتش</summary>
+            {data.failures.map((row, index) => <pre key={index}>{row.sample}</pre>)}
+          </details>
+        ) : null}
         {admin ? <div className="sa-actions"><button type="button" onClick={onRun} disabled={running || off}>{running ? "جاري التحليل..." : "حلل 5 عملاء دلوقتي"}</button></div> : null}
       </Panel>
       <Panel title="أكتر المواضيع اللي بتظهر" sub="كام عميل اشترى وكام اتقفل وكان الموضوع ده في كلامه" count={data.topics.length}>
