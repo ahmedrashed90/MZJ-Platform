@@ -10053,3 +10053,12 @@ button.operations-tajyeer-badge.editable:focus-visible { outline: 2px solid #7a3
   .crm-customer-details-panel .crm-form-grid input,.crm-customer-details-panel .crm-form-grid select { min-height: 38px; font-size: 15px; border-radius: 10px; border: 1px solid #d9c7b5; background: #fffdfa; }
   .crm-customer-details-panel .crm-form-grid input[readonly] { background: #f6efe7; color: #6b5750; }
 }
+
+/* Ad tracking card: collapsed by default, smaller regular-weight text */
+.crm-ad-tracking-card { display: block; }
+.crm-ad-tracking-title { cursor: pointer; font-size: 12px; font-weight: 600; color: #4a211c; }
+.crm-ad-tracking-card summary { font-weight: 500; }
+.crm-ad-tracking-card details > summary { font-size: 11px; font-weight: 500; color: #3f201a; padding: 4px 0; }
+.crm-ad-tracking-card p { margin: 3px 0; font-size: 11px; font-weight: 400; line-height: 1.6; }
+.crm-ad-tracking-card small { font-size: 10px; font-weight: 400; color: #8d807b; }
+.crm-ad-tracking-card .crm-ad-tracking-root > div { margin-top: 6px; }

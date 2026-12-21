@@ -7,3 +7,5 @@ if(!/catch \(error\) \{\s*const reason/.test(s))fail("catch block not updated");
 if(s.includes("setMessages((current) => current.filter((message) => message.id !== tempId));\n      setMessageText((current) => current.trim() ? current : draftText);"))fail("old blind rollback still present");
 if(!css.includes("professional layout (desktop)")||!css.includes("grid-template-columns: minmax(0,1fr) 470px"))fail("design css missing");
 console.log("ok crm drawer send recovery + design");
+if(!s.includes("crm-ad-tracking-root")||/key=\{`\$\{r\.occurred_at\}:\$\{i\}`\} open=/.test(s))fail("ad tracking must start collapsed");
+console.log("ok ad tracking collapsed");
