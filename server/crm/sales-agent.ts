@@ -13,6 +13,7 @@ import { loadDaily } from "./_sales-agent-daily.js";
 import { collectIdeas, loadIdeas, synthesizePatterns, PatternsError } from "./_sales-agent-ideas.js";
 import { parseFeedback, saveFeedback } from "./_sales-agent-feedback.js";
 import { AskError, askSalesAgent, loadQuestions } from "./_sales-agent-ask.js";
+import { CallsError, importCalls, loadCalls } from "./_sales-agent-calls.js";
 
 const TAB_PERMISSIONS: Record<string, string> = {
   live: "crm.sales_agent.view",
@@ -56,6 +57,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
       if (!admin) return response.status(403).json({ ok: false, error: "تفكير العملاء لمدير النظام فقط" });
       return response.status(200).json({ ok: true, ...(await loadIdeas()) });
     }
+    if (tab === "calls") {
+      if (!admin) return response.status(403).json({ ok: false, error: "مكالمات السنترال لمدير النظام فقط" });
+      const { from, to } = periodFrom(request.query);
+      return response.status(200).json({ ok: true, ...(await loadCalls(from, to)) });
+    }
     if (tab === "daily") {
       if (!admin) return response.status(403).json({ ok: false, error: "التقارير اليومية لمدير النظام فقط" });
       return response.status(200).json({ ok: true, ...(await loadDaily(user, request.query.day)) });
@@ -82,6 +88,17 @@ export default async function handler(request: VercelRequest, response: VercelRe
       if (!input) return response.status(400).json({ ok: false, error: "القرار غير صحيح" });
       if (!(await saveFeedback(user.id, input))) return response.status(404).json({ ok: false, error: "الإقفال مش موجود في التقرير" });
       return response.status(200).json({ ok: true });
+    }
+    if (body.action === "calls_import") {
+      try {
+        const dryRun = body.dryRun !== false;
+        const result = await importCalls(user.id, body.rows, dryRun);
+        if (!dryRun) await audit(user, "sales_agent_calls_imported", "pbx_calls", null, { saved: result.saved, duplicates: result.duplicates, beforeStart: result.beforeStart });
+        return response.status(200).json({ ok: true, ...result });
+      } catch (error) {
+        if (error instanceof CallsError) return response.status(error.status).json({ ok: false, error: error.message });
+        throw error;
+      }
     }
     if (body.action === "ask") {
       try {

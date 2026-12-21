@@ -279,3 +279,15 @@
 .sa-idea-topics span { color: var(--muted); font-size: 10px; font-weight: 800; }
 .sa-idea-topics button { padding: 2px 9px; border: 1px solid var(--line, #e7ddd8); border-radius: 999px; background: var(--surface-soft); color: var(--brand); font: inherit; font-size: 10px; font-weight: 800; cursor: pointer; }
 .sa-idea-topics button[data-on="1"] { background: var(--brand); color: #fff; }
+
+/* مكالمات السنترال */
+.sa-upload { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 0 14px 14px; font-size: 12px; color: var(--brand); }
+.sa-upload p { margin: 0; }
+.sa-upload > button { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 16px; border: 0; border-radius: 11px; background: var(--brand); color: #fff; font-weight: 800; cursor: pointer; }
+.sa-upload > button:disabled { opacity: .55; cursor: default; }
+.sa-upload-error { color: #9a211b; font-weight: 800; }
+.sa-upload-preview { margin: 0 14px 14px; padding: 12px; border-radius: 14px; background: var(--surface-soft); font-size: 12px; color: var(--brand); }
+.sa-upload-preview p { margin: 0 0 6px; }
+.sa-upload-preview ul { margin: 0 0 10px; padding-inline-start: 18px; line-height: 1.9; }
+.sa-call-icon { flex: 0 0 auto; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 11px; background: var(--surface-soft); color: var(--brand); }
+.sa-call-icon[data-answered="false"] { background: #fdeceb; color: #9a211b; }

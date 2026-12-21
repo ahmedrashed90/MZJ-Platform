@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowClockwise, Brain, Broadcast, CalendarBlank, CaretDown, ChartLineUp, ChatCircleDots, CheckCircle, ClipboardText,
-  ClockCountdown, Gear, HourglassMedium, Lightbulb, Lightning, Notebook, PaperPlaneRight, Sparkle, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
+  ClockCountdown, Gear, HourglassMedium, Lightbulb, Lightning, Notebook, PaperPlaneRight, PhoneCall, Sparkle, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
 } from "@phosphor-icons/react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { hasPermission } from "../../systemAccess";
 import { crmFetch, formatDate, queryString } from "../api";
+import { CallsTab, type CallsData } from "./CrmSalesAgentCalls";
 import "./CrmSalesAgentPage.css";
 
 type Category = "finance" | "not_customer" | "unavailable" | "used" | "unreachable" | "bought_elsewhere" | "no_reason" | "other";
@@ -74,7 +75,7 @@ type IdeasData = {
   cards: Array<{ id: string; outcome: "sold" | "closed"; endedAt: string; customer: string; agent: string; branch: string; wants: string; car: string; payment: string; blocker: string; trigger: string; repMove: string; missed: string; topics: string[] }>;
 };
 
-type Tab = "live" | "closures" | "weekly" | "daily" | "ideas" | "reps" | "managers" | "sales" | "ask" | "settings";
+type Tab = "live" | "closures" | "weekly" | "daily" | "ideas" | "reps" | "managers" | "sales" | "calls" | "ask" | "settings";
 
 function today() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(new Date());
@@ -815,6 +816,7 @@ export function CrmSalesAgentPage() {
     { key: "reps", label: "المناديب", icon: UserFocus, show: hasPermission(user, "crm.sales_agent.reps") },
     { key: "managers", label: "المديرين", icon: UsersThree, show: hasPermission(user, "crm.sales_agent.managers") },
     { key: "sales", label: "تحليل المبيعات", icon: ChartLineUp, show: hasPermission(user, "crm.sales_agent.sales") },
+    { key: "calls", label: "المكالمات", icon: PhoneCall, show: admin },
     { key: "ask", label: "اسأل المدير", icon: Sparkle, show: admin },
     { key: "settings", label: "الإعدادات", icon: Gear, show: admin },
   ] as const).filter((item) => item.show);
@@ -829,7 +831,7 @@ export function CrmSalesAgentPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const requestRef = useRef(0);
-  const hasPeriod = tab === "closures" || tab === "reps" || tab === "managers" || tab === "sales";
+  const hasPeriod = tab === "closures" || tab === "reps" || tab === "managers" || tab === "sales" || tab === "calls";
 
   const load = useCallback(async (silent = false) => {
     const id = ++requestRef.current;
@@ -962,6 +964,7 @@ export function CrmSalesAgentPage() {
         : tab === "weekly" ? <WeeklyTab data={current as WeeklyData} onWeek={setWeek} />
         : tab === "ideas" ? <IdeasTab data={current as IdeasData} admin={admin} running={busy} onRun={() => void runIdeas()} onPatterns={() => void runPatterns()} />
         : tab === "daily" ? <DailyTab data={current as DailyData} onDay={setDay} />
+        : tab === "calls" ? <CallsTab data={current as CallsData} onImported={() => void load(true)} />
         : tab === "ask" ? <AskTab data={current as AskData} sending={busy} onAsk={ask} />
         : tab === "reps" ? <RepsTab data={current as RepsData} />
         : tab === "managers" ? <ManagersTab data={current as ManagersData} />
