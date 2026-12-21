@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowClockwise, Brain, Broadcast, CalendarBlank, CaretDown, ChartLineUp, ChatCircleDots, CheckCircle, ClipboardText,
-  ClockCountdown, Gear, HourglassMedium, Lightning, Notebook, PaperPlaneRight, Sparkle, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
+  ClockCountdown, Gear, HourglassMedium, Lightbulb, Lightning, Notebook, PaperPlaneRight, Sparkle, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
 } from "@phosphor-icons/react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
@@ -47,7 +47,7 @@ type ClosureCase = {
   notes: string; messages: Array<{ at: string; inbound: boolean; human: boolean; body: string; by: string }>;
 };
 type ClosuresData = { total: number; pending: number; cases: ClosureCase[] };
-type Settings = { apiEnabled: boolean; alertsEnabled: boolean; excludedUserIds: string[]; updatedAt: string | null; updatedByName: string | null };
+type Settings = { apiEnabled: boolean; alertsEnabled: boolean; ideasEnabled: boolean; ideasDailyLimit: number; ideasLookbackDays: number; excludedUserIds: string[]; updatedAt: string | null; updatedByName: string | null };
 type Staff = Array<{ id: string; name: string; branch: string; schedule: string | null }>;
 
 type WeeklyNumbers = { registered: number; sales: number; closures: number; quickClosures: number; silentClosures: number; review: number; alternative: number; praise: number; responseMinutes: number | null; responses: number };
@@ -65,7 +65,14 @@ type DailyData = {
   reps: Array<{ id: string; name: string; branch: string; numbers: DailyNumbers; salesYesterday: number; good: string[]; focus: string[]; cases: Array<{ customer: string; summary: string; verdict: Verdict }> }>;
 };
 
-type Tab = "live" | "closures" | "weekly" | "daily" | "reps" | "managers" | "sales" | "ask" | "settings";
+type IdeasData = {
+  enabled: boolean; apiEnabled: boolean; dailyLimit: number; lookbackDays: number; model: string;
+  usage: { today: number; total: number; done: number; skipped: number; failed: number; monthInputTokens: number; monthOutputTokens: number; pending: number; otherToday: { closureReviews: number; closureLimit: number; questions: number; questionLimit: number } };
+  topics: Array<{ topic: string; sold: number; closed: number }>;
+  cards: Array<{ id: string; outcome: "sold" | "closed"; endedAt: string; customer: string; agent: string; branch: string; wants: string; car: string; payment: string; blocker: string; trigger: string; repMove: string; missed: string; topics: string[] }>;
+};
+
+type Tab = "live" | "closures" | "weekly" | "daily" | "ideas" | "reps" | "managers" | "sales" | "ask" | "settings";
 
 function today() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(new Date());
@@ -399,6 +406,69 @@ function ManagersTab({ data }: { data: ManagersData }) {
   );
 }
 
+const number = (value: number) => value.toLocaleString("ar-EG");
+
+function IdeasTab({ data, admin, running, onRun }: { data: IdeasData; admin: boolean; running: boolean; onRun: () => void }) {
+  const u = data.usage;
+  const off = !data.apiEnabled || !data.enabled;
+  const widest = Math.max(1, ...data.topics.map((row) => row.sold + row.closed));
+  return (
+    <>
+      {off ? (
+        <div className="sa-callout">
+          <span>{!data.apiEnabled ? "تحليل Claude مقفول، فمفيش أفكار بتتجمع. شغله من الإعدادات." : "جمع أفكار العملاء مقفول. شغله من الإعدادات وهيبدأ يحلل العملاء اللي اتباعوا واتقفلوا."}</span>
+        </div>
+      ) : null}
+      <div className="sa-stats">
+        <Stat label="اتحللوا النهارده" value={u.today} hint={`الحد ${data.dailyLimit} في اليوم`} tone={u.today >= data.dailyLimit && data.dailyLimit > 0 ? "warning" : undefined} icon={<Lightbulb size={20} weight="duotone" />} />
+        <Stat label="بطاقات اتجمعت" value={u.done} hint={`من ${u.total} عميل اتفحصوا`} tone="good" icon={<Notebook size={20} weight="duotone" />} />
+        <Stat label="مستنيين تحليل" value={u.pending} hint={`آخر ${data.lookbackDays} يوم`} icon={<HourglassMedium size={20} weight="duotone" />} />
+      </div>
+      <Panel title="الاستهلاك" sub={`الموديل: ${data.model}. التحليل بيتم مرة واحدة لكل عميل.`}>
+        <dl className="sa-usage">
+          <div><dt>أفكار النهارده</dt><dd>{number(u.today)} من {number(data.dailyLimit)}</dd></div>
+          <div><dt>مراجعة الإقفالات النهارده</dt><dd>{number(u.otherToday.closureReviews)} من {number(u.otherToday.closureLimit)}</dd></div>
+          <div><dt>أسئلة المدير النهارده</dt><dd>{number(u.otherToday.questions)} من {number(u.otherToday.questionLimit)}</dd></div>
+          <div><dt>توكنز الأفكار الشهر ده</dt><dd>{number(u.monthInputTokens)} دخل · {number(u.monthOutputTokens)} خرج</dd></div>
+          <div><dt>اتجاوزوا (مفيش كلام كفاية)</dt><dd>{number(u.skipped)}</dd></div>
+          <div><dt>فشل تحليلهم</dt><dd>{number(u.failed)}</dd></div>
+        </dl>
+        {admin ? <div className="sa-actions"><button type="button" onClick={onRun} disabled={running || off}>{running ? "جاري التحليل..." : "حلل 5 عملاء دلوقتي"}</button></div> : null}
+      </Panel>
+      <Panel title="أكتر المواضيع اللي بتظهر" sub="كام عميل اشترى وكام اتقفل وكان الموضوع ده في كلامه" count={data.topics.length}>
+        {data.topics.length ? (
+          <ul className="sa-topics">
+            {data.topics.map((row) => (
+              <li key={row.topic}>
+                <b>{row.topic}</b>
+                <span className="sa-topic-bar" aria-hidden="true"><i data-kind="sold" style={{ width: `${(row.sold / widest) * 100}%` }} /><i data-kind="closed" style={{ width: `${(row.closed / widest) * 100}%` }} /></span>
+                <small>{row.sold} اشتروا · {row.closed} اتقفلوا</small>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty text="لسه مفيش بطاقات كفاية" />}
+      </Panel>
+      <Panel title="آخر البطاقات" sub="طريقة تفكير كل عميل، بدون أرقام تليفونات" count={data.cards.length}>
+        {data.cards.length ? (
+          <div className="sa-grid2">
+            {data.cards.map((card) => (
+              <article className="sa-weekly" key={card.id}>
+                <header><Avatar name={card.customer} /><div><h3>{card.customer}</h3><span>{card.agent} · {card.branch} · {card.outcome === "sold" ? "اشترى" : "اتقفل"}</span></div></header>
+                <div className="sa-notes"><h4>عايز إيه</h4><ul><li>{card.wants}{card.car ? ` (${card.car})` : ""}{card.payment !== "غير محدد" ? ` · ${card.payment}` : ""}</li></ul></div>
+                {card.blocker ? <div className="sa-notes" data-kind="focus"><h4>اللي وقفه</h4><ul><li>{card.blocker}</li></ul></div> : null}
+                {card.trigger ? <div className="sa-notes" data-kind="good"><h4>اللي دفعه</h4><ul><li>{card.trigger}</li></ul></div> : null}
+                {card.repMove ? <div className="sa-notes"><h4>المندوب عمل إيه</h4><ul><li>{card.repMove}</li></ul></div> : null}
+                {card.missed ? <div className="sa-notes" data-kind="focus"><h4>كان ممكن</h4><ul><li>{card.missed}</li></ul></div> : null}
+                {card.topics.length ? <p className="sa-quiet">{card.topics.join(" · ")}</p> : null}
+              </article>
+            ))}
+          </div>
+        ) : <Empty text="لسه مفيش بطاقات" />}
+      </Panel>
+    </>
+  );
+}
+
 function shiftDay(day: string, delta: number) {
   return new Date(Date.parse(`${day}T00:00:00Z`) + delta * 86_400_000).toISOString().slice(0, 10);
 }
@@ -622,6 +692,14 @@ function SalesTab({ data }: { data: SalesData }) {
 }
 
 function SettingsTab({ settings, staff, saving, onSave }: { settings: Settings; staff: Staff; saving: boolean; onSave: (patch: Partial<Settings>) => void }) {
+  const [limit, setLimit] = useState(String(settings.ideasDailyLimit));
+  const [lookback, setLookback] = useState(String(settings.ideasLookbackDays));
+  useEffect(() => { setLimit(String(settings.ideasDailyLimit)); setLookback(String(settings.ideasLookbackDays)); }, [settings.ideasDailyLimit, settings.ideasLookbackDays]);
+  const commit = (key: "ideasDailyLimit" | "ideasLookbackDays", raw: string, min: number, max: number) => {
+    const value = Math.trunc(Number(raw));
+    if (!Number.isFinite(value) || value < min || value > max || value === settings[key]) { setLimit(String(settings.ideasDailyLimit)); setLookback(String(settings.ideasLookbackDays)); return; }
+    onSave({ [key]: value });
+  };
   const toggle = (label: string, checked: boolean, onClick: () => void) => (
     <button type="button" role="switch" className="sa-switch" aria-checked={checked} aria-label={label} disabled={saving} onClick={onClick}><i /></button>
   );
@@ -636,6 +714,20 @@ function SettingsTab({ settings, staff, saving, onSave }: { settings: Settings; 
         <div className="sa-setting">
           <div><b>التنبيهات: {settings.alertsEnabled ? "شغالة" : "مقفولة"}</b><span>إقفال محتاج مراجعة، سبب إقفال جديد، إقفال عدد كبير في يوم، وملخص يومي. بتوصل لمدير النظام فقط.</span></div>
           {toggle("التنبيهات", settings.alertsEnabled, () => onSave({ alertsEnabled: !settings.alertsEnabled }))}
+        </div>
+        <div className="sa-setting">
+          <div><b>جمع أفكار العملاء: {settings.ideasEnabled ? "شغال" : "مقفول"}</b><span>بيحلل كل عميل اتباع أو اتقفل مرة واحدة بس، ويطلع بطاقة عن اللي كان عايزه واللي وقفه. محتاج «تحليل Claude» شغال، وله تكلفة في حدود اللي تحدده تحت.</span></div>
+          {toggle("جمع أفكار العملاء", settings.ideasEnabled, () => onSave({ ideasEnabled: !settings.ideasEnabled }))}
+        </div>
+        <div className="sa-setting">
+          <div><b>الحد اليومي للأفكار</b><span>أقصى عدد عملاء بيتحللوا في اليوم (من 0 إلى 200). لو وصل له بيقف لحد بكرة.</span></div>
+          <input className="sa-number" type="number" inputMode="numeric" min={0} max={200} value={limit} disabled={saving} aria-label="الحد اليومي للأفكار"
+            onChange={(event) => setLimit(event.target.value)} onBlur={() => commit("ideasDailyLimit", limit, 0, 200)} />
+        </div>
+        <div className="sa-setting">
+          <div><b>بيرجع كام يوم</b><span>بيحلل العملاء اللي اتباعوا أو اتقفلوا في آخر كام يوم (من 7 إلى 120).</span></div>
+          <input className="sa-number" type="number" inputMode="numeric" min={7} max={120} value={lookback} disabled={saving} aria-label="عدد الأيام"
+            onChange={(event) => setLookback(event.target.value)} onBlur={() => commit("ideasLookbackDays", lookback, 7, 120)} />
         </div>
       </Panel>
       <Panel title="مين بنتابعه" sub="الدوام ويوم الإجازة بيتقروا من إعدادات الحضور والانصراف. لو عايز تعدلهم عدلهم هناك. والمفتاح تقفله لأي حد استقال.">
@@ -665,6 +757,7 @@ export function CrmSalesAgentPage() {
     { key: "closures", label: "تقرير الإقفالات", icon: ClipboardText, show: canClosures },
     { key: "weekly", label: "التقرير الأسبوعي", icon: CalendarBlank, show: hasPermission(user, "crm.sales_agent.reps") },
     { key: "daily", label: "التقرير اليومي", icon: Notebook, show: admin },
+    { key: "ideas", label: "أفكار العملاء", icon: Lightbulb, show: admin },
     { key: "reps", label: "المناديب", icon: UserFocus, show: hasPermission(user, "crm.sales_agent.reps") },
     { key: "managers", label: "المديرين", icon: UsersThree, show: hasPermission(user, "crm.sales_agent.managers") },
     { key: "sales", label: "تحليل المبيعات", icon: ChartLineUp, show: hasPermission(user, "crm.sales_agent.sales") },
@@ -721,6 +814,17 @@ export function CrmSalesAgentPage() {
     }
   }
 
+  async function runIdeas() {
+    setBusy(true); setError("");
+    try {
+      const value = await crmFetch<IdeasData>("/api/crm/sales-agent", { method: "POST", body: JSON.stringify({ action: "ideas" }) });
+      setData({ tab: "ideas", value });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "تعذر تشغيل التحليل");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function runReview() {
     setBusy(true); setError("");
     try {
@@ -790,6 +894,7 @@ export function CrmSalesAgentPage() {
         : tab === "live" ? <LiveTab data={current as LiveData} onOpenClosures={canClosures ? () => setTab("closures") : null} />
         : tab === "closures" ? <ClosuresTab data={current as ClosuresData} admin={admin} running={busy} onRun={() => void runReview()} onDecide={decide} />
         : tab === "weekly" ? <WeeklyTab data={current as WeeklyData} onWeek={setWeek} />
+        : tab === "ideas" ? <IdeasTab data={current as IdeasData} admin={admin} running={busy} onRun={() => void runIdeas()} />
         : tab === "daily" ? <DailyTab data={current as DailyData} onDay={setDay} />
         : tab === "ask" ? <AskTab data={current as AskData} sending={busy} onAsk={ask} />
         : tab === "reps" ? <RepsTab data={current as RepsData} />

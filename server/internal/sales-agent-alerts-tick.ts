@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { safeSecretEquals } from "../_auth.js";
 import { runSalesAgentAlerts } from "../crm/_sales-agent-alerts.js";
+import { collectIdeas } from "../crm/_sales-agent-ideas.js";
 import { notifyClosureFindings, refineWithAi, reviewPendingClosures } from "../crm/_sales-agent-closures.js";
 
 export default async function handler(request: VercelRequest, response: VercelResponse) {
@@ -16,7 +17,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const reviewed = await reviewPendingClosures();
     const ai = await refineWithAi();
     const findings = await notifyClosureFindings();
-    const result = { ...alerts, ...reviewed, ...ai, closureAlerts: findings.created };
+    const ideas = await collectIdeas();
+    const result = { ...alerts, ...reviewed, ...ai, ...ideas, closureAlerts: findings.created };
     console.info("Sales agent alerts tick", JSON.stringify(result));
     return response.status(200).json({ ok: true, ...result });
   } catch (error) {

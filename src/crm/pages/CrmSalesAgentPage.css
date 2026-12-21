@@ -199,3 +199,19 @@
 .sa-panel > .sa-grid2 { padding: 4px 16px 16px; }
 .sa-panel > .sa-grid2 + .sa-quiet, .sa-panel > .sa-quiet { padding: 0 16px 16px; }
 .sa-panel > .sa-grid2 .sa-weekly { background: var(--surface-soft); border-color: transparent; }
+
+/* أفكار العملاء */
+.sa-usage { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin: 0; padding: 4px 16px 14px; }
+.sa-usage > div { background: var(--surface-soft); border-radius: 12px; padding: 10px 12px; }
+.sa-usage dt { font-size: 11px; color: var(--muted); }
+.sa-usage dd { margin: 3px 0 0; font-size: 14px; font-weight: 700; color: var(--brand); }
+.sa-actions { padding: 0 16px 16px; }
+.sa-topics { list-style: none; margin: 0; padding: 4px 16px 16px; display: grid; gap: 8px; }
+.sa-topics li { display: grid; grid-template-columns: 150px 1fr auto; gap: 10px; align-items: center; font-size: 12px; }
+.sa-topics small { color: var(--muted); white-space: nowrap; }
+.sa-topic-bar { display: flex; height: 10px; border-radius: 6px; background: var(--surface-soft); overflow: hidden; }
+.sa-topic-bar i { display: block; height: 100%; }
+.sa-topic-bar i[data-kind="sold"] { background: #2f7d5b; }
+.sa-topic-bar i[data-kind="closed"] { background: #c4893b; }
+.sa-number { width: 84px; height: 36px; border: 1px solid var(--line); border-radius: 10px; text-align: center; font: inherit; background: #fff; }
+@media (max-width: 720px) { .sa-topics li { grid-template-columns: 1fr; } }

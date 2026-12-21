@@ -79,4 +79,15 @@ assert.match(handler, /tab === "daily"\) \{\s*if \(!admin\)/);
 assert.match(read('server/crm/_sales-agent-alerts.ts'), /sales_agent_daily_report[\s\S]*ADMIN_ONLY_AUDIENCE|ADMIN_ONLY_AUDIENCE[\s\S]*sales_agent_daily_report/);
 assert.match(read('src/crm/pages/CrmSalesAgentPage.tsx'), /key: "daily", label: "التقرير اليومي", icon: Notebook, show: admin/);
 
+// أفكار العملاء: لمدير النظام فقط، جدولها الخاص فقط، مفتاحها مغلق افتراضياً، ويعتمد على تشغيل الـAPI.
+const ideas = read('server/crm/_sales-agent-ideas.ts');
+for (const table of ideas.matchAll(/(?:insert into|delete from|update)\s+((?:crm|core)\.\w+)/g)) assert.equal(table[1], 'crm.sales_agent_ideas');
+assert.match(ideas, /isSalesAgentApiEnabled|apiEnabled/);
+assert.match(ideas, /ideasEnabled/);
+assert.match(ideas, /on conflict \(lead_id\) do nothing/);
+assert.match(handler, /tab === "ideas"\) \{\s*if \(!admin\)/);
+assert.match(read('server/internal/sales-agent-alerts-tick.ts'), /collectIdeas/);
+assert.match(read('server/crm/_sales-agent-settings.ts'), /ideas_enabled boolean[^,]*default false/i);
+assert.match(read('src/crm/pages/CrmSalesAgentPage.tsx'), /key: "ideas", label: "أفكار العملاء", icon: Lightbulb, show: admin/);
+
 console.log('crm sales agent: ok');

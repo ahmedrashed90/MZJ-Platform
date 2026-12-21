@@ -10,6 +10,7 @@ import { describeSchedule, loadWorkCalendars } from "./_sales-agent-hours.js";
 import { readSalesAgentSettings, saveSalesAgentSettings } from "./_sales-agent-settings.js";
 import { loadWeekly } from "./_sales-agent-weekly.js";
 import { loadDaily } from "./_sales-agent-daily.js";
+import { collectIdeas, loadIdeas } from "./_sales-agent-ideas.js";
 import { parseFeedback, saveFeedback } from "./_sales-agent-feedback.js";
 import { AskError, askSalesAgent, loadQuestions } from "./_sales-agent-ask.js";
 
@@ -51,6 +52,10 @@ export default async function handler(request: VercelRequest, response: VercelRe
       if (!admin) return response.status(403).json({ ok: false, error: "سؤال المدير الذكي لمدير النظام فقط" });
       return response.status(200).json({ ok: true, ...(await loadQuestions(user.id)) });
     }
+    if (tab === "ideas") {
+      if (!admin) return response.status(403).json({ ok: false, error: "أفكار العملاء لمدير النظام فقط" });
+      return response.status(200).json({ ok: true, ...(await loadIdeas()) });
+    }
     if (tab === "daily") {
       if (!admin) return response.status(403).json({ ok: false, error: "التقارير اليومية لمدير النظام فقط" });
       return response.status(200).json({ ok: true, ...(await loadDaily(user, request.query.day)) });
@@ -86,6 +91,10 @@ export default async function handler(request: VercelRequest, response: VercelRe
         throw error;
       }
     }
+    if (body.action === "ideas") {
+      const run = await collectIdeas(new Date(), { perRun: 5 });
+      return response.status(200).json({ ok: true, ...run, ...(await loadIdeas()) });
+    }
     if (body.action && body.action !== "review") return response.status(400).json({ ok: false, error: "إجراء غير صحيح" });
     const reviewed = await reviewPendingClosures();
     const ai = await refineWithAi();
@@ -97,7 +106,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
   if (request.method === "PUT") {
     if (!admin) return response.status(403).json({ ok: false, error: "إعدادات مدير المبيعات الذكي لمدير النظام فقط" });
     const body = parseBody(request);
-    const patch: { apiEnabled?: boolean; alertsEnabled?: boolean; excludedUserIds?: string[] } = {};
+    const patch: { apiEnabled?: boolean; alertsEnabled?: boolean; excludedUserIds?: string[]; ideasEnabled?: boolean; ideasDailyLimit?: number; ideasLookbackDays?: number } = {};
     for (const key of ["excludedUserIds"] as const) {
       if (!Array.isArray(body[key])) continue;
       const ids: string[] = body[key].map((value: unknown) => String(value));
@@ -106,6 +115,13 @@ export default async function handler(request: VercelRequest, response: VercelRe
     }
     if (typeof body.apiEnabled === "boolean") patch.apiEnabled = body.apiEnabled;
     if (typeof body.alertsEnabled === "boolean") patch.alertsEnabled = body.alertsEnabled;
+    if (typeof body.ideasEnabled === "boolean") patch.ideasEnabled = body.ideasEnabled;
+    for (const [key, min, max] of [["ideasDailyLimit", 0, 200], ["ideasLookbackDays", 7, 120]] as const) {
+      if (body[key] === undefined) continue;
+      const number = Number(body[key]);
+      if (!Number.isInteger(number) || number < min || number > max) return response.status(400).json({ ok: false, error: `قيمة ${key === "ideasDailyLimit" ? "الحد اليومي (0 إلى 200)" : "عدد الأيام (7 إلى 120)"} غير صحيحة` });
+      patch[key] = number;
+    }
     if (!Object.keys(patch).length) return response.status(400).json({ ok: false, error: "لا يوجد إعداد صحيح للحفظ" });
     const settings = await saveSalesAgentSettings(user.id, patch);
     await audit(user, "sales_agent_settings_saved", "sales_agent_settings", "default", patch);
