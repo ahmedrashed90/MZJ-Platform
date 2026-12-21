@@ -58,6 +58,8 @@ export function ensureIdeas() {
       await sql`alter table crm.sales_agent_ideas add column if not exists attempts integer not null default 1`;
       // ردود Claude الفاضية (الشات مفيهوش كلام يتحلل) مش فشل ومش بتتعاد.
       await sql`update crm.sales_agent_ideas set status='empty' where status='failed' and raw_text like '%"wants":""%'`;
+      // فشل قديم قبل ما نسجل سبب الإيقاف (الرد كان بيتقطع عند حد التوكنز): محاولة واحدة جديدة بالحد الأعلى.
+      await sql`update crm.sales_agent_ideas set attempts=1 where status='failed' and attempts>=2 and raw_text not like '[%'`;
       await sql`create index if not exists sales_agent_ideas_analyzed_idx on crm.sales_agent_ideas(analyzed_at desc)`;
     })().catch((error) => { schemaPromise = null; throw error; });
   }
@@ -181,13 +183,14 @@ export async function collectIdeas(now = new Date(), options: { perRun?: number 
     const timer = setTimeout(() => controller.abort(), 25_000);
     let card: IdeaCard | null = null;
     let rawText = "";
+    let stopReason = "";
     let tokens = { input: 0, output: 0 };
     try {
       const response = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST", signal: controller.signal,
         headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
         body: JSON.stringify({
-          model, max_tokens: 500,
+          model, max_tokens: 1500,
           system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
           messages: [{ role: "user", content: `النتيجة: ${row.outcome === "sold" ? "اشترى" : "اتقفل غير مؤهل"}\nملاحظات المندوب:\n${mask(notes) || "لا يوجد"}\n\nالمحادثة:\n${lines.join("\n") || "لا يوجد"}` }],
         }),
@@ -195,6 +198,7 @@ export async function collectIdeas(now = new Date(), options: { perRun?: number 
       if (!response.ok) { console.warn("Sales agent ideas failed", response.status); break; }
       const payload: any = await response.json();
       tokens = { input: Number(payload.usage?.input_tokens || 0) + Number(payload.usage?.cache_read_input_tokens || 0) + Number(payload.usage?.cache_creation_input_tokens || 0), output: Number(payload.usage?.output_tokens || 0) };
+      stopReason = String(payload.stop_reason || "");
       rawText = (payload.content || []).map((block: any) => block.text || "").join("");
       card = parseIdea(rawText);
     } catch (error) {
@@ -207,7 +211,7 @@ export async function collectIdeas(now = new Date(), options: { perRun?: number 
       insert into crm.sales_agent_ideas(lead_id,outcome,ended_at,status,agent_id,branch_code,department_code,wants,car,payment,blocker,trigger_text,rep_move,missed,topics,model,input_tokens,output_tokens,raw_text)
       values (${base.lead_id}::uuid,${base.outcome},${base.ended_at},${card ? "done" : emptyAnswer ? "empty" : "failed"},${base.agent}::uuid,${base.branch},${base.dept},
         ${card?.wants ?? ""},${card?.car ?? ""},${card?.payment ?? "غير محدد"},${card?.blocker ?? ""},${card?.trigger ?? ""},${card?.repMove ?? ""},${card?.missed ?? ""},
-        ${card?.topics ?? []}::text[],${model},${tokens.input},${tokens.output},${card ? "" : mask(rawText).slice(0, 600)})
+        ${card?.topics ?? []}::text[],${model},${tokens.input},${tokens.output},${card ? "" : `[${stopReason || "?"}] ${mask(rawText)}`.slice(0, 600)})
       on conflict (lead_id) do update set status=excluded.status, analyzed_at=now(), wants=excluded.wants, car=excluded.car, payment=excluded.payment,
         blocker=excluded.blocker, trigger_text=excluded.trigger_text, rep_move=excluded.rep_move, missed=excluded.missed, topics=excluded.topics, model=excluded.model,
         input_tokens=crm.sales_agent_ideas.input_tokens+excluded.input_tokens, output_tokens=crm.sales_agent_ideas.output_tokens+excluded.output_tokens,
