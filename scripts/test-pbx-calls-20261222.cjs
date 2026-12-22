@@ -75,3 +75,9 @@ const gs=read("tools/pbx-email/Code.gs");
 new Function(gs);
 assert.ok(gs.includes("if (!SENDER) throw"),"only mail from the PBX is accepted");
 console.log("ok PBX emailed CDR");
+
+// مكالمات العميل في ملفه: لازم تتقيد بصلاحية رؤية العميل.
+assert.ok(/loadLeadCalls[\s\S]*crmLeadScopeSql[\s\S]*and \$\{scope\}/.test(read("server/crm/_sales-agent-calls.ts")));
+assert.ok(read("server/crm/leads.ts").includes('request.query.view === "calls"'));
+assert.ok(read("src/crm/components/LeadDrawer.tsx").includes("<LeadCallsPanel leadId={lead.id}/>"));
+console.log("ok lead calls");

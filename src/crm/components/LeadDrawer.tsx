@@ -26,6 +26,7 @@ import type { MessagingWindow } from "../../../shared/crm-messaging-window";
 import { messagePolicyForLead, providerStatusLabel, sourceLabel } from "../sourceCatalog";
 import type { CrmCustomerField, CrmLead, CrmMessage, CrmMeta, CrmSaleTransaction } from "../types";
 import { POSTPONED_FOLLOW_UP_INVALID, POSTPONED_FOLLOW_UP_REQUIRED, isPostponedStatus, postponedFollowUpError } from "../../../shared/crm-follow-up";
+import { LeadCallsPanel } from "./LeadCallsPanel";
 
 type Props = {
   lead: CrmLead | null;
@@ -1032,6 +1033,7 @@ export function LeadDrawer({ lead, meta, onClose, onSaved, onRead, mode = "works
               <div className="crm-customer-summary-meta"><span><b>الحالة الحالية</b>{activeForm.values.status_label || "غير محدد"}</span><span><b>المسؤول</b>{lead.assigned_name || "غير موزع"}</span></div>
             </section>
             {adTracking.length>0?<section className="crm-customer-details-summary crm-ad-tracking-card" aria-label="المصدر الإعلاني"><details className="crm-ad-tracking-root" style={{width:'100%'}}><summary className="crm-ad-tracking-title">المصدر الإعلاني — التتبع الجديد</summary><div>{adTracking.map((r,i)=><details key={`${r.occurred_at}:${i}`}><summary>{r.provider} · {r.verified_campaign_name||r.verified_campaign_id||(r.attribution_status==='no_ref'?'بدون رابط تتبع':'بانتظار المطابقة')} · {formatDate(r.occurred_at)}</summary><p>الحملة: {r.verified_campaign_name||'—'} <small dir="ltr">{r.verified_campaign_id}</small></p><p>المجموعة: {r.verified_group_name||'—'} <small dir="ltr">{r.verified_group_id}</small></p><p>الإعلان: {r.verified_ad_name||'—'} <small dir="ltr">{r.verified_ad_id}</small></p><p>الاستقبال: {r.intake==='mzj_form'?'فورم المنصات':'الشيت'} · {({ad:'مطابق للإعلان',group:'مطابق للمجموعة',campaign:'مطابق للحملة',ambiguous:'تعارض يحتاج مراجعة',unresolved:'غير مطابق',no_ref:'بدون رابط تتبع — دخل الفورم مباشرة من الموقع فلا توجد حملة يمكن مطابقتها'} as Record<string,string>)[r.attribution_status]||'غير مطابق'}</p></details>)}</div></details></section>:null}
+            {lead?.id?<LeadCallsPanel leadId={lead.id}/>:null}
             <div className="crm-customer-details-form-shell">
             {!showConversation ? (
               <section className="crm-database-edit-routing" aria-label="تعديل بيانات توزيع العميل">
