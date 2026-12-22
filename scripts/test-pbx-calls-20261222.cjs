@@ -93,7 +93,12 @@ console.log("ok PBX real-time push");
 
 // المكالمة الواردة من رقم جديد = ليد «الرقم الموحد»؛ الرقم الموجود ما يتغيرش، ومفيش رسايل.
 const pbxLeads=read("server/crm/_pbx-leads.ts");
-for(const token of ["unified_number","if (await leadExists(phone)) return false","skipAutomaticTemplate: true","assignmentOverride","direction in ('in','missed')","PBX_LEADS_START"]) assert.ok(pbxLeads.includes(token),token);
+for(const token of ["unified_number","if (existingLeadId) {","skipAutomaticTemplate: true","assignmentOverride","direction in ('in','missed')","PBX_LEADS_START"]) assert.ok(pbxLeads.includes(token),token);
 assert.ok(!/update crm\.(leads|contacts)\b|insert into crm\.messages/.test(pbxLeads));
 assert.ok(JSON.parse(read("vercel.json")).crons.some((c)=>c.path==="/api/internal/pbx-leads-tick"));
+assert.ok(!pbxLeads.includes("MISSED_WAIT"));
+assert.ok(pbxLeads.includes("notifyPbxCall(call, outcome.leadId, outcome.kind)"));
+const pbxClaim=read("server/crm/_pbx-lead-claim.ts");
+for(const token of ["'pbxMissed'='true'","l.status_label='عميل جديد'","l.assigned_to is not distinct from r.assigned_to"]) assert.ok(pbxClaim.includes(token),token);
+assert.ok(!/insert into crm\.|update crm\./.test(read("server/crm/_pbx-notify.ts")));
 console.log("ok PBX inbound leads");

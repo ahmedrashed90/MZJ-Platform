@@ -1,28 +1,29 @@
 import { clean } from "../_crm-utils.js";
 import { classifyConversationService, ensureContactIdentity } from "../_crm-lifecycle.js";
 import { getSql, withDatabaseAdvisoryLock } from "../_db.js";
+import { claimMissedPbxLead } from "./_pbx-lead-claim.js";
+import { notifyPbxCall } from "./_pbx-notify.js";
 import { ensurePbxCallsSchema } from "./_sales-agent-calls.js";
 import { OTHER_EXTENSION, PBX_LEADS_START } from "../../shared/pbx-cdr.js";
 
 /**
  * كل مكالمة واردة من رقم مش موجود في CRM بتتسجل ليد بمصدر «اتصال الرقم الموحد».
- * رقم موجود: مفيش أي تعديل على العميل. ومفيش أي رسالة تلقائية للعميل.
+ * رقم موجود: مفيش أي تعديل على العميل، إشعار للمسؤول عنه بس. ومفيش أي رسالة تلقائية للعميل.
+ * المكالمة اللي ماردش عليها حد بتتسجل وتتوزع فوراً من غير انتظار.
  */
 const SOURCE = "unified_number";
-/** «ماردش عليها حد» بنستنى شوية لحسن طرف الموظف اللي رد يكون لسه في الطريق. */
-const MISSED_WAIT = "2 minutes";
-
-async function leadExists(phone: string) {
+async function findLead(phone: string) {
   const tail = phone.slice(-9);
   const [row] = await getSql()<any[]>`
-    select 1 as found from crm.leads l
+    select l.id::text from crm.leads l
     where l.is_deleted=false and (
       right(regexp_replace(coalesce(l.phone_normalized,l.phone,''),'\\D','','g'),9)=${tail}
       or l.contact_id in (select c.id from crm.contacts c where right(regexp_replace(coalesce(c.primary_phone_normalized,c.primary_phone,''),'\\D','','g'),9)=${tail})
     )
+    order by l.updated_at desc
     limit 1
   `;
-  return Boolean(row);
+  return row ? String(row.id) : "";
 }
 
 /** المندوب اللي رد بقسمه وفرعه. الليد بيبقى باسمه حتى لو مالوش قسم مبيعات (وقتها القسم تمويل). */
@@ -46,13 +47,18 @@ async function answeringRep(userId: string) {
   return row || null;
 }
 
-async function createLead(call: any) {
+/** بيرجع الليد ونوع الإشعار المطلوب للمكالمة. */
+async function handleCall(call: any): Promise<{ leadId: string; kind: "created" | "claimed" | "existing" } | null> {
   const phone = String(call.customer_phone);
   return withDatabaseAdvisoryLock(`mzj:crm:lead-import:${phone.slice(-9)}`, async () => {
-    if (await leadExists(phone)) return false;
-    const sql = getSql();
     const answered = call.direction === "in";
     const rep = answered && call.user_id ? await answeringRep(String(call.user_id)) : null;
+    const existingLeadId = await findLead(phone);
+    if (existingLeadId) {
+      const claimed = await claimMissedPbxLead(call, rep);
+      return claimed ? { leadId: claimed, kind: "claimed" as const } : { leadId: existingLeadId, kind: "existing" as const };
+    }
+    const sql = getSql();
     const serviceKey = rep?.department_code === "cash_sales" ? "cash" : "finance";
     const eventKey = `pbx:${call.call_key}`;
     const externalId = `lead-import:${SOURCE}:${phone}`;
@@ -78,7 +84,11 @@ async function createLead(call: any) {
       assignPrimary: !(answered && !call.user_id),
       ...(rep ? { assignmentOverride: { assignedTo: String(rep.id), assignedName: clean(rep.full_name), branchCode: clean(rep.branch_code) } } : {}),
     });
-    return Boolean(result?.leadId) && !result.reused;
+    if (!result?.leadId) return null;
+    if (result.reused) return { leadId: String(result.leadId), kind: "existing" as const };
+    // علامة علشان لو وصل بعدين طرف الموظف اللي رد، الليد ينتقل له.
+    if (!answered) await sql`update crm.service_requests set metadata=metadata||'{"pbxMissed":true}'::jsonb where id=${result.request.id}::uuid`;
+    return { leadId: String(result.leadId), kind: "created" as const };
   });
 }
 
@@ -88,15 +98,18 @@ export async function createLeadsForPbxCalls(limit = 10) {
   const calls = await sql<any[]>`
     select id::text,call_key,extension,user_id::text,direction,started_at,customer_phone from crm.pbx_calls
     where lead_checked_at is null and direction in ('in','missed') and started_at>=${PBX_LEADS_START}::timestamptz
-      and (direction='in' or imported_at<now()-${MISSED_WAIT}::interval)
     order by (direction='in') desc,(extension=${OTHER_EXTENSION}),started_at
     limit ${limit}
   `;
   let created = 0;
   for (const call of calls) {
     try {
-      if (await createLead(call)) created++;
+      const outcome = await handleCall(call);
+      if (outcome?.kind === "created") created++;
       await sql`update crm.pbx_calls set lead_checked_at=now() where id=${call.id}::uuid`;
+      // فشل الإشعار ما يعيدش تسجيل المكالمة.
+      if (outcome) await notifyPbxCall(call, outcome.leadId, outcome.kind)
+        .catch((error) => console.error("PBX notification failed", { call: call.id, error: error instanceof Error ? error.message : error }));
     } catch (error) {
       // تفضل من غير علامة وتتعاد في الدقيقة الجاية.
       console.error("PBX lead creation failed", { call: call.id, error: error instanceof Error ? error.message : error });
