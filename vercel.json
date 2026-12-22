@@ -85,6 +85,10 @@
       "schedule": "15,45 * * * *"
     },
     {
+      "path": "/api/internal/pbx-leads-tick",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/internal/publisher-cleanup",
       "schedule": "40 * * * *"
     }

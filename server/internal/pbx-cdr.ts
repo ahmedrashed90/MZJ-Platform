@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createHash, createHmac } from "node:crypto";
 import { safeSecretEquals } from "../_auth.js";
 import { markAgentSeen, notePushDenied, receivePushedLegs } from "../crm/_sales-agent-calls.js";
+import { createLeadsForPbxCalls } from "../crm/_pbx-leads.js";
 import { rowsFromCdrApi } from "../../shared/pbx-cdr.js";
 
 /**
@@ -70,6 +71,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
       sample: rows.length ? "" : raw.slice(0, 600),
     });
     await markAgentSeen("push");
+    // فشل تسجيل الليد ما يرجعش خطأ للسنترال؛ الـ tick بيعيد المحاولة.
+    await createLeadsForPbxCalls(3).catch((error) => console.error("PBX lead step failed", error instanceof Error ? error.message : error));
     return response.status(200).json({ ok: true, legs: rows.length, saved });
   } catch (error) {
     console.error("PBX push failed", error instanceof Error ? error.message : error);

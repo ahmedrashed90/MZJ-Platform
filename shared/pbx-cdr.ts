@@ -162,6 +162,8 @@ function isPbxService(row: CdrRow, legs: CdrRow[]) {
  * ومن أول يناير بتختفي من الشاشات لوحدها من غير رفع جديد.
  */
 export const PBX_CALLS_START = "2027-01-01T00:00:00+03:00";
+/** المكالمات من الوقت ده وبعده هي اللي بتتسجل ليد؛ القديمة اتسجلت للتجربة بس. */
+export const PBX_LEADS_START = "2026-12-22T19:00:00+03:00";
 export const PBX_TEST_START = "2026-12-01T00:00:00+03:00";
 export const pbxTestMode = (now = Date.now()) => now < Date.parse(PBX_CALLS_START);
 export const pbxVisibleFrom = (now = Date.now()) => (pbxTestMode(now) ? PBX_TEST_START : PBX_CALLS_START);

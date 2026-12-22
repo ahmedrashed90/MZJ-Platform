@@ -40,6 +40,7 @@ export function ensurePbxCallsSchema() {
         await tx`create index if not exists crm_pbx_calls_time_idx on crm.pbx_calls(started_at desc)`;
         await tx`create index if not exists crm_pbx_calls_phone_idx on crm.pbx_calls(customer_phone, started_at desc)`;
         await tx`create table if not exists crm.pbx_agent_state (id text primary key, last_seen_at timestamptz not null)`;
+        await tx`alter table crm.pbx_calls add column if not exists lead_checked_at timestamptz`;
         // أطراف المكالمات اللي بتوصل لحظياً: السنترال ممكن يبعت كل طرف لوحده، والتصنيف محتاجهم مجمعين.
         await tx`create table if not exists crm.pbx_legs (session text not null, leg text not null, data jsonb not null, received_at timestamptz not null default now(), primary key (session, leg))`;
         await tx`create table if not exists crm.pbx_push_state (id text primary key, at timestamptz not null, info jsonb not null)`;

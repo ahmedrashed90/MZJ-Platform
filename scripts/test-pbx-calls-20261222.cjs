@@ -90,3 +90,10 @@ const push=read("server/internal/pbx-cdr.ts");
 for(const token of ["Digest realm=","Basic realm=","pushAuthorized","receivePushedLegs","markAgentSeen(\"push\")"]) assert.ok(push.includes(token),token);
 assert.ok(read("api/index.ts").includes('["internal/pbx-cdr", internalPbxCdrHandler]'));
 console.log("ok PBX real-time push");
+
+// المكالمة الواردة من رقم جديد = ليد «الرقم الموحد»؛ الرقم الموجود ما يتغيرش، ومفيش رسايل.
+const pbxLeads=read("server/crm/_pbx-leads.ts");
+for(const token of ["unified_number","if (await leadExists(phone)) return false","skipAutomaticTemplate: true","assignmentOverride","direction in ('in','missed')","PBX_LEADS_START"]) assert.ok(pbxLeads.includes(token),token);
+assert.ok(!/update crm\.(leads|contacts)\b|insert into crm\.messages/.test(pbxLeads));
+assert.ok(JSON.parse(read("vercel.json")).crons.some((c)=>c.path==="/api/internal/pbx-leads-tick"));
+console.log("ok PBX inbound leads");
