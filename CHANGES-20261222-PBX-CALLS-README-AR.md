@@ -21,3 +21,10 @@
 - ملف العميل في الـ CRM فيه قسم «مكالمات السنترال» (آخر 50 مكالمة)، ويظهر لكل من له صلاحية رؤية العميل.
 - المطابقة بآخر 9 أرقام من الجوال الأساسي. التسجيل من 1 يناير 2027.
 - وضع تجربة: مكالمات ديسمبر 2026 تتحفظ وتظهر حتى 31 ديسمبر، ومن 1 يناير 2027 تختفي من الشاشات تلقائيًا (تظل محفوظة في قاعدة البيانات).
+
+## الإرسال اللحظي (CDR Real-time Output)
+- نقطة استقبال جديدة: `/api/internal/pbx-cdr` — اليوزر `pbx` وكلمة السر هي قيمة `PBX_INGEST_KEY` الموجودة في Vercel.
+- في السنترال: Integrations > API Configuration > CDR Real-time Output Settings:
+  Enable، Delivery Method = HTTP/HTTPS، Server Address = `https://mzj-platform.vercel.app/api/internal/pbx-cdr`، Format = JSON، Username = pbx، Password = المفتاح.
+- صفحة المكالمات بتعرض وقت آخر رسالة لحظية، ولو صيغتها مش مفهومة بتعرض أسماء الحقول.
+- الإيميل اليومي يفضل شغال كاحتياطي من غير تكرار.

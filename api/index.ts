@@ -32,6 +32,7 @@ import crmKpiHandler from "../server/crm/kpi.js";
 import crmSalesAgentHandler from "../server/crm/sales-agent.js";
 import internalSalesAgentAlertsTickHandler from "../server/internal/sales-agent-alerts-tick.js";
 import internalPbxIngestHandler from "../server/internal/pbx-ingest.js";
+import internalPbxCdrHandler from "../server/internal/pbx-cdr.js";
 import crmTransferHandler from "../server/crm/transfer.js";
 import crmSettingsHandler from "../server/crm/settings.js";
 import crmInboxAgentHandler from "../server/crm/inbox-agent.js";
@@ -172,6 +173,7 @@ const routes = new Map<string, ApiHandler>([
   ["internal/agent-alerts-tick", internalAgentAlertsTickHandler],
   ["internal/sales-agent-alerts-tick", internalSalesAgentAlertsTickHandler],
   ["internal/pbx-ingest", internalPbxIngestHandler],
+  ["internal/pbx-cdr", internalPbxCdrHandler],
   ["internal/agent-idea-tick", internalAgentIdeaTickHandler],
   ["internal/inbox-auto-assign-tick", internalInboxAutoAssignTickHandler],
   ["attendance", attendanceHandler],

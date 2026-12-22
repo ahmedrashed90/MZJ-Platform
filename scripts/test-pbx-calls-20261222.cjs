@@ -84,3 +84,9 @@ assert.ok(/loadLeadCalls[\s\S]*crmLeadScopeSql[\s\S]*and \$\{scope\}/.test(read(
 assert.ok(read("server/crm/leads.ts").includes('request.query.view === "calls"'));
 assert.ok(read("src/crm/components/LeadDrawer.tsx").includes("<LeadCallsPanel leadId={lead.id}/>"));
 console.log("ok lead calls");
+
+// الإرسال اللحظي: البيانات (Basic أو Digest) والمسار.
+const push=read("server/internal/pbx-cdr.ts");
+for(const token of ["Digest realm=","Basic realm=","pushAuthorized","receivePushedLegs","markAgentSeen(\"push\")"]) assert.ok(push.includes(token),token);
+assert.ok(read("api/index.ts").includes('["internal/pbx-cdr", internalPbxCdrHandler]'));
+console.log("ok PBX real-time push");

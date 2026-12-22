@@ -40,6 +40,9 @@ export function ensurePbxCallsSchema() {
         await tx`create index if not exists crm_pbx_calls_time_idx on crm.pbx_calls(started_at desc)`;
         await tx`create index if not exists crm_pbx_calls_phone_idx on crm.pbx_calls(customer_phone, started_at desc)`;
         await tx`create table if not exists crm.pbx_agent_state (id text primary key, last_seen_at timestamptz not null)`;
+        // أطراف المكالمات اللي بتوصل لحظياً: السنترال ممكن يبعت كل طرف لوحده، والتصنيف محتاجهم مجمعين.
+        await tx`create table if not exists crm.pbx_legs (session text not null, leg text not null, data jsonb not null, received_at timestamptz not null default now(), primary key (session, leg))`;
+        await tx`create table if not exists crm.pbx_push_state (id text primary key, at timestamptz not null, info jsonb not null)`;
       });
     })().catch((error) => { schemaPromise = null; throw error; });
   }
@@ -114,13 +117,71 @@ export async function importCalls(actorId: string | null, rawRows: unknown, dryR
       returning extension
     `;
     saved = rows.filter((row: any) => row.extension !== OTHER_EXTENSION).length;
+    await dropSupersededMissed(getSql(), current.map((call) => call.callKey));
   }
   const summary = summarize(current, users);
   return { saved, duplicates: summary.total - saved, beforeStart, ...summary };
 }
 
+/** «ماردش عليها حد» اتسجلت من طرف وصل بدري، وبعدين وصل طرف الموظف اللي رد: تتشال. */
+async function dropSupersededMissed(sql: any, keys: string[]) {
+  await sql`
+    delete from crm.pbx_calls m where m.direction='missed' and m.call_key=any(${keys}::text[])
+      and exists(select 1 from crm.pbx_calls a where a.call_key=m.call_key and a.direction='in')
+  `;
+}
+
+async function savePushState(id: "last" | "denied", info: Record<string, unknown>) {
+  await ensurePbxCallsSchema();
+  const sql = getSql();
+  await sql`
+    insert into crm.pbx_push_state(id,at,info) values (${id},now(),${sql.json(info as any)}::jsonb)
+    on conflict (id) do update set at=excluded.at,info=excluded.info
+  `;
+}
+
+export const notePushDenied = (scheme: string) => savePushState("denied", { scheme });
+
+/** رسالة لحظية من السنترال: نضيف أطرافها، ونعيد تصنيف المكالمة من كل أطرافها اللي وصلت. */
+export async function receivePushedLegs(rawRows: CdrRow[], info: Record<string, unknown>) {
+  await savePushState("last", { ...info, legs: rawRows.length });
+  if (!rawRows.length) return 0;
+  const rows = cleanRows(rawRows).filter((row) => row[0] || row[1]);
+  const keys = [...new Set(rows.map((row) => row[0] || row[1]))].sort();
+  const users = await linkedUsers();
+  const userByExtension = new Map(users.map((user) => [user.extension, user.id]));
+  return getSql().begin(async (tx: any) => {
+    for (const key of keys) await tx`select pg_advisory_xact_lock(hashtext(${`pbx:${key}`}))`;
+    for (const row of rows) {
+      // الطرف بيتعرف بمعرفه ورقم الطرف التاني؛ إعادة إرساله ما تكررهوش.
+      await tx`
+        insert into crm.pbx_legs(session,leg,data) values (${row[0] || row[1]},${[row[1], row[2], row[3], row[4], row[7], row[8]].join("|")},${tx.json(row)}::jsonb)
+        on conflict (session,leg) do update set data=excluded.data
+      `;
+    }
+    const legs = await tx`select data from crm.pbx_legs where session=any(${keys}::text[])`;
+    const start = Date.parse(PBX_TEST_START);
+    const calls = classifyCdr(legs.map((leg: any) => leg.data as CdrRow), userByExtension.keys()).filter((call) => Date.parse(call.startedAt) >= start);
+    if (!calls.length) return 0;
+    const payload = calls.map((call) => ({ ...call, userId: userByExtension.get(call.extension) || null }));
+    const saved = await tx`
+      insert into crm.pbx_calls(call_key,extension,user_id,direction,answered,started_at,talk_seconds,customer_phone)
+      select x."callKey",x.extension,x."userId",x.direction,x.answered,x."startedAt",x."talkSeconds",x.phone
+      from jsonb_to_recordset(${tx.json(payload as any)}::jsonb)
+        as x("callKey" text,extension text,"userId" uuid,direction text,answered boolean,"startedAt" timestamptz,"talkSeconds" integer,phone text)
+      on conflict (call_key,extension) do update set
+        answered=crm.pbx_calls.answered or excluded.answered,
+        talk_seconds=greatest(crm.pbx_calls.talk_seconds,excluded.talk_seconds),
+        started_at=least(crm.pbx_calls.started_at,excluded.started_at)
+      returning extension
+    `;
+    await dropSupersededMissed(tx, keys);
+    return saved.filter((row: any) => row.extension !== OTHER_EXTENSION).length;
+  });
+}
+
 /** نبضة السحب التلقائي (office = برنامج المكتب، email = سجل بالإيميل): تتسجل حتى لو مفيش مكالمات جديدة علشان الشاشة تبين لو وقف. */
-export async function markAgentSeen(source: "office" | "email") {
+export async function markAgentSeen(source: "office" | "email" | "push") {
   await ensurePbxCallsSchema();
   await getSql()`
     insert into crm.pbx_agent_state(id,last_seen_at) values (${source},now())
@@ -174,7 +235,8 @@ export async function loadCalls(from: string, to: string) {
   const [agentState] = await sql<any[]>`select id,last_seen_at from crm.pbx_agent_state order by last_seen_at desc limit 1`;
   return {
     agentSeenAt: agentState?.last_seen_at ? new Date(agentState.last_seen_at).toISOString() : null,
-    agentSource: agentState?.id === "email" ? "email" : "office",
+    agentSource: agentState?.id === "email" || agentState?.id === "push" ? agentState.id : "office",
+    push: Object.fromEntries((await sql<any[]>`select id,at,info from crm.pbx_push_state`).map((row) => [row.id, { ...row.info, at: new Date(row.at).toISOString() }])),
     startDate: pbxVisibleFrom().slice(0, 10), testMode: pbxTestMode(), reps, calls,
     missedToCall: new Set(calls.filter((call) => call.direction === "missed" && call.needsCallback).map((call) => call.phone)).size,
     lastCallAt: last?.last_call ? new Date(last.last_call).toISOString() : null,

@@ -8,7 +8,7 @@ type Call = {
   startedAt: string; talkSeconds: number; phone: string; customer: string; inCrm: boolean; needsCallback: boolean;
 };
 export type CallsData = {
-  agentSeenAt: string | null; agentSource: "office" | "email"; startDate: string; testMode: boolean; missedToCall: number; lastCallAt: string | null; lastImportAt: string | null; calls: Call[];
+  agentSeenAt: string | null; agentSource: "office" | "email" | "push"; push?: { last?: { at: string; legs: number; fields?: string[]; sample?: string }; denied?: { at: string; scheme: string } }; startDate: string; testMode: boolean; missedToCall: number; lastCallAt: string | null; lastImportAt: string | null; calls: Call[];
   reps: Array<{ id: string; name: string; extension: string; inAnswered: number; outTotal: number; outAnswered: number; talkSeconds: number; needsCallback: number }>;
 };
 type Summary = {
@@ -101,16 +101,27 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
     && (filter === "all" || (filter === "callback" && call.needsCallback) || (filter === "missed" && call.direction === "missed") || (filter === "new" && !call.inCrm)));
   const savable = pending ? pending.preview.total - pending.preview.beforeStart : 0;
 
-  // برنامج المكتب بيبعت كل 5 دقايق (سكوت نص ساعة = واقف)؛ الإيميل يومي (سكوت يوم ونص = واقف).
+  // برنامج المكتب بيبعت كل 5 دقايق (سكوت نص ساعة = واقف)؛ الإيميل يومي والإرسال اللحظي مع المكالمات بس (سكوت يوم ونص = واقف).
   const byEmail = data.agentSource === "email";
-  const agentStopped = data.agentSeenAt ? Date.now() - Date.parse(data.agentSeenAt) > (byEmail ? 36 * 60 : 30) * 60_000 : false;
+  const agentStopped = data.agentSeenAt ? Date.now() - Date.parse(data.agentSeenAt) > (data.agentSource === "office" ? 30 : 36 * 60) * 60_000 : false;
 
   return (
     <>
       {data.agentSeenAt ? (
         <div className={agentStopped ? "sa-callout" : "sa-agent-ok"}>
-          <span>{agentStopped ? `السحب التلقائي واقف. ${byEmail ? "اتأكد إن إيميل السنترال بيوصل. " : "اتأكد إن جهاز المكتب شغال. "}` : "السحب التلقائي شغال. "}آخر اتصال: {when(data.agentSeenAt)}</span>
+          <span>{agentStopped ? `السحب التلقائي واقف. ${byEmail ? "اتأكد إن إيميل السنترال بيوصل. " : data.agentSource === "push" ? "اتأكد إن الإرسال اللحظي مفعل في السنترال. " : "اتأكد إن جهاز المكتب شغال. "}` : "السحب التلقائي شغال. "}آخر اتصال: {when(data.agentSeenAt)}</span>
         </div>
+      ) : null}
+      {data.push?.last ? (
+        <div className={data.push.last.legs ? "sa-agent-ok" : "sa-callout"}>
+          <span>
+            آخر رسالة لحظية من السنترال: {when(data.push.last.at)} · {data.push.last.legs ? `${data.push.last.legs} سجل` : "وصلت بصيغة مش مفهومة"}
+            {!data.push.last.legs ? <small dir="ltr" style={{ display: "block", wordBreak: "break-all" }}>{data.push.last.fields?.join(", ")} {data.push.last.sample}</small> : null}
+          </span>
+        </div>
+      ) : null}
+      {data.push?.denied && (!data.push.last || data.push.denied.at > data.push.last.at) ? (
+        <div className="sa-callout"><span>السنترال (أو غيره) حاول يبعت بيوزر أو كلمة سر غلط: {when(data.push.denied.at)}</span></div>
       ) : null}
       <section className="sa-panel">
         <header>
