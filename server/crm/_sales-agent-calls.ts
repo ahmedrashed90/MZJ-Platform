@@ -4,10 +4,8 @@
  */
 import { getSql } from "../_db.js";
 import { crmLeadScopeSql, userScope } from "../_crm-utils.js";
-import { classifyCdr, OTHER_EXTENSION, type CdrRow, type PbxCall } from "../../shared/pbx-cdr.js";
+import { classifyCdr, OTHER_EXTENSION, PBX_TEST_START, pbxTestMode, pbxVisibleFrom, type CdrRow, type PbxCall } from "../../shared/pbx-cdr.js";
 
-/** التسجيل الفعلي يبدأ من 1 يناير 2027 بتوقيت الرياض؛ الأقدم للفحص فقط. */
-export const PBX_CALLS_START = "2027-01-01T00:00:00+03:00";
 export const PBX_MAX_ROWS = 6000;
 
 export class CallsError extends Error {
@@ -94,7 +92,8 @@ export async function importCalls(actorId: string | null, rawRows: unknown, dryR
     if (error instanceof CallsError) throw error;
     throw new CallsError("تعذر قراءة سجل المكالمات");
   }
-  const start = Date.parse(PBX_CALLS_START);
+  // الأقدم من بداية وضع التجربة للفحص فقط.
+  const start = Date.parse(PBX_TEST_START);
   const current = calls.filter((call) => Date.parse(call.startedAt) >= start);
   const beforeStart = calls.filter((call) => call.extension !== OTHER_EXTENSION && Date.parse(call.startedAt) < start).length;
   // الفحص بيعرض كل اللي في الملف، ومن غير ما يتحفظ أي حاجة.
@@ -139,7 +138,7 @@ export async function loadCalls(from: string, to: string) {
       exists(select 1 from crm.pbx_calls later where later.customer_phone=c.customer_phone and later.answered and later.started_at>c.started_at) as followed_up,
       exists(select 1 from crm.pbx_calls newer where newer.customer_phone=c.customer_phone and newer.started_at>c.started_at) as has_newer
     from crm.pbx_calls c left join core.users u on u.id=c.user_id
-    where c.extension<>${OTHER_EXTENSION} and (c.started_at at time zone 'Asia/Riyadh')::date between ${from}::date and ${to}::date
+    where c.extension<>${OTHER_EXTENSION} and c.started_at>=${pbxVisibleFrom()}::timestamptz and (c.started_at at time zone 'Asia/Riyadh')::date between ${from}::date and ${to}::date
     order by c.started_at desc
     limit 5000
   `;
@@ -171,12 +170,12 @@ export async function loadCalls(from: string, to: string) {
       needsCallback: new Set(mine.filter((call) => call.needsCallback).map((call) => call.phone)).size,
     };
   });
-  const [last] = await sql<any[]>`select max(started_at) as last_call, max(imported_at) as last_import from crm.pbx_calls`;
+  const [last] = await sql<any[]>`select max(started_at) as last_call, max(imported_at) as last_import from crm.pbx_calls where started_at>=${pbxVisibleFrom()}::timestamptz`;
   const [agentState] = await sql<any[]>`select id,last_seen_at from crm.pbx_agent_state order by last_seen_at desc limit 1`;
   return {
     agentSeenAt: agentState?.last_seen_at ? new Date(agentState.last_seen_at).toISOString() : null,
     agentSource: agentState?.id === "email" ? "email" : "office",
-    startDate: PBX_CALLS_START.slice(0, 10), reps, calls,
+    startDate: pbxVisibleFrom().slice(0, 10), testMode: pbxTestMode(), reps, calls,
     missedToCall: new Set(calls.filter((call) => call.direction === "missed" && call.needsCallback).map((call) => call.phone)).size,
     lastCallAt: last?.last_call ? new Date(last.last_call).toISOString() : null,
     lastImportAt: last?.last_import ? new Date(last.last_import).toISOString() : null,
@@ -195,6 +194,7 @@ export async function loadLeadCalls(user: Parameters<typeof userScope>[0], leadI
     join crm.pbx_calls c on right(c.customer_phone,9)=right(regexp_replace(coalesce(l.phone_normalized,l.phone,''),'\\D','','g'),9)
     left join core.users u on u.id=c.user_id
     where l.id=${leadId}::uuid and not l.is_deleted and ${scope}
+      and c.started_at>=${pbxVisibleFrom()}::timestamptz
       and length(regexp_replace(coalesce(l.phone_normalized,l.phone,''),'\\D','','g'))>=9
     order by c.started_at desc
     limit 50

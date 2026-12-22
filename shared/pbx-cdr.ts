@@ -156,3 +156,12 @@ export function classifyCdr(rows: CdrRow[], extensions: Iterable<string>): PbxCa
 function isPbxService(row: CdrRow, legs: CdrRow[]) {
   return legs.some((leg) => leg[7] === `IVR[${row[3]}]` || leg[7] === `RINGGROUP[${row[3]}]` || leg[7] === `QUEUE[${row[3]}]`);
 }
+
+/**
+ * التسجيل الرسمي من 1 يناير 2027. قبله «وضع تجربة»: مكالمات ديسمبر تتحفظ وتظهر،
+ * ومن أول يناير بتختفي من الشاشات لوحدها من غير رفع جديد.
+ */
+export const PBX_CALLS_START = "2027-01-01T00:00:00+03:00";
+export const PBX_TEST_START = "2026-12-01T00:00:00+03:00";
+export const pbxTestMode = (now = Date.now()) => now < Date.parse(PBX_CALLS_START);
+export const pbxVisibleFrom = (now = Date.now()) => (pbxTestMode(now) ? PBX_TEST_START : PBX_CALLS_START);

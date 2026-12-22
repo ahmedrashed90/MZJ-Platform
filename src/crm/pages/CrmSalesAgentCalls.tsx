@@ -8,7 +8,7 @@ type Call = {
   startedAt: string; talkSeconds: number; phone: string; customer: string; inCrm: boolean; needsCallback: boolean;
 };
 export type CallsData = {
-  agentSeenAt: string | null; agentSource: "office" | "email"; startDate: string; missedToCall: number; lastCallAt: string | null; lastImportAt: string | null; calls: Call[];
+  agentSeenAt: string | null; agentSource: "office" | "email"; startDate: string; testMode: boolean; missedToCall: number; lastCallAt: string | null; lastImportAt: string | null; calls: Call[];
   reps: Array<{ id: string; name: string; extension: string; inAnswered: number; outTotal: number; outAnswered: number; talkSeconds: number; needsCallback: number }>;
 };
 type Summary = {
@@ -116,7 +116,7 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
         <header>
           <div>
             <h2>رفع سجل المكالمات (احتياطي)</h2>
-            <p>من السنترال: CDR ← Download All Records (أو نتيجة البحث). بيتحفظ من {data.startDate} وبعده بس.{data.lastCallAt ? ` آخر مكالمة محفوظة: ${when(data.lastCallAt)}.` : ""}</p>
+            <p>من السنترال: CDR ← Download All Records (أو نتيجة البحث). بيتحفظ من {data.startDate} وبعده بس.{data.testMode ? " (وضع تجربة: مكالمات ديسمبر تختفي من 1 يناير 2027.)" : ""}{data.lastCallAt ? ` آخر مكالمة محفوظة: ${when(data.lastCallAt)}.` : ""}</p>
           </div>
         </header>
         <div className="sa-upload">
