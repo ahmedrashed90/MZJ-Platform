@@ -8,8 +8,10 @@ type Call = {
   id: string; userId: string; agent: string; extension: string; direction: "in" | "out" | "missed"; answered: boolean;
   startedAt: string; talkSeconds: number; phone: string; customer: string; inCrm: boolean; needsCallback: boolean;
   analysis?: { status: string; card: CallCardView | null } | null;
+  crm?: { rep: string; status: string; updatedAt: string } | null;
 };
 export type CallsData = {
+  unifiedCustomers: number;
   agentSeenAt: string | null; agentSource: "office" | "email" | "push"; push?: { last?: { at: string; legs: number; fields?: string[]; sample?: string }; denied?: { at: string; scheme: string } }; startDate: string; testMode: boolean; patterns?: PatternsData; from: string; to: string; missedToCall: number; lastCallAt: string | null; lastImportAt: string | null; calls: Call[];
   reps: Array<{ id: string; name: string; extension: string; inAnswered: number; outTotal: number; outAnswered: number; talkSeconds: number; needsCallback: number }>;
 };
@@ -50,7 +52,7 @@ const KIND = {
   missed: { label: "ماحدش رد", icon: PhoneX },
 } as const;
 
-type Filter = "all" | "callback" | "in" | "out" | "missed" | "new";
+type Filter = "all" | "callback" | "in" | "out" | "missed" | "missedDirect" | "missedLead" | "new";
 
 const FILTERS: Array<{ key: Filter; label: string; test: (call: Call) => boolean }> = [
   { key: "all", label: "الكل", test: () => true },
@@ -58,6 +60,9 @@ const FILTERS: Array<{ key: Filter; label: string; test: (call: Call) => boolean
   { key: "in", label: "داخلة", test: (call) => call.direction === "in" },
   { key: "out", label: "صادرة", test: (call) => call.direction === "out" },
   { key: "missed", label: "ماحدش رد", test: (call) => call.direction === "missed" },
+  // الفايت مقسوم على حالة الرقم في CRM: لسه مش متسجل، أو اتسجل ليد. مجموعهم = «ماحدش رد».
+  { key: "missedDirect", label: "ماحدش رد - مباشرة", test: (call) => call.direction === "missed" && !call.inCrm },
+  { key: "missedLead", label: "ماحدش رد - محولة ليد", test: (call) => call.direction === "missed" && call.inCrm },
   { key: "new", label: "أرقام مش في CRM", test: (call) => !call.inCrm },
 ];
 
@@ -74,6 +79,8 @@ const PERIODS: Array<{ label: string; test: (hour: number) => boolean }> = [
 const hourOf = (value: string) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Riyadh", hour: "2-digit", hourCycle: "h23" }).format(new Date(value)));
 const clock = (value: string) => new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "Asia/Riyadh", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 
+const PAGE_SIZE = 12;
+
 export function CallsTab({ data, onImported }: { data: CallsData; onImported: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<{ name: string; batches: string[][][]; preview: Summary } | null>(null);
@@ -82,7 +89,7 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
   const [error, setError] = useState("");
   const [agent, setAgent] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [limit, setLimit] = useState(30);
+  const [page, setPage] = useState(0);
   const [period, setPeriod] = useState<number | null>(null);
   const [search, setSearch] = useState("");
 
@@ -128,19 +135,31 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
   const inPeriod = base.filter((call) => period === null || PERIODS[period].test(hourOf(call.startedAt)));
   const calls = inPeriod.filter((call) => FILTERS.find((item) => item.key === filter)!.test(call));
   const days: Array<{ key: string; title: string; items: Call[] }> = [];
-  for (const call of calls.slice(0, limit)) {
+  // صفحة ثابتة الطول علشان الجدول كله يبان من غير تمرير.
+  const pages = Math.max(1, Math.ceil(calls.length / PAGE_SIZE));
+  const current = Math.min(page, pages - 1);
+  for (const call of calls.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)) {
     const key = dayKey(call.startedAt);
     if (days[days.length - 1]?.key !== key) days.push({ key, title: dayName(call.startedAt), items: [] });
     days[days.length - 1].items.push(call);
   }
+  // رسم المواعيد بيقرا من نفس صفوف جدول السجل: «الكل» و«ماحدش رد» = الفايت من الداخل، وأي اختيار تاني = توزيع صفوفه.
+  const activeFilter = FILTERS.find((item) => item.key === filter)!;
+  const byMissed = filter === "all" || filter === "missed";
+  const charted = base.filter(byMissed ? (call) => call.direction !== "out" : activeFilter.test);
   const periods = PERIODS.map((item, index) => {
-    const mine = base.filter((call) => call.direction !== "out" && item.test(hourOf(call.startedAt)));
-    return { index, label: item.label, total: mine.length, missed: mine.filter((call) => call.direction === "missed").length };
+    const mine = charted.filter((call) => item.test(hourOf(call.startedAt)));
+    const value = byMissed ? mine.filter((call) => call.direction === "missed").length : mine.length;
+    const whole = byMissed ? mine.length : charted.length;
+    return {
+      index, label: item.label, share: whole ? (value / whole) * 100 : 0,
+      text: !mine.length ? "مفيش مكالمات" : byMissed ? `محدش رد على ${value} من ${mine.length}` : `${value} من ${charted.length}`,
+    };
   });
-  const incoming = base.filter((call) => call.direction !== "out");
-  const missed = incoming.filter((call) => call.direction === "missed").length;
+  const missed = base.filter((call) => call.direction === "missed").length;
   const talkMinutes = Math.round(base.reduce((sum, call) => sum + call.talkSeconds, 0) / 60);
-  const reset = () => setLimit(30);
+  const reset = () => setPage(0);
+  const toggle = (key: Filter) => { setFilter(filter === key ? "all" : key); reset(); };
   const savable = pending ? pending.preview.total - pending.preview.beforeStart : 0;
 
   // برنامج المكتب بيبعت كل 5 دقايق (سكوت نص ساعة = واقف)؛ الإيميل يومي والإرسال اللحظي مع المكالمات بس (سكوت يوم ونص = واقف).
@@ -163,26 +182,33 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
         <div className="sa-callout"><span>السنترال (أو غيره) حاول يبعت بيوزر أو كلمة سر غلط: {when(data.push.denied.at)}</span></div>
       ) : null}
       <div className="sa-summary">
-        {([
-          { key: "all", value: base.length, label: "مكالمة في المجموع" },
-          { key: "missed", value: missed, label: `مكالمة داخلة محدش رد عليها (من ${incoming.length})`, tone: "danger" },
-          { key: "callback", value: base.filter((call) => call.needsCallback).length, label: "رقم لسه محتاج نرجع نكلمه", tone: "warning" },
-        ] as Array<{ key: Filter; value: number; label: string; tone?: string }>).map((item) => (
-          <button key={item.key} type="button" data-tone={item.value ? item.tone : undefined} aria-pressed={filter === item.key} onClick={() => { setFilter(item.key); reset(); }}>
-            <strong>{item.value}</strong><span>{item.label}</span>
+        <div><strong>{data.unifiedCustomers}</strong><span>إجمالي المكالمات الواردة (الرقم الموحد في CRM)</span></div>
+        <div className="sa-split" data-tone={missed ? "danger" : undefined}>
+          <button type="button" aria-pressed={filter === "missed"} onClick={() => toggle("missed")}>
+            <strong>{missed}</strong><span>مكالمات لم يتم الرد عليها</span>
           </button>
-        ))}
+          <div role="group" aria-label="تقسيم المكالمات اللي ماحدش رد عليها">
+            {([["missedDirect", "مباشرة"], ["missedLead", "محولة ليد"]] as Array<[Filter, string]>).map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={filter === key} onClick={() => toggle(key)}>
+                <b>{base.filter(FILTERS.find((item) => item.key === key)!.test).length}</b>{label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <button type="button" aria-pressed={filter === "out"} onClick={() => toggle("out")}>
+          <strong>{base.filter((call) => call.direction === "out").length}</strong><span>المكالمات الصادرة</span>
+        </button>
         <div><strong>{talkMinutes}</strong><span>دقيقة كلام مع العملاء</span></div>
       </div>
 
       <section className="sa-panel">
-        <header><div><h2>المكالمات الداخلة بتفوت امتى؟</h2><p>دوس على الوقت علشان تشوف مكالماته في السجل.</p></div></header>
+        <header><div><h2>{byMissed ? "المكالمات الداخلة بتفوت امتى؟" : `«${activeFilter.label}» حسب الوقت`}</h2><p>دوس على الوقت علشان تشوف مكالماته في السجل.</p></div></header>
         <div className="sa-periods">
           {periods.map((item) => (
             <button key={item.index} type="button" aria-pressed={period === item.index} onClick={() => { setPeriod(period === item.index ? null : item.index); reset(); }}>
               <b>{item.label}</b>
-              <i aria-hidden="true"><u style={{ width: item.total ? `${(item.missed / item.total) * 100}%` : 0 }} /></i>
-              <span>{item.total ? `محدش رد على ${item.missed} من ${item.total}` : "مفيش مكالمات"}</span>
+              <i aria-hidden="true" data-plain={!byMissed}><u style={{ width: `${item.share}%` }} /></i>
+              <span>{item.text}</span>
             </button>
           ))}
         </div>
@@ -202,7 +228,7 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
             {data.reps.map((rep) => <option key={rep.id} value={rep.id}>{rep.name}</option>)}
           </select>
         </div>
-        {calls.length ? <div className="sa-row sa-row-head" aria-hidden="true"><span>الساعة</span><span>العميل</span><span>المندوب</span><span>النتيجة</span><span>مدة الكلام</span></div> : null}
+        {calls.length ? <div className="sa-row sa-row-head" aria-hidden="true"><span>الساعة</span><span>العميل</span><span>مندوب المكالمة</span><span>النتيجة</span><span>المدة</span><span>مندوب CRM</span><span>الحالة</span><span>آخر تحديث</span></div> : null}
         {days.map((day) => (
           <div className="sa-day" key={day.key}>
             <h3>{day.title}</h3>
@@ -223,6 +249,9 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
                       {call.needsCallback ? <small>لازم نرجع نكلمه</small> : null}
                     </span>
                     <span className="sa-length" dir="ltr">{talk(call.talkSeconds)}</span>
+                    <span className="sa-rep sa-crm-rep" data-label="مندوب CRM">{call.crm?.rep || "—"}</span>
+                    <span className="sa-crm-status" data-label="الحالة">{call.crm?.status || "—"}</span>
+                    <span className="sa-crm-date" data-label="آخر تحديث">{call.crm?.updatedAt ? when(call.crm.updatedAt) : "—"}</span>
                     {call.analysis ? <CallAnalysis callId={call.id} analysis={call.analysis} /> : null}
                   </li>
                 );
@@ -231,7 +260,13 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
           </div>
         ))}
         {!calls.length ? <div className="sa-empty"><Phone size={26} weight="duotone" /><span>مفيش مكالمات بالاختيار ده</span></div> : null}
-        {calls.length > limit ? <button type="button" className="sa-more" onClick={() => setLimit(limit + 100)}>عرض أكتر ({calls.length - limit})</button> : null}
+        {pages > 1 ? (
+          <nav className="sa-pager" aria-label="صفحات السجل">
+            <button type="button" disabled={!current} onClick={() => setPage(current - 1)}>السابق</button>
+            <span>صفحة {current + 1} من {pages}</span>
+            <button type="button" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>التالي</button>
+          </nav>
+        ) : null}
       </section>
 
       {data.patterns ? <CallPatterns data={data.patterns} from={data.from} to={data.to} onRefresh={onImported} /> : null}

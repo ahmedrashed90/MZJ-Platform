@@ -206,18 +206,24 @@ export async function loadCalls(from: string, to: string) {
   `;
   const tails = [...new Set(rows.map((row) => String(row.customer_phone).slice(-9)))];
   const leads = tails.length ? await sql<any[]>`
-    select distinct on (tail) right(regexp_replace(coalesce(phone_normalized,phone,''),'\\D','','g'),9) as tail, customer_name
-    from crm.leads
-    where not is_deleted and right(regexp_replace(coalesce(phone_normalized,phone,''),'\\D','','g'),9)=any(${tails}::text[])
-    order by tail, updated_at desc
+    select distinct on (tail) right(regexp_replace(coalesce(l.phone_normalized,l.phone,''),'\\D','','g'),9) as tail,
+      l.customer_name, coalesce(rep.full_name,'') as rep_name, l.status_label, l.updated_at
+    from crm.leads l left join core.users rep on rep.id=l.assigned_to
+    where not l.is_deleted and right(regexp_replace(coalesce(l.phone_normalized,l.phone,''),'\\D','','g'),9)=any(${tails}::text[])
+    order by tail, l.updated_at desc
   ` : [];
-  const names = new Map(leads.map((row) => [String(row.tail), String(row.customer_name || "")]));
+  const customers = new Map(leads.map((row) => [String(row.tail), row]));
   const calls = rows.map((row) => {
     const tail = String(row.customer_phone).slice(-9);
     return {
       id: String(row.id), userId: row.user_id ? String(row.user_id) : "", agent: String(row.full_name || ""), extension: String(row.extension),
       direction: row.direction as PbxCall["direction"], answered: row.answered === true, startedAt: new Date(row.started_at).toISOString(),
-      talkSeconds: Number(row.talk_seconds), phone: String(row.customer_phone), customer: names.get(tail) || "", inCrm: names.has(tail),
+      talkSeconds: Number(row.talk_seconds), phone: String(row.customer_phone), customer: String(customers.get(tail)?.customer_name || ""), inCrm: customers.has(tail),
+      // من ملف العميل في CRM (أحدث سجل بنفس الرقم). الحالة الفاضية = «عميل جديد» زي باقي التقارير.
+      crm: customers.has(tail) ? {
+        rep: String(customers.get(tail).rep_name || ""), status: String(customers.get(tail).status_label || "").trim() || "عميل جديد",
+        updatedAt: customers.get(tail).updated_at ? new Date(customers.get(tail).updated_at).toISOString() : "",
+      } : null,
       needsCallback: !row.answered && !row.followed_up && !row.has_newer,
     };
   });

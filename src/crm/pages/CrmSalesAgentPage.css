@@ -343,6 +343,16 @@
 .sa-summary [data-tone="warning"] { --c: #8a5000; }
 .sa-summary strong { font-size: 30px; line-height: 1.1; color: var(--c); }
 .sa-summary span { font-size: 12px; color: var(--muted); }
+.sa-summary .sa-split { gap: 8px; padding: 0 0 10px; }
+.sa-split > button { display: grid; gap: 4px; padding: 16px 18px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: right; }
+.sa-split > div { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px; }
+.sa-split > div button { display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font: inherit; font-size: 11.5px; font-weight: 800; }
+.sa-split > div button b { font-size: 14px; color: var(--c); }
+.sa-split:has([aria-pressed="true"]) { border-color: var(--ink); }
+.sa-summary .sa-split > button[aria-pressed="true"] { box-shadow: none; }
+.sa-summary .sa-split > button:hover { background: transparent; }
+.sa-summary .sa-split > div button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--cream); box-shadow: none; }
+.sa-split > div button[aria-pressed="true"] b { color: var(--cream); }
 .sa-periods { display: grid; padding: 0 14px 12px; }
 .sa-periods button { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(80px, 2fr) minmax(150px, 1fr); gap: 14px; align-items: center; padding: 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; font-size: 12.5px; text-align: right; cursor: pointer; }
 .sa-periods button:hover, .sa-periods button[aria-pressed="true"] { background: var(--cream); }
@@ -357,7 +367,7 @@
 .sa-chips button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--cream); }
 .sa-log-tools input, .sa-log-tools select { min-height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: #fbf7f3; color: var(--ink); font: inherit; font-size: 12px; }
 .sa-log-tools input { flex: 1 1 200px; }
-.sa-row { display: grid; grid-template-columns: 80px minmax(150px, 1.4fr) minmax(100px, 1fr) minmax(170px, 1.3fr) 80px; gap: 12px; align-items: center; padding: 11px 18px; }
+.sa-row { display: grid; grid-template-columns: 60px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.4fr) 44px minmax(0, 1fr) minmax(0, .9fr) minmax(0, 1fr); gap: 10px; align-items: center; padding: 11px 18px; }
 .sa-row-head { background: var(--ink); color: var(--cream); font-size: 11.5px; font-weight: 800; }
 .sa-day h3 { margin: 0; padding: 8px 18px; background: var(--cream); color: var(--ink); font-size: 12px; }
 .sa-day ul { list-style: none; margin: 0; padding: 0; }
@@ -375,6 +385,26 @@
 .sa-result em[data-kind="out"][data-answered="false"] { --c: #6f625d; }
 .sa-result small { color: #8a5000; font-size: 11px; font-weight: 800; }
 .sa-length { font-size: 12.5px; font-weight: 800; color: var(--ink); text-align: right; }
+.sa-crm-status { font-size: 12px; font-weight: 800; color: var(--ink); }
+.sa-crm-date { font-size: 11px; color: var(--muted); }
+.sa-pager { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px; font-size: 11.5px; font-weight: 800; color: var(--muted); }
+.sa-pager button { min-height: 30px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font: inherit; cursor: pointer; }
+.sa-pager button:disabled { opacity: .4; cursor: default; }
+/* على الشاشة الواسعة كل مكالمة سطر واحد. */
+@media (min-width: 901px) {
+  .sa-row { grid-template-columns: 52px minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1.5fr) 36px minmax(0, .9fr) minmax(0, .7fr) 104px; gap: 8px; padding: 5px 12px; white-space: nowrap; }
+  .sa-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .sa-row .sa-who { display: flex; align-items: baseline; gap: 6px; }
+  .sa-row .sa-who b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+  .sa-row .sa-who span { flex: none; font-size: 10.5px; }
+  .sa-row .sa-result { flex-wrap: nowrap; gap: 5px; }
+  .sa-row .sa-result em { padding: 2px 8px; font-size: 10.5px; }
+  .sa-row .sa-result small { overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
+  .sa-row time, .sa-row .sa-rep, .sa-row .sa-length, .sa-row .sa-crm-status { font-size: 11px; }
+  .sa-row .sa-crm-date { font-size: 10px; }
+  .sa-day h3 { padding: 4px 12px; font-size: 11px; }
+}
+.sa-periods i[data-plain="true"] u { background: var(--ink); }
 .sa-day .sa-call-analysis { grid-column: 1 / -1; padding-top: 8px; border-top: 1px dashed var(--line); }
 @media (max-width: 900px) {
   .sa-summary { grid-template-columns: 1fr 1fr; }
@@ -382,6 +412,8 @@
   .sa-row { grid-template-columns: 1fr auto; gap: 6px 10px; padding: 11px 14px; }
   .sa-row .sa-who { grid-column: 1; grid-row: 1; }
   .sa-row time { grid-column: 2; grid-row: 1; }
+  .sa-day .sa-crm-rep, .sa-crm-status, .sa-crm-date { grid-column: 1 / -1; }
+  .sa-crm-rep::before, .sa-crm-status::before, .sa-crm-date::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 400; }
   .sa-periods button { grid-template-columns: 1fr; gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {

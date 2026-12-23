@@ -14,6 +14,7 @@ import { collectIdeas, loadIdeas, synthesizePatterns, PatternsError } from "./_s
 import { parseFeedback, saveFeedback } from "./_sales-agent-feedback.js";
 import { AskError, askSalesAgent, loadQuestions } from "./_sales-agent-ask.js";
 import { CallsError, importCalls, loadCalls } from "./_sales-agent-calls.js";
+import { loadCrmReportDataset } from "./reports.js";
 import { CallSummaryError, loadAnalyses, loadPatterns, loadTranscript, synthesizeCallSummary } from "./_pbx-analysis.js";
 
 const TAB_PERMISSIONS: Record<string, string> = {
@@ -71,6 +72,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
         ok: true, ...data, from, to,
         calls: data.calls.map((call) => ({ ...call, analysis: analyses.get(call.id) || null })),
         patterns: await loadPatterns(from, to),
+        // نفس «إجمالي العملاء» لمصدر «اتصال الرقم الموحد» في تقارير CRM، من نفس الدالة علشان ما يختلفوش.
+        unifiedCustomers: (await loadCrmReportDataset(user, { from, to, source: "unified_number" })).reportRows.length,
       });
     }
     if (tab === "daily") {
