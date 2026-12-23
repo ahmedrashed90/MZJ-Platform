@@ -14,6 +14,7 @@ import { collectIdeas, loadIdeas, synthesizePatterns, PatternsError } from "./_s
 import { parseFeedback, saveFeedback } from "./_sales-agent-feedback.js";
 import { AskError, askSalesAgent, loadQuestions } from "./_sales-agent-ask.js";
 import { CallsError, importCalls, loadCalls } from "./_sales-agent-calls.js";
+import { pbxVisibleFrom } from "../../shared/pbx-cdr.js";
 import { loadCrmReportDataset } from "./reports.js";
 import { CallSummaryError, loadAnalyses, loadPatterns, loadTranscript, synthesizeCallSummary } from "./_pbx-analysis.js";
 
@@ -67,13 +68,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
       if (!admin) return response.status(403).json({ ok: false, error: "مكالمات السنترال لمدير النظام فقط" });
       const { from, to } = periodFrom(request.query);
       const data = await loadCalls(from, to);
+      const since = pbxVisibleFrom().slice(0, 10);
       const analyses = await loadAnalyses(data.calls.map((call) => call.id));
       return response.status(200).json({
         ok: true, ...data, from, to,
         calls: data.calls.map((call) => ({ ...call, analysis: analyses.get(call.id) || null })),
         patterns: await loadPatterns(from, to),
         // نفس «إجمالي العملاء» لمصدر «اتصال الرقم الموحد» في تقارير CRM، من نفس الدالة علشان ما يختلفوش.
-        unifiedCustomers: (await loadCrmReportDataset(user, { from, to, source: "unified_number" })).reportRows.length,
+        // ومن بداية التشغيل بس، زي المكالمات.
+        unifiedCustomers: to < since ? 0 : (await loadCrmReportDataset(user, { from: from > since ? from : since, to, source: "unified_number" })).reportRows.length,
       });
     }
     if (tab === "daily") {

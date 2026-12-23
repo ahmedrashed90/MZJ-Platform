@@ -31,7 +31,7 @@ export function LeadCallsPanel({ leadId }: { leadId: string }) {
   return (
     <section className="crm-sales-history-panel" aria-label="مكالمات العميل">
       <header>
-        <div><strong>مكالمات السنترال</strong><span>{pbxTestMode() ? "وضع تجربة: مكالمات ديسمبر تختفي من 1 يناير 2027" : "من 1 يناير 2027"}</span></div>
+        <div><strong>مكالمات السنترال</strong><span>{pbxTestMode() ? "وضع تجربة: من 22 ديسمبر لحد 31 ديسمبر 2026" : "من 1 يناير 2027"}</span></div>
         {current && !current.error ? <b>{current.rows.length.toLocaleString("ar-SA-u-nu-latn")} مكالمة</b> : null}
       </header>
       <div className="crm-sales-history-list">

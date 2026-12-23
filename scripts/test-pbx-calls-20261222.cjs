@@ -50,8 +50,8 @@ assert.deepEqual(batches.flat(),rows);
 assert.ok(batches.every((b)=>b.every((r)=>batches.filter((x)=>x.some((y)=>y[0]===r[0])).length===1)));
 
 const server=read("server/crm/_sales-agent-calls.ts");
-// وضع التجربة: ديسمبر ظاهر لحد آخر 2026، ومن أول 2027 يختفي لوحده.
-assert.equal(mod.exports.pbxVisibleFrom(Date.parse("2026-12-31T23:59:59+03:00")),"2026-12-01T00:00:00+03:00");
+// وضع التجربة: من يوم التشغيل 22 ديسمبر لحد آخر 2026، ومن أول 2027 يختفي لوحده.
+assert.equal(mod.exports.pbxVisibleFrom(Date.parse("2026-12-31T23:59:59+03:00")),"2026-12-22T00:00:00+03:00");
 assert.equal(mod.exports.pbxVisibleFrom(Date.parse("2027-01-01T00:00:00+03:00")),"2027-01-01T00:00:00+03:00");
 assert.equal(server.split("started_at>=${pbxVisibleFrom()}").length-1,3,"every read is limited to the visible period");
 assert.ok(server.includes("if (dryRun) return"));

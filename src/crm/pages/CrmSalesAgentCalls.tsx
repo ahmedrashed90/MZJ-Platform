@@ -52,19 +52,27 @@ const KIND = {
   missed: { label: "ماحدش رد", icon: PhoneX },
 } as const;
 
-type Filter = "all" | "callback" | "in" | "out" | "missed" | "missedDirect" | "missedLead" | "new";
+type Filter = "all" | "callback" | "in" | "out" | "missed" | "missedLead" | "new";
 
-const FILTERS: Array<{ key: Filter; label: string; test: (call: Call) => boolean }> = [
+const FILTERS: Array<{ key: Filter; label: string; test: (call: Call) => boolean; perNumber?: boolean }> = [
   { key: "all", label: "الكل", test: () => true },
   { key: "callback", label: "محتاج إعادة اتصال", test: (call) => call.needsCallback },
   { key: "in", label: "داخلة", test: (call) => call.direction === "in" },
   { key: "out", label: "صادرة", test: (call) => call.direction === "out" },
-  { key: "missed", label: "ماحدش رد", test: (call) => call.direction === "missed" },
-  // الفايت مقسوم على حالة الرقم في CRM: لسه مش متسجل، أو اتسجل ليد. مجموعهم = «ماحدش رد».
-  { key: "missedDirect", label: "ماحدش رد - مباشرة", test: (call) => call.direction === "missed" && !call.inCrm },
-  { key: "missedLead", label: "ماحدش رد - محولة ليد", test: (call) => call.direction === "missed" && call.inCrm },
+  // الفايت بيتعد بالأرقام: الرقم اللي اتصل كذا مرة بيظهر مرة واحدة بأحدث مكالمة.
+  { key: "missed", label: "ماحدش رد", test: (call) => call.direction === "missed", perNumber: true },
+  { key: "missedLead", label: "لم يتم الرد / ليد", test: (call) => call.direction === "missed" && call.crm?.status === "عميل جديد", perNumber: true },
   { key: "new", label: "أرقام مش في CRM", test: (call) => !call.inCrm },
 ];
+
+// المكالمات مرتبة من الأحدث، فأول ظهور للرقم هو آخر مكالمة منه.
+function pickCalls(list: Call[], key: Filter) {
+  const filter = FILTERS.find((item) => item.key === key)!;
+  const matched = list.filter(filter.test);
+  if (!filter.perNumber) return matched;
+  const seen = new Set<string>();
+  return matched.filter((call) => !seen.has(call.phone) && Boolean(seen.add(call.phone)));
+}
 
 const dayKey = (value: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(new Date(value));
 const dayName = (value: string) => new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "Asia/Riyadh", weekday: "long", day: "numeric", month: "long" }).format(new Date(value));
@@ -133,7 +141,7 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
   const base = data.calls.filter((call) => (!agent || call.userId === agent)
     && (!search.trim() || `${call.customer} ${localPhone(call.phone)} ${call.agent}`.includes(search.trim())));
   const inPeriod = base.filter((call) => period === null || PERIODS[period].test(hourOf(call.startedAt)));
-  const calls = inPeriod.filter((call) => FILTERS.find((item) => item.key === filter)!.test(call));
+  const calls = pickCalls(inPeriod, filter);
   const days: Array<{ key: string; title: string; items: Call[] }> = [];
   // صفحة ثابتة الطول علشان الجدول كله يبان من غير تمرير.
   const pages = Math.max(1, Math.ceil(calls.length / PAGE_SIZE));
@@ -156,7 +164,7 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
       text: !mine.length ? "مفيش مكالمات" : byMissed ? `محدش رد على ${value} من ${mine.length}` : `${value} من ${charted.length}`,
     };
   });
-  const missed = base.filter((call) => call.direction === "missed").length;
+  const missed = pickCalls(base, "missed").length;
   const talkMinutes = Math.round(base.reduce((sum, call) => sum + call.talkSeconds, 0) / 60);
   const reset = () => setPage(0);
   const toggle = (key: Filter) => { setFilter(filter === key ? "all" : key); reset(); };
@@ -184,13 +192,11 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
       <div className="sa-summary">
         <div><strong>{data.unifiedCustomers}</strong><span>إجمالي المكالمات الواردة (الرقم الموحد في CRM)</span></div>
         <div className="sa-split" data-tone={missed ? "danger" : undefined}>
-          <button type="button" aria-pressed={filter === "missed"} onClick={() => toggle("missed")}>
-            <strong>{missed}</strong><span>مكالمات لم يتم الرد عليها</span>
-          </button>
-          <div role="group" aria-label="تقسيم المكالمات اللي ماحدش رد عليها">
-            {([["missedDirect", "مباشرة"], ["missedLead", "محولة ليد"]] as Array<[Filter, string]>).map(([key, label]) => (
+          <span>مكالمات لم يتم الرد عليها</span>
+          <div role="group" aria-label="المكالمات اللي ماحدش رد عليها">
+            {([["missed", "مباشرة"], ["missedLead", "لم يتم الرد / ليد"]] as Array<[Filter, string]>).map(([key, label]) => (
               <button key={key} type="button" aria-pressed={filter === key} onClick={() => toggle(key)}>
-                <b>{base.filter(FILTERS.find((item) => item.key === key)!.test).length}</b>{label}
+                <strong>{pickCalls(base, key).length}</strong><span>{label}</span>
               </button>
             ))}
           </div>
@@ -219,7 +225,7 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
         <div className="sa-log-tools">
           <div className="sa-chips" role="group" aria-label="نوع المكالمات">
             {FILTERS.map((item) => (
-              <button key={item.key} type="button" aria-pressed={filter === item.key} onClick={() => { setFilter(item.key); reset(); }}>{item.label}<b>{inPeriod.filter(item.test).length}</b></button>
+              <button key={item.key} type="button" aria-pressed={filter === item.key} onClick={() => { setFilter(item.key); reset(); }}>{item.label}<b>{pickCalls(inPeriod, item.key).length}</b></button>
             ))}
           </div>
           <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); reset(); }} placeholder="دور باسم أو رقم" aria-label="بحث في المكالمات" />
@@ -297,7 +303,7 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
         <header>
           <div>
             <h2>رفع سجل المكالمات (احتياطي)</h2>
-            <p>من السنترال: CDR ← Download All Records (أو نتيجة البحث). بيتحفظ من {data.startDate} وبعده بس.{data.testMode ? " (وضع تجربة: مكالمات ديسمبر تختفي من 1 يناير 2027.)" : ""}{data.lastCallAt ? ` آخر مكالمة محفوظة: ${when(data.lastCallAt)}.` : ""}</p>
+            <p>من السنترال: CDR ← Download All Records (أو نتيجة البحث). بيظهر من {data.startDate} وبعده بس.{data.testMode ? " (وضع تجربة: الأرقام من 22 ديسمبر.)" : ""}{data.lastCallAt ? ` آخر مكالمة محفوظة: ${when(data.lastCallAt)}.` : ""}</p>
           </div>
         </header>
         <div className="sa-upload">
