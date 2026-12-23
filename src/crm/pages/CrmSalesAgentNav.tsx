@@ -18,49 +18,29 @@ const ABOUT: Record<string, { short: string; question: string; hint: string }> =
   settings: { short: "التشغيل والتكلفة", question: "المدير شغال على إيه؟", hint: "مفاتيح التشغيل وحدود التكلفة ومين بنتابعه." },
 };
 
-const GROUPS: Array<{ key: string; title: string; keys: string[] }> = [
-  { key: "now", title: "دلوقتي", keys: ["live", "calls"] },
-  { key: "reports", title: "التقارير", keys: ["daily", "weekly", "closures", "sales"] },
-  { key: "team", title: "الفريق", keys: ["reps", "managers"] },
-  { key: "mind", title: "عقل المدير", keys: ["ideas", "ask", "settings"] },
-];
+const ORDER = Object.keys(ABOUT);
 
-/** خريطة أقسام المدير: أربع مجموعات ظاهرة كلها، والقسم المفتوح مضيء. */
+/** شريط أقسام المدير: كل الأقسام في صف واحد من غير تقسيمات، والمفتوح مضيء. */
 export function SectionDeck({ items, active, onSelect }: { items: readonly DeckItem[]; active: string; onSelect: (key: string) => void }) {
   const activeRef = useRef<HTMLButtonElement>(null);
-  // على الموبايل المجموعات بتتسحب بالإيد؛ نخلي القسم المفتوح ظاهر.
   useEffect(() => { activeRef.current?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" }); }, [active]);
-
-  function glow(event: React.MouseEvent<HTMLElement>) {
-    const box = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.style.setProperty("--x", `${event.clientX - box.left}px`);
-    event.currentTarget.style.setProperty("--y", `${event.clientY - box.top}px`);
-  }
+  const ordered = ORDER.flatMap((key) => items.filter((item) => item.key === key));
 
   return (
-    <nav className="sa-deck" aria-label="أقسام مدير المبيعات">
-      {GROUPS.map((group) => {
-        const members = group.keys.flatMap((key) => items.filter((item) => item.key === key));
-        if (!members.length) return null;
-        return (
-          <section key={group.key} data-group={group.key} data-on={members.some((item) => item.key === active) || undefined} onMouseMove={glow}>
-            <h2>{group.title}</h2>
-            {members.map(({ key, label, icon: Icon }) => (
-              <button key={key} type="button" ref={key === active ? activeRef : undefined} aria-current={key === active ? "page" : undefined} onClick={() => onSelect(key)}>
-                <i><Icon size={19} weight={key === active ? "fill" : "duotone"} /></i>
-                <span><b>{label}</b><small>{ABOUT[key]?.short}</small></span>
-              </button>
-            ))}
-          </section>
-        );
-      })}
+    <nav className="sa-rail" aria-label="أقسام مدير المبيعات">
+      {ordered.map(({ key, label, icon: Icon }) => (
+        <button key={key} type="button" data-key={key} title={ABOUT[key]?.short} ref={key === active ? activeRef : undefined} aria-current={key === active ? "page" : undefined} onClick={() => onSelect(key)}>
+          <i><Icon size={22} weight={key === active ? "fill" : "duotone"} /></i>
+          <b>{label}</b>
+        </button>
+      ))}
     </nav>
   );
 }
 
 /** عنوان القسم + التنقل بالسحب (موبايل) أو الأسهم (لوحة المفاتيح). */
 export function SwipeStage({ items, active, onSelect, children }: { items: readonly DeckItem[]; active: string; onSelect: (key: string) => void; children: ReactNode }) {
-  const order = GROUPS.flatMap((group) => group.keys).filter((key) => items.some((item) => item.key === key));
+  const order = ORDER.filter((key) => items.some((item) => item.key === key));
   const index = order.indexOf(active);
   const previous = order[index - 1];
   const next = order[index + 1];

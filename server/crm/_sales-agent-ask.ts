@@ -109,7 +109,7 @@ export async function askSalesAgent(user: any, rawQuestion: unknown) {
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
         model: String(process.env.MZJ_AGENT_MODEL || "").trim() || "claude-sonnet-5-5",
-        max_tokens: 1500,
+        max_tokens: 6000,
         system: [{ type: "text", text: SYSTEM }, { type: "text", text: context }],
         messages: [...history.flatMap((item) => [{ role: "user", content: item.question }, { role: "assistant", content: item.answer }]), { role: "user", content: question }],
       }),

@@ -1000,7 +1000,7 @@ export function LeadDrawer({ lead, meta, onClose, onSaved, onRead, mode = "works
               </button> : null}
               {(!compactComposerViewport || composerExpanded) ? <div className="crm-message-composer" id="crm-message-composer-body">
                 <div className="crm-message-route-note">{policy.route === "whatsapp" ? <WhatsappLogo size={19} weight="fill" /> : <ChatCircleDots size={19} />}<span>{policy.reason}</span></div>
-                <ManagerSuggestion key={lead.id} leadId={lead.id} onUse={(text) => { setSelectedTemplate(""); setMessageText(text); }} />
+                <ManagerSuggestion key={lead.id} leadId={lead.id} stamp={String(messages.filter((message) => !String(message.id).startsWith("temp")).at(-1)?.id || "")} onUse={(text) => { setSelectedTemplate(""); setMessageText(text); }} />
                 <textarea value={messageText} onChange={(event) => {
                   const nextText = event.target.value;
                   setMessageText(nextText);

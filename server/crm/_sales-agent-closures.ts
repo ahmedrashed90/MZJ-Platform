@@ -213,7 +213,7 @@ export async function refineWithAi(now = new Date()) {
         headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
         body: JSON.stringify({
           model: String(process.env.MZJ_AGENT_MODEL || "").trim() || "claude-sonnet-5-5",
-          max_tokens: 500,
+          max_tokens: 4000,
           system,
           messages: [{ role: "user", content: `وقت الإقفال: ${row.evidence.closedAt}\nملاحظات المندوب:\n${mask(row.evidence.notes) || "لا يوجد"}\n\nالشات:\n${lines.join("\n") || "لا يوجد"}` }],
         }),

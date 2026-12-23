@@ -1,38 +1,32 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { crmFetch } from "../api";
 
-type Advice = { reply: string; advice: string[]; why: string };
+type Advice = { suggestions: string[]; tip: string };
 
-/** اقتراح مدير المبيعات للمندوب. بيتحط في خانة الكتابة بس، والإرسال بإيد المندوب. */
-export function ManagerSuggestion({ leadId, onUse }: { leadId: string; onUse: (text: string) => void }) {
+/** سطر مقترحات مدير المبيعات. الدوس على مقترح بيحطه في خانة الكتابة بس، والإرسال بإيد المندوب. */
+export function ManagerSuggestion({ leadId, stamp, onUse }: { leadId: string; stamp: string; onUse: (text: string) => void }) {
   const [advice, setAdvice] = useState<Advice | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
 
-  async function ask() {
-    setBusy(true); setError("");
-    try {
-      setAdvice(await crmFetch<Advice>("/api/crm/leads?view=coach", { method: "POST", body: JSON.stringify({ id: leadId }) }));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "تعذر تجهيز اقتراح المدير");
-    } finally { setBusy(false); }
-  }
+  useEffect(() => {
+    if (!stamp) return;
+    let alive = true;
+    setNote("المدير بيجهز المقترحات...");
+    const timer = window.setTimeout(() => {
+      crmFetch<Advice>("/api/crm/leads?view=coach", { method: "POST", body: JSON.stringify({ id: leadId }) })
+        .then((result) => { if (alive) { setAdvice(result); setNote(""); } })
+        .catch((failure) => { if (alive) { setAdvice(null); setNote(failure instanceof Error ? failure.message : "تعذر تجهيز مقترحات المدير"); } });
+    }, 700);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [leadId, stamp]);
 
+  if (!stamp) return null;
   return (
-    <div className="crm-manager-suggestion">
-      <button type="button" onClick={() => void ask()} disabled={busy}>{busy ? "المدير بيقرا المحادثة..." : "اقتراح المدير"}</button>
-      {error ? <small role="alert">{error}</small> : null}
-      {advice ? (
-        <div>
-          {advice.reply ? <p dir="auto">{advice.reply}</p> : null}
-          {advice.advice.length ? <ul>{advice.advice.map((item) => <li key={item}>{item}</li>)}</ul> : null}
-          {advice.why ? <small>ليه: {advice.why}</small> : null}
-          <span>
-            {advice.reply ? <button type="button" onClick={() => { onUse(advice.reply); setAdvice(null); }}>حطه في الرسالة وراجعه</button> : null}
-            <button type="button" onClick={() => setAdvice(null)}>إغلاق</button>
-          </span>
-        </div>
-      ) : null}
+    <div className="crm-manager-line" aria-live="polite">
+      <b title={advice?.tip || undefined}>المدير</b>
+      {note ? <small>{note}</small> : null}
+      {!note && advice ? advice.suggestions.map((text) => <button key={text} type="button" title={text} onClick={() => onUse(text)}>{text}</button>) : null}
+      {!note && advice?.tip ? <small title={advice.tip}>نصيحة: {advice.tip}</small> : null}
     </div>
   );
 }

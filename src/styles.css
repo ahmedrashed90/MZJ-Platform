@@ -10064,9 +10064,8 @@ button.operations-tajyeer-badge.editable:focus-visible { outline: 2px solid #7a3
 .crm-ad-tracking-card .crm-ad-tracking-root > div { margin-top: 6px; }
 
 /* اقتراح المدير في شات العميل */
-.crm-manager-suggestion { display: grid; gap: 6px; justify-items: start; }
-.crm-manager-suggestion button { border: 1px solid #ecd9cf; border-radius: 10px; background: #fff; color: #4f3029; font-size: 11px; font-weight: 800; padding: 6px 10px; cursor: pointer; }
-.crm-manager-suggestion > div { width: 100%; max-height: 220px; overflow: auto; display: grid; gap: 6px; padding: 10px; border: 1px solid #ecd9cf; border-radius: 12px; background: #fffaf7; font-size: 12px; }
-.crm-manager-suggestion p, .crm-manager-suggestion ul { margin: 0; white-space: pre-wrap; }
-.crm-manager-suggestion small { color: #8b7168; font-size: 11px; }
-.crm-manager-suggestion span { display: flex; gap: 6px; }
+.crm-message-composer .crm-manager-line { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.crm-message-composer .crm-manager-line > b { flex: 0 0 auto; font-size: 11px; color: var(--brand); }
+.crm-message-composer .crm-manager-line > small { flex: 0 0 auto; font-size: 11px; color: #8b7168; }
+.crm-message-composer-shell .crm-message-composer .crm-manager-line > button, .crm-message-composer .crm-manager-line > button { flex: 0 0 auto; display: block; width: auto; max-width: 260px; min-height: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid #e2cfc6; border-radius: 999px; background: #fff7f2; color: #4f2420; font: inherit; font-size: 12px; padding: 4px 12px; cursor: pointer; }
+.crm-message-composer .crm-manager-line > button:hover { background: #f5e5dd; }

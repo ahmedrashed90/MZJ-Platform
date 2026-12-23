@@ -1,5 +1,5 @@
-import { useRef, useState, type CSSProperties } from "react";
-import { ClockCountdown, Phone, PhoneIncoming, PhoneOutgoing, PhoneX, UploadSimple } from "@phosphor-icons/react";
+import { useRef, useState } from "react";
+import { Phone, PhoneIncoming, PhoneOutgoing, PhoneX, UploadSimple } from "@phosphor-icons/react";
 import { batchCdrRows, readCdrCsv } from "../../../shared/pbx-cdr";
 import { crmFetch } from "../api";
 import { CallAnalysis, CallPatterns, type CallCardView, type PatternsData } from "./CrmSalesAgentCallInsights";
@@ -63,6 +63,14 @@ const FILTERS: Array<{ key: Filter; label: string; test: (call: Call) => boolean
 
 const dayKey = (value: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(new Date(value));
 const dayName = (value: string) => new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "Asia/Riyadh", weekday: "long", day: "numeric", month: "long" }).format(new Date(value));
+// مواعيد الدوام، علشان يبان الفوات بيحصل في أنهي وقت.
+const PERIODS: Array<{ label: string; test: (hour: number) => boolean }> = [
+  { label: "من 9 الصبح لـ 12 الظهر", test: (hour) => hour >= 9 && hour < 12 },
+  { label: "من 12 الظهر لـ 3 العصر", test: (hour) => hour >= 12 && hour < 15 },
+  { label: "من 3 العصر لـ 9 بالليل", test: (hour) => hour >= 15 && hour < 21 },
+  { label: "بره مواعيد الدوام", test: (hour) => hour < 9 || hour >= 21 },
+];
+
 const hourOf = (value: string) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Riyadh", hour: "2-digit", hourCycle: "h23" }).format(new Date(value)));
 const clock = (value: string) => new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "Asia/Riyadh", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 
@@ -75,7 +83,7 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
   const [agent, setAgent] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [limit, setLimit] = useState(30);
-  const [hour, setHour] = useState<number | null>(null);
+  const [period, setPeriod] = useState<number | null>(null);
   const [search, setSearch] = useState("");
 
   async function send(batches: string[][][], dryRun: boolean) {
@@ -117,22 +125,20 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
 
   const base = data.calls.filter((call) => (!agent || call.userId === agent)
     && (!search.trim() || `${call.customer} ${localPhone(call.phone)} ${call.agent}`.includes(search.trim())));
-  const byHour = base.filter((call) => hour === null || hourOf(call.startedAt) === hour);
-  const calls = byHour.filter((call) => FILTERS.find((item) => item.key === filter)!.test(call));
+  const inPeriod = base.filter((call) => period === null || PERIODS[period].test(hourOf(call.startedAt)));
+  const calls = inPeriod.filter((call) => FILTERS.find((item) => item.key === filter)!.test(call));
   const days: Array<{ key: string; title: string; items: Call[] }> = [];
   for (const call of calls.slice(0, limit)) {
     const key = dayKey(call.startedAt);
     if (days[days.length - 1]?.key !== key) days.push({ key, title: dayName(call.startedAt), items: [] });
     days[days.length - 1].items.push(call);
   }
-  const hours = Array.from({ length: 24 }, (_, at) => {
-    const mine = base.filter((call) => hourOf(call.startedAt) === at);
-    return { at, total: mine.length, missed: mine.filter((call) => call.direction === "missed").length };
-  }).filter((item) => item.total || (item.at >= 9 && item.at <= 20));
-  const peak = Math.max(1, ...hours.map((item) => item.total));
-  const longest = Math.max(1, ...calls.map((call) => call.talkSeconds));
+  const periods = PERIODS.map((item, index) => {
+    const mine = base.filter((call) => call.direction !== "out" && item.test(hourOf(call.startedAt)));
+    return { index, label: item.label, total: mine.length, missed: mine.filter((call) => call.direction === "missed").length };
+  });
   const incoming = base.filter((call) => call.direction !== "out");
-  const answerRate = incoming.length ? Math.round((incoming.filter((call) => call.direction === "in").length / incoming.length) * 100) : null;
+  const missed = incoming.filter((call) => call.direction === "missed").length;
   const talkMinutes = Math.round(base.reduce((sum, call) => sum + call.talkSeconds, 0) / 60);
   const reset = () => setLimit(30);
   const savable = pending ? pending.preview.total - pending.preview.beforeStart : 0;
@@ -143,50 +149,51 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
 
   return (
     <>
-      {data.agentSeenAt ? (
-        <div className={agentStopped ? "sa-callout" : "sa-agent-ok"}>
-          <span>{agentStopped ? `السحب التلقائي واقف. ${byEmail ? "اتأكد إن إيميل السنترال بيوصل. " : data.agentSource === "push" ? "اتأكد إن الإرسال اللحظي مفعل في السنترال. " : "اتأكد إن جهاز المكتب شغال. "}` : "السحب التلقائي شغال. "}آخر اتصال: {when(data.agentSeenAt)}</span>
+      {agentStopped && data.agentSeenAt ? (
+        <div className="sa-callout">
+          <span>المكالمات بطلت توصل. {byEmail ? "اتأكد إن إيميل السنترال بيوصل. " : data.agentSource === "push" ? "اتأكد إن الإرسال اللحظي مفعل في السنترال. " : "اتأكد إن جهاز المكتب شغال. "}آخر اتصال: {when(data.agentSeenAt)}</span>
         </div>
       ) : null}
-      {data.push?.last ? (
-        <div className={data.push.last.legs ? "sa-agent-ok" : "sa-callout"}>
-          <span>
-            آخر رسالة لحظية من السنترال: {when(data.push.last.at)} · {data.push.last.legs ? `${data.push.last.legs} سجل` : "وصلت بصيغة مش مفهومة"}
-            {!data.push.last.legs ? <small dir="ltr" style={{ display: "block", wordBreak: "break-all" }}>{data.push.last.fields?.join(", ")} {data.push.last.sample}</small> : null}
-          </span>
+      {data.push?.last && !data.push.last.legs ? (
+        <div className="sa-callout">
+          <span>السنترال بعت رسالة بصيغة مش مفهومة: {when(data.push.last.at)}<small dir="ltr" style={{ display: "block", wordBreak: "break-all" }}>{data.push.last.fields?.join(", ")} {data.push.last.sample}</small></span>
         </div>
       ) : null}
       {data.push?.denied && (!data.push.last || data.push.denied.at > data.push.last.at) ? (
         <div className="sa-callout"><span>السنترال (أو غيره) حاول يبعت بيوزر أو كلمة سر غلط: {when(data.push.denied.at)}</span></div>
       ) : null}
-      <div className="sa-pulse">
-        <div className="sa-ring" style={{ "--p": answerRate ?? 0 } as CSSProperties}>
-          <strong>{answerRate === null ? "—" : `${answerRate}%`}</strong>
-          <span>من الداخلة اترد عليها</span>
-        </div>
-        <div className="sa-pulse-numbers">
-          <div><strong>{base.length}</strong><span>مكالمة</span></div>
-          <div data-tone={base.some((call) => call.direction === "missed") ? "danger" : undefined}><strong>{base.filter((call) => call.direction === "missed").length}</strong><span>ماحدش رد</span></div>
-          <div data-tone={data.missedToCall ? "warning" : undefined}><strong>{data.missedToCall}</strong><span>رقم مستني مكالمة</span></div>
-          <div><strong>{talkMinutes}</strong><span>دقيقة كلام</span></div>
-        </div>
-        <div className="sa-hours" role="group" aria-label="المكالمات حسب الساعة">
-          {hours.map((item) => (
-            <button key={item.at} type="button" aria-pressed={hour === item.at} title={`${item.at}:00 · ${item.total} مكالمة، ${item.missed} فائتة`} onClick={() => { setHour(hour === item.at ? null : item.at); reset(); }}>
-              <i style={{ height: `${(item.total / peak) * 100}%` }}><u style={{ height: item.total ? `${(item.missed / item.total) * 100}%` : 0 }} /></i>
-              <span>{item.at % 12 || 12}</span>
+      <div className="sa-summary">
+        {([
+          { key: "all", value: base.length, label: "مكالمة في المجموع" },
+          { key: "missed", value: missed, label: `مكالمة داخلة محدش رد عليها (من ${incoming.length})`, tone: "danger" },
+          { key: "callback", value: base.filter((call) => call.needsCallback).length, label: "رقم لسه محتاج نرجع نكلمه", tone: "warning" },
+        ] as Array<{ key: Filter; value: number; label: string; tone?: string }>).map((item) => (
+          <button key={item.key} type="button" data-tone={item.value ? item.tone : undefined} aria-pressed={filter === item.key} onClick={() => { setFilter(item.key); reset(); }}>
+            <strong>{item.value}</strong><span>{item.label}</span>
+          </button>
+        ))}
+        <div><strong>{talkMinutes}</strong><span>دقيقة كلام مع العملاء</span></div>
+      </div>
+
+      <section className="sa-panel">
+        <header><div><h2>المكالمات الداخلة بتفوت امتى؟</h2><p>دوس على الوقت علشان تشوف مكالماته في السجل.</p></div></header>
+        <div className="sa-periods">
+          {periods.map((item) => (
+            <button key={item.index} type="button" aria-pressed={period === item.index} onClick={() => { setPeriod(period === item.index ? null : item.index); reset(); }}>
+              <b>{item.label}</b>
+              <i aria-hidden="true"><u style={{ width: item.total ? `${(item.missed / item.total) * 100}%` : 0 }} /></i>
+              <span>{item.total ? `محدش رد على ${item.missed} من ${item.total}` : "مفيش مكالمات"}</span>
             </button>
           ))}
         </div>
-        <small>دوس على ساعة تشوف مكالماتها · الأحمر = فائتة</small>
-      </div>
+      </section>
 
       <section className="sa-panel sa-log">
-        <header><div><h2>سجل المكالمات</h2><p>{hour === null ? "الأحدث أولاً" : `مكالمات الساعة ${hour}:00`}</p></div><b>{calls.length}</b></header>
+        <header><div><h2>سجل المكالمات</h2><p>{period === null ? "الأحدث أولاً" : PERIODS[period].label}{data.lastCallAt ? ` · آخر مكالمة وصلت ${when(data.lastCallAt)}` : ""}</p></div><b>{calls.length}</b></header>
         <div className="sa-log-tools">
           <div className="sa-chips" role="group" aria-label="نوع المكالمات">
             {FILTERS.map((item) => (
-              <button key={item.key} type="button" data-k={item.key} aria-pressed={filter === item.key} onClick={() => { setFilter(item.key); reset(); }}>{item.label}<b>{byHour.filter(item.test).length}</b></button>
+              <button key={item.key} type="button" aria-pressed={filter === item.key} onClick={() => { setFilter(item.key); reset(); }}>{item.label}<b>{inPeriod.filter(item.test).length}</b></button>
             ))}
           </div>
           <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); reset(); }} placeholder="دور باسم أو رقم" aria-label="بحث في المكالمات" />
@@ -195,29 +202,27 @@ export function CallsTab({ data, onImported }: { data: CallsData; onImported: ()
             {data.reps.map((rep) => <option key={rep.id} value={rep.id}>{rep.name}</option>)}
           </select>
         </div>
+        {calls.length ? <div className="sa-row sa-row-head" aria-hidden="true"><span>الساعة</span><span>العميل</span><span>المندوب</span><span>النتيجة</span><span>مدة الكلام</span></div> : null}
         {days.map((day) => (
           <div className="sa-day" key={day.key}>
-            <h3><span>{day.title}</span></h3>
+            <h3>{day.title}</h3>
             <ul>
               {day.items.map((call) => {
                 const Icon = KIND[call.direction].icon;
+                const result = call.direction === "missed" ? "محدش رد" : call.direction === "in" ? "داخلة واترد عليها" : call.answered ? "صادرة ورد" : "صادرة وماردش";
                 return (
-                  <li key={call.id} data-kind={call.direction} data-answered={call.answered}>
+                  <li key={call.id} className="sa-row">
                     <time>{clock(call.startedAt)}</time>
-                    <span className="sa-call-icon" data-kind={call.direction} data-answered={call.answered}><Icon size={18} weight="bold" /></span>
                     <div className="sa-who">
                       <b>{call.customer || <bdi dir="ltr">{localPhone(call.phone)}</bdi>}</b>
                       <span>{call.customer ? <bdi dir="ltr">{localPhone(call.phone)}</bdi> : call.inCrm ? "عميل بدون اسم" : "مش في CRM"}</span>
                     </div>
-                    <div className="sa-rep">
-                      {call.agent ? <><i aria-hidden="true">{call.agent.trim().charAt(0)}</i><span>{call.agent}</span></> : <span className="muted">ماحدش</span>}
-                    </div>
-                    <div className="sa-length">
-                      <span>{KIND[call.direction].label}{call.direction === "out" && !call.answered ? " · ماردش" : ""}</span>
-                      <i><u style={{ width: `${(call.talkSeconds / longest) * 100}%` }} /></i>
-                      <b dir="ltr">{talk(call.talkSeconds)}</b>
-                    </div>
-                    {call.needsCallback ? <em><ClockCountdown size={13} weight="bold" /> إعادة اتصال</em> : <em data-empty />}
+                    <span className="sa-rep">{call.agent || "—"}</span>
+                    <span className="sa-result">
+                      <em data-kind={call.direction} data-answered={call.answered}><Icon size={13} weight="bold" /> {result}</em>
+                      {call.needsCallback ? <small>لازم نرجع نكلمه</small> : null}
+                    </span>
+                    <span className="sa-length" dir="ltr">{talk(call.talkSeconds)}</span>
                     {call.analysis ? <CallAnalysis callId={call.id} analysis={call.analysis} /> : null}
                   </li>
                 );
