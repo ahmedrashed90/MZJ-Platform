@@ -392,3 +392,19 @@ export function workRatingLevel(value: number) {
     value >= 50 ? { label: 'ضعيف', stars: 2, css: 'weak' } :
     { label: 'غير مناسب', stars: 1, css: 'unsuitable' };
 }
+
+/** Photography requirements that belong to the ideas this user executes. Siblings are joined by the strategy
+ * idea code when both have one, otherwise by the idea title. */
+export function linkedCaptureItemIds(
+  items: Array<{ id: string; assigned_to?: string | null; delivery_mode?: string | null; idea_name?: string | null }>,
+  userId: string,
+  ideaCodeOf: (itemId: string) => string = () => '',
+): Set<string> {
+  const own = items.filter(item => item.assigned_to === userId);
+  const title = (item: { idea_name?: string | null }) => String(item.idea_name || '').trim();
+  return new Set(items.filter(item => item.delivery_mode === 'drive_link' && own.some(mine => {
+    const code = ideaCodeOf(item.id), ownCode = ideaCodeOf(mine.id);
+    if (code && ownCode) return code === ownCode;
+    return title(mine) !== '' && title(mine) === title(item);
+  })).map(item => item.id));
+}

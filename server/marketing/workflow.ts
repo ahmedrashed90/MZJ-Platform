@@ -19,7 +19,7 @@ import { normalizeMarketingPublishFormat } from '../../shared/marketing-publishi
 import { publishCopyOptional } from '../../shared/marketing-publish-preparation.js';
 import { normalizeYouTubePublishOptions } from '../../shared/youtube-publishing.js';
 import { WORK_INQUIRY_RETURN_STATES } from '../../shared/marketing-workflow.js';
-import { workBulkPublishKey, finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workPlatformUsesBulkPublish, workPlatformPublishable, workManualOnlyPublish, WORK_BULKPUBLISH_PLATFORM_CODES, workItemReadiness, workReadiness, workReviewableFormats, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
+import { workBulkPublishKey, finalCoverage, workFormatsReadyForReview, matchingWorkflowPublishFiles, fallbackWorkPublishFiles, defaultWorkPublishTime, workTargetAspectRatio, WORK_AUTO_PUBLISH_PLATFORMS, workPlatformSupportsAutoPublish, workPlatformUsesBulkPublish, workPlatformPublishable, workManualOnlyPublish, WORK_BULKPUBLISH_PLATFORM_CODES, workItemReadiness, workReadiness, workReviewableFormats, linkedCaptureItemIds, isWorkDate, supportsWorkMedia, ideaFileAllowed, workFileMatches, workDate, type WorkItem, type WorkFormat, type WorkCapabilities } from '../../shared/marketing-workflow.js';
 import { W } from '../../shared/marketing-workflow-labels.js';
 import { assertFinalMediaDimensions, ENFORCE_FINAL_MEDIA_DIMENSIONS } from '../../shared/marketing-media-dimensions.js';
 import { publisherCriteria, publisherRatingResult, isPublisherScore, type PublisherScores } from '../../shared/marketing-publisher-rating.js';
@@ -339,9 +339,13 @@ async function taskSummary(db: any, user: SessionUser, taskId: string) {
   const scopes = departmentScope(user);
   const permittedDepartments = scopes.length ? await db`select id::text from core.departments where code=any(${scopes}::text[]) and system_code='marketing'` : [];
   const departmentIds = new Set(permittedDepartments.map((d: any) => d.id));
-  const isColleagueOnTask = all.some(i => i.assigned_to === user.id);
+  // An executor sees their own requirements plus the photography of the same ideas, not the whole task's shooting.
+  const identities = !canSeeAll && all.some(i => i.assigned_to === user.id)
+    && all.some(i => i.assigned_to !== user.id && i.delivery_mode === 'drive_link')
+    ? await strategyProductIdentities(db, [taskId]) : new Map<string, { ideaCode: string }>();
+  const linkedCapture = linkedCaptureItemIds(all, user.id, id => identities.get(id)?.ideaCode || '');
   const items = canSeeAll ? all : all.filter(i => i.assigned_to === user.id || departmentIds.has(i.department_id) ||
-    (isColleagueOnTask && i.delivery_mode === 'drive_link'));
+    linkedCapture.has(i.id));
   // Legacy rejections from earlier versions have a separate rating archive.
   // New rejections remain in work_items and count in task readiness.
   let rejectedItems: any[] = [];
