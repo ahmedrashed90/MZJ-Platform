@@ -10,6 +10,7 @@ import { readKpiEvaluationData } from "./kpi.js";
 import { readSalesAgentSettings } from "./_sales-agent-settings.js";
 import { loadClosuresReport } from "./_sales-agent-closures.js";
 import { loadWorkCalendars, workingMinutes, type WorkCalendars } from "./_sales-agent-hours.js";
+import { leadCallCounts, noCalls, repCallStats, type RepCalls } from "./_pbx-stats.js";
 import { buildSalesInsights, previousPeriod, type SalesGroup } from "./_sales-agent-insights.js";
 
 export const CLOSED_STATUS = "غير مؤهل";
@@ -246,6 +247,7 @@ type Person = {
   open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number;
   sales: number; registered: number; buyers: number; conversion: number;
   kpi: null | { rate: number; rating: string; from: string; to: string };
+  calls: RepCalls | null;
 };
 
 function dateText(value: unknown) {
@@ -286,7 +288,7 @@ export async function loadPeople(user: any, from: string, to: string) {
     people.set(String(agent.id), {
       id: String(agent.id), name: agent.full_name, branch: agent.branch_name || agent.branch_code || "—", branchCode: agent.branch_code || "", isManager: managerIds.has(String(agent.id)),
       open: 0, unanswered: 0, overdue: 0, closures: 0, quickClosures: 0, silentClosures: 0,
-      sales: 0, registered: 0, buyers: 0, conversion: 0, kpi: null,
+      sales: 0, registered: 0, buyers: 0, conversion: 0, kpi: null, calls: null,
     });
   }
   const now = Date.now();
@@ -297,12 +299,15 @@ export async function loadPeople(user: any, from: string, to: string) {
     if (waitingMinutes(row, now, calendars) > 0) person.unanswered += 1;
     if (isOverdue(row, now)) person.overdue += 1;
   }
+  // calls تفضل null للي مالوش تحويلة: «مش مربوط» مش «صفر مكالمات».
+  const [repCalls, closureCalls] = await Promise.all([repCallStats(from, to), leadCallCounts(closures.map((row) => row.lead_id))]);
+  for (const person of people.values()) person.calls = repCalls.get(person.id) || null;
   for (const row of closures) {
     const person = row.assigned_to ? people.get(row.assigned_to) : null;
     if (!person) continue;
     person.closures += 1;
     if (isQuickClose(row)) person.quickClosures += 1;
-    if (!row.human_messages_before) person.silentClosures += 1;
+    if (!row.human_messages_before && !closureCalls.get(row.lead_id)?.answered) person.silentClosures += 1;
   }
   for (const fact of dataset.reportFacts) {
     const person = fact.assigned_to ? people.get(String(fact.assigned_to)) : null;

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { crmFetch } from "../api";
 import { pbxTestMode } from "../../../shared/pbx-cdr";
 
-type LeadCall = { id: string; agent: string; extension: string; direction: "in" | "out" | "missed"; answered: boolean; startedAt: string; talkSeconds: number };
+type LeadCall = { id: string; agent: string; extension: string; direction: "in" | "out" | "missed"; answered: boolean; startedAt: string; talkSeconds: number; card?: { summary: string; objection: string; nextStep: string } | null };
 
 function callLabel(call: LeadCall) {
   if (call.direction === "missed") return "واردة · لم يرد أحد";
@@ -39,6 +39,7 @@ export function LeadCallsPanel({ leadId }: { leadId: string }) {
           <article key={call.id}>
             <div>
               <strong>{callLabel(call)}</strong>
+              {call.card ? <p><strong>{call.card.summary}</strong>{call.card.objection ? <><br />اللي وقفه: {call.card.objection}</> : null}{call.card.nextStep ? <><br />المطلوب منك: {call.card.nextStep}</> : null}</p> : null}
               <span>{[call.agent, call.extension && `تحويلة ${call.extension}`, call.direction !== "missed" && !call.extension && "تحويلة غير متابعة", callDate.format(new Date(call.startedAt))].filter(Boolean).join(" · ")}</span>
             </div>
             <b dir="ltr">{call.talkSeconds ? talkTime(call.talkSeconds) : "—"}</b>

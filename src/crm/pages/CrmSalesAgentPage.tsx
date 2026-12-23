@@ -8,6 +8,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { hasPermission } from "../../systemAccess";
 import { crmFetch, formatDate, queryString } from "../api";
 import { CallsTab, type CallsData } from "./CrmSalesAgentCalls";
+import { SectionDeck, SwipeStage } from "./CrmSalesAgentNav";
 import "./CrmSalesAgentPage.css";
 
 type Category = "finance" | "not_customer" | "unavailable" | "used" | "unreachable" | "bought_elsewhere" | "no_reason" | "other";
@@ -30,7 +31,8 @@ type LiveData = {
   quickClosures: Array<{ id: string; customer: string; agent: string; closedBy: string; branch: string; hours: number; review: null | { category: Category; verdict: Verdict } }>;
   bulkClosures: Array<{ day: string; actorId: string; actorName: string; count: number }>;
 };
-type Person = { id: string; name: string; branch: string; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; registered: number; conversion: number; kpi: null | { rate: number; rating: string; from: string; to: string } };
+type RepCalls = { inAnswered: number; outTotal: number; outAnswered: number; talkSeconds: number; needsCallback: number };
+type Person = { id: string; name: string; branch: string; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; registered: number; conversion: number; calls?: RepCalls | null; kpi: null | { rate: number; rating: string; from: string; to: string } };
 type RepsData = { showKpi: boolean; rows: Person[] };
 type ManagersData = {
   showKpi: boolean;
@@ -46,15 +48,16 @@ type ClosureCase = {
   id: string; customer: string; agent: string; closedBy: string; branch: string; closedAt: string;
   category: Category; reason: string; verdict: Verdict; agentVerdict: Verdict; decided: boolean; note: string; summary: string; source: string;
   notes: string; messages: Array<{ at: string; inbound: boolean; human: boolean; body: string; by: string }>;
+  calls?: { answered: number; unanswered: number; talkSeconds: number } | null;
 };
 type ClosuresData = { total: number; pending: number; cases: ClosureCase[] };
-type Settings = { apiEnabled: boolean; alertsEnabled: boolean; ideasEnabled: boolean; ideasDailyLimit: number; ideasLookbackDays: number; excludedUserIds: string[]; updatedAt: string | null; updatedByName: string | null };
+type Settings = { apiEnabled: boolean; alertsEnabled: boolean; ideasEnabled: boolean; ideasDailyLimit: number; ideasLookbackDays: number; callsEnabled: boolean; callsDailyLimit: number; coachEnabled: boolean; excludedUserIds: string[]; updatedAt: string | null; updatedByName: string | null };
 type Staff = Array<{ id: string; name: string; branch: string; schedule: string | null }>;
 
 type WeeklyNumbers = { registered: number; sales: number; closures: number; quickClosures: number; silentClosures: number; review: number; alternative: number; praise: number; responseMinutes: number | null; responses: number };
 type WeeklyData = {
   offset: number; from: string; to: string; previous: { from: string; to: string };
-  rows: Array<{ id: string; name: string; branch: string; now: WeeklyNumbers; before: WeeklyNumbers; good: string[]; focus: string[]; cases: Array<{ customer: string; summary: string; verdict: Verdict }> }>;
+  rows: Array<{ id: string; name: string; branch: string; now: WeeklyNumbers; before: WeeklyNumbers; calls?: RepCalls | null; callsBefore?: RepCalls | null; good: string[]; focus: string[]; cases: Array<{ customer: string; summary: string; verdict: Verdict }> }>;
 };
 type AskData = { apiEnabled: boolean; items: Array<{ id: string; question: string; answer: string; at: string }> };
 
@@ -63,7 +66,7 @@ type DailyData = {
   day: string; previous: string; isToday: boolean;
   summary: { reps: number; needFollowUp: number; sales: number; registered: number; waiting: number; late: number; top: Array<{ name: string; branch: string; line: string }> };
   branches: Array<{ branchCode: string; branch: string; managers: string[]; numbers: { reps: number; registered: number; sales: number; closures: number }; salesYesterday: number; good: string[]; focus: string[]; managerOwn: Array<{ name: string; good: string[]; focus: string[] }> }>;
-  reps: Array<{ id: string; name: string; branch: string; numbers: DailyNumbers; salesYesterday: number; good: string[]; focus: string[]; cases: Array<{ customer: string; summary: string; verdict: Verdict }> }>;
+  reps: Array<{ id: string; name: string; branch: string; callsLine?: string; numbers: DailyNumbers; salesYesterday: number; good: string[]; focus: string[]; cases: Array<{ customer: string; summary: string; verdict: Verdict }> }>;
 };
 
 type IdeasData = {
@@ -255,6 +258,7 @@ function CaseCard({ item, admin, saving, onDecide }: { item: ClosureCase; admin:
       {open ? (
         <div className="sa-evidence">
           {item.reason ? <div><h4>السبب المسجل</h4><p>{item.reason}</p></div> : null}
+          <div><h4>مكالمات السنترال مع العميل</h4>{item.calls ? <p>{item.calls.answered} مكالمة اترد فيها · {item.calls.unanswered} من غير رد · {Math.round(item.calls.talkSeconds / 60)} دقيقة كلام</p> : <p className="muted">مفيش مكالمات مسجلة في السنترال</p>}</div>
           <div><h4>ملاحظات المندوب</h4>{item.notes ? <p>{item.notes}</p> : <p className="muted">مفيش ملاحظات</p>}</div>
           <div>
             <h4>الشات</h4>
@@ -358,7 +362,15 @@ function RepsTab({ data }: { data: RepsData }) {
             <div data-tone={row.overdue ? "warning" : undefined}><dt>متابعات اتأخرت</dt><dd>{row.overdue}</dd></div>
             <div><dt>قفلهم في الفترة</dt><dd>{row.closures}</dd></div>
             <div><dt>منهم في أول يومين</dt><dd>{row.quickClosures}</dd></div>
-            <div><dt>منهم بدون رسالة في الشات</dt><dd>{row.silentClosures}</dd></div>
+            <div><dt>منهم بدون رسالة ولا مكالمة</dt><dd>{row.silentClosures}</dd></div>
+            {row.calls ? (
+              <>
+                <div><dt>مكالمات رد عليها</dt><dd>{row.calls.inAnswered}</dd></div>
+                <div><dt>مكالمات عملها (اترد)</dt><dd>{row.calls.outTotal} ({row.calls.outAnswered})</dd></div>
+                <div><dt>دقايق الكلام</dt><dd>{Math.round(row.calls.talkSeconds / 60)}</dd></div>
+                <div data-tone={row.calls.needsCallback ? "warning" : undefined}><dt>محتاجين إعادة اتصال</dt><dd>{row.calls.needsCallback}</dd></div>
+              </>
+            ) : <div><dt>المكالمات</dt><dd>مش مربوط</dd></div>}
           </dl>
         </article>
       ))}
@@ -388,7 +400,7 @@ function ManagersTab({ data }: { data: ManagersData }) {
             <div data-tone={row.overdue ? "warning" : undefined}><dt>متابعات اتأخرت</dt><dd>{row.overdue}</dd></div>
             <div><dt>اتقفلوا في الفترة</dt><dd>{row.closures}</dd></div>
             <div><dt>منهم في أول يومين</dt><dd>{row.quickClosures}</dd></div>
-            <div><dt>منهم بدون رسالة في الشات</dt><dd>{row.silentClosures}</dd></div>
+            <div><dt>منهم بدون رسالة ولا مكالمة</dt><dd>{row.silentClosures}</dd></div>
           </dl>
           <div className="sa-team">
             <h4>المناديب</h4>
@@ -511,7 +523,7 @@ function IdeasTab({ data, admin, running, onRun, onPatterns }: { data: IdeasData
                 <header><Avatar name={card.customer} /><div><h3>{card.customer}</h3><span>{card.agent} · {card.branch} · {card.outcome === "sold" ? "اشترى" : "اتقفل"}</span></div></header>
                 <div className="sa-notes sa-idea" data-k="wants"><h4>عايز إيه</h4><ul><li>{card.wants}{card.car ? ` (${card.car})` : ""}{card.payment !== "غير محدد" ? ` · ${card.payment}` : ""}</li></ul></div>
                 {card.blocker ? <div className="sa-notes sa-idea" data-k="blocker"><h4>اللي وقفه</h4><ul><li>{card.blocker}</li></ul></div> : null}
-                {card.trigger ? <div className="sa-notes sa-idea" data-k="trigger"><h4>اللي دفعه</h4><ul><li>{card.trigger}</li></ul></div> : null}
+                {card.trigger ? <div className="sa-notes sa-idea" data-k="trigger"><h4>اللي شجّعه</h4><ul><li>{card.trigger}</li></ul></div> : null}
                 {card.repMove ? <div className="sa-notes sa-idea" data-k="rep"><h4>المندوب عمل إيه</h4><ul><li>{card.repMove}</li></ul></div> : null}
                 {card.missed ? <div className="sa-notes sa-idea" data-k="missed"><h4>كان ممكن</h4><ul><li>{card.missed}</li></ul></div> : null}
                 {card.topics.length ? <div className="sa-idea-topics"><span>المواضيع</span>{card.topics.map((name) => <button type="button" key={name} data-on={topic === name ? "1" : undefined} onClick={() => setTopic(topic === name ? "" : name)}>{name}</button>)}</div> : null}
@@ -599,6 +611,7 @@ function DailyTab({ data, onDay }: { data: DailyData; onDay: (day: string) => vo
                   {cell("عملاء جداد", row.numbers.registered, row.numbers.registered)}
                   {cell("رسايل بعتها", row.numbers.messagesSent, row.numbers.messagesSent)}
                 </dl>
+                {row.callsLine ? <p className="sa-quiet">{row.callsLine}</p> : null}
                 <DailyNotes good={row.good} focus={row.focus} />
                 {row.cases.length ? <div className="sa-notes"><h4>حالات النهارده</h4><ul>{row.cases.map((item, index) => <li key={index}><VerdictBadge verdict={item.verdict} /> <b>{item.customer}</b> — {item.summary}</li>)}</ul></div> : null}
               </article>
@@ -637,6 +650,7 @@ function WeeklyTab({ data, onWeek }: { data: WeeklyData; onWeek: (offset: number
                 {cell("إقفال محتاج مراجعة", row.now.review, row.before.review, true)}
                 <div title="الوقت المعتاد من أول رسالة للعميل لحد أول رد من المندوب، من غير الليل والراحة والإجازة"><dt>العميل بيستنى أول رد</dt><dd className="sa-wait">{row.now.responseMinutes === null ? "—" : workDuration(row.now.responseMinutes)}</dd></div>
               </dl>
+              <p className="sa-quiet">{row.calls ? `مكالمات: ${row.calls.inAnswered + row.calls.outAnswered} اترد فيها (كان ${(row.callsBefore?.inAnswered || 0) + (row.callsBefore?.outAnswered || 0)}) · ${Math.round(row.calls.talkSeconds / 60)} دقيقة كلام` : "المكالمات: مش مربوط بتحويلة"}</p>
               {row.good.length ? <div className="sa-notes" data-kind="good"><h4>ماشي كويس</h4><ul>{row.good.map((line) => <li key={line}>{line}</li>)}</ul></div> : null}
               {row.focus.length ? <div className="sa-notes" data-kind="focus"><h4>اتكلم معاه في</h4><ul>{row.focus.map((line) => <li key={line}>{line}</li>)}</ul></div> : null}
               {row.cases.length ? <div className="sa-notes"><h4>حالات من أسبوعه</h4><ul>{row.cases.map((item, index) => <li key={index}><VerdictBadge verdict={item.verdict} /> <b>{item.customer}</b> — {item.summary}</li>)}</ul></div> : null}
@@ -783,6 +797,19 @@ function SettingsTab({ settings, staff, saving, onSave }: { settings: Settings; 
           <div><b>بيرجع كام يوم</b><span>بيحلل العملاء اللي اتباعوا أو اتقفلوا في آخر كام يوم (من 7 إلى 120).</span></div>
           <input className="sa-number" type="number" inputMode="numeric" min={7} max={120} value={lookback} disabled={saving} aria-label="عدد الأيام"
             onChange={(event) => setLookback(event.target.value)} onBlur={() => commit("ideasLookbackDays", lookback, 7, 120)} />
+        </div>
+        <div className="sa-setting">
+          <div><b>تحليل المكالمات: {settings.callsEnabled ? "شغال" : "مقفول"}</b><span>Claude يقرا تفريغ المكالمة ويطلع اللي العميل عايزه واللي وقفه والمندوب فاته إيه. محتاج «تحليل Claude» شغال، وله تكلفة.</span></div>
+          {toggle("تحليل المكالمات", settings.callsEnabled, () => onSave({ callsEnabled: !settings.callsEnabled }))}
+        </div>
+        <div className="sa-setting">
+          <div><b>الحد اليومي للمكالمات</b><span>أقصى عدد مكالمات بتتحلل في اليوم (من 0 إلى 500).</span></div>
+          <input key={settings.callsDailyLimit} className="sa-number" type="number" inputMode="numeric" min={0} max={500} defaultValue={settings.callsDailyLimit} disabled={saving} aria-label="الحد اليومي للمكالمات"
+            onBlur={(event) => { const value = Math.trunc(Number(event.target.value)); if (event.target.value !== "" && value >= 0 && value <= 500 && value !== settings.callsDailyLimit) onSave({ callsDailyLimit: value }); else event.target.value = String(settings.callsDailyLimit); }} />
+        </div>
+        <div className="sa-setting">
+          <div><b>اقتراحات المدير في الشات: {settings.coachEnabled ? "شغالة" : "مقفولة"}</b><span>زر «اقتراح المدير» في محادثة العميل. المندوب بيراجع الرد ويبعته بنفسه. محتاج «تحليل Claude» شغال.</span></div>
+          {toggle("اقتراحات المدير", settings.coachEnabled, () => onSave({ coachEnabled: !settings.coachEnabled }))}
         </div>
       </Panel>
       <Panel title="مين بنتابعه" sub="الدوام ويوم الإجازة بيتقروا من إعدادات الحضور والانصراف. لو عايز تعدلهم عدلهم هناك. والمفتاح تقفله لأي حد استقال.">
@@ -943,13 +970,8 @@ export function CrmSalesAgentPage() {
         </div>
         <button type="button" onClick={() => void load()} disabled={loading} aria-label="تحديث"><ArrowClockwise size={17} /> تحديث</button>
       </div>
-      <nav className="sa-tabs" role="tablist">
-        {tabs.map(({ key, label, icon: Icon }) => (
-          <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
-            <Icon size={18} weight={tab === key ? "fill" : "regular"} /> <span>{label}</span>
-          </button>
-        ))}
-      </nav>
+      <SectionDeck items={tabs} active={tab} onSelect={(key) => setTab(key as Tab)} />
+      <SwipeStage items={tabs} active={tab} onSelect={(key) => setTab(key as Tab)}>
       {hasPeriod ? (
         <div className="sa-period">
           <CalendarBlank size={18} weight="duotone" />
@@ -970,7 +992,8 @@ export function CrmSalesAgentPage() {
         : tab === "managers" ? <ManagersTab data={current as ManagersData} />
         : tab === "sales" ? <SalesTab data={current as SalesData} />
         : <SettingsTab settings={current.settings as Settings} staff={(current.staff || []) as Staff} saving={busy} onSave={(patch) => void save(patch)} />}
-      {autoRefresh && current ? <p className="sa-foot"><Lightning size={14} /> {tab === "live" ? "بتتحدث لوحدها كل دقيقتين. المكالمات والواتساب الشخصي مش ظاهرين هنا." : "الأرقام والتحليل والمقترحات بتتحدث لوحدها كل دقيقتين."}</p> : null}
+      {autoRefresh && current ? <p className="sa-foot"><Lightning size={14} /> {tab === "live" ? "بتتحدث لوحدها كل دقيقتين. مكالمات الجوال الشخصي والواتساب الشخصي مش ظاهرين هنا." : "الأرقام والتحليل والمقترحات بتتحدث لوحدها كل دقيقتين."}</p> : null}
+      </SwipeStage>
     </div>
   );
 }

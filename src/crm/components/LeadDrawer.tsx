@@ -27,6 +27,7 @@ import { messagePolicyForLead, providerStatusLabel, sourceLabel } from "../sourc
 import type { CrmCustomerField, CrmLead, CrmMessage, CrmMeta, CrmSaleTransaction } from "../types";
 import { POSTPONED_FOLLOW_UP_INVALID, POSTPONED_FOLLOW_UP_REQUIRED, isPostponedStatus, postponedFollowUpError } from "../../../shared/crm-follow-up";
 import { LeadCallsPanel } from "./LeadCallsPanel";
+import { ManagerSuggestion } from "./ManagerSuggestion";
 
 type Props = {
   lead: CrmLead | null;
@@ -999,6 +1000,7 @@ export function LeadDrawer({ lead, meta, onClose, onSaved, onRead, mode = "works
               </button> : null}
               {(!compactComposerViewport || composerExpanded) ? <div className="crm-message-composer" id="crm-message-composer-body">
                 <div className="crm-message-route-note">{policy.route === "whatsapp" ? <WhatsappLogo size={19} weight="fill" /> : <ChatCircleDots size={19} />}<span>{policy.reason}</span></div>
+                <ManagerSuggestion key={lead.id} leadId={lead.id} onUse={(text) => { setSelectedTemplate(""); setMessageText(text); }} />
                 <textarea value={messageText} onChange={(event) => {
                   const nextText = event.target.value;
                   setMessageText(nextText);

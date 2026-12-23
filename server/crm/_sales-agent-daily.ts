@@ -6,6 +6,7 @@ import { userScope } from "../_crm-utils.js";
 import { isOverdue, loadPeople, readOnly, readOpenLeads, riyadhToday, waitingMinutes } from "./_sales-agent-data.js";
 import { loadWorkCalendars, workingMinutes } from "./_sales-agent-hours.js";
 import { firstResponses, median, verdictsByRep, workDuration, type CoachCase } from "./_sales-agent-weekly.js";
+import { callsLine, type RepCalls } from "./_pbx-stats.js";
 import type { Verdict } from "./_sales-agent-classify.js";
 
 const DAY = 86_400_000;
@@ -23,7 +24,7 @@ type Late = { customer: string; days: number };
 export type DailyNumbers = {
   works: boolean; open: number; registered: number; sales: number; closures: number; quickClosures: number; silentClosures: number;
   review: number; alternative: number; praise: number; messagesSent: number; responseMinutes: number | null; responses: number;
-  waiting: Waiting[]; late: Late[]; snapshot: boolean;
+  waiting: Waiting[]; late: Late[]; snapshot: boolean; calls?: RepCalls | null;
 };
 
 const names = (items: string[]) => items.slice(0, 3).map((name) => `«${name}»`).join("، ");
@@ -37,7 +38,8 @@ export function dailyNotes(n: DailyNumbers) {
   if (n.sales) good.push(n.sales === 1 ? "باع سيارة النهارده." : `باع ${n.sales} سيارات النهارده.`);
   if (n.praise) good.push(n.praise === 1 ? "عنده حالة إقفال شغلها ممتاز النهارده، تتعرض على زمايله." : `عنده ${n.praise} حالات إقفال شغلها ممتاز النهارده، تتعرض على زمايله.`);
   if (n.responses >= 2 && n.responseMinutes !== null && n.responseMinutes <= 30) good.push(`رد على العملاء الجداد بسرعة: أول رد في ${workDuration(Math.max(1, n.responseMinutes))} أو أقل.`);
-  if (n.works && n.open > 0 && n.messagesSent === 0) focus.push(`ما بعتش ولا رسالة لعملاءه في الشات النهارده وعنده ${n.open === 1 ? "عميل واحد مفتوح" : `${customers(n.open)} مفتوحين`}. اسأله هل كان بيكلمهم تليفون، ولو آه يسجل النتيجة.`);
+  if (n.works && n.open > 0 && n.messagesSent === 0 && !n.calls?.outTotal && !n.calls?.inAnswered) focus.push(`ما بعتش ولا رسالة لعملاءه في الشات النهارده وعنده ${n.open === 1 ? "عميل واحد مفتوح" : `${customers(n.open)} مفتوحين`}. اسأله هل كان بيكلمهم تليفون، ولو آه يسجل النتيجة.`);
+  if (n.calls?.needsCallback) focus.push(n.calls.needsCallback === 1 ? "عميل اتصل وماحدش رد ولسه ما اتكلمش معاه. يتصل بيه." : `${n.calls.needsCallback} أرقام اتصلت وماحدش رد ولسه ما اتكلمش معاها. يتصل بيها.`);
   if (n.snapshot && n.waiting.length) {
     const oldest = n.waiting[0];
     focus.push(`${n.waiting.length === 1 ? "عميل مستني رد" : `${customers(n.waiting.length)} مستنيين رد`}، أقدمهم «${oldest.customer}» مستني ${oldest.days >= 1 ? days(oldest.days) : workDuration(oldest.minutes)}. يرد عليهم أول حاجة بكرة.`);
@@ -128,13 +130,13 @@ export async function loadDaily(user: any, rawDay: unknown, now = new Date()) {
       quickClosures: person.quickClosures, silentClosures: person.silentClosures,
       review: review?.review || 0, alternative: review?.alternative || 0, praise: review?.praise || 0,
       messagesSent: messages.get(person.id) || 0, responseMinutes: median(times), responses: times.length,
-      waiting: waitingBy.get(person.id) || [], late: lateBy.get(person.id) || [], snapshot: isToday,
+      waiting: waitingBy.get(person.id) || [], late: lateBy.get(person.id) || [], snapshot: isToday, calls: person.calls,
     };
     const order: Verdict[] = ["review", "alternative", "praise"];
     const cases: CoachCase[] = [...(review?.cases || [])].sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict)).slice(0, 3);
     return {
       id: person.id, name: person.name, branch: person.branch, branchCode: person.branchCode, isManager: person.isManager,
-      numbers, salesYesterday: prior.get(person.id)?.sales ?? 0, cases, ...dailyNotes(numbers),
+      numbers, salesYesterday: prior.get(person.id)?.sales ?? 0, cases, ...dailyNotes(numbers), callsLine: person.calls ? callsLine(person.calls) : "المكالمات: مش مربوط بتحويلة.",
     };
   });
 
@@ -152,7 +154,7 @@ export async function loadDaily(user: any, rawDay: unknown, now = new Date()) {
       closures: sum((item) => item.numbers.closures), quickClosures: sum((item) => item.numbers.quickClosures),
       waiting: sum((item) => item.numbers.waiting.length), late: sum((item) => item.numbers.late.length),
       waitingByRep: ranked((item) => item.numbers.waiting.length), lateByRep: ranked((item) => item.numbers.late.length),
-      silentReps: members.filter((item) => item.numbers.works && item.numbers.open > 0 && item.numbers.messagesSent === 0).map((item) => item.name),
+      silentReps: members.filter((item) => item.numbers.works && item.numbers.open > 0 && item.numbers.messagesSent === 0 && !item.numbers.calls?.outTotal && !item.numbers.calls?.inAnswered).map((item) => item.name),
       snapshot: isToday,
     };
     const own = team.filter((person) => person.isManager);

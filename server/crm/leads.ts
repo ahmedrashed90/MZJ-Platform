@@ -3,6 +3,8 @@ import { audit, branchForDepartment, calculateCreditLimit, calculateLeadCompleti
 import { leadTrackingDetails, trackingStart, crmAdTrackingJoin, crmAdTrackingOptions } from "../_forward-ad-tracking.js";
 import { getSql, withDatabaseAdvisoryLock } from "../_db.js";
 import { loadLeadCalls } from "./_sales-agent-calls.js";
+import { loadAnalyses } from "./_pbx-analysis.js";
+import { CoachError, suggestForLead } from "./_sales-coach.js";
 import { getCustomerFieldDefinitions, missingRequiredCustomerFields, sanitizeCustomFieldValues } from "../_crm-customer-fields.js";
 import { attachLeadToContactAndOpenRequest, closeCurrentServiceRequest, recordOwnershipEvent, syncLeadConversationContext } from "../_crm-lifecycle.js";
 import { emitCrmLeadNotification } from "../_notifications.js";
@@ -851,8 +853,21 @@ export default async function handler(request: VercelRequest, response: VercelRe
     catch {return response.status(503).json({ok:false,error:"تعذر قراءة المصدر الإعلاني"});}
   }
   if (request.method === "GET" && request.query.view === "calls") {
-    try {return response.status(200).json({ok:true,rows:await loadLeadCalls(user,clean(request.query.id))});}
+    try {
+      const rows=await loadLeadCalls(user,clean(request.query.id));
+      // للمندوب: ملخص المكالمة والمطلوب منه فقط، من غير نص التفريغ.
+      const analyses=await loadAnalyses(rows.map((row)=>row.id));
+      return response.status(200).json({ok:true,rows:rows.map((row)=>({...row,card:analyses.get(row.id)?.card||null}))});
+    }
     catch {return response.status(503).json({ok:false,error:"تعذر تحميل مكالمات العميل"});}
+  }
+  if (request.method === "POST" && request.query.view === "coach") {
+    try {return response.status(200).json({ok:true,...await suggestForLead(user,clean(parseBody(request).id))});}
+    catch (error) {
+      if (error instanceof CoachError) return response.status(error.status).json({ok:false,error:error.message});
+      console.warn("Sales coach failed",error instanceof Error?error.message:error);
+      return response.status(503).json({ok:false,error:"تعذر تجهيز اقتراح المدير"});
+    }
   }
   if (request.method === "GET") return list(request, response, user);
   if (request.method === "POST") return create(request, response, user);

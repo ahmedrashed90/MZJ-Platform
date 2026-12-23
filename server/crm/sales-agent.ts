@@ -14,6 +14,7 @@ import { collectIdeas, loadIdeas, synthesizePatterns, PatternsError } from "./_s
 import { parseFeedback, saveFeedback } from "./_sales-agent-feedback.js";
 import { AskError, askSalesAgent, loadQuestions } from "./_sales-agent-ask.js";
 import { CallsError, importCalls, loadCalls } from "./_sales-agent-calls.js";
+import { CallSummaryError, loadAnalyses, loadPatterns, loadTranscript, synthesizeCallSummary } from "./_pbx-analysis.js";
 
 const TAB_PERMISSIONS: Record<string, string> = {
   live: "crm.sales_agent.view",
@@ -57,10 +58,20 @@ export default async function handler(request: VercelRequest, response: VercelRe
       if (!admin) return response.status(403).json({ ok: false, error: "تفكير العملاء لمدير النظام فقط" });
       return response.status(200).json({ ok: true, ...(await loadIdeas()) });
     }
+    if (tab === "call_transcript") {
+      if (!admin) return response.status(403).json({ ok: false, error: "مكالمات السنترال لمدير النظام فقط" });
+      return response.status(200).json({ ok: true, transcript: await loadTranscript(clean(request.query.id)) });
+    }
     if (tab === "calls") {
       if (!admin) return response.status(403).json({ ok: false, error: "مكالمات السنترال لمدير النظام فقط" });
       const { from, to } = periodFrom(request.query);
-      return response.status(200).json({ ok: true, ...(await loadCalls(from, to)) });
+      const data = await loadCalls(from, to);
+      const analyses = await loadAnalyses(data.calls.map((call) => call.id));
+      return response.status(200).json({
+        ok: true, ...data, from, to,
+        calls: data.calls.map((call) => ({ ...call, analysis: analyses.get(call.id) || null })),
+        patterns: await loadPatterns(from, to),
+      });
     }
     if (tab === "daily") {
       if (!admin) return response.status(403).json({ ok: false, error: "التقارير اليومية لمدير النظام فقط" });
@@ -100,6 +111,16 @@ export default async function handler(request: VercelRequest, response: VercelRe
         throw error;
       }
     }
+    if (body.action === "call_summary") {
+      const { from, to } = periodFrom(body);
+      try {
+        await synthesizeCallSummary(user.id, from, to);
+      } catch (error) {
+        if (error instanceof CallSummaryError) return response.status(error.status).json({ ok: false, error: error.message });
+        throw error;
+      }
+      return response.status(200).json({ ok: true, patterns: await loadPatterns(from, to) });
+    }
     if (body.action === "ask") {
       try {
         return response.status(200).json({ ok: true, ...(await askSalesAgent(user, body.question)) });
@@ -132,7 +153,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
   if (request.method === "PUT") {
     if (!admin) return response.status(403).json({ ok: false, error: "إعدادات مدير المبيعات الذكي لمدير النظام فقط" });
     const body = parseBody(request);
-    const patch: { apiEnabled?: boolean; alertsEnabled?: boolean; excludedUserIds?: string[]; ideasEnabled?: boolean; ideasDailyLimit?: number; ideasLookbackDays?: number } = {};
+    const patch: { apiEnabled?: boolean; alertsEnabled?: boolean; excludedUserIds?: string[]; ideasEnabled?: boolean; ideasDailyLimit?: number; ideasLookbackDays?: number; callsEnabled?: boolean; callsDailyLimit?: number; coachEnabled?: boolean } = {};
     for (const key of ["excludedUserIds"] as const) {
       if (!Array.isArray(body[key])) continue;
       const ids: string[] = body[key].map((value: unknown) => String(value));
@@ -142,10 +163,12 @@ export default async function handler(request: VercelRequest, response: VercelRe
     if (typeof body.apiEnabled === "boolean") patch.apiEnabled = body.apiEnabled;
     if (typeof body.alertsEnabled === "boolean") patch.alertsEnabled = body.alertsEnabled;
     if (typeof body.ideasEnabled === "boolean") patch.ideasEnabled = body.ideasEnabled;
-    for (const [key, min, max] of [["ideasDailyLimit", 0, 200], ["ideasLookbackDays", 7, 120]] as const) {
+    if (typeof body.callsEnabled === "boolean") patch.callsEnabled = body.callsEnabled;
+    if (typeof body.coachEnabled === "boolean") patch.coachEnabled = body.coachEnabled;
+    for (const [key, min, max] of [["ideasDailyLimit", 0, 200], ["ideasLookbackDays", 7, 120], ["callsDailyLimit", 0, 500]] as const) {
       if (body[key] === undefined) continue;
       const number = Number(body[key]);
-      if (!Number.isInteger(number) || number < min || number > max) return response.status(400).json({ ok: false, error: `قيمة ${key === "ideasDailyLimit" ? "الحد اليومي (0 إلى 200)" : "عدد الأيام (7 إلى 120)"} غير صحيحة` });
+      if (!Number.isInteger(number) || number < min || number > max) return response.status(400).json({ ok: false, error: `القيمة لازم تكون من ${min} إلى ${max}` });
       patch[key] = number;
     }
     if (!Object.keys(patch).length) return response.status(400).json({ ok: false, error: "لا يوجد إعداد صحيح للحفظ" });

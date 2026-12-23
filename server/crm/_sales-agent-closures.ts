@@ -2,6 +2,7 @@
  * تقرير الإقفالات. القراءة من جداول CRM داخل معاملة READ ONLY،
  * والكتابة الوحيدة في جدول الوكيل نفسه crm.sales_agent_closure_reviews.
  */
+import { leadCallCounts } from "./_pbx-stats.js";
 import { getSql } from "../_db.js";
 import { userScope } from "../_crm-utils.js";
 import { createNotification } from "../_notifications.js";
@@ -300,6 +301,7 @@ export async function loadClosuresReport(user: any, from: string, to: string) {
     return { closures, reviews };
   });
   const byEvent = new Map(reviews.map((row) => [row.event_id as string, row]));
+  const calls = await leadCallCounts(closures.map((row) => row.lead_id));
   const cases = closures.flatMap((row) => {
     const review = byEvent.get(row.event_id);
     if (!review) return [];
@@ -313,6 +315,7 @@ export async function loadClosuresReport(user: any, from: string, to: string) {
       decided: Boolean(review.admin_verdict), note: (review.admin_note || "") as string,
       summary: review.summary as string, source: review.source as string,
       notes: evidence?.notes || "", messages: evidence?.messages || [],
+      calls: calls.get(row.lead_id) || null,
     }];
   });
   return { from, to, total: closures.length, pending: closures.length - cases.length, cases };

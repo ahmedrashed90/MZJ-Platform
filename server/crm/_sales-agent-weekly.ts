@@ -152,7 +152,10 @@ export async function loadWeekly(user: any, offset: number) {
     const before = numbers(person.id, past, pastResponses, pastVerdicts);
     const order: Verdict[] = ["review", "alternative", "praise"];
     const cases = [...(verdicts.get(person.id)?.cases || [])].sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict)).slice(0, 3);
-    return { id: person.id, name: person.name, branch: person.branch, now, before, cases, ...weeklyNotes(now, before) };
+    return {
+      id: person.id, name: person.name, branch: person.branch, now, before, cases, ...weeklyNotes(now, before),
+      calls: person.calls, callsBefore: past.rows.find((row) => row.id === person.id)?.calls || null,
+    };
   }).sort((a, b) => b.now.sales - a.now.sales || b.focus.length - a.focus.length || a.name.localeCompare(b.name, "ar"));
   return { offset, ...week, previous, rows };
 }

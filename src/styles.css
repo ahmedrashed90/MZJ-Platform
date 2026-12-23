@@ -10062,3 +10062,11 @@ button.operations-tajyeer-badge.editable:focus-visible { outline: 2px solid #7a3
 .crm-ad-tracking-card p { margin: 3px 0; font-size: 11px; font-weight: 400; line-height: 1.6; }
 .crm-ad-tracking-card small { font-size: 10px; font-weight: 400; color: #8d807b; }
 .crm-ad-tracking-card .crm-ad-tracking-root > div { margin-top: 6px; }
+
+/* اقتراح المدير في شات العميل */
+.crm-manager-suggestion { display: grid; gap: 6px; justify-items: start; }
+.crm-manager-suggestion button { border: 1px solid #ecd9cf; border-radius: 10px; background: #fff; color: #4f3029; font-size: 11px; font-weight: 800; padding: 6px 10px; cursor: pointer; }
+.crm-manager-suggestion > div { width: 100%; max-height: 220px; overflow: auto; display: grid; gap: 6px; padding: 10px; border: 1px solid #ecd9cf; border-radius: 12px; background: #fffaf7; font-size: 12px; }
+.crm-manager-suggestion p, .crm-manager-suggestion ul { margin: 0; white-space: pre-wrap; }
+.crm-manager-suggestion small { color: #8b7168; font-size: 11px; }
+.crm-manager-suggestion span { display: flex; gap: 6px; }
