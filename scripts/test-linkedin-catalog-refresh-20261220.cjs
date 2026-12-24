@@ -11,7 +11,7 @@ assert(/syncWindsorAdsCatalog\(sql, platform, force\)/.test(ads), 'force reaches
 
 // The catalog lists what Direct Publish shows, with no reporting-date floor.
 assert(!/REPORT_CAMPAIGN_START/.test(ads), 'no fixed start date on the catalog read');
-assert(/windsorDirectPeriod\(\{ datePreset: 'last_30d' \}\), windsorDirectPeriod\(\{ datePreset: 'maximum' \}\)/.test(ads), 'same window as Direct Publish plus the widest');
+assert(/\['last_7d', 'last_30d', 'maximum'\]\.map\(datePreset => windsorDirectPeriod\(\{ datePreset \}\)\)/.test(ads), 'Direct Publish window, the widest one, and the last 7 days for newly launched campaigns');
 // The server action refreshes both platforms when none is named and returns the outcomes.
 assert(/if \(platform && platform!=='x' && platform!=='linkedin'\)/.test(flow), 'platform is optional');
 assert(/ensureWindsorAdsCatalog\(sql,platform,body\.force===true\)/.test(flow) && /result=\{ok:true,outcomes\}/.test(flow), 'action returns outcomes');

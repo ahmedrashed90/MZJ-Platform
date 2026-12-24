@@ -210,8 +210,9 @@ export async function syncWindsorAdsCatalog(sql: Sql, platform: WindsorAdsPlatfo
   if (!windsorAdsConfigured(platform)) return { synced: 0, skipped: true };
   const config = WINDSOR_ADS_CONFIG[platform];
   // The list must equal what Direct Publish shows for the accounts, with no reporting-date floor: read the same
-  // default window Direct Publish uses (last 30 days) and the widest one (365 days), and keep every campaign found.
-  const windows = [windsorDirectPeriod({ datePreset: 'last_30d' }), windsorDirectPeriod({ datePreset: 'maximum' })];
+  // default window Direct Publish uses (last 30 days), the widest one (365 days) and the last 7 days, and keep every
+  // campaign found: a campaign launched in the last few days can show only in the 7-day window.
+  const windows = ['last_7d', 'last_30d', 'maximum'].map(datePreset => windsorDirectPeriod({ datePreset }));
   const campaignsByKey = new Map<string, Row>();
   const adRows: Row[] = [];
   let firstFailure: unknown = null, anyRead = false;

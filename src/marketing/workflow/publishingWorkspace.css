@@ -107,7 +107,7 @@
 .mzp-link-instructions {font-size:12px;line-height:1.7;margin:0}
 .mzp-workspace .mkw-campaign-quick-filters {display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .mzp-workspace .mkw-strategy-link .mkw-campaign-quick-filters select,.mzp-workspace .mkw-campaign-link-lines select {min-height:36px;border:1px solid var(--mzp-border);border-radius:9px;background:#fffaf7;font-size:12px}
-.mzp-workspace .mkw-strategy-link .mkw-strategy-link-list {max-height:300px;gap:0;background:#fffaf6;padding:0;border:1px solid var(--mzp-border);border-radius:13px}
+.mzp-workspace .mkw-strategy-link .mkw-strategy-link-list {grid-auto-rows:max-content;max-height:420px;gap:0;background:#fffaf6;padding:0;border:1px solid var(--mzp-border);border-radius:13px}
 .mzp-workspace .mkw-strategy-link .mkw-strategy-link-list label {border:0;border-bottom:1px solid #e8dbcf;border-radius:0;background:transparent;min-height:58px;padding:12px 15px}
 .mzp-workspace .mkw-strategy-link .mkw-strategy-link-list label:hover {background:#f3e8dc}
 .mzp-workspace .mkw-strategy-link .mkw-strategy-link-list label.is-checked {background:#f0e1d4;box-shadow:inset -3px 0 0 #4a211c}

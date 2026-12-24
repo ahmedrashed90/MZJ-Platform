@@ -509,11 +509,11 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     setDiscovering(false);setReloadKey(n=>n+1);
   }
   const available=(catalog?.rows||[]).filter(row=>allowedPlatforms.has(row.platform));
-  // كل حملات منصة المنشور تظهر مرة واحدة، الأحدث بداية أولًا؛ البحث بالاسم بس.
+  // كل الحملات تظهر مرة واحدة والبحث بالاسم بس. X ولينكد إن مالهمش تاريخ بداية من المصدر فبيظهروا الأول بدل ما يستخبوا آخر القايمة.
   const rows=available.filter(row=>{
     const term=search.trim().toLocaleLowerCase('ar');
     return !term||`${row.campaignName} ${row.accountName} ${row.accountId} ${row.campaignId} ${row.platformName}`.toLocaleLowerCase('ar').includes(term);
-  }).sort((a,b)=>String(b.startDate||'').localeCompare(String(a.startDate||''))||Date.parse(b.refreshedAt)-Date.parse(a.refreshedAt)||a.campaignName.localeCompare(b.campaignName,'ar'));
+  }).sort((a,b)=>Number(Boolean(a.startDate))-Number(Boolean(b.startDate))||String(b.startDate||'').localeCompare(String(a.startDate||''))||Date.parse(b.refreshedAt)-Date.parse(a.refreshedAt)||a.campaignName.localeCompare(b.campaignName,'ar'));
   const selected=available.find(row=>row.key===selectedKey)||null;
   const visibleLines=campaignPreparationLines(selected?lines.filter(line=>adapterFor(line)===selected.platform):lines,isLinked);
   const linkedLines=visibleLines.filter(isLinked),pendingLines=visibleLines.filter(line=>!isLinked(line));
@@ -666,7 +666,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
         <label className="mkw-search"><MagnifyingGlass size={17}/><input type="search" placeholder="ابحث باسم الحملة..." value={search} onChange={event => setSearch(event.target.value)}/></label>
       </div>
       {selected?<div className="mkw-campaign-current-choice"><PublishingPlatformIcon code={selected.platform}/><div><small>الحملة المختارة</small><strong>{selected.campaignName}</strong><small>{selected.platformName} · {selected.accountName} · <bdi dir="ltr">{selected.campaignId}</bdi></small></div><button type="button" className="secondary" onClick={()=>setCampaignListOpen(v=>!v)} aria-expanded={campaignListOpen}><CaretDown size={16}/>{campaignListOpen?'طي الحملات':'تغيير الحملة'}</button></div>:null}
-      <p className="mkw-muted">{rows.length} حملة · كل الحملات المحفوظة من النشر المباشر، الأحدث بداية أولًا.</p>
+      <p className="mkw-muted">{rows.length} حملة · كل الحملات المحفوظة من النشر المباشر: لينكد إن و X الأول، وبعدهم الأحدث بداية.</p>
       <div className="mkw-actions"><button type="button" className="secondary" disabled={loading||busy||discovering||!!refreshingKey||!!previewLoadingKey} onClick={()=>void discoverCampaigns()}><ArrowsClockwise size={17}/>{discovering?'جاري قراءة الحملات من المنصات…':'إعادة قراءة المرجع الإعلاني'}</button></div>
       {discoveryNote?<p className="mkw-muted">{discoveryNote}</p>:null}
       {!platformCodes.length?<WorkAlert>لا توجد منصة مدعومة ضمن المنشورات المحددة.</WorkAlert>:null}
