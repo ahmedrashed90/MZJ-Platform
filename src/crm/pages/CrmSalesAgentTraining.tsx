@@ -145,20 +145,92 @@ function Diagnosis({ row, skills }: { row: Row; skills: Record<string, string> }
   );
 }
 
-/** ورقة المندوب: خطته بس، من غير تقييم المدير. صفحة لكل مندوب. */
-function Sheet({ row, week }: { row: Row; week: string }) {
+type PrintWhat = "weak" | "plan" | "both";
+const PRINT_CHOICES: Array<[PrintWhat, string]> = [["weak", "نقاط الضعف"], ["plan", "خطة المندوب"], ["both", "الاتنين"]];
+const printable = (row: Row, what: PrintWhat) => Boolean(row.plan) && (what !== "weak" || Boolean(row.plan?.diagnosis));
+
+function PrintMenu({ label, disabled, onPick }: { label: string; disabled: boolean; onPick: (what: PrintWhat) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="tp-print-menu">
+      <button type="button" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}><Printer size={16} />{label}<CaretDown size={14} /></button>
+      {open ? <span role="menu">{PRINT_CHOICES.map(([key, text]) => <button key={key} type="button" role="menuitem" onClick={() => { setOpen(false); onPick(key); }}>{text}</button>)}</span> : null}
+    </span>
+  );
+}
+
+function SheetHead({ row, title, week }: { row: Row; title: string; week: string }) {
+  return (
+    <header className="tp-sheet-head">
+      <div><small>{title}</small><h1>{row.name}</h1><p>{row.isManager ? `مدير ${row.branch}` : row.branch} · {week}</p></div>
+      <img src="/logo.png" alt="MZJ" />
+    </header>
+  );
+}
+
+/** تقرير نقاط الضعف بأمثلتها، للمدرب. */
+function WeakSheet({ row, week, skills }: { row: Row; week: string; skills: Record<string, string> }) {
+  const diagnosis = row.plan!.diagnosis!;
+  return (
+    <section className="tp-sheet">
+      <SheetHead row={row} title="تقرير نقاط الضعف" week={week} />
+      <div className="tp-sheet-facts">
+        <div><b>{row.cards}</b><span>محادثة مقفولة اتحللت</span></div>
+        <div><b>{diagnosis.sold}</b><span>اشترى منهم</span></div>
+        <div><b>{diagnosis.weaknesses.length}</b><span>نقاط ضعف</span></div>
+      </div>
+      {diagnosis.strength ? <p className="tp-sheet-strength"><b>بيعمل كويس:</b> {diagnosis.strength}</p> : null}
+      <h2>الملخص</h2>
+      <table className="tp-sheet-summary">
+        <thead><tr><th>نقطة الضعف</th><th>النسبة</th><th>المحادثات</th></tr></thead>
+        <tbody>{diagnosis.weaknesses.map((item) => (
+          <tr key={item.skill}><th>{skills[item.skill]}</th><td><span><i style={{ width: `${Math.min(share(row, item), 100)}%` }} /></span><b>{share(row, item)}%</b></td><td>{item.count} من {row.cards}</td></tr>
+        ))}</tbody>
+      </table>
+      <h2>التفاصيل والأمثلة</h2>
+      {diagnosis.weaknesses.map((item, index) => (
+        <article key={item.skill} className="tp-sheet-weak">
+          <h3><span>{index + 1}</span>{skills[item.skill]}<em>{share(row, item)}%</em></h3>
+          <p><b>المشكلة:</b> {item.problem}</p>
+          <p><b>إزاي تشتغل عليها:</b> {item.coach}</p>
+          {item.examples.length ? (
+            <table>
+              <thead><tr><th>العميل كان عايز</th><th>اللي حصل</th><th>الأحسن</th></tr></thead>
+              <tbody>{item.examples.map((example, at) => <tr key={at}><td>{example.wants}</td><td>{example.did}</td><td>{example.better}</td></tr>)}</tbody>
+            </table>
+          ) : null}
+        </article>
+      ))}
+    </section>
+  );
+}
+
+/** ورقة المندوب: خطته بس، من غير تقييم المدرب. */
+function PlanSheet({ row, week }: { row: Row; week: string }) {
   const plan = row.plan!;
   return (
     <section className="tp-sheet">
-      <header><h1>{row.name}</h1><p>{row.branch} · خطة {week}</p></header>
-      <h2>هدفك الأسبوع ده: {headline(plan.summary)}</h2>
-      {plan.points.map((point, index) => (
-        <article key={point.title}>
-          <h3>{index + 1}. {point.title}</h3>
-          <ol>{(point.steps?.length ? point.steps : point.drill ? [point.drill] : []).map((step) => <li key={step}>{step}</li>)}</ol>
-          {point.phrases.length ? <><h4>قول للعميل</h4>{point.phrases.map((phrase) => <p key={phrase}>«{phrase}»</p>)}</> : null}
-        </article>
-      ))}
+      <SheetHead row={row} title="خطة التدريب الأسبوعية" week={week} />
+      <p className="tp-sheet-goal"><small>هدفك الأسبوع ده</small>{headline(plan.summary)}</p>
+      {plan.followup ? <p className="tp-sheet-strength"><b>الأسبوع اللي فات:</b> {readable(plan.followup)}</p> : null}
+      {plan.points.map((point, index) => {
+        const example = point.examples[0];
+        return (
+          <article key={point.title} className="tp-sheet-weak">
+            <h3><span>{index + 1}</span>{point.title}</h3>
+            <p>{readable(point.evidence)}</p>
+            <h4>اعمل كده</h4>
+            <ul className="tp-sheet-steps">{(point.steps?.length ? point.steps : point.drill ? [point.drill] : []).map((step) => <li key={step}>{step}</li>)}</ul>
+            {point.phrases.length ? <><h4>قول للعميل</h4>{point.phrases.map((phrase) => <p key={phrase} className="tp-sheet-phrase">«{phrase}»</p>)}</> : null}
+            {example ? (
+              <table>
+                <thead><tr><th>العميل</th><th>إنت عملت</th><th>الأحسن</th></tr></thead>
+                <tbody><tr><td>{example.wants}</td><td>{example.did}</td><td>{example.better}</td></tr></tbody>
+              </table>
+            ) : null}
+          </article>
+        );
+      })}
     </section>
   );
 }
@@ -213,11 +285,11 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
   const [error, setError] = useState("");
   const [view, setView] = useState<"board" | "map">("board");
   const [detail, setDetail] = useState<"weak" | "plan">("weak");
-  const [printing, setPrinting] = useState<"" | "one" | "all" | "map">("");
+  const [printing, setPrinting] = useState<{ who: "one" | "all" | "map"; what: PrintWhat } | null>(null);
   useEffect(() => {
     if (!printing) return;
     document.body.classList.add("tp-printing");
-    const done = () => setPrinting("");
+    const done = () => setPrinting(null);
     window.addEventListener("afterprint", done);
     const timer = setTimeout(() => window.print(), 100);
     return () => { clearTimeout(timer); window.removeEventListener("afterprint", done); document.body.classList.remove("tp-printing"); };
@@ -238,6 +310,12 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
     setSelected(id);
     setDetail(plan && !plan.diagnosis ? "plan" : "weak");
   };
+
+  const week = `من ${day(data.weekFrom)} إلى ${day(data.weekFrom, 6)}`;
+  const sheets = (rows: Row[], what: PrintWhat) => rows.filter((row) => printable(row, what)).flatMap((row) => [
+    what !== "plan" && row.plan!.diagnosis ? <WeakSheet key={`${row.id}-weak`} row={row} week={week} skills={skills} /> : null,
+    what !== "weak" ? <PlanSheet key={`${row.id}-plan`} row={row} week={week} /> : null,
+  ]);
 
   async function build() {
     setRunning(true); setError("");
@@ -278,14 +356,14 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
           </div>
           <div>
             {view === "map"
-              ? <button type="button" onClick={() => setPrinting("map")} disabled={!data.rows.some((row) => row.plan?.diagnosis)}><Printer size={16} />اطبع المقارنة</button>
-              : <button type="button" onClick={() => setPrinting("all")} disabled={!withPlan.length}><Printer size={16} />اطبع ورق الكل</button>}
+              ? <button type="button" onClick={() => setPrinting({ who: "map", what: "weak" })} disabled={!data.rows.some((row) => row.plan?.diagnosis)}><Printer size={16} />اطبع المقارنة</button>
+              : <PrintMenu label="اطبع للكل" disabled={!withPlan.length} onPick={(what) => setPrinting({ who: "all", what })} />}
           </div>
         </div>
       ) : null}
       {printing ? createPortal(
         <div className="tp-print" dir="rtl">
-          {printing === "map" ? <TeamMap rows={data.rows} skills={skills} /> : (printing === "one" && current?.plan ? [current] : withPlan).map((row) => <Sheet key={row.id} row={row} week={`من ${day(data.weekFrom)} إلى ${day(data.weekFrom, 6)}`} />)}
+          {printing.who === "map" ? <TeamMap rows={data.rows} skills={skills} /> : sheets(printing.who === "one" && current ? [current] : withPlan, printing.what)}
         </div>, document.body) : null}
       {!data.rows.length ? <p className="sa-quiet">مفيش مناديب في نطاقك</p>
         : !team ? (current?.plan ? <div className="tp-single"><PlanView row={current} plan={current.plan} /></div> : <NoPlan row={current!} minCards={data.minCards} />)
@@ -300,7 +378,7 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
                 {([["weak", "نقط الضعف"], ["plan", "خطة المندوب"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={detail === key} onClick={() => setDetail(key)}>{label}</button>)}
               </div>
               <div>
-                <button type="button" onClick={() => setPrinting("one")} disabled={!current.plan}><Printer size={16} />اطبع ورقته</button>
+                <PrintMenu label="اطبع" disabled={!current.plan} onPick={(what) => setPrinting({ who: "one", what })} />
                 <button type="button" aria-label="إغلاق" onClick={() => setSelected("")}><X size={16} /></button>
               </div>
             </div>

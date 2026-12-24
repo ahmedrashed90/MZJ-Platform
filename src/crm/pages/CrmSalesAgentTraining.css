@@ -82,13 +82,39 @@
   .tp-print { display: block; color: #000; font-size: 13px; }
   .tp-print .tp-scroll { overflow: visible; }
   .tp-print .tp-map th, .tp-print .tp-map td { min-width: 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .tp-sheet { break-after: page; }
+  @page { size: A4; margin: 12mm; }
+  .tp-print * { print-color-adjust: exact; -webkit-print-color-adjust: exact; box-sizing: border-box; }
+  .tp-sheet { break-after: page; color: #2b1512; line-height: 1.6; }
   .tp-sheet:last-child { break-after: auto; }
-  .tp-sheet h1 { margin: 0; font-size: 20px; }
-  .tp-sheet h2 { font-size: 15px; border: 1px solid #000; padding: 8px 10px; }
-  .tp-sheet article { break-inside: avoid; margin-top: 12px; }
-  .tp-sheet h3 { font-size: 14px; margin: 0 0 4px; }
-  .tp-sheet h4, .tp-sheet p, .tp-sheet ol { margin: 3px 0; }
+  .tp-sheet h1, .tp-sheet h2, .tp-sheet h3, .tp-sheet h4, .tp-sheet p { margin: 0; }
+  .tp-sheet-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 3px solid #4a211c; }
+  .tp-sheet-head small { font-weight: 700; color: #9a5140; }
+  .tp-sheet-head h1 { font-size: 22px; color: #4a211c; }
+  .tp-sheet-head p { font-size: 12px; color: #6d554f; }
+  .tp-sheet-head img { width: 90px; height: auto; }
+  .tp-sheet h2 { margin: 16px 0 8px; font-size: 15px; color: #4a211c; break-after: avoid; }
+  .tp-sheet-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .tp-sheet-facts div { display: grid; justify-items: center; padding: 8px; border-radius: 8px; background: #f3e8dc; }
+  .tp-sheet-facts b { font-size: 20px; }
+  .tp-sheet-facts span { font-size: 11px; }
+  .tp-sheet-strength { margin-top: 10px !important; padding: 8px 10px; border-radius: 8px; background: #eaf5ee; }
+  .tp-sheet-goal { margin-top: 14px !important; padding: 12px 14px; border-radius: 10px; background: #4a211c; color: #fff; font-size: 16px; font-weight: 700; }
+  .tp-sheet-goal small { display: block; font-size: 11px; font-weight: 400; opacity: .85; }
+  .tp-sheet table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11.5px; }
+  .tp-sheet th, .tp-sheet td { border: 1px solid #dccbc0; padding: 6px 8px; text-align: start; vertical-align: top; }
+  .tp-sheet thead th { background: #f3e8dc; }
+  .tp-sheet-weak table { table-layout: fixed; }
+  .tp-sheet-weak td:last-child { background: #f2f9f4; }
+  .tp-sheet-summary td span { display: inline-block; width: 110px; height: 8px; margin-inline-end: 8px; border-radius: 99px; background: #f1e7de; overflow: hidden; }
+  .tp-sheet-summary td i { display: block; height: 100%; background: #b4472f; }
+  .tp-sheet-weak { break-inside: avoid; margin-top: 12px; padding: 10px 12px; border: 1px solid #dccbc0; border-radius: 10px; }
+  .tp-sheet-weak h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 14px; color: #4a211c; }
+  .tp-sheet-weak h3 span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: #4a211c; color: #fff; font-size: 12px; }
+  .tp-sheet-weak h3 em { margin-inline-start: auto; font-style: normal; }
+  .tp-sheet-weak h4 { margin-top: 8px; font-size: 12px; color: #9a5140; }
+  .tp-sheet-steps { margin: 4px 0; padding: 0; list-style: none; }
+  .tp-sheet-steps li::before { content: "☐ "; font-size: 15px; }
+  .tp-sheet-phrase { padding: 5px 8px; margin-top: 4px !important; border-inline-start: 3px solid #4a7c59; background: #f2f9f4; }
 }
 
 .tp-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
@@ -120,3 +146,6 @@
 .sa .sa-training-build { display: inline-flex; align-items: center; gap: 8px; }
 :where(.tp-drawer) :where(h2, h3, h4, p) { margin: 0; }
 .tp-role { margin-inline-start: 6px; padding: 1px 8px; border-radius: 99px; background: #f3e8dc; font-size: 11px; font-style: normal; font-weight: 700; }
+.tp-print-menu { position: relative; display: inline-block; }
+.tp-print-menu > span { position: absolute; top: calc(100% + 4px); inset-inline-end: 0; z-index: 20; display: grid; gap: 4px; min-width: 160px; padding: 6px; border: 1px solid #e6d6ca; border-radius: 12px; background: #fff; box-shadow: 0 10px 26px #4a211c2e; }
+.sa .tp-print-menu > span button { justify-content: flex-start; border: 0; }
