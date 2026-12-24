@@ -321,6 +321,8 @@ export async function classifyConversationService(input: {
   marketingFormImportRouting?: boolean;
   recoverMarketingFormLeadId?: string;
   requirePrimaryAssignment?: boolean;
+  // Only the dedicated, fresh Mersal no-choice timeout may use this gate.
+  mersalNoSelectionTimeout?: boolean;
   // Internal automation only: the rep was already chosen using CRM rules.
   // Never rotate the assignment again when creating the matching request.
   assignmentOverride?: { assignedTo: string; assignedName?: string; branchCode?: string };
@@ -340,6 +342,44 @@ export async function classifyConversationService(input: {
   return withDatabaseAdvisoryLock(`mzj:crm:service-classification:${conversation.contact_id}`, async () => {
     const existing = await findOpenServiceRequest(conversation.contact_id);
     const existingServiceKey = existing ? departmentKey(existing.service_key || existing.department_code) : "";
+
+    if (input.mersalNoSelectionTimeout) {
+      // Recheck under the same contact lock used by explicit selections. A late
+      // choice, existing owner, historical lead/request, or different service
+      // must never be replaced by the timeout. A fresh, unowned finance request
+      // made by this fallback may be completed in place, not duplicated.
+      const [pending] = await sql<any[]>`
+        select c.id::text,c.lead_id::text,c.service_request_id::text,c.classification_state,
+          c.assigned_to::text,c.metadata->>'mersalNoSelectionPendingAt' as pending_at,
+          l.assigned_to::text as lead_assigned_to,
+          exists(select 1 from crm.service_selection_state ss where ss.conversation_id=c.id) as explicit_choice,
+          exists(select 1 from crm.automation_sessions s where s.conversation_id=c.id and s.selected_choice_id is not null) as automation_choice,
+          exists(select 1 from crm.leads x where x.contact_id=c.contact_id and x.is_deleted=false) as has_lead,
+          exists(select 1 from crm.service_requests r where r.contact_id=c.contact_id) as has_request
+        from crm.conversations c
+        left join crm.leads l on l.id=c.lead_id and l.is_deleted=false
+        where c.id=${input.conversationId}::uuid and c.contact_id=${conversation.contact_id}::uuid
+          and c.channel_code in ('whatsapp','mersal')
+          and coalesce(c.status,'open')<>'closed'
+          and (c.metadata->>'inboxDismissedAt' is null
+            or c.last_customer_message_at > (c.metadata->>'inboxDismissedAt')::timestamptz)
+        limit 1
+      `;
+      const safeFreshIntake = pending && !existing && !pending.lead_id && !pending.service_request_id
+        && !pending.has_lead && !pending.has_request && ['new','awaiting_service'].includes(clean(pending.classification_state));
+      const safeFinanceCompletion = pending && existing && existingServiceKey === 'finance'
+        && !existing.assigned_to && !pending.lead_assigned_to
+        && Boolean(existing.lead_id) && pending.lead_id === existing.lead_id
+        && pending.service_request_id === existing.id
+        && ['mersal_no_selection_default','mersal_no_selection_timeout'].includes(clean(existing.classification_method))
+        && new Date(existing.opened_at).getTime() >= new Date(pending.pending_at).getTime()
+        && pending.classification_state === 'classified';
+      if (serviceKey !== 'finance' || !pending?.pending_at || pending.assigned_to ||
+          pending.explicit_choice || pending.automation_choice || (!safeFreshIntake && !safeFinanceCompletion)) {
+        return { request: null, leadId: pending?.lead_id || null, reused: true, reclassified: false,
+          blocked: true, reason: "mersal_no_selection_no_longer_eligible" };
+      }
+    }
 
     // All intake paths, including trusted/forced selections, retain an open request.
     // A customer cannot close their own sales request by selecting another department.

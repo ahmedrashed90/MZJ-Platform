@@ -68,6 +68,126 @@ export async function acquireInboxAutoAssignLease(): Promise<{ acquired: boolean
   };
 }
 
+/** The existing assignment tick gives fresh Mersal no-choice conversations
+ * their own bounded slice, so repeatedly blocked items in the general queue
+ * cannot starve them. Actual ownership remains in the canonical CRM lifecycle. */
+async function runMersalNoSelectionAutoAssign(settings: any, delayMinutes: number) {
+  const sql = getSql();
+  const candidates = await sql<any[]>`
+    select c.id::text,c.customer_name,c.channel_code,c.branch_code,c.last_customer_message_at,
+      c.metadata->>'mersalNoSelectionPendingAt' as pending_at
+    from crm.conversations c
+    left join crm.service_requests r on r.id=c.service_request_id
+    left join crm.leads l on l.id=c.lead_id and l.is_deleted=false
+    where c.channel_code in ('whatsapp','mersal')
+      and c.assigned_to is null and c.contact_id is not null
+      and c.metadata->>'mersalNoSelectionPendingAt' is not null
+      and (c.metadata->>'mersalNoSelectionPendingAt')::timestamptz >= ${settings.auto_classify_started_at}::timestamptz
+      and (c.metadata->>'mersalNoSelectionPendingAt')::timestamptz <= now()- (${delayMinutes}||' minutes')::interval
+      and c.last_customer_message_at >= ${settings.auto_classify_started_at}::timestamptz
+      and coalesce(c.status,'open')<>'closed'
+      and (c.metadata->>'inboxDismissedAt' is null
+        or c.last_customer_message_at > (c.metadata->>'inboxDismissedAt')::timestamptz)
+      and not exists(select 1 from crm.service_selection_state ss where ss.conversation_id=c.id)
+      and not exists(select 1 from crm.automation_sessions a where a.conversation_id=c.id and a.selected_choice_id is not null)
+      and (
+        (c.service_request_id is null and c.lead_id is null and c.classification_state in ('new','awaiting_service')
+          and not exists(select 1 from crm.leads x where x.contact_id=c.contact_id and x.is_deleted=false)
+          and not exists(select 1 from crm.service_requests x where x.contact_id=c.contact_id))
+        or (c.classification_state='classified' and r.request_state='open'
+          and r.contact_id=c.contact_id and r.service_key='finance' and r.assigned_to is null
+          and r.lead_id=l.id and l.assigned_to is null
+          and r.classification_method in ('mersal_no_selection_default','mersal_no_selection_timeout')
+          and r.opened_at >= (c.metadata->>'mersalNoSelectionPendingAt')::timestamptz)
+      )
+    order by coalesce(c.metadata->>'mersalNoSelectionAttemptAt','') asc,
+      (c.metadata->>'mersalNoSelectionPendingAt')::timestamptz asc
+    limit 12
+  `;
+  const counts={assigned:0,skipped:0,failed:0};
+  const startedAt=Date.now();
+  for (const candidate of candidates) {
+    if (Date.now()-startedAt>30_000) break;
+    try {
+      // Rotate retries rather than repeatedly serving the same failed rows.
+      // Never mark a conversation after an owner has already been assigned.
+      const [attempt] = await sql<any[]>`
+        update crm.conversations c
+        set metadata=coalesce(c.metadata,'{}'::jsonb)||jsonb_build_object('mersalNoSelectionAttemptAt',now())
+        where c.id=${candidate.id}::uuid and c.assigned_to is null
+          and c.metadata->>'mersalNoSelectionPendingAt'=${candidate.pending_at}
+          and not exists(select 1 from crm.service_selection_state ss where ss.conversation_id=c.id)
+          and not exists(select 1 from crm.automation_sessions a where a.conversation_id=c.id and a.selected_choice_id is not null)
+        returning c.id::text
+      `;
+      if (!attempt) { counts.skipped+=1; continue; }
+      const result=await classifyConversationService({
+        conversationId:candidate.id,
+        serviceKey:'finance',
+        sourceCode:'whatsapp',
+        classificationMethod:'mersal_no_selection_timeout',
+        eventKey:`mersal:no-selection-timeout:${candidate.id}:${candidate.pending_at}`,
+        eventOccurredAt:candidate.last_customer_message_at,
+        mersalNoSelectionTimeout:true,
+        requirePrimaryAssignment:true,
+        assignPrimary:true,
+        assignCallCenter:true,
+        skipAutomaticTemplate:true,
+      });
+      if (result.blocked) { counts.skipped+=1; continue; }
+      if (!result.request?.assigned_to || clean(result.request?.service_key)!=='finance') {
+        throw new Error('Mersal timeout did not confirm a finance salesperson');
+      }
+      counts.assigned+=1;
+      // As on the second-message fallback, stop only an unanswered CRM menu.
+      // Do not send another welcome message or alter the provider's automation.
+      await sql`
+        update crm.automation_sessions
+        set status='completed',completed_at=now(),last_activity_at=now(),
+          metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('completionReason','mersal_no_selection_finance_fallback')
+        where conversation_id=${candidate.id}::uuid and status='awaiting_choice' and selected_choice_id is null
+      `.catch((error: any)=>console.error('Mersal timeout session completion failed',error));
+      await addLog({conversationId:candidate.id,leadId:result.leadId,customerName:candidate.customer_name,
+        branchCode:result.request.branch_code,assignedName:result.request.assigned_name || result.assignment?.assignedName,
+        action:'unclassified_auto_classified',reason:'mersal_no_selection_timeout',
+        metadata:{channel:'whatsapp',serviceKey:'finance',assigneeId:result.request.assigned_to}});
+    } catch (error) {
+      counts.failed+=1;
+      const reason=error instanceof Error?error.message:String(error);
+      console.error('Mersal no-selection timeout assignment failed',candidate.id,reason);
+      // Preserve the dedicated unassigned alert on an actual routing failure,
+      // rather than reporting a transient database error as a missing rep.
+      if (reason === 'تعذر توزيع عميل واتساب على مندوب تمويل نشط حسب قواعد CRM') {
+        const [unassigned]=await sql<any[]>`
+          select c.id::text from crm.conversations c
+          where c.id=${candidate.id}::uuid and c.assigned_to is null
+            and not exists(select 1 from crm.inbox_agent_logs g where g.conversation_id=c.id
+              and g.action='auto_assignment_unavailable' and g.created_at>now()-interval '15 minutes')
+        `.catch(()=>[]);
+        if (!unassigned) continue;
+        const phone=normalizePhone(settings.unassigned_alert_phone);
+        let alertSent=false;
+        if (phone) {
+          try {
+            await sendAlert({settings,row:candidate,phone,stageLabel:'غير موزع — مطلوب متابعة',
+              reason:'unclassified_auto_assignment_unavailable',
+              idempotencyKey:`inbox-mersal-unassigned:${candidate.id}:${Math.floor(Date.now()/900_000)}`});
+            alertSent=true;
+          } catch (alertError) { console.error('Mersal unassigned alert failed',candidate.id,alertError); }
+        }
+        await addLog({conversationId:candidate.id,customerName:candidate.customer_name,
+          action:'auto_assignment_unavailable',reason:'no_eligible_active_assignment_rule',
+          metadata:{channel:'whatsapp',route:'mersal_no_selection_timeout',alertSent,hasDedicatedNumber:Boolean(phone)}});
+      } else {
+        await addLog({conversationId:candidate.id,customerName:candidate.customer_name,
+          action:'auto_assignment_unavailable',reason:reason.slice(0,300),
+          metadata:{channel:'whatsapp',route:'mersal_no_selection_timeout'}});
+      }
+    }
+  }
+  return counts;
+}
+
 /** Assign and CLASSIFY fresh unanswered conversations after two minutes.
  * The real CRM classification workflow creates/reuses the lead and request,
  * preserves the responsible rep chosen by CRM rules and removes the conversation
@@ -78,12 +198,18 @@ export async function runAutoAssign(): Promise<{ assigned: number; skipped: numb
   const [settings] = await sql<any[]>`select * from crm.inbox_agent_settings where id='default'`;
   if (!settings?.enabled || !settings.auto_classify_started_at) return { assigned: 0, skipped: 0, failed: 0 };
   const delayMinutes = Math.max(2, Number(settings.auto_assign_minutes) || 2);
+  const mersal = await runMersalNoSelectionAutoAssign(settings,delayMinutes).catch((error) => {
+    console.error('Mersal no-selection timeout queue failed',error);
+    return {assigned:0,skipped:0,failed:1};
+  });
   const candidates = await sql<any[]>`
     select c.id::text,c.contact_id::text,c.lead_id::text,c.channel_code,c.service_key,
       c.department_code,c.branch_code,c.customer_name,c.last_customer_message_at,
       c.service_selection_sent_at,c.created_at,c.closed_at,c.classification_state
     from crm.conversations c
     where c.service_request_id is null
+      -- Fresh Mersal no-choice intake uses finance, never the generic cash-first queue.
+      and c.metadata->>'mersalNoSelectionPendingAt' is null
       -- Historical backlog is untouched; an OLD contact who sends a NEW
       -- message after activation is a fresh inquiry and may be processed.
       and c.last_customer_message_at >= ${settings.auto_classify_started_at}::timestamptz
@@ -104,7 +230,8 @@ export async function runAutoAssign(): Promise<{ assigned: number; skipped: numb
     limit 50
   `;
 
-  let assigned=0,skipped=0,failed=0,handled=0;
+  let {assigned,skipped,failed}=mersal;
+  let handled=0;
   const startedAt=Date.now();
   for (const candidate of candidates) {
     if (handled>=12 || Date.now()-startedAt>38_000) break;
@@ -126,7 +253,7 @@ export async function runAutoAssign(): Promise<{ assigned: number; skipped: numb
         `;
         const reopened=current?.classification_state==='closed' && current.last_customer_message_at
           && new Date(current.last_customer_message_at).getTime()>new Date(current.closed_at||0).getTime();
-        if (!current || current.service_request_id ||
+        if (!current || current.metadata?.mersalNoSelectionPendingAt || current.service_request_id ||
             (!['new','awaiting_service'].includes(clean(current.classification_state)) && !reopened) ||
             (clean(current.status)==='closed' && !reopened)) return null;
 

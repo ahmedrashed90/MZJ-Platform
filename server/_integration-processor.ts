@@ -751,6 +751,28 @@ export async function processIntegrationEvent(routeSource: string, eventId: stri
 
   const knownService = trustedKnownService(routeSource, payload);
   const explicitServiceSelection = isExplicitServiceSelection(payload);
+
+  // Start the timeout only on a genuinely new Mersal customer message without
+  // a service choice, and only for an intake that has no CRM customer/request.
+  // The persisted marker lets the existing inbox assignment cron handle silence
+  // even if the customer never sends a second message. No historical backfill.
+  if (!existingMessage && direction === "in" && routeSource === "whatsapp" && source === "whatsapp"
+    && clean(first(payload.entryFlowProvider, payload.entry_flow_provider)).toLowerCase() === "mersal"
+    && bool(payload.providerEntryFlowHandled ?? payload.provider_entry_flow_handled)
+    && !knownService && !explicitServiceSelection && !matchedLead && !openRequest) {
+    await sql`
+      update crm.conversations c
+      set metadata=coalesce(c.metadata,'{}'::jsonb)||jsonb_build_object('mersalNoSelectionPendingAt',now())
+      where c.id=${conversation.id}::uuid
+        and c.assigned_to is null and c.lead_id is null and c.service_request_id is null
+        and c.classification_state in ('new','awaiting_service') and coalesce(c.status,'open')<>'closed'
+        and c.metadata->>'mersalNoSelectionPendingAt' is null
+        and not exists(select 1 from crm.leads l where l.contact_id=c.contact_id and l.is_deleted=false)
+        and not exists(select 1 from crm.service_requests r where r.contact_id=c.contact_id)
+        and not exists(select 1 from crm.service_selection_state ss where ss.conversation_id=c.id)
+    `;
+  }
+
   const serviceSelectionOccurredAt = dateValue({
     timestamp: payload.eventOccurredAt ?? payload.event_occurred_at ?? payload.selectionOccurredAt ?? payload.selection_occurred_at ?? occurredAt,
   });
