@@ -9,7 +9,7 @@ type Point = { title: string; evidence: string; steps?: string[]; drill?: string
 type Example = { wants: string; did: string; better: string };
 type Weakness = { skill: string; count: number; problem: string; coach: string; examples: Example[] };
 type Plan = { summary: string; followup: string; points: Point[]; diagnosis?: { strength: string; sold: number; weaknesses: Weakness[] } };
-type Row = { id: string; name: string; branch: string; weekFrom: string | null; cards: number; plan: Plan | null };
+type Row = { id: string; name: string; branch: string; isManager?: boolean; weekFrom: string | null; cards: number; plan: Plan | null };
 export type TrainingData = { weekFrom: string; minCards: number; skills?: Record<string, string>; admin: boolean; pending: number; rows: Row[] };
 
 const day = (value: string, offset = 0) => {
@@ -94,14 +94,14 @@ function TeamMap({ rows, skills, onPick }: { rows: Row[]; skills: Record<string,
   }).sort((a, b) => b.percent - a.percent);
   return (
     <section className="tp-map">
-      {totals[0]?.percent ? <p className="tp-team">أكبر مشكلة في الفريق: <b>{skills[totals[0].skill]}</b>، عند {totals[0].reps} من {diagnosed.length} مناديب. دي تتعمل في تدريب جماعي.</p> : null}
+      {totals[0]?.percent ? <p className="tp-team">أكبر مشكلة في الفريق: <b>{skills[totals[0].skill]}</b>، عند {totals[0].reps} من {diagnosed.length}. دي تتعمل في تدريب جماعي.</p> : null}
       <div className="tp-scroll">
         <table>
-          <thead><tr><th>المندوب</th><th>محادثات</th><th>اشترى</th>{totals.map((total) => <th key={total.skill}>{skills[total.skill]}</th>)}</tr></thead>
+          <thead><tr><th>الاسم</th><th>محادثات</th><th>اشترى</th>{totals.map((total) => <th key={total.skill}>{skills[total.skill]}</th>)}</tr></thead>
           <tbody>
             {diagnosed.map((row) => (
               <tr key={row.id}>
-                <th>{onPick ? <button type="button" onClick={() => onPick(row.id)}>{row.name}</button> : row.name}<small>{row.branch}</small></th>
+                <th>{onPick ? <button type="button" onClick={() => onPick(row.id)}>{row.name}</button> : row.name}<small>{row.isManager ? `مدير ${row.branch}` : row.branch}</small></th>
                 <td>{row.cards}</td><td>{row.plan!.diagnosis!.sold}</td>
                 {totals.map((total) => {
                   const item = row.plan!.diagnosis!.weaknesses.find((entry) => entry.skill === total.skill);
@@ -170,7 +170,7 @@ function RepCard({ row, skills, onOpen }: { row: Row; skills: Record<string, str
     <button type="button" className="tp-card" data-level={worst ? level(share(row, worst)) : undefined} onClick={onOpen}>
       <span className="tp-card-head">
         <i className="tp-avatar">{initials(row.name)}</i>
-        <span><b>{row.name}</b><small>{row.plan ? `${row.cards} محادثة${diagnosis ? ` · اشترى ${diagnosis.sold}` : ""}` : "لسه مفيش خطة"}</small></span>
+        <span><b>{row.name}{row.isManager ? <em className="tp-role">مدير الفرع</em> : null}</b><small>{row.plan ? `${row.cards} محادثة${diagnosis ? ` · اشترى ${diagnosis.sold}` : ""}` : "لسه مفيش خطة"}</small></span>
       </span>
       {diagnosis ? diagnosis.weaknesses.slice(0, 3).map((item) => (
         <span className="tp-meter" key={item.skill} data-level={level(share(row, item))}>
@@ -232,6 +232,12 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
   const withPlan = data.rows.filter((row) => row.plan);
   const team = data.rows.length > 1;
   const current = team ? data.rows.find((row) => row.id === selected) : data.rows[0];
+  // خطة من الشكل القديم مفيهاش تقييم، فنفتح على الخطة نفسها.
+  const open = (id: string) => {
+    const plan = data.rows.find((row) => row.id === id)?.plan;
+    setSelected(id);
+    setDetail(plan && !plan.diagnosis ? "plan" : "weak");
+  };
 
   async function build() {
     setRunning(true); setError("");
@@ -256,11 +262,11 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
     <div className="tp">
       <div className="tp-top">
         <div><h2>خطة التدريب الأسبوعية</h2><p>من {day(data.weekFrom)} إلى {day(data.weekFrom, 6)}</p></div>
-        {data.rows.length > 1 ? <dl><div><dt>خطط جاهزة</dt><dd>{withPlan.length}</dd></div><div><dt>مناديب</dt><dd>{data.rows.length}</dd></div><div><dt>محادثات متحللة</dt><dd>{data.rows.reduce((sum, row) => sum + row.cards, 0)}</dd></div></dl> : null}
+        {data.rows.length > 1 ? <dl><div><dt>خطط جاهزة</dt><dd>{withPlan.length}</dd></div><div><dt>متدربين</dt><dd>{data.rows.length}</dd></div><div><dt>محادثات متحللة</dt><dd>{data.rows.reduce((sum, row) => sum + row.cards, 0)}</dd></div></dl> : null}
       </div>
       {data.admin && data.pending ? (
         <div className="sa-callout">
-          <span>{running ? `بيجهز الخطط... فاضل ${left ?? data.pending}` : `${data.pending} مندوب لسه مالوش خطة الأسبوع ده.`}</span>
+          <span>{running ? `بيجهز الخطط... فاضل ${left ?? data.pending}` : `${data.pending} خطة محتاجة تتجهز أو تتجدد بالشكل الجديد.`}</span>
           <button type="button" className="sa-training-build" onClick={() => void build()} disabled={running}><ArrowsClockwise size={15} />جهّز الخطط دلوقتي</button>
         </div>
       ) : null}
@@ -273,7 +279,7 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
           <div>
             {view === "map"
               ? <button type="button" onClick={() => setPrinting("map")} disabled={!data.rows.some((row) => row.plan?.diagnosis)}><Printer size={16} />اطبع المقارنة</button>
-              : <button type="button" onClick={() => setPrinting("all")} disabled={!withPlan.length}><Printer size={16} />اطبع ورق المناديب كلهم</button>}
+              : <button type="button" onClick={() => setPrinting("all")} disabled={!withPlan.length}><Printer size={16} />اطبع ورق الكل</button>}
           </div>
         </div>
       ) : null}
@@ -283,10 +289,11 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
         </div>, document.body) : null}
       {!data.rows.length ? <p className="sa-quiet">مفيش مناديب في نطاقك</p>
         : !team ? (current?.plan ? <div className="tp-single"><PlanView row={current} plan={current.plan} /></div> : <NoPlan row={current!} minCards={data.minCards} />)
-        : view === "map" ? <TeamMap rows={data.rows} skills={skills} onPick={(id) => { setSelected(id); setDetail("weak"); }} />
-        : <Board rows={data.rows} skills={skills} onOpen={(id) => { setSelected(id); setDetail("weak"); }} />}
-      {team && current ? (
-        <div className="tp-overlay" onClick={() => setSelected("")}>
+        : view === "map" ? <TeamMap rows={data.rows} skills={skills} onPick={(id) => { open(id); }} />
+        : <Board rows={data.rows} skills={skills} onOpen={(id) => { open(id); }} />}
+      {team && current ? createPortal(
+        // برّه الصفحة: حركة ظهور .sa-view بتخلي position:fixed يتحسب من جواها فاللوحة تتقص.
+        <div className="sa tp-overlay" dir="rtl" onClick={() => setSelected("")}>
           <div className="tp-drawer" role="dialog" aria-modal="true" aria-label={current.name} onClick={(event) => event.stopPropagation()}>
             <div className="tp-bar">
               <div role="tablist">
@@ -301,8 +308,7 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
               : detail === "weak" ? <Diagnosis key={current.id} row={current} skills={skills} />
               : <PlanView key={current.id} row={current} plan={current.plan} />}
           </div>
-        </div>
-      ) : null}
+        </div>, document.body) : null}
     </div>
   );
 }
