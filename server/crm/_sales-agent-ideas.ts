@@ -348,6 +348,8 @@ export class PatternsError extends Error { constructor(message: string, readonly
 export const PATTERN_MIN_CARDS = 20;
 const PATTERN_MAX_CARDS = 150;
 const PATTERN_DAILY_LIMIT = 3;
+// الرد العربي لحد 6 أنماط كان بيتقطع عند 3000 توكن فما يتقراش.
+const PATTERN_MAX_TOKENS = 12_000;
 
 export type PatternSummary = {
   headline: string;
@@ -399,14 +401,14 @@ export async function synthesizePatterns(userId: string, now = new Date()) {
   const lines = cards.map((card, index) => `#${index + 1} [${card.outcome === "sold" ? "اشترى" : "اتقفل"}] يريد: ${card.wants}${card.car ? ` (${card.car})` : ""} ${card.payment} | وقفه: ${card.blocker} | شجّعه: ${card.trigger_text} | المندوب: ${card.rep_move} | فاته: ${card.missed} | مواضيع: ${(card.topics || []).join("،")}`.slice(0, 420));
   const model = String(process.env.MZJ_SALES_AGENT_IDEAS_MODEL || "").trim() || "claude-haiku-5-5";
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 50_000);
+  const timer = setTimeout(() => controller.abort(), 100_000);
   let payload: any;
   try {
     const response = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST", signal: controller.signal,
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
-        model, max_tokens: 3000,
+        model, max_tokens: PATTERN_MAX_TOKENS,
         system: [{ type: "text", text: PATTERN_SYSTEM, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: `عدد البطاقات: ${cards.length}\n\nإحصائيات المواضيع:\n${statLines.join("\n")}\n\nالبطاقات:\n${lines.join("\n")}` }],
       }),
@@ -420,7 +422,12 @@ export async function synthesizePatterns(userId: string, now = new Date()) {
   const summary = parsePatterns((payload.content || []).map((block: any) => block.text || "").join(""));
   const input = Number(payload.usage?.input_tokens || 0) + Number(payload.usage?.cache_read_input_tokens || 0) + Number(payload.usage?.cache_creation_input_tokens || 0);
   const output = Number(payload.usage?.output_tokens || 0);
-  if (!summary) throw new PatternsError("رد Claude ما اتقراش، جرب تاني (الطلب اتحسب على الحد اليومي)", 502);
+  if (!summary) {
+    // الرد الفاشل ما بيتسجلش، فمش بيتحسب من الحد اليومي (بس Anthropic بتحسب تكلفته).
+    const reason = String(payload.stop_reason || "?");
+    console.warn("Sales agent patterns unreadable", reason, output);
+    throw new PatternsError(reason === "max_tokens" ? "رد Claude اتقطع قبل ما يكمل، جرب تاني" : `رد Claude ما اتقراش (${reason})، جرب تاني`, 502);
+  }
   await sql`
     insert into crm.sales_agent_idea_patterns(created_by,card_count,model,input_tokens,output_tokens,summary)
     values (${userId}::uuid,${cards.length},${model},${input},${output},${sql.json(summary as never)})
