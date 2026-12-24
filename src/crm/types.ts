@@ -59,6 +59,7 @@ export type CrmMeta = {
 };
 
 export type CrmLead = {
+  period_sold_at?: string | null;
   id: string;
   legacy_id?: string | null;
   customer_name?: string | null;

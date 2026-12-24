@@ -10070,3 +10070,5 @@ button.operations-tajyeer-badge.editable:focus-visible { outline: 2px solid #7a3
 .crm-message-composer .crm-manager-list > small { grid-column: 1 / -1; font-size: 11px; color: #8b7168; line-height: 1.7; }
 .crm-customer-conversation .crm-message-composer .crm-manager-box .crm-manager-list > button, .crm-message-composer .crm-manager-box .crm-manager-list > button { display: block; width: 100%; height: auto; max-height: none; min-height: 36px; padding: 6px 12px; border: 1px solid #e2cfc6; border-radius: 10px; background: #fff; color: #4f2420; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.7; text-align: start; white-space: normal; cursor: pointer; }
 .crm-customer-conversation .crm-message-composer .crm-manager-box .crm-manager-list > button:hover, .crm-message-composer .crm-manager-box .crm-manager-list > button:hover { background: #f5e5dd; }
+
+.crm-database-page .muted-line{margin:0 0 8px;font-size:12px;color:#7a6a62}

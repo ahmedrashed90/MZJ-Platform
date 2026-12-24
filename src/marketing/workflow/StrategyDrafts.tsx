@@ -447,8 +447,6 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
   const [autoLoadedKeys,setAutoLoadedKeys]=useState<string[]>([]);
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
   const [search,setSearch]=useState(''),[selectedKey,setSelectedKey]=useState('');
-  const [platformFilter,setPlatformFilter]=useState('all'),[accountFilter,setAccountFilter]=useState('all');
-  const [visibleCount,setVisibleCount]=useState(25);
   const [campaignListOpen,setCampaignListOpen]=useState(true);
   const [lineIds,setLineIds]=useState<string[]>([]);
   const [adGroupsLoading,setAdGroupsLoading]=useState(false),[adGroupsError,setAdGroupsError]=useState('');
@@ -511,17 +509,13 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     setDiscovering(false);setReloadKey(n=>n+1);
   }
   const available=(catalog?.rows||[]).filter(row=>allowedPlatforms.has(row.platform));
-  const platforms=[...new Set(available.map(row=>row.platform))];
-  const accounts=[...new Map(available.filter(row=>platformFilter==='all'||row.platform===platformFilter)
-    .map(row=>[`${row.platform}:${row.accountId}`,{id:`${row.platform}:${row.accountId}`,name:`${row.accountName} · ${row.accountId}`}])).values()];
+  // كل حملات منصة المنشور تظهر مرة واحدة، الأحدث بداية أولًا؛ البحث بالاسم بس.
   const rows=available.filter(row=>{
     const term=search.trim().toLocaleLowerCase('ar');
-    return (platformFilter==='all'||row.platform===platformFilter)&&(accountFilter==='all'||`${row.platform}:${row.accountId}`===accountFilter)&&
-      (!term||`${row.campaignName} ${row.accountName} ${row.accountId} ${row.campaignId} ${row.platformName}`.toLocaleLowerCase('ar').includes(term));
-  }).sort((a,b)=>Date.parse(b.refreshedAt)-Date.parse(a.refreshedAt)||a.campaignName.localeCompare(b.campaignName,'ar'));
-  useEffect(()=>{setVisibleCount(25)},[search,platformFilter,accountFilter]);
+    return !term||`${row.campaignName} ${row.accountName} ${row.accountId} ${row.campaignId} ${row.platformName}`.toLocaleLowerCase('ar').includes(term);
+  }).sort((a,b)=>String(b.startDate||'').localeCompare(String(a.startDate||''))||Date.parse(b.refreshedAt)-Date.parse(a.refreshedAt)||a.campaignName.localeCompare(b.campaignName,'ar'));
   const selected=available.find(row=>row.key===selectedKey)||null;
-  const visibleLines=campaignPreparationLines(selected?lines.filter(line=>adapterFor(line)===selected.platform):lines.filter(line=>platformFilter==='all'||adapterFor(line)===platformFilter),isLinked);
+  const visibleLines=campaignPreparationLines(selected?lines.filter(line=>adapterFor(line)===selected.platform):lines,isLinked);
   const linkedLines=visibleLines.filter(isLinked),pendingLines=visibleLines.filter(line=>!isLinked(line));
   function chooseCampaign(row:PublishCatalogCampaign|null){
     setSelectedKey(row?.key||'');setCampaignListOpen(!row);setDetails(null);setGroupByLine({});setCreativeByLine({});setBulkGroupId('');
@@ -669,30 +663,21 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
       <div className="mzp-link-steps"><span className="is-current"><span>1</span>اختيار الحملة</span><span className={selected?'is-current':''}><span>2</span>المجموعة والكرييتيف</span><span className={readyCount?'is-current':''}><span>3</span>ربط المنشورات</span></div>
       <p className="mkw-muted mzp-link-instructions">اختَر الحملة أولًا، ثم المجموعة الإعلانية المناسبة، وبعدها اربطها بكل منشور. الحملات مأخوذة من «النشر المباشر — المرجع الإعلاني المتزامن»{singlePlatform ? ` الخاصة بمنصة ${platformLabel}` : ''}. يوم الربط يُقارن بتاريخ النشر المخطط: في نفس اليوم أو قبله = نشر في الموعد، بعده = تأخر في النشر.</p>
       <div className="mkw-campaign-quick-filters">
-        {!singlePlatform&&platforms.length>1?<select aria-label="منصة الحملة" value={platformFilter} disabled={busy||!!refreshingKey||!!previewLoadingKey} onChange={event=>{chooseCampaign(null);setPlatformFilter(event.target.value);setAccountFilter('all')}}>
-          <option value="all">كل المنصات</option>{platforms.map(code=><option key={code} value={code}>{available.find(row=>row.platform===code)?.platformName||code}</option>)}
-        </select>:null}
-        {accounts.length>1?<select aria-label="الحساب الإعلاني" value={accountFilter} disabled={busy||!!refreshingKey||!!previewLoadingKey} onChange={event=>{chooseCampaign(null);setAccountFilter(event.target.value);}}>
-          <option value="all">كل الحسابات</option>{accounts.map(account=><option key={account.id} value={account.id}>{account.name}</option>)}
-        </select>:null}
         <label className="mkw-search"><MagnifyingGlass size={17}/><input type="search" placeholder="ابحث باسم الحملة..." value={search} onChange={event => setSearch(event.target.value)}/></label>
       </div>
       {selected?<div className="mkw-campaign-current-choice"><PublishingPlatformIcon code={selected.platform}/><div><small>الحملة المختارة</small><strong>{selected.campaignName}</strong><small>{selected.platformName} · {selected.accountName} · <bdi dir="ltr">{selected.campaignId}</bdi></small></div><button type="button" className="secondary" onClick={()=>setCampaignListOpen(v=>!v)} aria-expanded={campaignListOpen}><CaretDown size={16}/>{campaignListOpen?'طي الحملات':'تغيير الحملة'}</button></div>:null}
-      <p className="mkw-muted">{rows.length} حملة مطابقة · آخر المعرفات المحفوظة من المزامنة التلقائية، دون فلتر فترة التقارير.</p>
+      <p className="mkw-muted">{rows.length} حملة · كل الحملات المحفوظة من النشر المباشر، الأحدث بداية أولًا.</p>
       <div className="mkw-actions"><button type="button" className="secondary" disabled={loading||busy||discovering||!!refreshingKey||!!previewLoadingKey} onClick={()=>void discoverCampaigns()}><ArrowsClockwise size={17}/>{discovering?'جاري قراءة الحملات من المنصات…':'إعادة قراءة المرجع الإعلاني'}</button></div>
       {discoveryNote?<p className="mkw-muted">{discoveryNote}</p>:null}
       {!platformCodes.length?<WorkAlert>لا توجد منصة مدعومة ضمن المنشورات المحددة.</WorkAlert>:null}
       {loading ? <Empty>جاري قراءة مرجع النشر المباشر…</Empty> : campaignListOpen && <div className="mkw-strategy-link-list" role="radiogroup" aria-label="حملات النشر المباشر">
-        {rows.slice(0,visibleCount).map(row => <label key={row.key} className={row.key === selectedKey ? 'is-checked' : ''}>
+        {rows.map(row => <label key={row.key} className={row.key === selectedKey ? 'is-checked' : ''}>
           <input type="radio" name="strategy-campaign" checked={row.key === selectedKey} disabled={busy||loading||!!refreshingKey||!!previewLoadingKey} onChange={() => chooseCampaign(row)}/>
-          <span className="mkw-strategy-campaign-card-main"><strong>{row.campaignName}</strong><small>{row.platformName} · {row.accountName}</small><small>معرّف الحملة: <bdi dir="ltr">{row.campaignId}</bdi>{row.objective?` · ${row.objective}`:''}</small></span>
+          <span className="mkw-strategy-campaign-card-main"><strong>{row.campaignName}</strong><small>{row.platformName} · {row.accountName}</small><small>{row.startDate?`تبدأ ${row.startDate} · `:''}معرّف الحملة: <bdi dir="ltr">{row.campaignId}</bdi>{row.objective?` · ${row.objective}`:''}</small></span>
           <span className="mkw-strategy-campaign-card-tag">{row.key === selectedKey ? 'محددة' : 'اختيار الحملة'}</span>
         </label>)}
         {!rows.length && <Empty>{singlePlatform ? `لا توجد حملات لمنصة ${platformLabel} في مرجع النشر المباشر.` : 'لا توجد حملات في مرجع النشر المباشر.'}</Empty>}
       </div>}
-      {campaignListOpen&&rows.length>visibleCount?<button type="button" className="secondary mkw-campaign-show-more" onClick={()=>setVisibleCount(count=>count+25)}>
-        عرض {Math.min(25,rows.length-visibleCount)} حملة إضافية
-      </button>:null}
       {selected?<section className="mkw-campaign-adgroups-panel">
         <div className="mkw-campaign-adgroups-head"><div><strong>مجموعات الإعلانات داخل الحملة</strong><small>{selected.campaignName} · اختر المجموعة ثم الكرييتيف الخاص بكل بوست من الإعلانات الموجودة داخلها.</small></div><span>{adGroups.length} مجموعة</span></div>
         {adGroupsLoading?<Empty>جاري تحميل مجموعات الإعلانات من المرجع…</Empty>:null}

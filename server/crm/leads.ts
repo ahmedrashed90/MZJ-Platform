@@ -200,6 +200,18 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
   const adSearch = start ? sql`,ad_tracking.campaign_name,ad_tracking.group_name,ad_tracking.ad_name,
       ad_tracking.campaign_id,ad_tracking.group_id,ad_tracking.ad_id` : sql``;
 
+  // «تم البيع» مع تاريخ في قاعدة البيانات = تاريخ البيع نفسه زي التقارير، مش تاريخ تسجيل العميل.
+  const soldPeriod = databaseView && status === "تم البيع" && Boolean(from || to);
+  const salePeriodFilter = sql`
+      and (${from || null}::date is null or (st.sale_at at time zone 'Asia/Riyadh')::date >= ${from || null}::date)
+      and (${to || null}::date is null or (st.sale_at at time zone 'Asia/Riyadh')::date <= ${to || null}::date)`;
+  const statusFilter = soldPeriod ? sql`` : sql`and (${status || null}::text is null or l.status_label = ${status || null})`;
+  const dateFilter = soldPeriod
+    ? sql`and exists (select 1 from crm.sales_transactions st where st.lead_id=l.id and coalesce(st.is_cancelled,false)=false ${salePeriodFilter})`
+    : sql`
+      and (${from || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date >= ${from || null}::date)
+      and (${to || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date <= ${to || null}::date)`;
+
   const rows = await sql<any[]>`
     select l.*, l.id::text, l.assigned_to::text, l.call_center_assigned_to::text,
       sales.full_name as assigned_name, cc.full_name as call_center_name,
@@ -207,7 +219,8 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
       coalesce(c.id::text, '') as conversation_id, c.legacy_id as conversation_legacy_id, c.channel_code, c.preview_text,
       greatest(coalesce(l.unread_count,0),coalesce(c.unread_count,0))::int as unread_count,
       greatest(l.last_message_at,c.last_message_at) as last_message_at,
-      coalesce(sale_summary.sold_count,0)::int as sold_count ${adColumns}
+      coalesce(sale_summary.sold_count,0)::int as sold_count,
+      sale_summary.period_sold_at ${adColumns}
     from crm.leads l ${adJoin}
     left join core.sources src on src.code = l.source_code
     left join core.users sales on sales.id = l.assigned_to
@@ -217,15 +230,16 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
       select * from crm.conversations cx where cx.lead_id = l.id order by cx.last_message_at desc nulls last limit 1
     ) c on true
     left join lateral (
-      select coalesce(sum(greatest(coalesce(st.quantity,1),1)),0)::int as sold_count
+      select coalesce(sum(greatest(coalesce(st.quantity,1),1)),0)::int as sold_count,
+        ${soldPeriod ? sql`max(st.sale_at)` : sql`null::timestamptz`} as period_sold_at
       from crm.sales_transactions st
-      where st.lead_id=l.id and coalesce(st.is_cancelled,false)=false
+      where st.lead_id=l.id and coalesce(st.is_cancelled,false)=false ${soldPeriod ? salePeriodFilter : sql``}
     ) sale_summary on true
     where l.is_deleted = false
       and ${leadScope}
       and (${q || null}::text is null or concat_ws(' ', l.customer_name,l.phone,l.phone_normalized,l.car_name,l.car_category,l.source_name,l.campaign_name,l.notes ${adSearch}) ilike ${q ? `%${q}%` : null})
       and (${source || null}::text is null or l.source_code = ${source || null} or l.source_name = ${source || null})
-      and (${status || null}::text is null or l.status_label = ${status || null})
+      ${statusFilter}
       and (${department || null}::text is null or l.department_code = ${department || null} or l.service_key = ${department || null})
       and (${branch || null}::text is null or ${liveBranch} = ${branch || null})
       and (${agent || null}::uuid is null or l.assigned_to = ${agent || null}::uuid)
@@ -234,8 +248,7 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
       and (${car || null}::text is null or l.car_name = ${car || null})
       and (${campaign || null}::text is null or l.campaign_name = ${campaign || null})
       ${adFilter}
-      and (${from || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date >= ${from || null}::date)
-      and (${to || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date <= ${to || null}::date)
+      ${dateFilter}
     order by l.updated_at desc, l.created_at desc, l.id
     limit ${limit} offset ${offset}
   `;
@@ -246,7 +259,7 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
       and ${leadScope}
       and (${q || null}::text is null or concat_ws(' ', l.customer_name,l.phone,l.phone_normalized,l.car_name,l.car_category,l.source_name,l.campaign_name,l.notes ${adSearch}) ilike ${q ? `%${q}%` : null})
       and (${source || null}::text is null or l.source_code = ${source || null} or l.source_name = ${source || null})
-      and (${status || null}::text is null or l.status_label = ${status || null})
+      ${statusFilter}
       and (${department || null}::text is null or l.department_code = ${department || null} or l.service_key = ${department || null})
       and (${branch || null}::text is null or ${liveBranch} = ${branch || null})
       and (${agent || null}::uuid is null or l.assigned_to = ${agent || null}::uuid)
@@ -255,8 +268,7 @@ async function list(request: VercelRequest, response: VercelResponse, user: any)
       and (${car || null}::text is null or l.car_name = ${car || null})
       and (${campaign || null}::text is null or l.campaign_name = ${campaign || null})
       ${adFilter}
-      and (${from || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date >= ${from || null}::date)
-      and (${to || null}::date is null or (coalesce(l.registered_at,l.created_at) at time zone 'Asia/Riyadh')::date <= ${to || null}::date)
+      ${dateFilter}
   `;
   for (const row of rows) {
     row.source_name = row.catalog_source_name || sourceLabel(row.source_code || row.source_name);
