@@ -417,3 +417,12 @@
 }
 .sa-panel > header > button { flex: 0 0 auto; min-height: 38px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--ink); color: var(--cream); font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
 .sa-panel > header > button:disabled { opacity: .35; cursor: default; }
+
+/* تحليل العملاء القدام */
+.sa-backfill { display: grid; gap: 10px; }
+.sa-backfill dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 0; }
+.sa-backfill dl div { padding: 9px 11px; border: 1px solid #eadfd6; border-radius: 14px; }
+.sa-backfill dt { font-size: 11px; color: var(--muted); }
+.sa-backfill dd { margin: 0; font-size: 18px; font-weight: 800; text-align: start; }
+.sa-backfill p { margin: 0; font-size: 12px; }
+.sa-backfill-error { color: #a3261b; font-weight: 700; }

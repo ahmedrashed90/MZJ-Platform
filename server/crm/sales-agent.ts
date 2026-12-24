@@ -11,6 +11,7 @@ import { readSalesAgentSettings, saveSalesAgentSettings } from "./_sales-agent-s
 import { loadWeekly } from "./_sales-agent-weekly.js";
 import { loadDaily } from "./_sales-agent-daily.js";
 import { collectIdeas, loadIdeas, synthesizePatterns, PatternsError } from "./_sales-agent-ideas.js";
+import { BackfillError, checkBackfill, loadBackfill, startBackfill, stopBackfill } from "./_sales-agent-backfill.js";
 import { parseFeedback, saveFeedback } from "./_sales-agent-feedback.js";
 import { AskError, askSalesAgent, loadQuestions } from "./_sales-agent-ask.js";
 import { CallsError, importCalls, loadCalls } from "./_sales-agent-calls.js";
@@ -26,6 +27,8 @@ const TAB_PERMISSIONS: Record<string, string> = {
   managers: "crm.sales_agent.managers",
   sales: "crm.sales_agent.sales",
 };
+
+const ideasPayload = async () => ({ ...(await loadIdeas()), backfill: await loadBackfill() });
 
 async function liveWithVerdicts(user: any) {
   const live = await loadLive(userScope(user));
@@ -58,7 +61,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
     }
     if (tab === "ideas") {
       if (!admin) return response.status(403).json({ ok: false, error: "تفكير العملاء لمدير النظام فقط" });
-      return response.status(200).json({ ok: true, ...(await loadIdeas()) });
+      return response.status(200).json({ ok: true, ...(await ideasPayload()) });
     }
     if (tab === "call_transcript") {
       if (!admin) return response.status(403).json({ ok: false, error: "مكالمات السنترال لمدير النظام فقط" });
@@ -142,11 +145,21 @@ export default async function handler(request: VercelRequest, response: VercelRe
         if (error instanceof PatternsError) return response.status(error.status).json({ ok: false, error: error.message });
         throw error;
       }
-      return response.status(200).json({ ok: true, ...(await loadIdeas()) });
+      return response.status(200).json({ ok: true, ...(await ideasPayload()) });
+    }
+    if (body.action === "backfill_check" || body.action === "backfill_start" || body.action === "backfill_stop") {
+      try {
+        const backfill = body.action === "backfill_check" ? await checkBackfill() : body.action === "backfill_start" ? await startBackfill(user.id) : await stopBackfill();
+        if (body.action !== "backfill_check") await audit(user, `sales_agent_${body.action}`, "sales_agent_idea_backfill", "default", { eligible: backfill.eligible, estimateUsd: backfill.estimateUsd, budgetUsd: backfill.budgetUsd });
+        return response.status(200).json({ ok: true, ...(await loadIdeas()), backfill });
+      } catch (error) {
+        if (error instanceof BackfillError) return response.status(error.status).json({ ok: false, error: error.message });
+        throw error;
+      }
     }
     if (body.action === "ideas") {
       const run = await collectIdeas(new Date(), { perRun: 5 });
-      return response.status(200).json({ ok: true, ...run, ...(await loadIdeas()) });
+      return response.status(200).json({ ok: true, ...run, ...(await ideasPayload()) });
     }
     if (body.action && body.action !== "review") return response.status(400).json({ ok: false, error: "إجراء غير صحيح" });
     const reviewed = await reviewPendingClosures();

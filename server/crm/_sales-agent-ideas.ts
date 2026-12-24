@@ -56,6 +56,8 @@ export function ensureIdeas() {
       `;
       await sql`alter table crm.sales_agent_ideas add column if not exists raw_text text not null default ''`;
       await sql`alter table crm.sales_agent_ideas add column if not exists attempts integer not null default 1`;
+      // تشغيل القديم مرة واحدة له ميزانيته، ومبيتحسبش من الحد اليومي للعملاء الجداد.
+      await sql`alter table crm.sales_agent_ideas add column if not exists backfill boolean not null default false`;
       // ردود Claude الفاضية (الشات مفيهوش كلام يتحلل) مش فشل ومش بتتعاد.
       await sql`update crm.sales_agent_ideas set status='empty' where status='failed' and raw_text like '%"wants":""%'`;
       // فشل قديم قبل ما نسجل سبب الإيقاف (الرد كان بيتقطع عند حد التوكنز): محاولة واحدة جديدة بالحد الأعلى.
@@ -121,9 +123,9 @@ const SYSTEM = `أنت محلل في معرض سيارات MZJ بالسعودي�
 أي حقل مش واضح من المحادثة اتركه "" (فاضي) ولا تكتب «غير واضح» ولا «لا يوجد». لو مفيش فكرة مفيدة في المحادثة كلها ارجع كل الحقول فاضية.
 topics تختار منها فقط (حتى 4): ${IDEA_TOPICS.join("، ")}.`;
 
-type Candidate = { lead_id: string; outcome: "sold" | "closed"; ended_at: Date; assigned_to: string | null; branch_code: string | null; department_code: string | null; notes: string | null };
+export type Candidate = { lead_id: string; outcome: "sold" | "closed"; ended_at: Date; assigned_to: string | null; branch_code: string | null; department_code: string | null; notes: string | null };
 
-const candidatesQuery = (sql: Sql, since: Date, take: number) => sql<Candidate[]>`
+export const candidatesQuery = (sql: Sql, since: Date, take: number, until: Date | null = null) => sql<Candidate[]>`
   with ended as (
     select lead_id, max(sale_at) as ended_at, 'sold'::text as outcome from crm.sales_transactions
     where sale_at >= ${since} and lead_id is not null group by lead_id
@@ -136,10 +138,11 @@ const candidatesQuery = (sql: Sql, since: Date, take: number) => sql<Candidate[]
   select p.lead_id::text, p.outcome, p.ended_at, l.assigned_to::text, l.branch_code, l.department_code, l.notes
   from pick p join crm.leads l on l.id=p.lead_id and coalesce(l.is_deleted,false)=false
   where not exists (select 1 from crm.sales_agent_ideas i where i.lead_id=p.lead_id and (i.status<>'failed' or i.attempts>=2))
+    and (${until}::timestamptz is null or p.ended_at < ${until}::timestamptz)
   order by (p.outcome='sold') desc, p.ended_at desc limit ${take}
 `;
 
-async function readMessages(ids: string[]) {
+export async function readMessages(ids: string[]) {
   return readOnly(async (sql) => await sql<{ lead_id: string; created_at: Date; direction: string; sender_type: string | null; body: string | null }[]>`
     select * from (
       select c.lead_id::text,m.created_at,m.direction,m.sender_type,m.body,
@@ -148,6 +151,78 @@ async function readMessages(ids: string[]) {
       where c.lead_id=any(${ids}::uuid[]) and coalesce(m.provider_status,'') not in ('failed','error','cancelled')
     ) x where x.position <= 40 order by x.created_at
   `);
+}
+
+export type Message = { lead_id: string; created_at: Date; direction: string; sender_type: string | null; body: string | null };
+
+/** مفيش كلام فعلي كفاية من العميل: بيتسجل متجاوَز ومن غير أي طلب لـ Claude. */
+export function hasEnoughTalk(chat: Message[]) {
+  // كلام العميل الفعلي: بنتجاهل الأرقام والرموز والرسائل القصيرة جداً («تمام»، «شكراً»).
+  const inbound = chat.filter((m) => m.direction === "in").map((m) => String(m.body || "").replace(/[\d٠-٩\s\p{P}\p{S}]/gu, "")).filter((text) => text.length >= 6);
+  // ملاحظات المندوب وحدها ما تكفيش (طلعت بطاقات فاضية)؛ لازم كلام فعلي من العميل في الشات.
+  return inbound.length >= 2 && inbound.join("").length >= 40;
+}
+
+export const ideasModel = () => String(process.env.MZJ_SALES_AGENT_IDEAS_MODEL || "").trim() || "claude-haiku-5-5";
+
+/**
+ * طلب واحد لعميل واحد وتسجيل نتيجته. apiError = الطلب نفسه فشل ومتسجلش حاجة.
+ * uncertain = الطلب اتقطع بعد ما اتبعت، فممكن يكون اتحسب.
+ */
+export async function analyzeLead(row: Candidate, chat: Message[], key: string, model: string, backfill = false): Promise<{ apiError: string; uncertain: boolean; input: number; output: number }> {
+  const sql = getSql();
+  const notes = String(row.notes || "").slice(-2000);
+  const base = { lead_id: row.lead_id, outcome: row.outcome, ended_at: row.ended_at, agent: row.assigned_to, branch: row.branch_code, dept: row.department_code };
+  const inboundCount = chat.filter((m) => m.direction === "in").length;
+  const lines = chat.map((m) => `${m.direction === "in" ? "العميل" : ["bot", "system"].includes(m.sender_type || "") ? "البوت" : "موظف"}: ${mask(String(m.body || "").slice(0, 500))}`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25_000);
+  let card: IdeaCard | null = null;
+  let rawText = "";
+  let stopReason = "";
+  let tokens = { input: 0, output: 0 };
+  try {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST", signal: controller.signal,
+      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model, max_tokens: 1500,
+        system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
+        messages: [{ role: "user", content: `النتيجة: ${row.outcome === "sold" ? "اشترى" : "اتقفل غير مؤهل"}\nملاحظات المندوب:\n${mask(notes) || "لا يوجد"}\n\nالمحادثة:\n${lines.join("\n") || "لا يوجد"}` }],
+      }),
+    });
+    if (!response.ok) {
+      console.warn("Sales agent ideas failed", response.status);
+      return { apiError: `خطأ من Claude (${response.status})`, uncertain: false, input: 0, output: 0 };
+    }
+    const payload: any = await response.json();
+    tokens = { input: Number(payload.usage?.input_tokens || 0) + Number(payload.usage?.cache_read_input_tokens || 0) + Number(payload.usage?.cache_creation_input_tokens || 0), output: Number(payload.usage?.output_tokens || 0) };
+    stopReason = String(payload.stop_reason || "");
+    rawText = (payload.content || []).map((block: any) => block.text || "").join("");
+    card = parseIdea(rawText);
+  } catch (error) {
+    console.warn("Sales agent ideas failed", error instanceof Error ? error.message : error);
+    return { apiError: "الاتصال بـ Claude اتقطع", uncertain: true, input: 0, output: 0 };
+  } finally { clearTimeout(timer); }
+  const emptyAnswer = !card && isEmptyIdea(rawText);
+  // الطلب اتحسب حتى لو الرد غير صالح، علشان ما نعيدش ندفع على نفس العميل.
+  await sql`
+    insert into crm.sales_agent_ideas(lead_id,outcome,ended_at,status,agent_id,branch_code,department_code,wants,car,payment,blocker,trigger_text,rep_move,missed,topics,model,input_tokens,output_tokens,raw_text,backfill)
+    values (${base.lead_id}::uuid,${base.outcome},${base.ended_at},${card ? "done" : emptyAnswer ? "empty" : "failed"},${base.agent}::uuid,${base.branch},${base.dept},
+      ${card?.wants ?? ""},${card?.car ?? ""},${card?.payment ?? "غير محدد"},${card?.blocker ?? ""},${card?.trigger ?? ""},${card?.repMove ?? ""},${card?.missed ?? ""},
+      ${card?.topics ?? []}::text[],${model},${tokens.input},${tokens.output},${card ? "" : emptyAnswer ? `[empty] رسائل=${chat.length} من العميل=${inboundCount} ملاحظات=${notes.length}حرف ⏎ ${lines.join(" ⏎ ")} ⏎ ملاحظات: ${mask(notes).slice(0, 200)}`.slice(0, 900) : `[${stopReason || "?"}] ${mask(rawText)}`.slice(0, 600)},${backfill})
+    on conflict (lead_id) do update set status=excluded.status, analyzed_at=now(), wants=excluded.wants, car=excluded.car, payment=excluded.payment,
+      blocker=excluded.blocker, trigger_text=excluded.trigger_text, rep_move=excluded.rep_move, missed=excluded.missed, topics=excluded.topics, model=excluded.model,
+      input_tokens=crm.sales_agent_ideas.input_tokens+excluded.input_tokens, output_tokens=crm.sales_agent_ideas.output_tokens+excluded.output_tokens,
+      raw_text=excluded.raw_text, attempts=crm.sales_agent_ideas.attempts+1, backfill=excluded.backfill
+    where crm.sales_agent_ideas.status='failed' and crm.sales_agent_ideas.attempts<2
+  `;
+  return { apiError: "", uncertain: false, ...tokens };
+}
+
+export async function recordSkipped(row: Candidate, backfill = false) {
+  await getSql()`insert into crm.sales_agent_ideas(lead_id,outcome,ended_at,status,agent_id,branch_code,department_code,backfill)
+    values (${row.lead_id}::uuid,${row.outcome},${row.ended_at},'skipped',${row.assigned_to}::uuid,${row.branch_code},${row.department_code},${backfill}) on conflict do nothing`;
 }
 
 export function ideasRoom(limit: number, usedToday: number, perRun = PER_RUN) {
@@ -163,7 +238,7 @@ export async function collectIdeas(now = new Date(), options: { perRun?: number 
   const sql = getSql();
   const [used] = await sql<{ total: number }[]>`
     select count(*)::int as total from crm.sales_agent_ideas
-    where status<>'skipped' and analyzed_at >= (${riyadhToday(now)}::date::timestamp at time zone 'Asia/Riyadh')
+    where status<>'skipped' and not backfill and analyzed_at >= (${riyadhToday(now)}::date::timestamp at time zone 'Asia/Riyadh')
   `;
   const room = ideasRoom(settings.ideasDailyLimit, Number(used?.total || 0), options.perRun ?? PER_RUN);
   if (room <= 0) return { ideasAnalyzed: 0, ideasSkipped: 0 };
@@ -172,71 +247,26 @@ export async function collectIdeas(now = new Date(), options: { perRun?: number 
   const candidates = await readOnly(async (db) => await candidatesQuery(db, since, CANDIDATE_SCAN));
   if (!candidates.length) return { ideasAnalyzed: 0, ideasSkipped: 0 };
   const messages = await readMessages(candidates.map((row) => row.lead_id));
-  type Message = { lead_id: string; created_at: Date; direction: string; sender_type: string | null; body: string | null };
   const byLead = new Map<string, Message[]>();
   for (const row of messages) byLead.set(row.lead_id, [...(byLead.get(row.lead_id) || []), row]);
 
-  const model = String(process.env.MZJ_SALES_AGENT_IDEAS_MODEL || "").trim() || "claude-haiku-5-5";
+  const model = ideasModel();
   const started = Date.now();
   let analyzed = 0;
   let skipped = 0;
   for (const row of candidates) {
     const chat = byLead.get(row.lead_id) || [];
-    const notes = String(row.notes || "").slice(-2000);
-    const base = { lead_id: row.lead_id, outcome: row.outcome, ended_at: row.ended_at, agent: row.assigned_to, branch: row.branch_code, dept: row.department_code };
     // مفيش كلام كفاية نتعلم منه: نسجله متجاوَز ومن غير أي طلب.
-    // كلام العميل الفعلي: بنتجاهل الأرقام والرموز والرسائل القصيرة جداً («تمام»، «شكراً»).
-    const inboundText = chat.filter((m) => m.direction === "in").map((m) => String(m.body || "").replace(/[\d٠-٩\s\p{P}\p{S}]/gu, "")).filter((text) => text.length >= 6);
-    // ملاحظات المندوب وحدها ما تكفيش (طلعت بطاقات فاضية)؛ لازم كلام فعلي من العميل في الشات.
-    if (inboundText.length < 2 || inboundText.join("").length < 40) {
-      await sql`insert into crm.sales_agent_ideas(lead_id,outcome,ended_at,status,agent_id,branch_code,department_code)
-        values (${base.lead_id}::uuid,${base.outcome},${base.ended_at},'skipped',${base.agent}::uuid,${base.branch},${base.dept}) on conflict do nothing`;
+    if (!hasEnoughTalk(chat)) {
+      await recordSkipped(row);
       skipped += 1;
       continue;
     }
     if (analyzed >= room || Date.now() - started > TIME_BUDGET_MS) break;
     if (!(await isSalesAgentApiEnabled())) break;
 
-    const lines = chat.map((m) => `${m.direction === "in" ? "العميل" : ["bot", "system"].includes(m.sender_type || "") ? "البوت" : "موظف"}: ${mask(String(m.body || "").slice(0, 500))}`);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25_000);
-    let card: IdeaCard | null = null;
-    let rawText = "";
-    let stopReason = "";
-    let tokens = { input: 0, output: 0 };
-    try {
-      const response = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST", signal: controller.signal,
-        headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-        body: JSON.stringify({
-          model, max_tokens: 1500,
-          system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-          messages: [{ role: "user", content: `النتيجة: ${row.outcome === "sold" ? "اشترى" : "اتقفل غير مؤهل"}\nملاحظات المندوب:\n${mask(notes) || "لا يوجد"}\n\nالمحادثة:\n${lines.join("\n") || "لا يوجد"}` }],
-        }),
-      });
-      if (!response.ok) { console.warn("Sales agent ideas failed", response.status); break; }
-      const payload: any = await response.json();
-      tokens = { input: Number(payload.usage?.input_tokens || 0) + Number(payload.usage?.cache_read_input_tokens || 0) + Number(payload.usage?.cache_creation_input_tokens || 0), output: Number(payload.usage?.output_tokens || 0) };
-      stopReason = String(payload.stop_reason || "");
-      rawText = (payload.content || []).map((block: any) => block.text || "").join("");
-      card = parseIdea(rawText);
-    } catch (error) {
-      console.warn("Sales agent ideas failed", error instanceof Error ? error.message : error);
-      break;
-    } finally { clearTimeout(timer); }
-    const emptyAnswer = !card && isEmptyIdea(rawText);
-    // الطلب اتحسب حتى لو الرد غير صالح، علشان ما نعيدش ندفع على نفس العميل.
-    await sql`
-      insert into crm.sales_agent_ideas(lead_id,outcome,ended_at,status,agent_id,branch_code,department_code,wants,car,payment,blocker,trigger_text,rep_move,missed,topics,model,input_tokens,output_tokens,raw_text)
-      values (${base.lead_id}::uuid,${base.outcome},${base.ended_at},${card ? "done" : emptyAnswer ? "empty" : "failed"},${base.agent}::uuid,${base.branch},${base.dept},
-        ${card?.wants ?? ""},${card?.car ?? ""},${card?.payment ?? "غير محدد"},${card?.blocker ?? ""},${card?.trigger ?? ""},${card?.repMove ?? ""},${card?.missed ?? ""},
-        ${card?.topics ?? []}::text[],${model},${tokens.input},${tokens.output},${card ? "" : emptyAnswer ? `[empty] رسائل=${chat.length} من العميل=${inboundText.length} ملاحظات=${notes.length}حرف ⏎ ${lines.join(" ⏎ ")} ⏎ ملاحظات: ${mask(notes).slice(0, 200)}`.slice(0, 900) : `[${stopReason || "?"}] ${mask(rawText)}`.slice(0, 600)})
-      on conflict (lead_id) do update set status=excluded.status, analyzed_at=now(), wants=excluded.wants, car=excluded.car, payment=excluded.payment,
-        blocker=excluded.blocker, trigger_text=excluded.trigger_text, rep_move=excluded.rep_move, missed=excluded.missed, topics=excluded.topics, model=excluded.model,
-        input_tokens=crm.sales_agent_ideas.input_tokens+excluded.input_tokens, output_tokens=crm.sales_agent_ideas.output_tokens+excluded.output_tokens,
-        raw_text=excluded.raw_text, attempts=crm.sales_agent_ideas.attempts+1
-      where crm.sales_agent_ideas.status='failed' and crm.sales_agent_ideas.attempts<2
-    `;
+    const result = await analyzeLead(row, chat, key, model);
+    if (result.apiError) break;
     analyzed += 1;
   }
   return { ideasAnalyzed: analyzed, ideasSkipped: skipped };
@@ -251,7 +281,7 @@ export async function loadIdeas(now = new Date()) {
   const data = await readOnly(async (sql) => {
     const [usage] = await sql<{ today: number; total: number; done: number; skipped: number; failed: number; empty: number; month_in: number; month_out: number }[]>`
       select
-        count(*) filter (where status<>'skipped' and analyzed_at >= (${today}::date::timestamp at time zone 'Asia/Riyadh'))::int as today,
+        count(*) filter (where status<>'skipped' and not backfill and analyzed_at >= (${today}::date::timestamp at time zone 'Asia/Riyadh'))::int as today,
         count(*)::int as total,
         count(*) filter (where status='done')::int as done,
         count(*) filter (where status='skipped')::int as skipped,

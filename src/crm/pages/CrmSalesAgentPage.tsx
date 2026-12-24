@@ -75,8 +75,11 @@ type IdeasData = {
   topics: Array<{ topic: string; sold: number; closed: number }>;
   failures: Array<{ sample: string; attempts: number; kind: "empty" | "failed" }>;
   patterns: { latest: null | { id: string; createdAt: string; cardCount: number; summary: { headline: string; patterns: Array<{ title: string; evidence: string; repTip: string; marketingIdea: string }>; soldVsClosed: string } }; usedToday: number; dailyLimit: number; minCards: number };
+  backfill?: { status: "idle" | "checked" | "running" | "done" | "stopped"; total: number; eligible: number; estimateUsd: number; analyzed: number; skipped: number; spentUsd: number; budgetUsd: number; lastError: string; checkedAt: string | null };
   cards: Array<{ id: string; outcome: "sold" | "closed"; endedAt: string; customer: string; agent: string; branch: string; wants: string; car: string; payment: string; blocker: string; trigger: string; repMove: string; missed: string; topics: string[] }>;
 };
+
+type BackfillAction = "backfill_check" | "backfill_start" | "backfill_stop";
 
 type Tab = "live" | "closures" | "weekly" | "daily" | "ideas" | "reps" | "managers" | "sales" | "calls" | "ask" | "settings";
 
@@ -423,7 +426,41 @@ function ManagersTab({ data }: { data: ManagersData }) {
 
 const number = (value: number) => value.toLocaleString("ar-EG");
 
-function IdeasTab({ data, admin, running, onRun, onPatterns }: { data: IdeasData; admin: boolean; running: boolean; onRun: () => void; onPatterns: () => void }) {
+const usd = (value: number) => `$${value.toFixed(2)}`;
+
+function BackfillPanel({ data, off, busy, onAction }: { data: NonNullable<IdeasData["backfill"]>; off: boolean; busy: boolean; onAction: (action: BackfillAction) => void }) {
+  const running = data.status === "running";
+  const resumable = data.status === "stopped" && Boolean(data.checkedAt);
+  return (
+    <Panel title="تحليل العملاء القدام" sub="مرة واحدة لكل اللي اتباع أو اتقفل قبل كده. الفحص ببلاش ومفيش خصم قبل ما توافق">
+      <div className="sa-backfill">
+        {data.status !== "idle" ? (
+          <dl>
+            <div><dt>عملاء قدام باقيين</dt><dd>{number(data.total)}</dd></div>
+            <div><dt>هيتبعتوا لـ Claude</dt><dd>{number(data.eligible)}</dd></div>
+            <div><dt>التكلفة المتوقعة</dt><dd dir="ltr">{usd(data.estimateUsd)}</dd></div>
+            <div><dt>الحد الأقصى</dt><dd dir="ltr">{usd(data.budgetUsd)}</dd></div>
+            {data.status !== "checked" ? <div><dt>اتحللوا</dt><dd>{number(data.analyzed)}</dd></div> : null}
+            {data.status !== "checked" ? <div><dt>اتجاوزوا ببلاش</dt><dd>{number(data.skipped)}</dd></div> : null}
+            <div><dt>المصروف الفعلي</dt><dd dir="ltr">{usd(data.spentUsd)}</dd></div>
+          </dl>
+        ) : null}
+        {running ? <p>شغال في الخلفية على دفعات كل دقيقة، وتقدر تقفل الصفحة.</p> : null}
+        {data.status === "done" ? <p>خلص تحليل القدام. الجداد بيتحللوا لوحدهم كل ساعة بعد الإقفال.</p> : null}
+        {data.lastError ? <p className="sa-backfill-error">{data.lastError}</p> : null}
+        <div className="sa-run">
+          {running ? <button type="button" disabled={busy} onClick={() => onAction("backfill_stop")}>وقف التحليل</button> : null}
+          {(data.status === "checked" && data.eligible + data.total > 0) || resumable ? (
+            <button type="button" disabled={busy || off} onClick={() => onAction("backfill_start")}>{resumable ? "كمل التحليل" : `موافق، ابدأ (المتوقع ${usd(data.estimateUsd)})`}</button>
+          ) : null}
+          {!running ? <button type="button" disabled={busy} onClick={() => onAction("backfill_check")}>{busy ? "جاري..." : data.status === "idle" ? "افحص العدد والتكلفة" : "افحص تاني"}</button> : null}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+function IdeasTab({ data, admin, running, onRun, onPatterns, onBackfill }: { data: IdeasData; admin: boolean; running: boolean; onRun: () => void; onPatterns: () => void; onBackfill: (action: BackfillAction) => void }) {
   const [topic, setTopic] = useState("");
   const [branch, setBranch] = useState("");
   const [agent, setAgent] = useState("");
@@ -466,6 +503,7 @@ function IdeasTab({ data, admin, running, onRun, onPatterns }: { data: IdeasData
           {data.failures.map((row, index) => <pre key={index}><b>{row.kind === "empty" ? "الشات اللي اتبعت (طلع فاضي):" : "رد Claude اللي ما اتقراش:"}</b>{"\n"}{row.sample}</pre>)}
         </details>
       ) : null}
+      {admin && data.backfill ? <BackfillPanel data={data.backfill} off={off} busy={running} onAction={onBackfill} /> : null}
       <Panel title="ملخص الأنماط" sub="المدير بيقرا البطاقات ويطلعلك الأنماط المتكررة واقتراحات للمندوب وللتسويق" count={pat.latest?.summary.patterns.length}>
         <div className="sa-patterns">
           {admin ? (
@@ -920,6 +958,25 @@ export function CrmSalesAgentPage() {
       setBusy(false);
     }
   }
+  async function runBackfill(action: BackfillAction) {
+    setBusy(true); setError("");
+    try {
+      const value = await crmFetch<IdeasData>("/api/crm/sales-agent", { method: "POST", body: JSON.stringify({ action }) });
+      setData({ tab: "ideas", value });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "تعذر تنفيذ العملية");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const backfilling = tab === "ideas" && data?.tab === "ideas" && (data.value as IdeasData).backfill?.status === "running";
+  useEffect(() => {
+    if (!backfilling) return;
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(true); }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [backfilling, load]);
+
   async function runReview() {
     setBusy(true); setError("");
     try {
@@ -984,7 +1041,7 @@ export function CrmSalesAgentPage() {
         : tab === "live" ? <LiveTab data={current as LiveData} onOpenClosures={canClosures ? () => setTab("closures") : null} />
         : tab === "closures" ? <ClosuresTab data={current as ClosuresData} admin={admin} running={busy} onRun={() => void runReview()} onDecide={decide} />
         : tab === "weekly" ? <WeeklyTab data={current as WeeklyData} onWeek={setWeek} />
-        : tab === "ideas" ? <IdeasTab data={current as IdeasData} admin={admin} running={busy} onRun={() => void runIdeas()} onPatterns={() => void runPatterns()} />
+        : tab === "ideas" ? <IdeasTab data={current as IdeasData} admin={admin} running={busy} onRun={() => void runIdeas()} onPatterns={() => void runPatterns()} onBackfill={(action) => void runBackfill(action)} />
         : tab === "daily" ? <DailyTab data={current as DailyData} onDay={setDay} />
         : tab === "calls" ? <CallsTab data={current as CallsData} onImported={() => void load(true)} />
         : tab === "ask" ? <AskTab data={current as AskData} sending={busy} onAsk={ask} />
