@@ -427,19 +427,4 @@
 .sa-backfill p { margin: 0; font-size: 12px; }
 .sa-backfill-error { color: #a3261b; font-weight: 700; }
 
-.sa-training { display: grid; gap: 10px; }
-.sa-training article { border: 1px solid #eaded6; border-radius: 14px; background: #fff; overflow: hidden; }
-.sa .sa-training-rep { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; width: 100%; height: auto; padding: 12px 14px; border: 0; background: transparent; color: #4a211c; text-align: right; cursor: pointer; }
-.sa .sa-training-rep:disabled { cursor: default; opacity: .7; }
-.sa-training-rep span { color: #8a6b60; font-size: 12px; }
-.sa-training-rep small { flex-basis: 100%; font-size: 12.5px; line-height: 1.7; white-space: normal; }
-.sa-training-plan { padding: 0 14px 14px; border-top: 1px solid #f0e6df; line-height: 1.8; overflow-wrap: anywhere; }
-.sa-training-plan section { margin-top: 12px; padding: 12px; border-radius: 12px; background: #fdf9f6; }
-.sa-training-plan h3 { margin: 0 0 4px; font-size: 14px; }
-.sa-training-plan h4 { margin: 8px 0 2px; font-size: 12px; color: #8a6b60; }
-.sa-training-plan p, .sa-training-plan ul { margin: 0; font-size: 13px; }
-.sa-training-plan dl { margin: 8px 0 0; padding: 8px 10px; border: 1px solid #eaded6; border-radius: 10px; background: #fff; font-size: 12.5px; }
-.sa-training-plan dl div { display: flex; gap: 8px; }
-.sa-training-plan dt { flex: 0 0 92px; color: #8a6b60; }
-.sa-training-plan dd { margin: 0; }
 .sa .sa-training-build { margin-inline-start: auto; }
