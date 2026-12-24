@@ -1,3 +1,4 @@
+import { saleChannelDepartmentSql } from "./_crm-sales-channel.js";
 import { getSql } from "./_db.js";
 import type { DashboardData } from "../src/types.js";
 import type { SessionUser } from "./_auth.js";
@@ -77,7 +78,8 @@ export async function getDashboardData(user: SessionUser, range: { from: string;
           order by st.lead_id,st.sale_at desc
         ), scoped_input as (
           select l.id,l.phone,l.phone_normalized,l.branch_code,l.status_label,l.registered_at,l.created_at,
-            coalesce(ps.department_code,l.department_code) as department_code,
+            case when ps.lead_id is null then l.department_code
+              else ${saleChannelDepartmentSql(sql, sql`coalesce(ps.department_code,l.department_code)`, sql`l.payment_type`)} end as department_code,
             coalesce(ps.assigned_to,l.assigned_to) as assigned_to,
             ps.lead_id is not null as bought
           from crm.leads l
@@ -91,7 +93,7 @@ export async function getDashboardData(user: SessionUser, range: { from: string;
           order by coalesce(nullif(l.phone_normalized,''),nullif(regexp_replace(l.phone,'[^0-9]','','g'),''),l.id::text),
             coalesce(l.registered_at,l.created_at) desc,l.id desc
         ), scoped_sold as (
-          select coalesce(st.department_code,l.department_code) as department_code,
+          select ${saleChannelDepartmentSql(sql, sql`coalesce(st.department_code,l.department_code)`, sql`l.payment_type`)} as department_code,
             greatest(coalesce(st.quantity,1),1)::int as quantity
           from crm.sales_transactions st
           join crm.leads l on l.id=st.lead_id and l.is_deleted=false

@@ -29,6 +29,13 @@ import { POSTPONED_FOLLOW_UP_INVALID, POSTPONED_FOLLOW_UP_REQUIRED, isPostponedS
 import { LeadCallsPanel } from "./LeadCallsPanel";
 import { ManagerSuggestion } from "./ManagerSuggestion";
 
+/** العميل رد خلال آخر 24 ساعة، فالنص الحر مسموح. */
+function isFreeTextOpen(messages: CrmMessage[], window: MessagingWindow | null) {
+  if (window?.expiresAt) return new Date(window.expiresAt).getTime() > Date.now();
+  const lastInbound = messages.filter((message) => message.direction === "in").at(-1);
+  return Boolean(lastInbound) && Date.now() - new Date(lastInbound!.created_at).getTime() < 24 * 3_600_000;
+}
+
 type Props = {
   lead: CrmLead | null;
   meta: CrmMeta | null;
@@ -1000,7 +1007,7 @@ export function LeadDrawer({ lead, meta, onClose, onSaved, onRead, mode = "works
               </button> : null}
               {(!compactComposerViewport || composerExpanded) ? <div className="crm-message-composer" id="crm-message-composer-body">
                 <div className="crm-message-route-note">{policy.route === "whatsapp" ? <WhatsappLogo size={19} weight="fill" /> : <ChatCircleDots size={19} />}<span>{policy.reason}</span></div>
-                <ManagerSuggestion key={lead.id} leadId={lead.id} stamp={String(messages.filter((message) => !String(message.id).startsWith("temp")).at(-1)?.id || "")} onUse={(text) => { setSelectedTemplate(""); setMessageText(text); }} />
+                <ManagerSuggestion key={lead.id} leadId={lead.id} stamp={String(messages.filter((message) => !String(message.id).startsWith("temp")).at(-1)?.id || "")} templateOnly={policy.route === "whatsapp" && !isFreeTextOpen(messages, messagingWindow)} onUse={(text) => { setSelectedTemplate(""); setMessageText(text); }} />
                 <textarea value={messageText} onChange={(event) => {
                   const nextText = event.target.value;
                   setMessageText(nextText);

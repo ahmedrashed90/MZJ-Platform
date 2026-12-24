@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { calculateLeadCompletion, clean, departmentKey, requireCrmUser, sourceLabel, userScope, crmLeadScopeSql, currentCrmLeadBranchSql } from "../_crm-utils.js";
 import { getSql } from "../_db.js";
+import { saleChannelDepartmentSql } from "../_crm-sales-channel.js";
 import { crmVisibleCustomerCohortSql, crmRegisteredCustomerCohortSql } from "../_crm-customer-cohort.js";
 import { getCustomerFieldDefinitions } from "../_crm-customer-fields.js";
 
@@ -75,7 +76,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
     from crm.leads l
     left join core.sources src on src.code = l.source_code
     left join lateral (
-      select st.department_code, st.assigned_to
+      select ${saleChannelDepartmentSql(sql, sql`coalesce(st.department_code,l.department_code)`, sql`l.payment_type`)} as department_code, st.assigned_to
       from crm.sales_transactions st
       where ${platformDashboard}::boolean and st.lead_id=l.id and coalesce(st.is_cancelled,false)=false
         and (st.sale_at at time zone 'Asia/Riyadh')::date between ${from || null}::date and ${to || null}::date

@@ -1,3 +1,4 @@
+import { saleChannelDepartmentSql } from "../_crm-sales-channel.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { clean, requireCrmUser, sourceLabel, userScope } from "../_crm-utils.js";
 import { getSql } from "../_db.js";
@@ -418,11 +419,12 @@ export async function loadCrmReportDataset(user: any, query: VercelRequest["quer
       or l.service_key=${department || null}
     )
   `;
+  const transactionChannelSql = saleChannelDepartmentSql(sql, transactionDepartmentCodeSql, sql`l.payment_type`);
   const transactionDepartmentFilterSql = sql`
     (
       ${department || null}::text is null
-      or (${department || null}='cash' and (${transactionDepartmentCodeSql}) in ('cash_sales','wholesale','wholesale_sales'))
-      or (${department || null}='finance' and (${transactionDepartmentCodeSql}) in ('finance_sales','call_center'))
+      or (${department || null}='cash' and ${transactionChannelSql} in ('cash_sales','wholesale','wholesale_sales'))
+      or (${department || null}='finance' and ${transactionChannelSql} in ('finance_sales','call_center'))
       or (${department || null}='service' and (${transactionDepartmentCodeSql})='customer_service')
       or (${department || null}='call_center' and (${transactionDepartmentCodeSql})='call_center')
       or (${department || null}='wholesale' and (${transactionDepartmentCodeSql}) in ('wholesale','wholesale_sales'))
