@@ -1,13 +1,16 @@
-import { useState } from "react";
-import { ArrowsClockwise, Barbell, CaretDown, ChartLineUp, ChatCircleText, Check, CheckCircle, Copy, Hourglass, Target, XCircle } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { ArrowsClockwise, Barbell, CaretDown, ChartLineUp, ChatCircleText, Check, CheckCircle, Copy, Hourglass, Printer, Target, X, XCircle } from "@phosphor-icons/react";
 import { crmFetch } from "../api";
 import "./CrmSalesAgentTraining.css";
 
 // drill: الخطط اللي اتعملت قبل الشكل المبسط.
 type Point = { title: string; evidence: string; steps?: string[]; drill?: string; phrases: string[]; examples: Array<{ wants: string; did: string; better: string }> };
-type Plan = { summary: string; followup: string; points: Point[] };
+type Example = { wants: string; did: string; better: string };
+type Weakness = { skill: string; count: number; problem: string; coach: string; examples: Example[] };
+type Plan = { summary: string; followup: string; points: Point[]; diagnosis?: { strength: string; sold: number; weaknesses: Weakness[] } };
 type Row = { id: string; name: string; branch: string; weekFrom: string | null; cards: number; plan: Plan | null };
-export type TrainingData = { weekFrom: string; minCards: number; admin: boolean; pending: number; rows: Row[] };
+export type TrainingData = { weekFrom: string; minCards: number; skills?: Record<string, string>; admin: boolean; pending: number; rows: Row[] };
 
 const day = (value: string, offset = 0) => {
   const date = new Date(`${value}T00:00:00Z`);
@@ -77,14 +80,158 @@ function PlanView({ row, plan }: { row: Row; plan: Plan }) {
   );
 }
 
+const share = (row: Row, weakness: Weakness) => Math.round((weakness.count / Math.max(row.cards, 1)) * 100);
+const level = (percent: number) => (percent >= 30 ? "high" : percent >= 15 ? "mid" : "low");
+
+/** خريطة الفريق: كل مندوب × كل مهارة، النسبة من محادثاته المقفولة. */
+function TeamMap({ rows, skills, onPick }: { rows: Row[]; skills: Record<string, string>; onPick?: (id: string) => void }) {
+  const diagnosed = rows.filter((row) => row.plan?.diagnosis);
+  if (!diagnosed.length) return <div className="tp-empty"><Hourglass size={34} weight="duotone" /><b>الخريطة لسه ما اتعملتش</b><p>بتظهر أول ما الخطط تتجهز بالشكل الجديد.</p></div>;
+  const totals = Object.keys(skills).map((skill) => {
+    const found = diagnosed.flatMap((row) => row.plan!.diagnosis!.weaknesses.filter((item) => item.skill === skill).map((item) => ({ row, item })));
+    const cards = diagnosed.reduce((sum, row) => sum + row.cards, 0);
+    return { skill, reps: found.length, percent: Math.round((found.reduce((sum, entry) => sum + entry.item.count, 0) / Math.max(cards, 1)) * 100) };
+  }).sort((a, b) => b.percent - a.percent);
+  return (
+    <section className="tp-map">
+      {totals[0]?.percent ? <p className="tp-team">أكبر مشكلة في الفريق: <b>{skills[totals[0].skill]}</b>، عند {totals[0].reps} من {diagnosed.length} مناديب. دي تتعمل في تدريب جماعي.</p> : null}
+      <div className="tp-scroll">
+        <table>
+          <thead><tr><th>المندوب</th><th>محادثات</th><th>اشترى</th>{totals.map((total) => <th key={total.skill}>{skills[total.skill]}</th>)}</tr></thead>
+          <tbody>
+            {diagnosed.map((row) => (
+              <tr key={row.id}>
+                <th>{onPick ? <button type="button" onClick={() => onPick(row.id)}>{row.name}</button> : row.name}<small>{row.branch}</small></th>
+                <td>{row.cards}</td><td>{row.plan!.diagnosis!.sold}</td>
+                {totals.map((total) => {
+                  const item = row.plan!.diagnosis!.weaknesses.find((entry) => entry.skill === total.skill);
+                  return <td key={total.skill} data-level={item ? level(share(row, item)) : undefined}>{item ? `${share(row, item)}%` : "—"}</td>;
+                })}
+              </tr>
+            ))}
+          </tbody>
+          <tfoot><tr><th>الفريق</th><td /><td />{totals.map((total) => <td key={total.skill}>{total.percent}%</td>)}</tr></tfoot>
+        </table>
+      </div>
+      <p className="tp-note">النسبة = المحادثات اللي ظهر فيها الضعف من إجمالي محادثاته المقفولة (بيع أو من غير بيع). التحليل من الشات والملاحظات بس، مش المكالمات.</p>
+    </section>
+  );
+}
+
+function Diagnosis({ row, skills }: { row: Row; skills: Record<string, string> }) {
+  const diagnosis = row.plan?.diagnosis;
+  if (!diagnosis) return <div className="tp-empty"><Hourglass size={34} weight="duotone" /><b>{row.name}</b><p>التقييم بيظهر أول ما خطته تتجهز بالشكل الجديد.</p></div>;
+  return (
+    <section className="tp-plan" aria-label={`تقييم ${row.name}`}>
+      <div className="tp-diag-head"><h3>{row.name}</h3><p>{row.cards} محادثة مقفولة، اشترى منهم {diagnosis.sold}</p>{diagnosis.strength ? <p className="tp-strength"><CheckCircle size={17} weight="fill" />{diagnosis.strength}</p> : null}</div>
+      {diagnosis.weaknesses.map((item) => (
+        <article className="tp-weak" key={item.skill} data-level={level(share(row, item))}>
+          <header><b>{skills[item.skill]}</b><span>{share(row, item)}% ({item.count} محادثة)</span></header>
+          <p>{item.problem}</p>
+          <p className="tp-coach"><b>اشتغل معاه:</b> {item.coach}</p>
+          <details>
+            <summary>أمثلة من محادثاته</summary>
+            {item.examples.map((example, index) => (
+              <div key={index}>
+                <p className="tp-wants"><b>العميل:</b> {example.wants}</p>
+                <p className="tp-did"><XCircle size={17} weight="fill" /><span><b>المندوب:</b> {example.did}</span></p>
+                <p className="tp-better"><CheckCircle size={17} weight="fill" /><span><b>الأحسن:</b> {example.better}</span></p>
+              </div>
+            ))}
+          </details>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+/** ورقة المندوب: خطته بس، من غير تقييم المدير. صفحة لكل مندوب. */
+function Sheet({ row, week }: { row: Row; week: string }) {
+  const plan = row.plan!;
+  return (
+    <section className="tp-sheet">
+      <header><h1>{row.name}</h1><p>{row.branch} · خطة {week}</p></header>
+      <h2>هدفك الأسبوع ده: {headline(plan.summary)}</h2>
+      {plan.points.map((point, index) => (
+        <article key={point.title}>
+          <h3>{index + 1}. {point.title}</h3>
+          <ol>{(point.steps?.length ? point.steps : point.drill ? [point.drill] : []).map((step) => <li key={step}>{step}</li>)}</ol>
+          {point.phrases.length ? <><h4>قول للعميل</h4>{point.phrases.map((phrase) => <p key={phrase}>«{phrase}»</p>)}</> : null}
+        </article>
+      ))}
+    </section>
+  );
+}
+
+function RepCard({ row, skills, onOpen }: { row: Row; skills: Record<string, string>; onOpen: () => void }) {
+  const diagnosis = row.plan?.diagnosis;
+  const worst = diagnosis?.weaknesses[0];
+  return (
+    <button type="button" className="tp-card" data-level={worst ? level(share(row, worst)) : undefined} onClick={onOpen}>
+      <span className="tp-card-head">
+        <i className="tp-avatar">{initials(row.name)}</i>
+        <span><b>{row.name}</b><small>{row.plan ? `${row.cards} محادثة${diagnosis ? ` · اشترى ${diagnosis.sold}` : ""}` : "لسه مفيش خطة"}</small></span>
+      </span>
+      {diagnosis ? diagnosis.weaknesses.slice(0, 3).map((item) => (
+        <span className="tp-meter" key={item.skill} data-level={level(share(row, item))}>
+          <span><span>{skills[item.skill]}</span><b>{share(row, item)}%</b></span>
+          <i><i style={{ width: `${Math.min(share(row, item), 100)}%` }} /></i>
+        </span>
+      )) : row.plan ? <span className="tp-card-points">{row.plan.points.map((point) => <span key={point.title}>{point.title}</span>)}</span> : null}
+    </button>
+  );
+}
+
+/** عمود لكل فرع، وكارت لكل مندوب بأهم 3 نقط ضعف. */
+function Board({ rows, skills, onOpen }: { rows: Row[]; skills: Record<string, string>; onOpen: (id: string) => void }) {
+  return (
+    <div className="tp-board">
+      {[...new Set(rows.map((row) => row.branch))].map((branch) => {
+        const reps = rows.filter((row) => row.branch === branch);
+        const counts = new Map<string, number>();
+        reps.forEach((row) => row.plan?.diagnosis?.weaknesses.forEach((item) => counts.set(item.skill, (counts.get(item.skill) || 0) + item.count)));
+        const top = [...counts].sort((a, b) => b[1] - a[1])[0];
+        return (
+          <section className="tp-column" key={branch} aria-label={branch}>
+            <header><h3>{branch}</h3><span>{reps.length}</span>{top ? <p>أكتر مشكلة: {skills[top[0]]}</p> : null}</header>
+            {reps.map((row) => <RepCard key={row.id} row={row} skills={skills} onOpen={() => onOpen(row.id)} />)}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function NoPlan({ row, minCards }: { row: Row; minCards: number }) {
+  return <div className="tp-empty"><Hourglass size={34} weight="duotone" /><b>{row.name}</b><p>لسه مفيش خطة. بتطلع أول سبت بعد ما يبقى عنده {minCards} محادثات مقفولة ومتحللة.</p></div>;
+}
+
 export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: () => void }) {
   const [selected, setSelected] = useState("");
   const [running, setRunning] = useState(false);
   const [left, setLeft] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [view, setView] = useState<"board" | "map">("board");
+  const [detail, setDetail] = useState<"weak" | "plan">("weak");
+  const [printing, setPrinting] = useState<"" | "one" | "all" | "map">("");
+  useEffect(() => {
+    if (!printing) return;
+    document.body.classList.add("tp-printing");
+    const done = () => setPrinting("");
+    window.addEventListener("afterprint", done);
+    const timer = setTimeout(() => window.print(), 100);
+    return () => { clearTimeout(timer); window.removeEventListener("afterprint", done); document.body.classList.remove("tp-printing"); };
+  }, [printing]);
+  useEffect(() => {
+    if (!selected) return;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setSelected(""); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [selected]);
+  const skills = data.skills || {};
   const withPlan = data.rows.filter((row) => row.plan);
-  const current = data.rows.find((row) => row.id === selected) || withPlan[0] || data.rows[0];
-  const branches = [...new Set(data.rows.map((row) => row.branch))];
+  const team = data.rows.length > 1;
+  const current = team ? data.rows.find((row) => row.id === selected) : data.rows[0];
 
   async function build() {
     setRunning(true); setError("");
@@ -118,28 +265,44 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
         </div>
       ) : null}
       {error ? <div className="sa-error" role="alert">{error}</div> : null}
-      {current ? (
-        <div className={`tp-body${data.rows.length > 1 ? "" : " single"}`}>
-          {data.rows.length > 1 ? (
-            <nav className="tp-reps" aria-label="المناديب">
-              {branches.map((branch) => (
-                <div key={branch} className="tp-branch">
-                  <h3>{branch}</h3>
-                  {data.rows.filter((row) => row.branch === branch).map((row) => (
-                    <button key={row.id} type="button" className="tp-rep" aria-current={current.id === row.id} onClick={() => setSelected(row.id)}>
-                      <i className="tp-avatar">{initials(row.name)}</i>
-                      <span><b>{row.name}</b><small>{row.plan ? row.plan.points[0]?.title : "لسه مفيش خطة"}</small></span>
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </nav>
-          ) : null}
-          {current.plan ? <PlanView key={current.id} row={current} plan={current.plan} /> : (
-            <div className="tp-empty"><Hourglass size={34} weight="duotone" /><b>{current.name}</b><p>لسه مفيش خطة. بتطلع أول سبت بعد ما يبقى عنده {data.minCards} محادثات مقفولة ومتحللة.</p></div>
-          )}
+      {team ? (
+        <div className="tp-bar">
+          <div role="tablist">
+            {([["board", "الفروع"], ["map", "مقارنة المهارات"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)}>{label}</button>)}
+          </div>
+          <div>
+            {view === "map"
+              ? <button type="button" onClick={() => setPrinting("map")} disabled={!data.rows.some((row) => row.plan?.diagnosis)}><Printer size={16} />اطبع المقارنة</button>
+              : <button type="button" onClick={() => setPrinting("all")} disabled={!withPlan.length}><Printer size={16} />اطبع ورق المناديب كلهم</button>}
+          </div>
         </div>
-      ) : <p className="sa-quiet">مفيش مناديب في نطاقك</p>}
+      ) : null}
+      {printing ? createPortal(
+        <div className="tp-print" dir="rtl">
+          {printing === "map" ? <TeamMap rows={data.rows} skills={skills} /> : (printing === "one" && current?.plan ? [current] : withPlan).map((row) => <Sheet key={row.id} row={row} week={`من ${day(data.weekFrom)} إلى ${day(data.weekFrom, 6)}`} />)}
+        </div>, document.body) : null}
+      {!data.rows.length ? <p className="sa-quiet">مفيش مناديب في نطاقك</p>
+        : !team ? (current?.plan ? <div className="tp-single"><PlanView row={current} plan={current.plan} /></div> : <NoPlan row={current!} minCards={data.minCards} />)
+        : view === "map" ? <TeamMap rows={data.rows} skills={skills} onPick={(id) => { setSelected(id); setDetail("weak"); }} />
+        : <Board rows={data.rows} skills={skills} onOpen={(id) => { setSelected(id); setDetail("weak"); }} />}
+      {team && current ? (
+        <div className="tp-overlay" onClick={() => setSelected("")}>
+          <div className="tp-drawer" role="dialog" aria-modal="true" aria-label={current.name} onClick={(event) => event.stopPropagation()}>
+            <div className="tp-bar">
+              <div role="tablist">
+                {([["weak", "نقط الضعف"], ["plan", "خطة المندوب"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={detail === key} onClick={() => setDetail(key)}>{label}</button>)}
+              </div>
+              <div>
+                <button type="button" onClick={() => setPrinting("one")} disabled={!current.plan}><Printer size={16} />اطبع ورقته</button>
+                <button type="button" aria-label="إغلاق" onClick={() => setSelected("")}><X size={16} /></button>
+              </div>
+            </div>
+            {!current.plan ? <NoPlan row={current} minCards={data.minCards} />
+              : detail === "weak" ? <Diagnosis key={current.id} row={current} skills={skills} />
+              : <PlanView key={current.id} row={current} plan={current.plan} />}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
