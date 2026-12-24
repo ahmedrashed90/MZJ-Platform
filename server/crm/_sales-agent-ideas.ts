@@ -376,7 +376,35 @@ export function parsePatterns(text: string): PatternSummary | null {
   } catch { return null; }
 }
 
-export async function synthesizePatterns(userId: string, now = new Date()) {
+// الملخص التلقائي: محاولة واحدة في اليوم (الساعة 8 الصبح بتوقيت الرياض) لو آخر ملخص عدى عليه 3 أيام.
+// الهامش نص يوم علشان الميعاد ما يترحلش يوم كل مرة.
+const AUTO_HOUR_RIYADH = 8;
+const AUTO_GAP_MS = 2.5 * DAY;
+
+export function autoPatternsDue(latestAt: Date | null, now: Date) {
+  if ((now.getUTCHours() + 3) % 24 !== AUTO_HOUR_RIYADH) return false;
+  return !latestAt || now.getTime() - latestAt.getTime() >= AUTO_GAP_MS;
+}
+
+/** من الجدولة كل ساعة. فشلها ما يوقفش باقي الجدولة، وبتتعاد تاني يوم. */
+export async function runAutoPatterns(now = new Date()) {
+  const settings = await readSalesAgentSettings();
+  if (!settings.apiEnabled || !settings.ideasEnabled) return { patternsMade: false };
+  await ensureIdeas();
+  const [latest] = await getSql()<{ created_at: Date }[]>`
+    select created_at from crm.sales_agent_idea_patterns order by created_at desc limit 1
+  `;
+  if (!autoPatternsDue(latest ? new Date(latest.created_at) : null, now)) return { patternsMade: false };
+  try {
+    await synthesizePatterns(null, now);
+    return { patternsMade: true };
+  } catch (error) {
+    console.warn("Sales agent auto patterns failed", error instanceof Error ? error.message : error);
+    return { patternsMade: false, patternsFailed: true };
+  }
+}
+
+export async function synthesizePatterns(userId: string | null, now = new Date()) {
   const key = String(process.env.ANTHROPIC_API_KEY || "").trim();
   if (!key) throw new PatternsError("مفتاح ANTHROPIC_API_KEY مش متضاف في Vercel", 400);
   if (!(await isSalesAgentApiEnabled())) throw new PatternsError("تحليل Claude (API) مقفول من الإعدادات", 400);
@@ -388,7 +416,7 @@ export async function synthesizePatterns(userId: string, now = new Date()) {
   if (Number(used?.n || 0) >= PATTERN_DAILY_LIMIT) throw new PatternsError(`وصلت للحد اليومي لملخص الأنماط (${PATTERN_DAILY_LIMIT})`, 429);
   const cards = await sql<{ outcome: string; wants: string; car: string; payment: string; blocker: string; trigger_text: string; rep_move: string; missed: string; topics: string[] }[]>`
     select outcome,wants,car,payment,blocker,trigger_text,rep_move,missed,topics from crm.sales_agent_ideas
-    where status='done' order by analyzed_at desc limit ${PATTERN_MAX_CARDS}
+    where status='done' order by ended_at desc limit ${PATTERN_MAX_CARDS}
   `;
   if (cards.length < PATTERN_MIN_CARDS) throw new PatternsError(`محتاج ${PATTERN_MIN_CARDS} بطاقة على الأقل (عندك ${cards.length})`, 400);
   const stats = new Map<string, { sold: number; closed: number }>();

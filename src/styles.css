@@ -10064,8 +10064,9 @@ button.operations-tajyeer-badge.editable:focus-visible { outline: 2px solid #7a3
 .crm-ad-tracking-card .crm-ad-tracking-root > div { margin-top: 6px; }
 
 /* اقتراح المدير في شات العميل */
-.crm-message-composer .crm-manager-line { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
-.crm-message-composer .crm-manager-line > b { flex: 0 0 auto; font-size: 11px; color: var(--brand); }
-.crm-message-composer .crm-manager-line > small { flex: 0 0 auto; font-size: 11px; color: #8b7168; }
-.crm-message-composer-shell .crm-message-composer .crm-manager-line > button, .crm-message-composer .crm-manager-line > button { flex: 0 0 auto; display: block; width: auto; max-width: 260px; min-height: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid #e2cfc6; border-radius: 999px; background: #fff7f2; color: #4f2420; font: inherit; font-size: 12px; padding: 4px 12px; cursor: pointer; }
-.crm-message-composer .crm-manager-line > button:hover { background: #f5e5dd; }
+.crm-message-composer .crm-manager-box { grid-column: 1 / -1; display: grid; gap: 6px; min-width: 0; }
+.crm-customer-conversation .crm-message-composer .crm-manager-box > button.crm-manager-toggle, .crm-message-composer .crm-manager-box > button.crm-manager-toggle { justify-self: start; min-height: 34px; padding: 4px 16px; border: 1px solid #e2cfc6; border-radius: 999px; background: #fff7f2; color: #4f2420; font-size: 13px; font-weight: 700; }
+.crm-message-composer .crm-manager-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); grid-auto-rows: max-content; gap: 5px; max-height: 300px; overflow-y: auto; padding: 8px; border: 1px solid #eadfd6; border-radius: 14px; background: #fffdfa; }
+.crm-message-composer .crm-manager-list > small { grid-column: 1 / -1; font-size: 11px; color: #8b7168; line-height: 1.7; }
+.crm-customer-conversation .crm-message-composer .crm-manager-box .crm-manager-list > button, .crm-message-composer .crm-manager-box .crm-manager-list > button { display: block; width: 100%; height: auto; max-height: none; min-height: 36px; padding: 6px 12px; border: 1px solid #e2cfc6; border-radius: 10px; background: #fff; color: #4f2420; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.7; text-align: start; white-space: normal; cursor: pointer; }
+.crm-customer-conversation .crm-message-composer .crm-manager-box .crm-manager-list > button:hover, .crm-message-composer .crm-manager-box .crm-manager-list > button:hover { background: #f5e5dd; }

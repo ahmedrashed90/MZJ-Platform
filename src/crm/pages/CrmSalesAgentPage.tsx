@@ -504,7 +504,7 @@ function IdeasTab({ data, admin, running, onRun, onPatterns, onBackfill }: { dat
         </details>
       ) : null}
       {admin && data.backfill ? <BackfillPanel data={data.backfill} off={off} busy={running} onAction={onBackfill} /> : null}
-      <Panel title="ملخص الأنماط" sub="المدير بيقرا البطاقات ويطلعلك الأنماط المتكررة واقتراحات للمندوب وللتسويق" count={pat.latest?.summary.patterns.length}>
+      <Panel title="ملخص الأنماط" sub="المدير بيقرا البطاقات ويطلعلك الأنماط المتكررة واقتراحات للمندوب وللتسويق. بيتجدد تلقائي كل 3 أيام" count={pat.latest?.summary.patterns.length}>
         <div className="sa-patterns">
           {admin ? (
             <div className="sa-run">
@@ -846,7 +846,7 @@ function SettingsTab({ settings, staff, saving, onSave }: { settings: Settings; 
             onBlur={(event) => { const value = Math.trunc(Number(event.target.value)); if (event.target.value !== "" && value >= 0 && value <= 500 && value !== settings.callsDailyLimit) onSave({ callsDailyLimit: value }); else event.target.value = String(settings.callsDailyLimit); }} />
         </div>
         <div className="sa-setting">
-          <div><b>اقتراحات المدير في الشات: {settings.coachEnabled ? "شغالة" : "مقفولة"}</b><span>زر «اقتراح المدير» في محادثة العميل. المندوب بيراجع الرد ويبعته بنفسه. محتاج «تحليل Claude» شغال.</span></div>
+          <div><b>اقتراحات المدير في الشات: {settings.coachEnabled ? "شغالة" : "مقفولة"}</b><span>زر «مقترحات المدير» في محادثة العميل. المندوب بيراجع الرد ويبعته بنفسه. محتاج «تحليل Claude» شغال.</span></div>
           {toggle("اقتراحات المدير", settings.coachEnabled, () => onSave({ coachEnabled: !settings.coachEnabled }))}
         </div>
       </Panel>
