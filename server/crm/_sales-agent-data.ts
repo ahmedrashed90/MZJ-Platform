@@ -255,7 +255,7 @@ function dateText(value: unknown) {
   return String(value || "").slice(0, 10);
 }
 
-async function branchManagerIds() {
+export async function branchManagerIds() {
   const rows = await readOnly((sql) => sql<{ id: string }[]>`
     select u.id::text from core.users u
     where u.is_active=true and coalesce(u.is_archived,false)=false

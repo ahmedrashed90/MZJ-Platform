@@ -17,6 +17,7 @@ import { AskError, askSalesAgent, loadQuestions } from "./_sales-agent-ask.js";
 import { CallsError, importCalls, loadCalls } from "./_sales-agent-calls.js";
 import { pbxVisibleFrom } from "../../shared/pbx-cdr.js";
 import { loadCrmReportDataset } from "./reports.js";
+import { buildTrainingPlans, canSeeTraining, loadTraining, trainingCandidates, TrainingError } from "./_sales-agent-training.js";
 import { CallSummaryError, loadAnalyses, loadPatterns, loadTranscript, synthesizeCallSummary } from "./_pbx-analysis.js";
 
 const TAB_PERMISSIONS: Record<string, string> = {
@@ -46,6 +47,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
 
   if (request.method === "GET") {
     const tab = clean(request.query.tab) || "live";
+    if (tab === "training_access") return response.status(200).json({ ok: true, allowed: await canSeeTraining(user.id, admin) });
+    if (tab === "training") {
+      if (!(await canSeeTraining(user.id, admin))) return response.status(403).json({ ok: false, error: "خطة التدريب لليوزرات المحددين من الإعدادات بس" });
+      return response.status(200).json({ ok: true, ...(await loadTraining(user, admin)) });
+    }
     if (tab === "settings") {
       if (!admin) return response.status(403).json({ ok: false, error: "إعدادات مدير المبيعات الذكي لمدير النظام فقط" });
       const settings = await readSalesAgentSettings();
@@ -53,7 +59,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       const { agents } = await readKpiEvaluationData(getSql(), user, today, today, "", "");
       const calendars = await loadWorkCalendars();
       const staff = agents.map((agent: any) => ({ id: String(agent.id), name: agent.full_name, branch: agent.branch_name || agent.branch_code || "—", schedule: describeSchedule(calendars, String(agent.id), today) }));
-      return response.status(200).json({ ok: true, settings, staff });
+      return response.status(200).json({ ok: true, settings, staff, trainingCandidates: await trainingCandidates() });
     }
     if (tab === "ask") {
       if (!admin) return response.status(403).json({ ok: false, error: "سؤال المدير الذكي لمدير النظام فقط" });
@@ -103,6 +109,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
   if (request.method === "POST") {
     if (!admin) return response.status(403).json({ ok: false, error: "هذا الإجراء لمدير النظام فقط" });
     const body = parseBody(request);
+    if (body.action === "training") {
+      try {
+        const run = await buildTrainingPlans(3);
+        return response.status(200).json({ ok: true, ...run });
+      } catch (error) {
+        if (error instanceof TrainingError) return response.status(error.status).json({ ok: false, error: error.message });
+        throw error;
+      }
+    }
     if (body.action === "feedback") {
       const input = parseFeedback(body);
       if (!input) return response.status(400).json({ ok: false, error: "القرار غير صحيح" });
@@ -172,8 +187,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
   if (request.method === "PUT") {
     if (!admin) return response.status(403).json({ ok: false, error: "إعدادات مدير المبيعات الذكي لمدير النظام فقط" });
     const body = parseBody(request);
-    const patch: { apiEnabled?: boolean; alertsEnabled?: boolean; excludedUserIds?: string[]; ideasEnabled?: boolean; ideasDailyLimit?: number; ideasLookbackDays?: number; callsEnabled?: boolean; callsDailyLimit?: number; coachEnabled?: boolean } = {};
-    for (const key of ["excludedUserIds"] as const) {
+    const patch: { apiEnabled?: boolean; alertsEnabled?: boolean; excludedUserIds?: string[]; ideasEnabled?: boolean; ideasDailyLimit?: number; ideasLookbackDays?: number; callsEnabled?: boolean; callsDailyLimit?: number; coachEnabled?: boolean; trainingUserIds?: string[] } = {};
+    for (const key of ["excludedUserIds", "trainingUserIds"] as const) {
       if (!Array.isArray(body[key])) continue;
       const ids: string[] = body[key].map((value: unknown) => String(value));
       if (!ids.every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) return response.status(400).json({ ok: false, error: "قائمة الموظفين غير صحيحة" });

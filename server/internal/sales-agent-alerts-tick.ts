@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { safeSecretEquals } from "../_auth.js";
 import { runSalesAgentAlerts } from "../crm/_sales-agent-alerts.js";
 import { collectIdeas, runAutoPatterns } from "../crm/_sales-agent-ideas.js";
+import { runAutoTraining } from "../crm/_sales-agent-training.js";
 import { notifyClosureFindings, refineWithAi, reviewPendingClosures } from "../crm/_sales-agent-closures.js";
 
 export default async function handler(request: VercelRequest, response: VercelResponse) {
@@ -20,7 +21,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
     // لو الملخص التلقائي اتعمل في الساعة دي، تحليل العملاء الجداد يستنى الساعة الجاية علشان وقت التشغيل.
     const summary = await runAutoPatterns();
     const ideas = summary.patternsMade || summary.patternsFailed ? { ideasAnalyzed: 0, ideasSkipped: 0 } : await collectIdeas();
-    const result = { ...alerts, ...reviewed, ...ai, ...ideas, ...summary, closureAlerts: findings.created };
+    // خطط التدريب في ساعة مفيهاش ملخص أنماط.
+    const training = summary.patternsMade || summary.patternsFailed ? {} : await runAutoTraining();
+    const result = { ...alerts, ...reviewed, ...ai, ...ideas, ...summary, ...training, closureAlerts: findings.created };
     console.info("Sales agent alerts tick", JSON.stringify(result));
     return response.status(200).json({ ok: true, ...result });
   } catch (error) {

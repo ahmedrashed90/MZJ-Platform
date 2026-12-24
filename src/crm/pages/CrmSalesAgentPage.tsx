@@ -8,6 +8,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { hasPermission } from "../../systemAccess";
 import { crmFetch, formatDate, queryString } from "../api";
 import { CallsTab, type CallsData } from "./CrmSalesAgentCalls";
+import { TrainingTab, type TrainingData } from "./CrmSalesAgentTraining";
 import { SectionDeck, SwipeStage } from "./CrmSalesAgentNav";
 import "./CrmSalesAgentPage.css";
 
@@ -51,7 +52,7 @@ type ClosureCase = {
   calls?: { answered: number; unanswered: number; talkSeconds: number } | null;
 };
 type ClosuresData = { total: number; pending: number; cases: ClosureCase[] };
-type Settings = { apiEnabled: boolean; alertsEnabled: boolean; ideasEnabled: boolean; ideasDailyLimit: number; ideasLookbackDays: number; callsEnabled: boolean; callsDailyLimit: number; coachEnabled: boolean; excludedUserIds: string[]; updatedAt: string | null; updatedByName: string | null };
+type Settings = { apiEnabled: boolean; alertsEnabled: boolean; ideasEnabled: boolean; ideasDailyLimit: number; ideasLookbackDays: number; callsEnabled: boolean; callsDailyLimit: number; coachEnabled: boolean; excludedUserIds: string[]; trainingUserIds: string[]; updatedAt: string | null; updatedByName: string | null };
 type Staff = Array<{ id: string; name: string; branch: string; schedule: string | null }>;
 
 type WeeklyNumbers = { registered: number; sales: number; closures: number; quickClosures: number; silentClosures: number; review: number; alternative: number; praise: number; responseMinutes: number | null; responses: number };
@@ -81,7 +82,7 @@ type IdeasData = {
 
 type BackfillAction = "backfill_check" | "backfill_start" | "backfill_stop";
 
-type Tab = "live" | "closures" | "weekly" | "daily" | "ideas" | "reps" | "managers" | "sales" | "calls" | "ask" | "settings";
+type Tab = "live" | "closures" | "weekly" | "daily" | "ideas" | "reps" | "managers" | "sales" | "calls" | "training" | "ask" | "settings";
 
 function today() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(new Date());
@@ -798,7 +799,7 @@ function SalesTab({ data }: { data: SalesData }) {
   );
 }
 
-function SettingsTab({ settings, staff, saving, onSave }: { settings: Settings; staff: Staff; saving: boolean; onSave: (patch: Partial<Settings>) => void }) {
+function SettingsTab({ settings, staff, trainingCandidates, saving, onSave }: { settings: Settings; trainingCandidates: Array<{ id: string; name: string }>; staff: Staff; saving: boolean; onSave: (patch: Partial<Settings>) => void }) {
   const [limit, setLimit] = useState(String(settings.ideasDailyLimit));
   const [lookback, setLookback] = useState(String(settings.ideasLookbackDays));
   useEffect(() => { setLimit(String(settings.ideasDailyLimit)); setLookback(String(settings.ideasLookbackDays)); }, [settings.ideasDailyLimit, settings.ideasLookbackDays]);
@@ -862,6 +863,20 @@ function SettingsTab({ settings, staff, saving, onSave }: { settings: Settings; 
           </div>
         )) : <Empty text="مفيش موظفين مبيعات" />}
       </Panel>
+      <Panel title="خطة التدريب: مين يشوفها" sub="اللي تشغله يظهر له تاب «خطة التدريب»، ويشوف المناديب اللي في نطاقه بس. طول ما فيه حد متشغل، الخطط بتتجهز كل أسبوع لوحدها (محتاج «تحليل Claude»). القائمة فيها اللي عنده صلاحية فتح الصفحة.">
+        {trainingCandidates.length ? trainingCandidates.map((person) => {
+          const on = settings.trainingUserIds.includes(person.id);
+          return (
+            <div className="sa-setting" key={person.id}>
+              <Avatar name={person.name} />
+              <div><b>{person.name}</b></div>
+              {toggle(`خطة التدريب: ${person.name}`, on, () => onSave({
+                trainingUserIds: on ? settings.trainingUserIds.filter((id) => id !== person.id) : [...settings.trainingUserIds, person.id],
+              }))}
+            </div>
+          );
+        }) : <Empty text="مفيش يوزرات عندهم صلاحية فتح الصفحة" />}
+      </Panel>
       {settings.updatedAt ? <p className="sa-foot">آخر تغيير: {formatDate(settings.updatedAt)}{settings.updatedByName ? ` — ${settings.updatedByName}` : ""}</p> : null}
     </div>
   );
@@ -872,6 +887,10 @@ export function CrmSalesAgentPage() {
   const [params] = useSearchParams();
   const admin = Boolean(user?.permissions?.includes("platform.superadmin") || user?.roleCodes?.some((code) => ["admin", "system_admin"].includes(code)));
   const canClosures = hasPermission(user, "crm.sales_agent.closures");
+  const [trainingAllowed, setTrainingAllowed] = useState(false);
+  useEffect(() => {
+    void crmFetch<{ allowed: boolean }>("/api/crm/sales-agent?tab=training_access").then((result) => setTrainingAllowed(result.allowed)).catch(() => undefined);
+  }, []);
   const tabs = ([
     { key: "live", label: "اللوحة الحية", icon: Broadcast, show: true },
     { key: "closures", label: "تقرير الإقفالات", icon: ClipboardText, show: canClosures },
@@ -882,11 +901,12 @@ export function CrmSalesAgentPage() {
     { key: "managers", label: "المديرين", icon: UsersThree, show: hasPermission(user, "crm.sales_agent.managers") },
     { key: "sales", label: "تحليل المبيعات", icon: ChartLineUp, show: hasPermission(user, "crm.sales_agent.sales") },
     { key: "calls", label: "المكالمات", icon: PhoneCall, show: admin },
+    { key: "training", label: "خطة التدريب", icon: Notebook, show: admin || trainingAllowed },
     { key: "ask", label: "اسأل المدير", icon: Sparkle, show: admin },
     { key: "settings", label: "الإعدادات", icon: Gear, show: admin },
   ] as const).filter((item) => item.show);
 
-  const [tab, setTab] = useState<Tab>(() => tabs.find((item) => item.key === params.get("tab"))?.key || "live");
+  const [tab, setTab] = useState<Tab>(() => tabs.find((item) => item.key === params.get("tab"))?.key || (params.get("tab") === "training" ? "training" : "live"));
   const [from, setFrom] = useState(() => `${today().slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
   const [week, setWeek] = useState(1);
@@ -1044,11 +1064,12 @@ export function CrmSalesAgentPage() {
         : tab === "ideas" ? <IdeasTab data={current as IdeasData} admin={admin} running={busy} onRun={() => void runIdeas()} onPatterns={() => void runPatterns()} onBackfill={(action) => void runBackfill(action)} />
         : tab === "daily" ? <DailyTab data={current as DailyData} onDay={setDay} />
         : tab === "calls" ? <CallsTab data={current as CallsData} onImported={() => void load(true)} />
+        : tab === "training" ? <TrainingTab data={current as TrainingData} onReload={() => void load(true)} />
         : tab === "ask" ? <AskTab data={current as AskData} sending={busy} onAsk={ask} />
         : tab === "reps" ? <RepsTab data={current as RepsData} />
         : tab === "managers" ? <ManagersTab data={current as ManagersData} />
         : tab === "sales" ? <SalesTab data={current as SalesData} />
-        : <SettingsTab settings={current.settings as Settings} staff={(current.staff || []) as Staff} saving={busy} onSave={(patch) => void save(patch)} />}
+        : <SettingsTab settings={current.settings as Settings} staff={(current.staff || []) as Staff} trainingCandidates={current.trainingCandidates || []} saving={busy} onSave={(patch) => void save(patch)} />}
       {autoRefresh && current ? <p className="sa-foot"><Lightning size={14} /> {tab === "live" ? "بتتحدث لوحدها كل دقيقتين. مكالمات الجوال الشخصي والواتساب الشخصي مش ظاهرين هنا." : "الأرقام والتحليل والمقترحات بتتحدث لوحدها كل دقيقتين."}</p> : null}
       </SwipeStage>
     </div>
