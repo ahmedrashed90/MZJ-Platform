@@ -1534,15 +1534,8 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
     try {
       await saveCampaignExclusions(items, excluded);
       setMarked([]);
-      const hidAccount = excluded && items.some((item) => !item.campaignId);
-      if (hidAccount) setAccount("all");
-      await load({ account: hidAccount ? "all" : account, ...appliedPeriod });
+      await load({ account, ...appliedPeriod });
     } catch (failure: any) { setError(failure?.message || "تعذر حفظ الاستبعاد"); } finally { setExcluding(false); }
-  }
-  function excludeAccount() {
-    const item = allAccounts.find((entry) => entry.id === account);
-    if (!item || !window.confirm(`استبعاد الحساب الإعلاني «${item.name}» بكل حملاته، الحالية والجديدة؟ يمكنك استرجاعه لاحقًا.`)) return;
-    void setExcluded([{ provider, accountId: item.id, campaignId: "", campaignName: "", accountName: item.name }], true);
   }
   return (
     <section className="dp-card dp-campaigns">
@@ -1643,7 +1636,6 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
             <div className="cx-bar">
               <button type="button" className="secondary compact-button" onClick={() => setMarked(markedRows.length === filtered.length ? [] : filtered.map(rowKey))}>{markedRows.length === filtered.length ? "إلغاء التحديد" : "تحديد كل المعروض"}</button>
               <button type="button" className="secondary compact-button" disabled={excluding || loading || !markedRows.length} onClick={() => void setExcluded(markedRows.map(exclusionOf), true)}>استبعاد المحدد{markedRows.length ? ` (${markedRows.length})` : ""}</button>
-              {account !== "all" && account ? <button type="button" className="secondary compact-button" disabled={excluding || loading} onClick={excludeAccount}>استبعاد الحساب الإعلاني</button> : null}
             </div>
           ) : null}
           <div className="dp-table-wrap dp-campaign-table-wrap" tabIndex={0} aria-label="جدول الحملات الإعلانية"><table className="dp-table dp-campaign-table">
@@ -1842,12 +1834,6 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
             {meta.leads ? <div><small>الليدز</small><b>{number(totals.leads)}</b></div> : null}
           </div>
         </>
-      ) : null}
-      {!open && canExclude && account && data?.accounts?.length ? (
-        <div className="cx-bar"><button type="button" className="secondary compact-button" disabled={excluding || loading} onClick={() => {
-          const item = data.accounts.find((entry: any) => entry.id === account);
-          if (item && window.confirm(`استبعاد الحساب الإعلاني «${item.name || item.id}» بكل حملاته؟ يمكنك استرجاعه لاحقًا.`)) void setExcluded([{ provider: platform, accountId: item.id, campaignId: "", campaignName: "", accountName: item.name || item.id }], true);
-        }}>استبعاد الحساب الإعلاني</button></div>
       ) : null}
       {!open ? <ExcludedCampaigns items={data?.excluded || []} busy={excluding || loading} canEdit={canExclude} onRestore={(item) => void setExcluded([item], false)} /> : null}
       {open ? (
