@@ -8,7 +8,8 @@ import "./CrmSalesAgentTraining.css";
 type Point = { title: string; evidence: string; steps?: string[]; drill?: string; phrases: string[]; examples: Array<{ wants: string; did: string; better: string }> };
 type Example = { wants: string; did: string; better: string };
 type Weakness = { skill: string; count: number; problem: string; coach: string; examples: Example[] };
-type Plan = { summary: string; followup: string; points: Point[]; diagnosis?: { strength: string; sold: number; weaknesses: Weakness[] } };
+type Progress = { cards: number; rows: Array<{ skill: string; before: number; now: number }> };
+type Plan = { summary: string; followup: string; points: Point[]; diagnosis?: { strength: string; sold: number; weaknesses: Weakness[]; progress?: Progress; checked?: string[] } };
 type Row = { id: string; name: string; branch: string; isManager?: boolean; weekFrom: string | null; cards: number; plan: Plan | null };
 export type TrainingData = { weekFrom: string; minCards: number; skills?: Record<string, string>; admin: boolean; pending: number; rows: Row[] };
 
@@ -82,6 +83,11 @@ function PlanView({ row, plan }: { row: Row; plan: Plan }) {
 
 const share = (row: Row, weakness: Weakness) => Math.round((weakness.count / Math.max(row.cards, 1)) * 100);
 const level = (percent: number) => (percent >= 30 ? "high" : percent >= 15 ? "mid" : "low");
+// المعروض مستوى المهارة (الأعلى أحسن) = المحادثات اللي ما ظهرش فيها الغلط. اللون من نسبة الغلط.
+const score = (row: Row, weakness: Weakness) => 100 - share(row, weakness);
+// الخطط اللي اتعملت قبل المهارات المضافة اتقيمت على القايمة الثابتة بس.
+const FIXED_SKILLS = ["answer", "needs", "qualify", "alternative", "objection", "next_step", "close"];
+const checked = (row: Row, skill: string) => (row.plan?.diagnosis?.checked || FIXED_SKILLS).includes(skill);
 
 /** خريطة الفريق: كل مندوب × كل مهارة، النسبة من محادثاته المقفولة. */
 function TeamMap({ rows, skills, onPick }: { rows: Row[]; skills: Record<string, string>; onPick?: (id: string) => void }) {
@@ -89,12 +95,13 @@ function TeamMap({ rows, skills, onPick }: { rows: Row[]; skills: Record<string,
   if (!diagnosed.length) return <div className="tp-empty"><Hourglass size={34} weight="duotone" /><b>الخريطة لسه ما اتعملتش</b><p>بتظهر أول ما الخطط تتجهز بالشكل الجديد.</p></div>;
   const totals = Object.keys(skills).map((skill) => {
     const found = diagnosed.flatMap((row) => row.plan!.diagnosis!.weaknesses.filter((item) => item.skill === skill).map((item) => ({ row, item })));
-    const cards = diagnosed.reduce((sum, row) => sum + row.cards, 0);
-    return { skill, reps: found.length, percent: Math.round((found.reduce((sum, entry) => sum + entry.item.count, 0) / Math.max(cards, 1)) * 100) };
-  }).sort((a, b) => b.percent - a.percent);
+    const cards = diagnosed.filter((row) => checked(row, skill)).reduce((sum, row) => sum + row.cards, 0);
+    return { skill, reps: found.length, percent: 100 - Math.round((found.reduce((sum, entry) => sum + entry.item.count, 0) / Math.max(cards, 1)) * 100) };
+  }).filter((total) => total.reps).sort((a, b) => a.percent - b.percent);
   return (
     <section className="tp-map">
-      {totals[0]?.percent ? <p className="tp-team">أكبر مشكلة في الفريق: <b>{skills[totals[0].skill]}</b>، عند {totals[0].reps} من {diagnosed.length}. دي تتعمل في تدريب جماعي.</p> : null}
+      <p className="tp-how">الرقم = مستواه في المهارة من محادثاته. <b>كل ما علي كان أحسن.</b></p>
+      {totals[0] ? <p className="tp-team">أضعف مهارة في الفريق: <b>{skills[totals[0].skill]}</b>، محتاجة شغل عند {totals[0].reps} من {diagnosed.length}. دي تتعمل في تدريب جماعي.</p> : null}
       <div className="tp-scroll">
         <table>
           <thead><tr><th>الاسم</th><th>محادثات</th><th>اشترى</th>{totals.map((total) => <th key={total.skill}>{skills[total.skill]}</th>)}</tr></thead>
@@ -105,7 +112,7 @@ function TeamMap({ rows, skills, onPick }: { rows: Row[]; skills: Record<string,
                 <td>{row.cards}</td><td>{row.plan!.diagnosis!.sold}</td>
                 {totals.map((total) => {
                   const item = row.plan!.diagnosis!.weaknesses.find((entry) => entry.skill === total.skill);
-                  return <td key={total.skill} data-level={item ? level(share(row, item)) : undefined}>{item ? `${share(row, item)}%` : "—"}</td>;
+                  return <td key={total.skill} data-level={item ? level(share(row, item)) : undefined}>{item ? `${score(row, item)}%` : checked(row, total.skill) ? "100%" : "—"}</td>;
                 })}
               </tr>
             ))}
@@ -113,8 +120,31 @@ function TeamMap({ rows, skills, onPick }: { rows: Row[]; skills: Record<string,
           <tfoot><tr><th>الفريق</th><td /><td />{totals.map((total) => <td key={total.skill}>{total.percent}%</td>)}</tr></tfoot>
         </table>
       </div>
-      <p className="tp-note">النسبة = المحادثات اللي ظهر فيها الضعف من إجمالي محادثاته المقفولة (بيع أو من غير بيع). التحليل من الشات والملاحظات بس، مش المكالمات.</p>
+      <p className="tp-note">المستوى = نسبة محادثاته المقفولة (بيع أو من غير بيع) اللي ما ظهرش فيها ضعف في المهارة. 100% معناها ما ظهرش ضعف، و«—» لسه ما اتقيمتش. التحليل من الشات والملاحظات بس، مش المكالمات.</p>
     </section>
+  );
+}
+
+// أقل من كده النسبة بتتغير بمحادثة واحدة فما يتبنيش عليها حكم.
+const ENOUGH_NEW = 5;
+const trend = (item: { before: number; now: number }) => (item.now <= item.before - 10 ? "better" : item.now >= item.before + 10 ? "worse" : "same");
+const TREND = { better: "اتحسن", worse: "نزل", same: "زي ما هو" };
+
+function ProgressView({ progress, skills }: { progress?: Progress; skills: Record<string, string> }) {
+  if (!progress) return <p className="tp-note">التحسن بيظهر مع خطة الأسبوع الجاي، من المحادثات اللي هتتقفل بعد الخطة دي.</p>;
+  return (
+    <div className="tp-progress">
+      <h4>التحسن من الخطة اللي فاتت ({progress.cards} محادثة جديدة)</h4>
+      {progress.cards < ENOUGH_NEW ? <p className="tp-note">المحادثات الجديدة قليلة، استنى قبل ما تحكم.</p> : null}
+      <table>
+        <thead><tr><th>المهارة</th><th>قبل</th><th>دلوقتي</th><th>النتيجة</th></tr></thead>
+        <tbody>{progress.rows.map((item) => (
+          <tr key={item.skill} data-trend={progress.cards < ENOUGH_NEW ? undefined : trend(item)}>
+            <th>{skills[item.skill]}</th><td>{100 - item.before}%</td><td>{100 - item.now}%</td><td>{progress.cards < ENOUGH_NEW ? "—" : TREND[trend(item)]}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
   );
 }
 
@@ -123,10 +153,11 @@ function Diagnosis({ row, skills }: { row: Row; skills: Record<string, string> }
   if (!diagnosis) return <div className="tp-empty"><Hourglass size={34} weight="duotone" /><b>{row.name}</b><p>التقييم بيظهر أول ما خطته تتجهز بالشكل الجديد.</p></div>;
   return (
     <section className="tp-plan" aria-label={`تقييم ${row.name}`}>
-      <div className="tp-diag-head"><h3>{row.name}</h3><p>{row.cards} محادثة مقفولة، اشترى منهم {diagnosis.sold}</p>{diagnosis.strength ? <p className="tp-strength"><CheckCircle size={17} weight="fill" />{diagnosis.strength}</p> : null}</div>
+      <div className="tp-diag-head"><p className="tp-how">النسبة = مستواه في المهارة. <b>الأعلى أحسن.</b></p><h3>{row.name}</h3><p>{row.cards} محادثة مقفولة، اشترى منهم {diagnosis.sold}</p>{diagnosis.strength ? <p className="tp-strength"><CheckCircle size={17} weight="fill" />{diagnosis.strength}</p> : null}</div>
+      <ProgressView progress={diagnosis.progress} skills={skills} />
       {diagnosis.weaknesses.map((item) => (
         <article className="tp-weak" key={item.skill} data-level={level(share(row, item))}>
-          <header><b>{skills[item.skill]}</b><span>{share(row, item)}% ({item.count} محادثة)</span></header>
+          <header><b>{skills[item.skill]}</b><span>{score(row, item)}% (ناقصة في {item.count} محادثة)</span></header>
           <p>{item.problem}</p>
           <p className="tp-coach"><b>اشتغل معاه:</b> {item.coach}</p>
           <details>
@@ -180,17 +211,18 @@ function WeakSheet({ row, week, skills }: { row: Row; week: string; skills: Reco
         <div><b>{diagnosis.weaknesses.length}</b><span>نقاط ضعف</span></div>
       </div>
       {diagnosis.strength ? <p className="tp-sheet-strength"><b>بيعمل كويس:</b> {diagnosis.strength}</p> : null}
+      {diagnosis.progress ? <ProgressView progress={diagnosis.progress} skills={skills} /> : null}
       <h2>الملخص</h2>
       <table className="tp-sheet-summary">
-        <thead><tr><th>نقطة الضعف</th><th>النسبة</th><th>المحادثات</th></tr></thead>
+        <thead><tr><th>المهارة</th><th>مستواه (الأعلى أحسن)</th><th>ناقصة في</th></tr></thead>
         <tbody>{diagnosis.weaknesses.map((item) => (
-          <tr key={item.skill}><th>{skills[item.skill]}</th><td><span><i style={{ width: `${Math.min(share(row, item), 100)}%` }} /></span><b>{share(row, item)}%</b></td><td>{item.count} من {row.cards}</td></tr>
+          <tr key={item.skill}><th>{skills[item.skill]}</th><td><span><i style={{ width: `${score(row, item)}%` }} /></span><b>{score(row, item)}%</b></td><td>{item.count} من {row.cards}</td></tr>
         ))}</tbody>
       </table>
       <h2>التفاصيل والأمثلة</h2>
       {diagnosis.weaknesses.map((item, index) => (
         <article key={item.skill} className="tp-sheet-weak">
-          <h3><span>{index + 1}</span>{skills[item.skill]}<em>{share(row, item)}%</em></h3>
+          <h3><span>{index + 1}</span>{skills[item.skill]}<em>{score(row, item)}%</em></h3>
           <p><b>المشكلة:</b> {item.problem}</p>
           <p><b>إزاي تشتغل عليها:</b> {item.coach}</p>
           {item.examples.length ? (
@@ -244,10 +276,13 @@ function RepCard({ row, skills, onOpen }: { row: Row; skills: Record<string, str
         <i className="tp-avatar">{initials(row.name)}</i>
         <span><b>{row.name}{row.isManager ? <em className="tp-role">مدير الفرع</em> : null}</b><small>{row.plan ? `${row.cards} محادثة${diagnosis ? ` · اشترى ${diagnosis.sold}` : ""}` : "لسه مفيش خطة"}</small></span>
       </span>
+      {diagnosis?.progress && diagnosis.progress.cards >= ENOUGH_NEW ? (
+        <span className="tp-card-progress">اتحسن في {diagnosis.progress.rows.filter((item) => trend(item) === "better").length} من {diagnosis.progress.rows.length}</span>
+      ) : null}
       {diagnosis ? diagnosis.weaknesses.slice(0, 3).map((item) => (
         <span className="tp-meter" key={item.skill} data-level={level(share(row, item))}>
-          <span><span>{skills[item.skill]}</span><b>{share(row, item)}%</b></span>
-          <i><i style={{ width: `${Math.min(share(row, item), 100)}%` }} /></i>
+          <span><span>{skills[item.skill]}</span><b>{score(row, item)}%</b></span>
+          <i><i style={{ width: `${score(row, item)}%` }} /></i>
         </span>
       )) : row.plan ? <span className="tp-card-points">{row.plan.points.map((point) => <span key={point.title}>{point.title}</span>)}</span> : null}
     </button>
@@ -265,7 +300,7 @@ function Board({ rows, skills, onOpen }: { rows: Row[]; skills: Record<string, s
         const top = [...counts].sort((a, b) => b[1] - a[1])[0];
         return (
           <section className="tp-column" key={branch} aria-label={branch}>
-            <header><h3>{branch}</h3><span>{reps.length}</span>{top ? <p>أكتر مشكلة: {skills[top[0]]}</p> : null}</header>
+            <header><h3>{branch}</h3><span>{reps.length}</span>{top ? <p>أضعف مهارة: {skills[top[0]]}</p> : null}</header>
             {reps.map((row) => <RepCard key={row.id} row={row} skills={skills} onOpen={() => onOpen(row.id)} />)}
           </section>
         );
