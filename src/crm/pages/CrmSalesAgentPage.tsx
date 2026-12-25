@@ -35,10 +35,11 @@ type LiveData = {
 type RepCalls = { inAnswered: number; outTotal: number; outAnswered: number; talkSeconds: number; needsCallback: number };
 type Person = { id: string; name: string; branch: string; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; registered: number; conversion: number; calls?: RepCalls | null; kpi: null | { rate: number; rating: string; from: string; to: string } };
 type Axis = { key: string; label: string; value: string; level: "good" | "watch" | "weak" | null };
-type Leader = { winners: Array<{ name: string; branch: string }>; value: string } | null;
+type Ranked = { name: string; branch: string; total: number; sales: number; parts: Array<{ key: string; label: string; points: number; detail: string }> };
+type Ranking = { top: Ranked[]; topBranch: { names: string[]; total: number } | null; branches: Array<{ branch: string; reps: Ranked[]; excluded: string[] }> };
 type RepsData = { showKpi: boolean; rows: Array<Person & { score: Axis[] }> };
 type ManagersData = {
-  leaders: Array<{ label: string; hint: string; branch: Leader; rep: Leader }>;
+  ranking: Ranking | null;
   showKpi: boolean;
   rows: Array<{ branchCode: string; branch: string; managers: string[]; reps: number; repNames: string[]; managerSales: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; evaluated: string[]; notEvaluated: string[]; stuck: Array<{ name: string; unanswered: number; overdue: number }>; score: Axis[]; improvement: null | { improved: number; measured: number }; managerScores: Array<{ name: string; score: Axis[] }> }>;
 };
@@ -359,17 +360,41 @@ function Score({ axes }: { axes: Axis[] }) {
   );
 }
 
-function Winner({ title, leader }: { title: string; leader: Leader }) {
+const branchName = (name: string) => `فرع ${name.replace(/^فرع /, "")}`;
+
+function RankingPanel({ ranking }: { ranking: Ranking }) {
   return (
-    <div>
-      <span>{title}</span>
-      {leader ? (
-        <>
-          {leader.winners.map((winner) => <b key={winner.name}>{winner.name}{winner.branch ? <em>فرع {winner.branch.replace(/^فرع /, "")}</em> : null}</b>)}
-          <small>{leader.value}</small>
-        </>
-      ) : <b>—</b>}
-    </div>
+    <Panel title="مندوب الفرع" sub="الدرجة من 100: النتيجة 40 (نصها المبيعات ونصها التحويل)، والمتابعة والإقفال والمهارة 20 لكل واحد. المتأخر محسوب من دلوقتي من كل العملاء المفتوحين واللي اتقفلوا. مدير الفرع برة الترتيب.">
+      {ranking.top.length ? (
+        <p className="sa-champion">
+          <span>الأول على كل الفروع</span>
+          <b>{ranking.top.map((rep) => `${rep.name} (${branchName(rep.branch)})`).join("، ")}</b>
+          <strong>{ranking.top[0]!.total}</strong>
+          {ranking.topBranch ? <small>أعلى فرع: {ranking.topBranch.names.join("، ")} ({ranking.topBranch.total})</small> : null}
+        </p>
+      ) : null}
+      <ul className="sa-rank">
+        {ranking.branches.map((group) => {
+          const first = group.reps[0];
+          const winners = group.reps.filter((rep) => rep.total === first?.total && rep.sales === first?.sales);
+          return (
+            <li key={group.branch}>
+              <h4>{branchName(group.branch)}</h4>
+              {first ? winners.map((winner) => (
+                <div key={winner.name} className="sa-rank-first">
+                  <header><b>{winner.name}</b><strong>{winner.total}<small> / 100</small></strong></header>
+                  <dl>{winner.parts.map((item) => <div key={item.key}><dt>{item.label}<small>{item.detail}</small></dt><dd>{item.points}</dd></div>)}</dl>
+                </div>
+              )) : <p>مفيش مندوب عنده بيانات كفاية</p>}
+              {group.reps.length > winners.length ? (
+                <ol start={winners.length + 1}>{group.reps.slice(winners.length).map((rep) => <li key={rep.name}><span>{rep.name}</span><b>{rep.total}</b></li>)}</ol>
+              ) : null}
+              {group.excluded.length ? <p>برة الترتيب (أقل من 10 عملاء): {group.excluded.join("، ")}</p> : null}
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
   );
 }
 
@@ -418,17 +443,7 @@ function ManagersTab({ data }: { data: ManagersData }) {
   if (!data.rows.length) return <Empty text="مفيش فروع في نطاقك" />;
   return (
     <>
-    <Panel title="الأوائل" sub="أعلى فرع وأعلى مندوب في كل مقياس. المتأخر محسوب من دلوقتي، والمهارة من آخر خطة تدريب.">
-      <ul className="sa-leaders">
-        {data.leaders.map((row) => (
-          <li key={row.label}>
-            <h4>{row.label}<small>{row.hint}</small></h4>
-            <Winner title="أعلى مندوب" leader={row.rep} />
-            <Winner title="أعلى فرع" leader={row.branch} />
-          </li>
-        ))}
-      </ul>
-    </Panel>
+    {data.ranking ? <RankingPanel ranking={data.ranking} /> : null}
     <div className="sa-people sa-branches">
       {data.rows.map((row) => (
         <article key={row.branchCode}>

@@ -1,6 +1,6 @@
 /**
  * تقييم المناديب والفروع في تبويبي «المناديب» و«المديرين»: أربع محاور مقارنة بمتوسط اللي ظاهرين،
- * و«الأوائل» (أعلى فرع وأعلى مندوب في كل مقياس). قراءة فقط.
+ * و«مندوب الفرع» (أعلى درجة إجمالية من المحاور الأربعة، للحافز). قراءة فقط.
  */
 import { loadManagers, loadPeople, loadReps } from "./_sales-agent-data.js";
 import { canSeeTraining, trainingSkillScores, type SkillScore } from "./_sales-agent-training.js";
@@ -8,17 +8,21 @@ import { canSeeTraining, trainingSkillScores, type SkillScore } from "./_sales-a
 export type Level = "good" | "watch" | "weak";
 export type Axis = { key: "result" | "follow" | "closing" | "skill"; label: string; value: string; level: Level | null };
 export type Numbers = { sales: number; registered: number; buyers: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; talkSeconds: number | null; skill: number | null };
-export type Leader = { winners: Array<{ name: string; branch: string }>; value: string };
-export type LeaderRow = { label: string; hint: string; branch: Leader | null; rep: Leader | null };
+export type Part = { key: Axis["key"]; label: string; points: number; detail: string };
+export type Ranked = { name: string; branch: string; total: number; sales: number; parts: Part[] };
+export type Ranking = { top: Ranked[]; topBranch: { names: string[]; total: number } | null; branches: Array<{ branch: string; reps: Ranked[]; excluded: string[] }> };
 
 // أقل من كده النسبة بتتقلب بعميل واحد، فما يتبنيش عليها حكم ولا ترتيب.
 const MIN_REGISTERED = 10;
-const MIN_OPEN = 5;
+const MIN_HANDLED = 10;
 const MIN_CLOSURES = 10;
 
 const percent = (part: number, total: number) => Math.min(100, Math.round((part / total) * 1000) / 10);
 const conversion = (n: Numbers) => (n.registered >= MIN_REGISTERED ? percent(n.buyers, n.registered) : null);
-const late = (n: Numbers) => (n.open >= MIN_OPEN ? percent(n.unanswered + n.overdue, n.open) : null);
+// المتأخر من كل العملاء اللي اشتغل عليهم (المفتوحين + اللي قفلهم)، مش من المفتوحين بس:
+// اللي بيقفل أول بأول ما يتظلمش، والاستعجال في الإقفال بيتحاسب في محوره.
+const handled = (n: Numbers) => n.open + n.closures;
+const late = (n: Numbers) => (handled(n) >= MIN_HANDLED ? percent(n.unanswered + n.overdue, handled(n)) : null);
 const quick = (n: Numbers) => (n.closures >= MIN_CLOSURES ? percent(n.quickClosures, n.closures) : null);
 const mean = (values: Array<number | null>) => {
   const known = values.filter((value): value is number => value !== null);
@@ -45,7 +49,7 @@ export function scorecard(n: Numbers, team: Numbers, withSkill: boolean): Axis[]
   const average = (part: number, total: number) => (total ? percent(part, total) : null);
   return [
     axis("result", "النتيجة", conversion(n), average(team.buyers, team.registered), higher, (v) => `تحويل ${v}%`),
-    axis("follow", "المتابعة", late(n), average(team.unanswered + team.overdue, team.open), lower, (v) => `متأخر ${v}%`),
+    axis("follow", "المتابعة", late(n), average(team.unanswered + team.overdue, handled(team)), lower, (v) => `متأخر ${v}%`),
     axis("closing", "الإقفال", quick(n), average(team.quickClosures, team.closures), lower, (v) => `${v}% في أول يومين`),
     ...(withSkill ? [axis("skill", "المهارة", n.skill, team.skill, (v, a) => (v >= a ? "good" : v >= a - 5 ? "watch" : "weak"), (v) => `${v}%`)] : []),
   ];
@@ -54,26 +58,43 @@ export function scorecard(n: Numbers, team: Numbers, withSkill: boolean): Axis[]
 // branch = فرع المندوب، وفاضي لصف الفرع نفسه.
 type Named = { name: string; branch: string; numbers: Numbers };
 
-export function leaders(branches: Named[], reps: Named[], withSkill: boolean): LeaderRow[] {
-  const pick = (list: Named[], value: (n: Numbers) => number | null, lowest: boolean, text: (v: number) => string): Leader | null => {
-    const known = list.flatMap((item) => { const v = value(item.numbers); return v === null ? [] : [{ name: item.name, branch: item.branch, v }]; });
-    if (!known.length) return null;
-    const best = (lowest ? Math.min : Math.max)(...known.map((item) => item.v));
-    // صفر في مقياس «الأكتر أحسن» مش إنجاز.
-    if (!lowest && best <= 0) return null;
-    return { winners: known.filter((item) => item.v === best).map(({ name, branch }) => ({ name, branch })), value: text(best) };
+/** النتيجة من 40 لأنها أرقام مؤكدة، والباقي 20 لكل محور. النتيجة نصها عدد المبيعات ونصها نسبة التحويل، الاتنين بالنسبة لأعلى واحد. */
+function score(list: Named[], team: Numbers): Ranked[] {
+  // من غير عملاء كفاية نسبة التحويل مالهاش معنى، فما يدخلش الترتيب.
+  const eligible = list.filter((item) => conversion(item.numbers) !== null);
+  const maxSales = Math.max(0, ...eligible.map((item) => item.numbers.sales));
+  const maxConversion = Math.max(0, ...eligible.map((item) => conversion(item.numbers)!));
+  const share = (value: number, max: number) => (max > 0 ? value / max : 0);
+  const teamLate = handled(team) ? percent(team.unanswered + team.overdue, handled(team)) : 0;
+  const teamQuick = team.closures ? percent(team.quickClosures, team.closures) : 0;
+  // محور مالوش بيانات كفاية ياخد متوسط الفريق: لا يكسّب ولا يخسّر.
+  const part = (key: Axis["key"], label: string, value: number | null, average: number, good: (v: number) => number, text: (v: number) => string): Part =>
+    ({ key, label, points: Math.round(good(value ?? average) * 2) / 10, detail: value === null ? "بيانات قليلة، اتحسب بالمتوسط" : text(value) });
+  return eligible.map(({ name, branch, numbers: n }) => {
+    const rate = conversion(n)!;
+    const parts: Part[] = [
+      { key: "result", label: "النتيجة", points: Math.round((share(n.sales, maxSales) + share(rate, maxConversion)) * 200) / 10, detail: `${n.sales} مبيعة، تحويل ${rate}%` },
+      part("follow", "المتابعة", late(n), teamLate, (v) => 100 - v, (v) => `متأخر ${v}%`),
+      part("closing", "الإقفال", quick(n), teamQuick, (v) => 100 - v, (v) => `${v}% في أول يومين`),
+      part("skill", "المهارة", n.skill, team.skill ?? 0, (v) => v, (v) => `${v}%`),
+    ];
+    return { name, branch, sales: n.sales, total: Math.round(parts.reduce((sum, item) => sum + item.points, 0) * 10) / 10, parts };
+  }).sort((a, b) => b.total - a.total || b.sales - a.sales || a.name.localeCompare(b.name, "ar"));
+}
+
+export function ranking(branches: Named[], reps: Named[], team: Numbers): Ranking {
+  const all = score(reps, team);
+  const rankedBranches = score(branches, team);
+  const names = [...new Set(reps.map((rep) => rep.branch))];
+  return {
+    top: all.filter((rep) => rep.total === all[0]!.total && rep.sales === all[0]!.sales),
+    topBranch: rankedBranches.length ? { names: rankedBranches.filter((b) => b.total === rankedBranches[0]!.total).map((b) => b.name), total: rankedBranches[0]!.total } : null,
+    branches: names.map((branch) => ({
+      branch,
+      reps: all.filter((rep) => rep.branch === branch),
+      excluded: reps.filter((rep) => rep.branch === branch && conversion(rep.numbers) === null).map((rep) => rep.name),
+    })),
   };
-  const row = (label: string, hint: string, value: (n: Numbers) => number | null, lowest: boolean, text: (v: number) => string): LeaderRow =>
-    ({ label, hint, branch: pick(branches, value, lowest, text), rep: pick(reps, value, lowest, text) });
-  // المحاور الأربعة الأول بنفس أسامي التقييم، وبعدها المبيعات والمكالمات.
-  return [
-    row("النتيجة", "أعلى نسبة تحويل", conversion, false, (v) => `تحويل ${v}%`),
-    row("المتابعة", "أقل تأخير", late, true, (v) => `متأخر ${v}%`),
-    row("الإقفال", "أقل إقفال مستعجل", quick, true, (v) => `${v}% في أول يومين`),
-    ...(withSkill ? [row("المهارة", "أعلى مستوى", (n) => n.skill, false, (v) => `${v}%`)] : []),
-    row("المبيعات", "أكتر عدد", (n) => n.sales, false, (v) => `${v} مبيعة`),
-    row("المكالمات", "أكتر دقايق كلام", (n) => (n.talkSeconds === null ? null : Math.round(n.talkSeconds / 60)), false, (v) => `${v} دقيقة`),
-  ];
 }
 
 type Person = Awaited<ReturnType<typeof loadPeople>>["rows"][number];
@@ -115,5 +136,6 @@ export async function loadManagersScored(user: any, admin: boolean, from: string
     };
   });
   const reps = people.rows.filter((person) => !person.isManager).map((person) => ({ name: person.name, branch: person.branch, numbers: numbers(person) }));
-  return { ...data, rows, leaders: leaders(branches, reps, withSkill) };
+  // المهارة ربع الدرجة، فاللي مش مسموح له يشوفها ما يشوفش ترتيب ناقص.
+  return { ...data, rows, ranking: withSkill ? ranking(branches, reps, team) : null };
 }
