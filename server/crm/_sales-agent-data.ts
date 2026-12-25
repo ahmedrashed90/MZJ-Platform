@@ -333,13 +333,15 @@ export async function loadPeople(user: any, from: string, to: string) {
   return { from, to, showKpi, rows, evaluatedIds: [...new Set(kpiData.rows.map((row: any) => String(row.user_id)))] };
 }
 
-export async function loadReps(user: any, from: string, to: string) {
-  const data = await loadPeople(user, from, to);
+type People = Awaited<ReturnType<typeof loadPeople>>;
+
+export async function loadReps(user: any, from: string, to: string, people?: People) {
+  const data = people || await loadPeople(user, from, to);
   return { from: data.from, to: data.to, showKpi: data.showKpi, rows: data.rows.filter((row) => !row.isManager) };
 }
 
-export async function loadManagers(user: any, from: string, to: string) {
-  const reps = await loadPeople(user, from, to);
+export async function loadManagers(user: any, from: string, to: string, people?: People) {
+  const reps = people || await loadPeople(user, from, to);
   const branchCodes = [...new Set(reps.rows.map((row) => row.branchCode).filter(Boolean))];
   const managers = branchCodes.length ? await readOnly((sql) => sql<{ id: string; full_name: string; branch_code: string }[]>`
     select distinct u.id::text,u.full_name,b.code as branch_code

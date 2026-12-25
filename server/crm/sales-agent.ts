@@ -3,7 +3,8 @@ import { audit, clean, parseBody, requireCrmUser, userScope } from "../_crm-util
 import { hasPermission } from "../_access-control.js";
 import { isSystemAdministrator } from "../_notifications.js";
 import { getSql } from "../_db.js";
-import { loadLive, loadManagers, loadReps, loadSales, periodFrom } from "./_sales-agent-data.js";
+import { loadLive, loadSales, periodFrom } from "./_sales-agent-data.js";
+import { loadManagersScored, loadRepsScored } from "./_sales-agent-scorecard.js";
 import { closureVerdicts, loadClosuresReport, notifyClosureFindings, refineWithAi, reviewPendingClosures } from "./_sales-agent-closures.js";
 import { readKpiEvaluationData } from "./kpi.js";
 import { describeSchedule, loadWorkCalendars } from "./_sales-agent-hours.js";
@@ -96,8 +97,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
     if (!permission) return response.status(400).json({ ok: false, error: "تبويب غير صحيح" });
     if (!hasPermission(user, permission)) return response.status(403).json({ ok: false, error: "لا توجد صلاحية لهذا التبويب" });
     const { from, to } = periodFrom(request.query);
-    const data = tab === "reps" ? await loadReps(user, from, to)
-      : tab === "managers" ? await loadManagers(user, from, to)
+    const data = tab === "reps" ? await loadRepsScored(user, admin, from, to)
+      : tab === "managers" ? await loadManagersScored(user, admin, from, to)
       : tab === "sales" ? await loadSales(user, from, to)
       : tab === "closures" ? await loadClosuresReport(user, from, to)
       : tab === "weekly" ? await loadWeekly(user, Math.min(26, Math.max(0, Math.trunc(Number(request.query.week ?? 1)) || 0)))

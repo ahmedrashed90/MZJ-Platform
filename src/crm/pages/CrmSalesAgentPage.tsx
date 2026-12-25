@@ -34,10 +34,13 @@ type LiveData = {
 };
 type RepCalls = { inAnswered: number; outTotal: number; outAnswered: number; talkSeconds: number; needsCallback: number };
 type Person = { id: string; name: string; branch: string; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; registered: number; conversion: number; calls?: RepCalls | null; kpi: null | { rate: number; rating: string; from: string; to: string } };
-type RepsData = { showKpi: boolean; rows: Person[] };
+type Axis = { key: string; label: string; value: string; level: "good" | "watch" | "weak" | null };
+type Leader = { names: string[]; value: string } | null;
+type RepsData = { showKpi: boolean; rows: Array<Person & { score: Axis[] }> };
 type ManagersData = {
+  leaders: Array<{ label: string; branch: Leader; rep: Leader }>;
   showKpi: boolean;
-  rows: Array<{ branchCode: string; branch: string; managers: string[]; reps: number; repNames: string[]; managerSales: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; evaluated: string[]; notEvaluated: string[]; stuck: Array<{ name: string; unanswered: number; overdue: number }> }>;
+  rows: Array<{ branchCode: string; branch: string; managers: string[]; reps: number; repNames: string[]; managerSales: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; evaluated: string[]; notEvaluated: string[]; stuck: Array<{ name: string; unanswered: number; overdue: number }>; score: Axis[]; improvement: null | { improved: number; measured: number }; managerScores: Array<{ name: string; score: Axis[] }> }>;
 };
 type Breakdown = Array<{ name: string; customers: number; buyers: number; sold: number; notQualified: number; conversion: number }>;
 type SalesData = {
@@ -342,6 +345,25 @@ function ClosuresTab({ data, admin, running, onRun, onDecide }: { data: Closures
   );
 }
 
+const LEVEL_LABELS = { good: "كويس", watch: "محتاج متابعة", weak: "ضعيف" };
+
+function Score({ axes }: { axes: Axis[] }) {
+  return (
+    <ul className="sa-score">
+      {axes.map((axis) => (
+        <li key={axis.key} data-level={axis.level || undefined}>
+          <span>{axis.label}</span><b>{axis.level ? LEVEL_LABELS[axis.level] : "بيانات قليلة"}</b><small>{axis.value}</small>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function LeaderCell({ leader }: { leader: Leader }) {
+  if (!leader) return <td>—</td>;
+  return <td><b>{leader.names.join("، ")}</b><small>{leader.value}</small></td>;
+}
+
 function RepsTab({ data }: { data: RepsData }) {
   if (!data.rows.length) return <Empty text="مفيش مناديب في نطاقك" />;
   const best = Math.max(1, ...data.rows.map((row) => row.sales));
@@ -360,6 +382,7 @@ function RepsTab({ data }: { data: RepsData }) {
             <div><strong>{row.conversion}%</strong><span>تحويل</span></div>
           </div>
           <i className="sa-track"><u style={{ width: `${(row.sales / best) * 100}%` }} /></i>
+          <Score axes={row.score} />
           <dl>
             <div><dt>مفتوحين دلوقتي</dt><dd>{row.open}</dd></div>
             <div data-tone={row.unanswered ? "danger" : undefined}><dt>مستنيين رده</dt><dd>{row.unanswered}</dd></div>
@@ -385,6 +408,15 @@ function RepsTab({ data }: { data: RepsData }) {
 function ManagersTab({ data }: { data: ManagersData }) {
   if (!data.rows.length) return <Empty text="مفيش فروع في نطاقك" />;
   return (
+    <>
+    <Panel title="الأوائل" sub="أعلى فرع وأعلى مندوب في كل مقياس. المتأخر محسوب من دلوقتي، والمهارة من آخر خطة تدريب.">
+      <div className="sa-leaders">
+        <table>
+          <thead><tr><th>المقياس</th><th>أعلى فرع</th><th>أعلى مندوب</th></tr></thead>
+          <tbody>{data.leaders.map((row) => <tr key={row.label}><th>{row.label}</th><LeaderCell leader={row.branch} /><LeaderCell leader={row.rep} /></tr>)}</tbody>
+        </table>
+      </div>
+    </Panel>
     <div className="sa-people sa-branches">
       {data.rows.map((row) => (
         <article key={row.branchCode}>
@@ -406,6 +438,12 @@ function ManagersTab({ data }: { data: ManagersData }) {
             <div><dt>منهم في أول يومين</dt><dd>{row.quickClosures}</dd></div>
             <div><dt>منهم بدون رسالة ولا مكالمة</dt><dd>{row.silentClosures}</dd></div>
           </dl>
+          <div className="sa-manage">
+            <h4>تقييم المدير على فرعه</h4>
+            <Score axes={row.score} />
+            {row.improvement ? <p>{row.improvement.measured ? `تحسن الفريق: ${row.improvement.improved} من ${row.improvement.measured} اتحسنوا عن الخطة اللي فاتت` : "تحسن الفريق: لسه بيتقاس، بيظهر مع خطة الأسبوع الجاي"}</p> : null}
+            {row.managerScores.map((boss) => <div key={boss.name}><h4>شغله كبياع: {boss.name}</h4><Score axes={boss.score} /></div>)}
+          </div>
           <div className="sa-team">
             <h4>المناديب</h4>
             {row.repNames.length ? <ul>{row.repNames.map((name) => {
@@ -413,7 +451,6 @@ function ManagersTab({ data }: { data: ManagersData }) {
               return (
                 <li key={name}>
                   <span>{name}</span>
-                  {data.showKpi ? <em data-ok={row.evaluated.includes(name)}>{row.evaluated.includes(name) ? "اتقيّم" : "ما اتقيّمش"}</em> : null}
                   {stuck ? <small>{[stuck.unanswered ? `${stuck.unanswered} مستني رد` : "", stuck.overdue ? `${stuck.overdue} متابعة متأخرة` : ""].filter(Boolean).join(" · ")}</small> : null}
                 </li>
               );
@@ -422,6 +459,7 @@ function ManagersTab({ data }: { data: ManagersData }) {
         </article>
       ))}
     </div>
+    </>
   );
 }
 

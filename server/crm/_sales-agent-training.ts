@@ -11,7 +11,7 @@ import { weekRange } from "./_sales-agent-weekly.js";
 
 export const TRAINING_MIN_CARDS = 5;
 // شكل الخطة. لما يتغير، خطط الأسبوع اللي بالشكل القديم بتتعمل تاني.
-const TRAINING_FORMAT = 4;
+const TRAINING_FORMAT = 5;
 const TRAINING_MAX_CARDS = 60;
 
 export type TrainingPoint = { title: string; evidence: string; steps: string[]; phrases: string[]; examples: Array<{ wants: string; did: string; better: string }> };
@@ -107,11 +107,19 @@ async function pendingReps(now: Date) {
 const SYSTEM = `أنت مدرب مبيعات في معرض سيارات MZJ بالسعودية. هتقرأ بطاقات عملاء مندوب واحد (العميل عايز إيه، وقفه إيه، المندوب رد إزاي، وإيه اللي كان ممكن يتقال) وتطلع خطة الأسبوع.
 المندوب نفسه هو اللي هيقرا الخطة على موبايله: كلمه مباشرة بصيغة المخاطب، بمصري بسيط، جمل قصيرة، من غير مصطلحات ولا شرح طويل.
 كل الكلام في كل الحقول بالمصري العادي، حتى الجمل اللي للعميل: من غير أي كلمة سعودية أو خليجية. ومن غير كلام تقيل زي «فرز أهلية»، قول «اتأكد إن التمويل ينفعله».
+جودة الكتابة أهم من الكمية، والمندوب هيقرا الورقة مطبوعة:
+- كلّم المندوب بصيغة المذكر بس: «بترد، اسأل، اعرض». ممنوع أي صيغة مؤنث زي «ردي» أو «بترديش».
+- النفي في كل الحقول (الخطة والتشخيص) بـ«مش» منفصلة قبل الفعل: «مش بترد، مش بتعرض، مش بتاخد، مش بتتأكد». ممنوع تماماً «مبتعرضش، مبتاخدش، مبتتأكدش، ما بتردش، ماتسيبش»، وفي النهي قول «بلاش تسيب».
+- كل جملة كاملة ومفهومة لوحدها: مين عمل إيه والمطلوب إيه. ممنوع الجمل المقطوعة والضمير اللي مش معروف راجع على إيه.
+- ما تقولش «بطاقة» للمندوب، قول «محادثة» أو «عميل».
+- الخطوة لازم تقول يعمل إيه بالظبط في الموقف ده، مش نصيحة عامة زي «اقرا السؤال كويس».
+- لو العميل بيكلمه على واتساب فهو معاه رقمه: ما تقولوش يطلب الرقم.
+- قبل ما ترجع الرد راجع الإملاء وصيغة المخاطب في كل جملة.
 summary: أهم حاجة يعملها الأسبوع ده، جملة واحدة أقل من 15 كلمة.
 points: لحد 3 أخطاء متكررة، الأهم أولاً، والخطأ لازم يتكرر في أكتر من بطاقة. لكل واحد:
-title: الغلط في أقل من 8 كلمات.
-evidence: جملة واحدة قصيرة تقول حصل كام مرة وإمتى. ما تكتبش أرقام البطاقات.
-steps: من 2 لـ3 خطوات يعملها، كل خطوة أقل من 10 كلمات وتبدأ بفعل أمر.
+title: المطلوب منه يحسنه في أقل من 8 كلمات، بجملة واضحة زي «رد على سؤال العميل قبل أي حاجة».
+evidence: جملة واحدة كاملة تقول حصل إيه، وفي كام محادثة، وأثره على العميل. ما تكتبش أرقام البطاقات.
+steps: من 2 لـ3 خطوات يعملها بالترتيب، كل خطوة أقل من 14 كلمة وتبدأ بفعل أمر.
 phrases: جملتين قصيرين بالمصري يقولهم للعميل.
 examples: مثال واحد من البطاقات (wants: العميل كان عايز إيه، did: إنت عملت إيه، better: قول إيه بالمصري)، كل واحد سطر قصير.
 followup: لو فيه نقط من الخطة اللي فاتت، قوله في جملة أو اتنين على البطاقات المعلمة [جديد] اتحسن في إيه ولسه إيه. لو مفيش خطة سابقة أو مفيش بطاقات جديدة سيبها فاضية.
@@ -217,7 +225,7 @@ async function buildPlan(rep: { id: string }, key: string, now: Date) {
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
         model, max_tokens: 14_000, system: SYSTEM, messages: [{ role: "user", content: `${before}\nالمهارات المضافة: ${known.join("، ") || "مفيش"}\n\nالبطاقات (الأحدث أولاً):\n${lines.join("\n")}` }],
-        ...(strict ? { output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } } } : {}),
+        ...(strict ? { output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } } } : {}),
       }),
     });
     let response = await request(true);
@@ -268,6 +276,28 @@ export async function runAutoTraining(now = new Date()) {
     console.warn("Sales agent auto training failed", error instanceof Error ? error.message : error);
     return { trainingMade: 0, trainingFailed: true };
   }
+}
+
+export type SkillScore = { score: number; improved: boolean | null };
+
+/** متوسط مستوى المهارات من آخر خطة لكل واحد، وهل اتحسن عن الخطة اللي قبلها (null = لسه ما اتقاسش). */
+export function skillScore(plan: TrainingPlan, cards: number): SkillScore | null {
+  const diagnosis = plan.diagnosis;
+  if (!diagnosis || !cards) return null;
+  const checked = diagnosis.checked || Object.keys(TRAINING_SKILLS);
+  const levels = checked.map((skill) => 100 - Math.round(((diagnosis.weaknesses.find((item) => item.skill === skill)?.count || 0) / cards) * 100));
+  const total = (pick: (row: TrainingProgress["rows"][number]) => number) => (diagnosis.progress?.rows || []).reduce((sum, row) => sum + pick(row), 0);
+  const measured = diagnosis.progress && diagnosis.progress.cards >= TRAINING_MIN_CARDS && diagnosis.progress.rows.length;
+  return { score: Math.round(levels.reduce((sum, value) => sum + value, 0) / levels.length), improved: measured ? total((row) => row.now) < total((row) => row.before) : null };
+}
+
+export async function trainingSkillScores(ids: string[]) {
+  await ensureTraining();
+  const plans = ids.length ? await getSql()<{ user_id: string; card_count: number; plan: TrainingPlan }[]>`
+    select distinct on (user_id) user_id::text, card_count, plan from crm.sales_agent_training
+    where user_id=any(${ids}::uuid[]) order by user_id, week_from desc
+  ` : [];
+  return new Map<string, SkillScore>(plans.flatMap((row) => { const score = skillScore(row.plan, row.card_count); return score ? [[row.user_id, score] as const] : []; }));
 }
 
 export async function loadTraining(user: any, admin: boolean, now = new Date()) {
