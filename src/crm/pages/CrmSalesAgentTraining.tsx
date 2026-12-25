@@ -346,10 +346,12 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
     setDetail(plan && !plan.diagnosis ? "plan" : "weak");
   };
 
-  const week = `من ${day(data.weekFrom)} إلى ${day(data.weekFrom, 6)}`;
+  // كل خطة بتاريخ أسبوعها هي: الخطة القديمة ما تاخدش تاريخ الأسبوع الحالي.
+  const weekOf = (row: Row) => { const from = row.weekFrom || data.weekFrom; return `من ${day(from)} إلى ${day(from, 6)}`; };
+  const oldWeek = (row: Row) => (row.weekFrom && row.weekFrom !== data.weekFrom ? <p className="tp-old-week">خطة سابقة: {weekOf(row)}</p> : null);
   const sheets = (rows: Row[], what: PrintWhat) => rows.filter((row) => printable(row, what)).flatMap((row) => [
-    what !== "plan" && row.plan!.diagnosis ? <WeakSheet key={`${row.id}-weak`} row={row} week={week} skills={skills} /> : null,
-    what !== "weak" ? <PlanSheet key={`${row.id}-plan`} row={row} week={week} /> : null,
+    what !== "plan" && row.plan!.diagnosis ? <WeakSheet key={`${row.id}-weak`} row={row} week={weekOf(row)} skills={skills} /> : null,
+    what !== "weak" ? <PlanSheet key={`${row.id}-plan`} row={row} week={weekOf(row)} /> : null,
   ]);
 
   async function build() {
@@ -401,7 +403,7 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
           {printing.who === "map" ? <TeamMap rows={data.rows} skills={skills} /> : sheets(printing.who === "one" && current ? [current] : withPlan, printing.what)}
         </div>, document.body) : null}
       {!data.rows.length ? <p className="sa-quiet">مفيش مناديب في نطاقك</p>
-        : !team ? (current?.plan ? <div className="tp-single"><PlanView row={current} plan={current.plan} /></div> : <NoPlan row={current!} minCards={data.minCards} />)
+        : !team ? (current?.plan ? <div className="tp-single">{oldWeek(current)}<PlanView row={current} plan={current.plan} /></div> : <NoPlan row={current!} minCards={data.minCards} />)
         : view === "map" ? <TeamMap rows={data.rows} skills={skills} onPick={(id) => { open(id); }} />
         : <Board rows={data.rows} skills={skills} onOpen={(id) => { open(id); }} />}
       {team && current ? createPortal(
@@ -418,8 +420,8 @@ export function TrainingTab({ data, onReload }: { data: TrainingData; onReload: 
               </div>
             </div>
             {!current.plan ? <NoPlan row={current} minCards={data.minCards} />
-              : detail === "weak" ? <Diagnosis key={current.id} row={current} skills={skills} />
-              : <PlanView key={current.id} row={current} plan={current.plan} />}
+              : detail === "weak" ? <>{oldWeek(current)}<Diagnosis key={current.id} row={current} skills={skills} /></>
+              : <>{oldWeek(current)}<PlanView key={current.id} row={current} plan={current.plan} /></>}
           </div>
         </div>, document.body) : null}
     </div>

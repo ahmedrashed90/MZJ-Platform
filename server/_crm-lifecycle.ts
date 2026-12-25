@@ -522,7 +522,8 @@ export async function classifyConversationService(input: {
         const recoverable = await isRecoverableMarketingFormLead(tx, input.recoverMarketingFormLeadId, input.eventKey || "", sourceCode, true);
         if (!recoverable) throw new Error("سجل العميل تغيّر ولا يجوز إعادة تصنيفه تلقائيًا");
       }
-      if (!existing && input.marketingFormImportRouting) await closeDeletedLeadRequests(tx, conversation.contact_id);
+      // فورم المنصة والشيتات (تيك توك/سناب وحاسبة التقسيط): طلب ليد محذوف ما يمنعش إنشاء طلب جديد.
+      if (!existing && (input.marketingFormImportRouting || input.classificationMethod === "lead_import")) await closeDeletedLeadRequests(tx, conversation.contact_id);
       const { assignment, callCenter, branchCode } = preselected || await selectRouting(tx);
       const lead = await ensureLeadForContact(tx, {
         contactId: conversation.contact_id, displayName: conversation.display_name || conversation.customer_name || "عميل",

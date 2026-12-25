@@ -244,7 +244,7 @@ export async function loadLive(scope: ScopeFilter, now = new Date()) {
 
 type Person = {
   id: string; name: string; branch: string; branchCode: string; isManager: boolean;
-  open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number;
+  open: number; unanswered: number; overdue: number; late: number; closures: number; quickClosures: number; silentClosures: number;
   sales: number; registered: number; buyers: number; conversion: number;
   kpi: null | { rate: number; rating: string; from: string; to: string };
   calls: RepCalls | null;
@@ -287,7 +287,7 @@ export async function loadPeople(user: any, from: string, to: string) {
     if (excluded.has(String(agent.id))) continue;
     people.set(String(agent.id), {
       id: String(agent.id), name: agent.full_name, branch: agent.branch_name || agent.branch_code || "—", branchCode: agent.branch_code || "", isManager: managerIds.has(String(agent.id)),
-      open: 0, unanswered: 0, overdue: 0, closures: 0, quickClosures: 0, silentClosures: 0,
+      open: 0, unanswered: 0, overdue: 0, late: 0, closures: 0, quickClosures: 0, silentClosures: 0,
       sales: 0, registered: 0, buyers: 0, conversion: 0, kpi: null, calls: null,
     });
   }
@@ -296,8 +296,11 @@ export async function loadPeople(user: any, from: string, to: string) {
     const person = row.assigned_to ? people.get(row.assigned_to) : null;
     if (!person) continue;
     person.open += 1;
-    if (waitingMinutes(row, now, calendars) > 0) person.unanswered += 1;
-    if (isOverdue(row, now)) person.overdue += 1;
+    const waiting = waitingMinutes(row, now, calendars) > 0, overdue = isOverdue(row, now);
+    if (waiting) person.unanswered += 1;
+    if (overdue) person.overdue += 1;
+    // التقييم بيعدّ العميل مرة واحدة حتى لو منتظر رد ومتابعته متأخرة معًا؛ التنبيهين فوق منفصلين.
+    if (waiting || overdue) person.late += 1;
   }
   // calls تفضل null للي مالوش تحويلة: «مش مربوط» مش «صفر مكالمات».
   const [repCalls, closureCalls] = await Promise.all([repCallStats(from, to), leadCallCounts(closures.map((row) => row.lead_id))]);

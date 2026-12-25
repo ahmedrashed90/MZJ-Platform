@@ -7,7 +7,7 @@ import { canSeeTraining, trainingSkillScores, type SkillScore } from "./_sales-a
 
 export type Level = "good" | "watch" | "weak";
 export type Axis = { key: "result" | "follow" | "closing" | "skill"; label: string; value: string; level: Level | null };
-export type Numbers = { sales: number; registered: number; buyers: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; talkSeconds: number | null; skill: number | null };
+export type Numbers = { sales: number; registered: number; buyers: number; open: number; unanswered: number; overdue: number; late: number; closures: number; quickClosures: number; talkSeconds: number | null; skill: number | null };
 export type Part = { key: Axis["key"]; label: string; points: number; detail: string };
 export type Ranked = { name: string; branch: string; total: number; sales: number; parts: Part[] };
 export type Ranking = { top: Ranked[]; branchScores: Ranked[]; branches: Array<{ branch: string; reps: Ranked[]; excluded: string[] }> };
@@ -22,7 +22,7 @@ const conversion = (n: Numbers) => (n.registered >= MIN_REGISTERED ? percent(n.b
 // المتأخر من كل العملاء اللي اشتغل عليهم (المفتوحين + اللي قفلهم)، مش من المفتوحين بس:
 // اللي بيقفل أول بأول ما يتظلمش، والاستعجال في الإقفال بيتحاسب في محوره.
 const handled = (n: Numbers) => n.open + n.closures;
-const late = (n: Numbers) => (handled(n) >= MIN_HANDLED ? percent(n.unanswered + n.overdue, handled(n)) : null);
+const late = (n: Numbers) => (handled(n) >= MIN_HANDLED ? percent(n.late, handled(n)) : null);
 const quick = (n: Numbers) => (n.closures >= MIN_CLOSURES ? percent(n.quickClosures, n.closures) : null);
 const mean = (values: Array<number | null>) => {
   const known = values.filter((value): value is number => value !== null);
@@ -34,7 +34,7 @@ export function addNumbers(list: Numbers[]): Numbers {
   const talked = list.filter((n) => n.talkSeconds !== null);
   return {
     sales: sum((n) => n.sales), registered: sum((n) => n.registered), buyers: sum((n) => n.buyers), open: sum((n) => n.open),
-    unanswered: sum((n) => n.unanswered), overdue: sum((n) => n.overdue), closures: sum((n) => n.closures), quickClosures: sum((n) => n.quickClosures),
+    unanswered: sum((n) => n.unanswered), overdue: sum((n) => n.overdue), late: sum((n) => n.late), closures: sum((n) => n.closures), quickClosures: sum((n) => n.quickClosures),
     talkSeconds: talked.length ? talked.reduce((total, n) => total + n.talkSeconds!, 0) : null,
     skill: mean(list.map((n) => n.skill)),
   };
@@ -49,7 +49,7 @@ export function scorecard(n: Numbers, team: Numbers, withSkill: boolean): Axis[]
   const average = (part: number, total: number) => (total ? percent(part, total) : null);
   return [
     axis("result", "النتيجة", conversion(n), average(team.buyers, team.registered), higher, (v) => `تحويل ${v}%`),
-    axis("follow", "المتابعة", late(n), average(team.unanswered + team.overdue, handled(team)), lower, (v) => `متأخر ${v}%`),
+    axis("follow", "المتابعة", late(n), average(team.late, handled(team)), lower, (v) => `متأخر ${v}%`),
     axis("closing", "الإقفال", quick(n), average(team.quickClosures, team.closures), lower, (v) => `${v}% في أول يومين`),
     ...(withSkill ? [axis("skill", "المهارة", n.skill, team.skill, (v, a) => (v >= a ? "good" : v >= a - 5 ? "watch" : "weak"), (v) => `${v}%`)] : []),
   ];
@@ -65,7 +65,7 @@ function score(list: Named[], team: Numbers): Ranked[] {
   const maxSales = Math.max(0, ...eligible.map((item) => item.numbers.sales));
   const maxConversion = Math.max(0, ...eligible.map((item) => conversion(item.numbers)!));
   const share = (value: number, max: number) => (max > 0 ? value / max : 0);
-  const teamLate = handled(team) ? percent(team.unanswered + team.overdue, handled(team)) : 0;
+  const teamLate = handled(team) ? percent(team.late, handled(team)) : 0;
   const teamQuick = team.closures ? percent(team.quickClosures, team.closures) : 0;
   // محور مالوش بيانات كفاية ياخد متوسط الفريق: لا يكسّب ولا يخسّر.
   const part = (key: Axis["key"], label: string, value: number | null, average: number, good: (v: number) => number, text: (v: number) => string): Part =>
@@ -106,7 +106,7 @@ async function prepare(user: any, admin: boolean, from: string, to: string) {
   const skills = withSkill ? await trainingSkillScores(people.rows.map((row) => row.id)) : new Map<string, SkillScore>();
   const numbers = (person: Person): Numbers => ({
     sales: person.sales, registered: person.registered, buyers: person.buyers, open: person.open, unanswered: person.unanswered,
-    overdue: person.overdue, closures: person.closures, quickClosures: person.quickClosures,
+    overdue: person.overdue, late: person.late, closures: person.closures, quickClosures: person.quickClosures,
     talkSeconds: person.calls ? person.calls.talkSeconds : null, skill: skills.get(person.id)?.score ?? null,
   });
   return { people, withSkill, skills, numbers, team: addNumbers(people.rows.map(numbers)) };
