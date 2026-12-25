@@ -125,13 +125,14 @@
 .sa-score li[data-level="watch"] b { color: #8a5000; }
 .sa-score li[data-level="weak"] { background: #fdeceb; }
 .sa-score li[data-level="weak"] b { color: #9a211b; }
-.sa-leaders { overflow-x: auto; padding: 4px 16px 16px; }
-.sa-leaders table { width: 100%; border-collapse: collapse; }
-.sa-leaders th, .sa-leaders td { padding: 9px 10px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); }
-.sa-leaders thead th { font-size: 11px; color: var(--muted); }
-.sa-leaders tbody th { font-size: 12px; color: var(--muted); }
-.sa-leaders td b { display: block; font-size: 12.5px; color: var(--brand); }
-.sa-leaders td small { font-size: 10.5px; color: var(--muted); }
+.sa-leaders { list-style: none; margin: 0; padding: 4px 16px 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.sa-leaders li { display: grid; gap: 8px; align-content: start; padding: 13px; border: 1px solid var(--line); border-radius: 16px; }
+.sa-leaders h4 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0; font-size: 13.5px; color: var(--brand); }
+.sa-leaders h4 small { font-size: 10.5px; font-weight: 400; color: var(--muted); }
+.sa-leaders li > div { display: grid; gap: 3px; padding: 9px 11px; border-radius: 12px; background: var(--surface-soft); }
+.sa-leaders span, .sa-leaders div > small { font-size: 10.5px; color: var(--muted); }
+.sa-leaders b { font-size: 13px; color: var(--brand); }
+.sa-leaders em { margin-inline-start: 6px; font-style: normal; font-size: 10.5px; font-weight: 400; color: var(--muted); }
 .sa-breakdown { list-style: none; margin: 0; padding: 0 16px 14px; display: grid; gap: 13px; max-height: 420px; overflow: auto; }
 .sa-breakdown li { display: grid; gap: 6px; }
 .sa-breakdown li > div { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

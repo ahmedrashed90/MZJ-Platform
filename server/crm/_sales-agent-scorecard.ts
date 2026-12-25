@@ -8,8 +8,8 @@ import { canSeeTraining, trainingSkillScores, type SkillScore } from "./_sales-a
 export type Level = "good" | "watch" | "weak";
 export type Axis = { key: "result" | "follow" | "closing" | "skill"; label: string; value: string; level: Level | null };
 export type Numbers = { sales: number; registered: number; buyers: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; talkSeconds: number | null; skill: number | null };
-export type Leader = { names: string[]; value: string };
-export type LeaderRow = { label: string; branch: Leader | null; rep: Leader | null };
+export type Leader = { winners: Array<{ name: string; branch: string }>; value: string };
+export type LeaderRow = { label: string; hint: string; branch: Leader | null; rep: Leader | null };
 
 // أقل من كده النسبة بتتقلب بعميل واحد، فما يتبنيش عليها حكم ولا ترتيب.
 const MIN_REGISTERED = 10;
@@ -51,26 +51,28 @@ export function scorecard(n: Numbers, team: Numbers, withSkill: boolean): Axis[]
   ];
 }
 
-type Named = { name: string; numbers: Numbers };
+// branch = فرع المندوب، وفاضي لصف الفرع نفسه.
+type Named = { name: string; branch: string; numbers: Numbers };
 
 export function leaders(branches: Named[], reps: Named[], withSkill: boolean): LeaderRow[] {
   const pick = (list: Named[], value: (n: Numbers) => number | null, lowest: boolean, text: (v: number) => string): Leader | null => {
-    const known = list.flatMap((item) => { const v = value(item.numbers); return v === null ? [] : [{ name: item.name, v }]; });
+    const known = list.flatMap((item) => { const v = value(item.numbers); return v === null ? [] : [{ name: item.name, branch: item.branch, v }]; });
     if (!known.length) return null;
     const best = (lowest ? Math.min : Math.max)(...known.map((item) => item.v));
     // صفر في مقياس «الأكتر أحسن» مش إنجاز.
     if (!lowest && best <= 0) return null;
-    return { names: known.filter((item) => item.v === best).map((item) => item.name), value: text(best) };
+    return { winners: known.filter((item) => item.v === best).map(({ name, branch }) => ({ name, branch })), value: text(best) };
   };
-  const row = (label: string, value: (n: Numbers) => number | null, lowest: boolean, text: (v: number) => string): LeaderRow =>
-    ({ label, branch: pick(branches, value, lowest, text), rep: pick(reps, value, lowest, text) });
+  const row = (label: string, hint: string, value: (n: Numbers) => number | null, lowest: boolean, text: (v: number) => string): LeaderRow =>
+    ({ label, hint, branch: pick(branches, value, lowest, text), rep: pick(reps, value, lowest, text) });
+  // المحاور الأربعة الأول بنفس أسامي التقييم، وبعدها المبيعات والمكالمات.
   return [
-    row("أكتر مبيعات", (n) => n.sales, false, (v) => `${v} مبيعة`),
-    row("أعلى نسبة تحويل", conversion, false, (v) => `${v}%`),
-    row("أقل تأخير في المتابعة", late, true, (v) => `متأخر ${v}%`),
-    row("أقل إقفال مستعجل", quick, true, (v) => `${v}% في أول يومين`),
-    ...(withSkill ? [row("أعلى مهارة", (n) => n.skill, false, (v) => `${v}%`)] : []),
-    row("أكتر دقايق مكالمات", (n) => (n.talkSeconds === null ? null : Math.round(n.talkSeconds / 60)), false, (v) => `${v} دقيقة`),
+    row("النتيجة", "أعلى نسبة تحويل", conversion, false, (v) => `تحويل ${v}%`),
+    row("المتابعة", "أقل تأخير", late, true, (v) => `متأخر ${v}%`),
+    row("الإقفال", "أقل إقفال مستعجل", quick, true, (v) => `${v}% في أول يومين`),
+    ...(withSkill ? [row("المهارة", "أعلى مستوى", (n) => n.skill, false, (v) => `${v}%`)] : []),
+    row("المبيعات", "أكتر عدد", (n) => n.sales, false, (v) => `${v} مبيعة`),
+    row("المكالمات", "أكتر دقايق كلام", (n) => (n.talkSeconds === null ? null : Math.round(n.talkSeconds / 60)), false, (v) => `${v} دقيقة`),
   ];
 }
 
@@ -99,7 +101,7 @@ export async function loadManagersScored(user: any, admin: boolean, from: string
   const { people, withSkill, skills, numbers, team } = await prepare(user, admin, from, to);
   const data = await loadManagers(user, from, to, people);
   const members = (code: string) => people.rows.filter((row) => row.branchCode === code);
-  const branches = data.rows.map((row) => ({ name: row.branch, numbers: addNumbers(members(row.branchCode).map(numbers)) }));
+  const branches = data.rows.map((row) => ({ name: row.branch, branch: "", numbers: addNumbers(members(row.branchCode).map(numbers)) }));
   const rows = data.rows.map((row, index) => {
     const measured = members(row.branchCode).filter((person) => !person.isManager).flatMap((person) => {
       const improved = skills.get(person.id)?.improved;
@@ -112,6 +114,6 @@ export async function loadManagersScored(user: any, admin: boolean, from: string
       managerScores: members(row.branchCode).filter((person) => person.isManager).map((person) => ({ name: person.name, score: scorecard(numbers(person), team, withSkill) })),
     };
   });
-  const reps = people.rows.filter((person) => !person.isManager).map((person) => ({ name: person.name, numbers: numbers(person) }));
+  const reps = people.rows.filter((person) => !person.isManager).map((person) => ({ name: person.name, branch: person.branch, numbers: numbers(person) }));
   return { ...data, rows, leaders: leaders(branches, reps, withSkill) };
 }

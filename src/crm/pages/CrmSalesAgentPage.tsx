@@ -35,10 +35,10 @@ type LiveData = {
 type RepCalls = { inAnswered: number; outTotal: number; outAnswered: number; talkSeconds: number; needsCallback: number };
 type Person = { id: string; name: string; branch: string; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; registered: number; conversion: number; calls?: RepCalls | null; kpi: null | { rate: number; rating: string; from: string; to: string } };
 type Axis = { key: string; label: string; value: string; level: "good" | "watch" | "weak" | null };
-type Leader = { names: string[]; value: string } | null;
+type Leader = { winners: Array<{ name: string; branch: string }>; value: string } | null;
 type RepsData = { showKpi: boolean; rows: Array<Person & { score: Axis[] }> };
 type ManagersData = {
-  leaders: Array<{ label: string; branch: Leader; rep: Leader }>;
+  leaders: Array<{ label: string; hint: string; branch: Leader; rep: Leader }>;
   showKpi: boolean;
   rows: Array<{ branchCode: string; branch: string; managers: string[]; reps: number; repNames: string[]; managerSales: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; evaluated: string[]; notEvaluated: string[]; stuck: Array<{ name: string; unanswered: number; overdue: number }>; score: Axis[]; improvement: null | { improved: number; measured: number }; managerScores: Array<{ name: string; score: Axis[] }> }>;
 };
@@ -359,9 +359,18 @@ function Score({ axes }: { axes: Axis[] }) {
   );
 }
 
-function LeaderCell({ leader }: { leader: Leader }) {
-  if (!leader) return <td>—</td>;
-  return <td><b>{leader.names.join("، ")}</b><small>{leader.value}</small></td>;
+function Winner({ title, leader }: { title: string; leader: Leader }) {
+  return (
+    <div>
+      <span>{title}</span>
+      {leader ? (
+        <>
+          {leader.winners.map((winner) => <b key={winner.name}>{winner.name}{winner.branch ? <em>فرع {winner.branch.replace(/^فرع /, "")}</em> : null}</b>)}
+          <small>{leader.value}</small>
+        </>
+      ) : <b>—</b>}
+    </div>
+  );
 }
 
 function RepsTab({ data }: { data: RepsData }) {
@@ -410,12 +419,15 @@ function ManagersTab({ data }: { data: ManagersData }) {
   return (
     <>
     <Panel title="الأوائل" sub="أعلى فرع وأعلى مندوب في كل مقياس. المتأخر محسوب من دلوقتي، والمهارة من آخر خطة تدريب.">
-      <div className="sa-leaders">
-        <table>
-          <thead><tr><th>المقياس</th><th>أعلى فرع</th><th>أعلى مندوب</th></tr></thead>
-          <tbody>{data.leaders.map((row) => <tr key={row.label}><th>{row.label}</th><LeaderCell leader={row.branch} /><LeaderCell leader={row.rep} /></tr>)}</tbody>
-        </table>
-      </div>
+      <ul className="sa-leaders">
+        {data.leaders.map((row) => (
+          <li key={row.label}>
+            <h4>{row.label}<small>{row.hint}</small></h4>
+            <Winner title="أعلى مندوب" leader={row.rep} />
+            <Winner title="أعلى فرع" leader={row.branch} />
+          </li>
+        ))}
+      </ul>
     </Panel>
     <div className="sa-people sa-branches">
       {data.rows.map((row) => (
