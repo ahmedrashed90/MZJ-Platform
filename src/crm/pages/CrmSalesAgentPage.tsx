@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowClockwise, Brain, Broadcast, CalendarBlank, CaretDown, ChartLineUp, ChatCircleDots, CheckCircle, ClipboardText,
-  ClockCountdown, Gear, HourglassMedium, Lightbulb, Lightning, Notebook, PaperPlaneRight, PhoneCall, Sparkle, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
+  ClockCountdown, Crown, Gear, HourglassMedium, Lightbulb, Lightning, Notebook, PaperPlaneRight, PhoneCall, Sparkle, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
 } from "@phosphor-icons/react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
@@ -36,12 +36,12 @@ type RepCalls = { inAnswered: number; outTotal: number; outAnswered: number; tal
 type Person = { id: string; name: string; branch: string; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; registered: number; conversion: number; calls?: RepCalls | null; kpi: null | { rate: number; rating: string; from: string; to: string } };
 type Axis = { key: string; label: string; value: string; level: "good" | "watch" | "weak" | null };
 type Ranked = { name: string; branch: string; total: number; sales: number; parts: Array<{ key: string; label: string; points: number; detail: string }> };
-type Ranking = { top: Ranked[]; topBranch: { names: string[]; total: number } | null; branches: Array<{ branch: string; reps: Ranked[]; excluded: string[] }> };
+type Ranking = { top: Ranked[]; branchScores: Ranked[]; branches: Array<{ branch: string; reps: Ranked[]; excluded: string[] }> };
 type RepsData = { showKpi: boolean; rows: Array<Person & { score: Axis[] }> };
 type ManagersData = {
   ranking: Ranking | null;
   showKpi: boolean;
-  rows: Array<{ branchCode: string; branch: string; managers: string[]; reps: number; repNames: string[]; managerSales: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; evaluated: string[]; notEvaluated: string[]; stuck: Array<{ name: string; unanswered: number; overdue: number }>; score: Axis[]; improvement: null | { improved: number; measured: number }; managerScores: Array<{ name: string; score: Axis[] }> }>;
+  rows: Array<{ branchCode: string; branch: string; managers: string[]; reps: number; repNames: string[]; managerSales: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; silentClosures: number; sales: number; evaluated: string[]; notEvaluated: string[]; managerScores: Array<{ name: string; score: Ranked | null }> }>;
 };
 type Breakdown = Array<{ name: string; customers: number; buyers: number; sold: number; notQualified: number; conversion: number }>;
 type SalesData = {
@@ -364,55 +364,6 @@ const branchName = (name: string) => `فرع ${name.replace(/^فرع /, "")}`;
 
 const AXIS_WEIGHT: Record<string, number> = { result: 40, follow: 20, closing: 20, skill: 20 };
 const percent = (value: number) => `${Math.round(value)}%`;
-
-function RankingPanel({ ranking }: { ranking: Ranking }) {
-  return (
-    <section className="sa-branch-reps">
-      <h2>مندوب الفرع</h2>
-      <ul>
-        {ranking.branches.map((group) => {
-          const first = group.reps[0];
-          const winners = group.reps.filter((rep) => rep.total === first?.total && rep.sales === first?.sales);
-          const rest = group.reps.slice(winners.length);
-          return (
-            <li key={group.branch}>
-              <h3>{branchName(group.branch)}</h3>
-              {first ? winners.map((winner) => (
-                <div key={winner.name} className="sa-winner">
-                  <header>
-                    <div>
-                      <b>{winner.name}</b>
-                      {ranking.top.some((rep) => rep.name === winner.name && rep.branch === winner.branch) ? <span>الأول على كل الفروع</span> : null}
-                    </div>
-                    <strong>{percent(winner.total)}</strong>
-                  </header>
-                  <dl>
-                    {winner.parts.map((item) => {
-                      const value = (item.points / AXIS_WEIGHT[item.key]!) * 100;
-                      return (
-                        <div key={item.key}>
-                          <dt>{item.label}</dt>
-                          <dd>{percent(value)}</dd>
-                          <i aria-hidden="true"><u style={{ width: percent(value) }} /></i>
-                        </div>
-                      );
-                    })}
-                  </dl>
-                </div>
-              )) : <p>—</p>}
-              {rest.length ? (
-                <ol start={winners.length + 1}>
-                  {rest.map((rep, index) => <li key={rep.name}><em>{winners.length + index + 1}</em><span>{rep.name}</span><b>{percent(rep.total)}</b></li>)}
-                </ol>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
 function RepsTab({ data }: { data: RepsData }) {
   if (!data.rows.length) return <Empty text="مفيش مناديب في نطاقك" />;
   const best = Math.max(1, ...data.rows.map((row) => row.sales));
@@ -454,53 +405,132 @@ function RepsTab({ data }: { data: RepsData }) {
   );
 }
 
+// حلقة النسبة: دايرة SVG طول قوسها = النسبة.
+function Ring({ value, label }: { value: number; label?: string }) {
+  return (
+    <figure className="sa-ring">
+      <div>
+        <svg viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="44" />
+          <circle cx="50" cy="50" r="44" pathLength={100} strokeDasharray={`${Math.round(value)} 100`} />
+        </svg>
+        <strong>{percent(value)}</strong>
+      </div>
+      {label ? <figcaption>{label}</figcaption> : null}
+    </figure>
+  );
+}
+
+function AxisRings({ parts }: { parts: Ranked["parts"] }) {
+  return (
+    <div className="sa-rings">
+      {parts.map((item) => <Ring key={item.key} label={item.label} value={(item.points / AXIS_WEIGHT[item.key]!) * 100} />)}
+    </div>
+  );
+}
+
+function RankingPanel({ ranking }: { ranking: Ranking }) {
+  return (
+    <section className="sa-hall">
+      <h2>مندوب الفرع</h2>
+      <ul className="sa-champs">
+        {ranking.branches.map(({ branch, reps }) => {
+          const [winner, ...rest] = reps;
+          const first = Boolean(winner && ranking.top.some((item) => item.name === winner.name && item.branch === winner.branch));
+          return (
+            <li key={branch} data-first={first || undefined}>
+              <h3>{branchName(branch)}</h3>
+              {winner ? (
+                <>
+                  <Crown className="sa-crown" weight="fill" aria-hidden="true" />
+                  <Ring value={winner.total} />
+                  <b className="sa-champ-name">{winner.name}</b>
+                  {first ? <span className="sa-champ-badge">الأول على كل الفروع</span> : null}
+                  <AxisRings parts={winner.parts} />
+                </>
+              ) : <p>—</p>}
+              {rest.length ? (
+                <ol start={2}>
+                  {rest.map((rep, index) => (
+                    <li key={rep.name}><em>{index + 2}</em><span>{rep.name}</span><b>{percent(rep.total)}</b></li>
+                  ))}
+                </ol>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function BranchHall({ scores, managers }: { scores: Ranked[]; managers: Map<string, string> }) {
+  const [winner, ...rest] = scores;
+  if (!winner) return null;
+  return (
+    <section className="sa-hall">
+      <h2>الفرع</h2>
+      <article className="sa-top-branch">
+        <div>
+          <Crown className="sa-crown" weight="fill" aria-hidden="true" />
+          <Ring value={winner.total} />
+        </div>
+        <div>
+          <span className="sa-champ-badge">أعلى فرع</span>
+          <h3>{branchName(winner.name)}</h3>
+          {managers.get(winner.name) ? <p>{managers.get(winner.name)}</p> : null}
+        </div>
+        <AxisRings parts={winner.parts} />
+      </article>
+      {rest.length ? (
+        <ol className="sa-next-branches" start={2}>
+          {rest.map((item, index) => (
+            <li key={item.name}><em>{index + 2}</em><span>{branchName(item.name)}</span><b>{percent(item.total)}</b></li>
+          ))}
+        </ol>
+      ) : null}
+    </section>
+  );
+}
+
 function ManagersTab({ data }: { data: ManagersData }) {
   if (!data.rows.length) return <Empty text="مفيش فروع في نطاقك" />;
   return (
     <>
-    {data.ranking ? <RankingPanel ranking={data.ranking} /> : null}
-    <div className="sa-people sa-branches">
-      {data.rows.map((row) => (
-        <article key={row.branchCode}>
-          <header>
-            <Avatar name={row.branch.replace(/^ال/, "")} />
-            <div><h3>{row.branch}</h3><span>{row.managers.length ? `المدير: ${row.managers.join("، ")}` : "مفيش مدير فرع متسجل"}</span></div>
-            <b className="sa-kpi">{plural(row.reps, "مندوب واحد", "مندوبين", "مناديب", "مندوب")}{row.managers.length ? " + المدير" : ""}</b>
-          </header>
-          <div className="sa-sales">
-            <div><strong>{row.sales}</strong><span>مبيعات الفرع</span></div>
-            <div><strong>{row.sales - row.managerSales}</strong><span>من المناديب</span></div>
-            <div><strong>{row.managerSales}</strong><span>من المدير</span></div>
-          </div>
-          <dl>
-            <div><dt>مفتوحين دلوقتي</dt><dd>{row.open}</dd></div>
-            <div data-tone={row.unanswered ? "danger" : undefined}><dt>مستنيين رد</dt><dd>{row.unanswered}</dd></div>
-            <div data-tone={row.overdue ? "warning" : undefined}><dt>متابعات اتأخرت</dt><dd>{row.overdue}</dd></div>
-            <div><dt>اتقفلوا في الفترة</dt><dd>{row.closures}</dd></div>
-            <div><dt>منهم في أول يومين</dt><dd>{row.quickClosures}</dd></div>
-            <div><dt>منهم بدون رسالة ولا مكالمة</dt><dd>{row.silentClosures}</dd></div>
-          </dl>
-          <div className="sa-manage">
-            <h4>تقييم المدير على فرعه</h4>
-            <Score axes={row.score} />
-            {row.improvement ? <p>{row.improvement.measured ? `تحسن الفريق: ${row.improvement.improved} من ${row.improvement.measured} اتحسنوا عن الخطة اللي فاتت` : "تحسن الفريق: لسه بيتقاس، بيظهر مع خطة الأسبوع الجاي"}</p> : null}
-            {row.managerScores.map((boss) => <div key={boss.name}><h4>شغله كبياع: {boss.name}</h4><Score axes={boss.score} /></div>)}
-          </div>
-          <div className="sa-team">
-            <h4>المناديب</h4>
-            {row.repNames.length ? <ul>{row.repNames.map((name) => {
-              const stuck = row.stuck.find((item) => item.name === name);
-              return (
-                <li key={name}>
-                  <span>{name}</span>
-                  {stuck ? <small>{[stuck.unanswered ? `${stuck.unanswered} مستني رد` : "", stuck.overdue ? `${stuck.overdue} متابعة متأخرة` : ""].filter(Boolean).join(" · ")}</small> : null}
-                </li>
-              );
-            })}</ul> : <p>مفيش مناديب على الفرع</p>}
-          </div>
-        </article>
-      ))}
-    </div>
+      {data.ranking ? <RankingPanel ranking={data.ranking} /> : null}
+      {data.ranking ? <BranchHall scores={data.ranking.branchScores} managers={new Map(data.rows.map((row) => [row.branch, row.managers.join("، ")]))} /> : null}
+      <section className="sa-floors">
+        <h2>الفروع</h2>
+        <ul>
+          {data.rows.map((row) => (
+            <li key={row.branchCode}>
+              <h3>{branchName(row.branch)}</h3>
+              <div className="sa-branch-sales">
+                <div><strong>{row.sales}</strong><span>مبيعات الفرع</span></div>
+                <div><strong>{row.sales - row.managerSales}</strong><span>من المناديب</span></div>
+                <div><strong>{row.managerSales}</strong><span>من المدير</span></div>
+              </div>
+              <dl className="sa-branch-counts">
+                <div><dt>مفتوحين دلوقتي</dt><dd>{row.open}</dd></div>
+                <div data-tone={row.unanswered ? "danger" : undefined}><dt>مستنيين رد</dt><dd>{row.unanswered}</dd></div>
+                <div data-tone={row.overdue ? "warning" : undefined}><dt>متابعات اتأخرت</dt><dd>{row.overdue}</dd></div>
+                <div><dt>اتقفلوا في الفترة</dt><dd>{row.closures}</dd></div>
+                <div><dt>منهم في أول يومين</dt><dd>{row.quickClosures}</dd></div>
+                <div><dt>منهم بدون رسالة ولا مكالمة</dt><dd>{row.silentClosures}</dd></div>
+              </dl>
+              {data.ranking ? row.managerScores.map((boss) => (
+                <div key={boss.name} className="sa-boss">
+                  <header>
+                    <div><small>تقييم المدير</small><b>{boss.name}</b></div>
+                    <strong>{boss.score ? percent(boss.score.total) : "—"}</strong>
+                  </header>
+                  {boss.score ? <AxisRings parts={boss.score.parts} /> : null}
+                </div>
+              )) : null}
+            </li>
+          ))}
+        </ul>
+      </section>
     </>
   );
 }

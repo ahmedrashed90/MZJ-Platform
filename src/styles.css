@@ -9716,3 +9716,15 @@ button.operations-tajyeer-badge.editable:focus-visible { outline: 2px solid #7a3
 .crm-customer-conversation .crm-message-composer .crm-manager-box .crm-manager-list > button:hover, .crm-message-composer .crm-manager-box .crm-manager-list > button:hover { background: #f5e5dd; }
 
 .crm-database-page .muted-line{margin:0 0 8px;font-size:12px;color:#7a6a62}
+
+/* تعديل العميل من «قاعدة البيانات» (mode=edit فقط): بكامل الشاشة وعمود واحد بعرضها. */
+@media (min-width: 901px) {
+  .crm-edit-customer-backdrop { padding: 0; place-items: stretch; }
+  .crm-customer-workspace.crm-edit-customer-workspace { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; border-radius: 0; }
+  .crm-customer-workspace-grid.crm-edit-customer-grid { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 20px 28px 28px; }
+  .crm-edit-customer-grid .crm-customer-details-panel { border: 0; overflow: visible; }
+  .crm-edit-customer-grid .crm-customer-details-panel > * { flex-shrink: 0; }
+  .crm-edit-customer-grid .crm-form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .crm-edit-customer-grid .crm-database-edit-routing-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .crm-edit-customer-grid .crm-database-edit-routing-grid input { width: 100%; min-height: 44px; border: 1px solid #dfc7bb; border-radius: 11px; background: #fff; padding: 0 11px; color: #4f3029; font: inherit; font-weight: 800; }
+}

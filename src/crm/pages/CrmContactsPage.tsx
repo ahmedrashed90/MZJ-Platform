@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowClockwise,
   ArrowRight,
-  Buildings,
   CaretDown,
   CaretUp,
   ChatCircleDots,
@@ -761,33 +760,38 @@ export function CrmContactsPage() {
                 {profile.salesOrders.map((order) => {
                   const open = expandedOrderId === order.id;
                   return <article key={order.id} className={`cp-order ${order.is_cancelled ? "cancelled" : ""}`}>
-                    <button type="button" className="cp-order-head" aria-expanded={open} onClick={() => setExpandedOrderId(open ? null : order.id)}>
-                      <span><small>طلب البيع</small><strong dir="ltr">{order.sales_order_no}</strong></span>
-                      <span><small>التاريخ</small><strong>{formatDate(order.order_date || order.received_at)}</strong></span>
-                      <span><small>المندوب</small><strong>{text(order.platform_user_name || order.erp_sales_person)}</strong></span>
-                      {!open ? <><span><small>الفرع</small><strong>{text(order.platform_branch_name || order.platform_branch_code || order.erp_branch)}</strong></span>
-                      <span><small>السيارات</small><strong>{number.format(Number(order.vehicle_qty || 1))}</strong></span>
-                      <span><small>إجمالي الطلب</small><strong>{money.format(Number(order.total_incl_vat || 0))}</strong></span></> : null}
-                      <em>{order.is_cancelled ? "ملغي" : text(order.erp_status || "نشط")}</em>
-                      {open ? <CaretUp size={18} /> : <CaretDown size={18} />}
-                    </button>
-                    {profile.canManageSalesOrders ? <div className="cp-order-actions">
-                      {!order.is_cancelled ? <button type="button" className="cp-btn" onClick={() => openOrderEditor(order)}><NotePencil size={16} />تعديل طلب البيع</button> : null}
-                      <button type="button" className="cp-btn danger" onClick={() => openOrderDelete(order)}><Trash size={16} />حذف طلب البيع</button>
-                    </div> : null}
+                    <div className="cp-order-bar">
+                      <button type="button" className="cp-order-toggle" aria-expanded={open} onClick={() => setExpandedOrderId(open ? null : order.id)}>
+                        {open ? <CaretUp size={18} /> : <CaretDown size={18} />}
+                        <span><small>طلب البيع</small><strong><bdi dir="ltr">{order.sales_order_no}</bdi></strong></span>
+                        <em>{order.is_cancelled ? "ملغي" : text(order.erp_status || "نشط")}</em>
+                      </button>
+                      {profile.canManageSalesOrders ? <div className="cp-order-actions">
+                        {!order.is_cancelled ? <button type="button" className="cp-btn" onClick={() => openOrderEditor(order)}><NotePencil size={16} />تعديل طلب البيع</button> : null}
+                        <button type="button" className="cp-btn danger" onClick={() => openOrderDelete(order)}><Trash size={16} />حذف طلب البيع</button>
+                      </div> : null}
+                    </div>
+                    <dl className="cp-order-facts">
+                      <div><dt>التاريخ</dt><dd>{formatDate(order.order_date || order.received_at)}</dd></div>
+                      <div><dt>المندوب</dt><dd>{text(order.platform_user_name || order.erp_sales_person)}</dd></div>
+                      <div><dt>القسم</dt><dd>{text(order.platform_department_name || order.platform_department_code)}</dd></div>
+                      <div><dt>الفرع</dt><dd>{text(order.platform_branch_name || order.platform_branch_code || order.erp_branch)}</dd></div>
+                      <div><dt>التسليم</dt><dd>{formatDate(order.delivery_date)}</dd></div>
+                      <div><dt>السيارات</dt><dd>{number.format(Number(order.vehicle_qty || 1))}</dd></div>
+                      {!open ? <div><dt>إجمالي الطلب</dt><dd>{money.format(Number(order.total_incl_vat || 0))}</dd></div> : null}
+                    </dl>
+                    {order.is_cancelled ? <div className="cp-cancel-note"><strong>تم إلغاء الطلب</strong><span>{text(order.cancellation_reason)}</span><small>{formatDate(order.cancelled_at)}</small></div> : null}
                     {open ? <>
-                      <div className="cp-financials">
-                        <div><small>قبل الضريبة</small><strong>{money.format(Number(order.subtotal_before_tax || 0))}</strong></div>
-                        <div><small>الضريبة</small><strong>{money.format(Number(order.tax_value || 0))}</strong></div>
-                        <div><small>رسوم التسجيل</small><strong>{money.format(Number(order.registration_fee || 0))}</strong></div>
-                        <div className="total"><small>الإجمالي شامل الضريبة</small><strong>{money.format(Number(order.total_incl_vat || 0))}</strong></div>
-                      </div>
-                      <div className="cp-order-meta"><span><UsersThree size={16} />{text(order.platform_department_name || order.platform_department_code)}</span><span><Storefront size={16} />{text(order.platform_branch_name || order.platform_branch_code || order.erp_branch)}</span><span><Buildings size={16} />التسليم: {formatDate(order.delivery_date)}</span></div>
-                      {order.is_cancelled ? <div className="cp-cancel-note"><strong>تم إلغاء الطلب</strong><span>{text(order.cancellation_reason)}</span><small>{formatDate(order.cancelled_at)}</small></div> : null}
                       <div className="cp-vehicles"><table><thead><tr><th>رقم الهيكل</th><th>السيارة</th><th>الموديل</th><th>الألوان</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th>حالة العمليات</th></tr></thead><tbody>
                         {(order.vehicles || []).map((vehicle) => <tr key={vehicle.id}><td><bdi dir="ltr" className="cp-vin">{text(vehicle.vin)}</bdi></td><td>{text(vehicle.itemType || vehicle.itemCategory || vehicle.itemNo)}</td><td>{text(vehicle.itemModel)}</td><td>{[vehicle.exteriorColor, vehicle.interiorColor].filter(Boolean).join(" / ") || "—"}</td><td>{number.format(Number(vehicle.qty || 1))}</td><td>{money.format(Number(vehicle.unitPrice || 0))}</td><td>{money.format(Number(vehicle.totalInclVat || vehicle.itemValue || 0))}</td><td>{text(vehicle.operationsStatusCode)}</td></tr>)}
                         {!order.vehicles?.length ? <tr><td colSpan={8} className="cp-empty">لا توجد تفاصيل سيارات محفوظة لهذا الطلب</td></tr> : null}
                       </tbody></table></div>
+                      <dl className="cp-financials">
+                        <div><dt>قبل الضريبة</dt><dd>{money.format(Number(order.subtotal_before_tax || 0))}</dd></div>
+                        <div><dt>الضريبة</dt><dd>{money.format(Number(order.tax_value || 0))}</dd></div>
+                        <div><dt>رسوم التسجيل</dt><dd>{money.format(Number(order.registration_fee || 0))}</dd></div>
+                        <div className="total"><dt>الإجمالي شامل الضريبة</dt><dd>{money.format(Number(order.total_incl_vat || 0))}</dd></div>
+                      </dl>
                     </> : null}
                   </article>;
                 })}

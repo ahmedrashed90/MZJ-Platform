@@ -10,7 +10,7 @@ export type Axis = { key: "result" | "follow" | "closing" | "skill"; label: stri
 export type Numbers = { sales: number; registered: number; buyers: number; open: number; unanswered: number; overdue: number; closures: number; quickClosures: number; talkSeconds: number | null; skill: number | null };
 export type Part = { key: Axis["key"]; label: string; points: number; detail: string };
 export type Ranked = { name: string; branch: string; total: number; sales: number; parts: Part[] };
-export type Ranking = { top: Ranked[]; topBranch: { names: string[]; total: number } | null; branches: Array<{ branch: string; reps: Ranked[]; excluded: string[] }> };
+export type Ranking = { top: Ranked[]; branchScores: Ranked[]; branches: Array<{ branch: string; reps: Ranked[]; excluded: string[] }> };
 
 // أقل من كده النسبة بتتقلب بعميل واحد، فما يتبنيش عليها حكم ولا ترتيب.
 const MIN_REGISTERED = 10;
@@ -88,7 +88,7 @@ export function ranking(branches: Named[], reps: Named[], team: Numbers): Rankin
   const names = [...new Set(reps.map((rep) => rep.branch))];
   return {
     top: all.filter((rep) => rep.total === all[0]!.total && rep.sales === all[0]!.sales),
-    topBranch: rankedBranches.length ? { names: rankedBranches.filter((b) => b.total === rankedBranches[0]!.total).map((b) => b.name), total: rankedBranches[0]!.total } : null,
+    branchScores: rankedBranches,
     branches: names.map((branch) => ({
       branch,
       reps: all.filter((rep) => rep.branch === branch),
@@ -119,22 +119,19 @@ export async function loadRepsScored(user: any, admin: boolean, from: string, to
 }
 
 export async function loadManagersScored(user: any, admin: boolean, from: string, to: string) {
-  const { people, withSkill, skills, numbers, team } = await prepare(user, admin, from, to);
+  const { people, withSkill, numbers, team } = await prepare(user, admin, from, to);
   const data = await loadManagers(user, from, to, people);
   const members = (code: string) => people.rows.filter((row) => row.branchCode === code);
   const branches = data.rows.map((row) => ({ name: row.branch, branch: "", numbers: addNumbers(members(row.branchCode).map(numbers)) }));
-  const rows = data.rows.map((row, index) => {
-    const measured = members(row.branchCode).filter((person) => !person.isManager).flatMap((person) => {
-      const improved = skills.get(person.id)?.improved;
-      return improved === null || improved === undefined ? [] : [improved];
-    });
-    return {
-      ...row,
-      score: scorecard(branches[index]!.numbers, team, withSkill),
-      improvement: withSkill ? { improved: measured.filter(Boolean).length, measured: measured.length } : null,
-      managerScores: members(row.branchCode).filter((person) => person.isManager).map((person) => ({ name: person.name, score: scorecard(numbers(person), team, withSkill) })),
-    };
-  });
+  // المدير كبياع بيتقاس بنفس المعادلة على كل البياعين، من غير ما يدخل ترتيب المناديب.
+  const sellers = score(people.rows.map((person) => ({ name: person.name, branch: person.branch, numbers: numbers(person) })), team);
+  const rows = data.rows.map((row) => ({
+    ...row,
+    managerScores: members(row.branchCode).filter((person) => person.isManager).map((person) => ({
+      name: person.name,
+      score: withSkill ? sellers.find((item) => item.name === person.name && item.branch === person.branch) ?? null : null,
+    })),
+  }));
   const reps = people.rows.filter((person) => !person.isManager).map((person) => ({ name: person.name, branch: person.branch, numbers: numbers(person) }));
   // المهارة ربع الدرجة، فاللي مش مسموح له يشوفها ما يشوفش ترتيب ناقص.
   return { ...data, rows, ranking: withSkill ? ranking(branches, reps, team) : null };
