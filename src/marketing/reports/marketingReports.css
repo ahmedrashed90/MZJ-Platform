@@ -158,3 +158,43 @@
 @media print{.mr-detail-collapsible .mr-table-wrap{max-height:none;overflow:visible}}
 
 .mr-legacy-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.mr-legacy-notice button{margin:0}
+.mr-merge{--mr-ink:#4a211c;--mr-cream:#f3e8dc;--mr-paper:#fcf9f5;--mr-border:#ded0c3;--mr-muted:#80665a;width:min(900px,100%);max-height:92vh;display:flex;flex-direction:column;background:var(--mr-paper);color:var(--mr-ink);border-radius:18px;overflow:hidden;box-shadow:0 24px 80px #29171066}
+.mr-merge button{font:inherit;cursor:pointer;border:1px solid var(--mr-border);background:#fff;color:var(--mr-ink);border-radius:9px;padding:7px 14px}
+.mr-merge button:disabled{opacity:.45;cursor:default}
+.mr-merge-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:18px 22px;background:var(--mr-ink);color:var(--mr-cream)}
+.mr-merge-head h2{margin:0;font-size:20px;color:inherit}.mr-merge-head p{margin:5px 0 0;font-size:12px;opacity:.8}
+.mr-merge .mr-merge-head button{background:transparent;color:var(--mr-cream);border-color:#f3e8dc44;padding:7px}
+.mr-merge-body{padding:16px 22px;overflow:auto;display:flex;flex-direction:column;gap:12px;min-height:0}
+.mr-merge-body>*{flex-shrink:0}
+.mr-merge .mr-primary-field{display:grid;gap:6px;background:#fff;border:1px solid var(--mr-border);border-radius:12px;padding:12px 14px}
+.mr-merge .mr-primary-field select{width:100%}
+.mr-merge-tools{display:flex;gap:10px;flex-wrap:wrap}
+.mr-merge-find{flex:1 1 260px;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--mr-border);border-radius:10px;padding:0 12px}
+.mr-merge-find input{flex:1;border:0;outline:0;background:transparent;padding:9px 0;font:inherit;min-width:0}
+.mr-merge .mr-merge-clean{display:inline-flex;align-items:center;gap:6px}
+.mr-merge .mr-merge-clean[aria-pressed=true]{background:#fdeeea;border-color:#d99a8c;color:#8f2d1c}
+.mr-merge-tabs{display:flex;gap:8px;flex-wrap:wrap}
+.mr-merge .mr-merge-tabs button{display:inline-flex;align-items:center;gap:8px;border-radius:999px}
+.mr-merge-tabs small{background:var(--mr-cream);color:var(--mr-ink);border-radius:999px;padding:0 8px;font-size:11px}
+.mr-merge-tabs em{font-style:normal;font-size:11px;color:#1d6a3f}
+.mr-merge .mr-merge-tabs button[aria-selected=true]{background:var(--mr-ink);color:var(--mr-cream);border-color:var(--mr-ink)}
+.mr-merge-tabs [aria-selected=true] em{color:#c8ecd5}
+.mr-merge-accounts{display:grid;gap:10px}
+.mr-account{background:#fff;border:1px solid var(--mr-border);border-radius:12px;overflow:hidden}
+.mr-account>header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;background:var(--mr-cream)}
+.mr-account>header>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mr-account>header small{color:var(--mr-muted);font-size:11px}
+.mr-merge .mr-account>header button{font-size:11px;padding:4px 10px}
+.mr-account-row{display:flex;align-items:center;gap:10px;padding:0 14px;border-top:1px solid #f0e7de}
+.mr-account-row.is-picked{background:#f1f8f3}.mr-account-row.is-marked{background:#fdf1ee}
+.mr-account-row label{flex:1;display:flex;align-items:center;gap:11px;padding:11px 0;cursor:pointer;min-width:0}
+.mr-account-row input{inline-size:17px;block-size:17px;min-height:0;margin:0;accent-color:var(--mr-ink);flex-shrink:0}
+.mr-account-row label span{display:grid;gap:3px;overflow-wrap:anywhere;min-width:0}
+.mr-account-row label strong{font-size:13px}.mr-account-row label small{color:var(--mr-muted);font-size:11px}
+.mr-merge .mr-account-row button{border:0;background:transparent;color:var(--mr-muted);padding:7px}
+.mr-merge-empty{text-align:center;color:var(--mr-muted);padding:26px;margin:0;border:1px dashed var(--mr-border);border-radius:12px}
+.mr-merge-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:13px 22px;border-top:1px solid var(--mr-border);background:#fff}
+.mr-merge-foot>span{margin-inline-end:auto;font-size:13px;color:var(--mr-muted)}
+.mr-merge .mr-merge-foot .mr-primary{background:var(--mr-ink);color:var(--mr-cream);border-color:var(--mr-ink)}
+@media(max-width:720px){.mr-merge{max-height:96vh}.mr-merge-head,.mr-merge-body,.mr-merge-foot{padding-inline:14px}}
+.mr-merge select{width:100%;padding:10px 12px;border:1px solid #e0d3c8;border-radius:10px;background:#fff;color:#4a211c;font:inherit;font-weight:700}

@@ -79,7 +79,7 @@ expect("Meta ads follow Graph paging", files.meta.includes("async function graph
 expect("Meta ads support all accounts", files.meta.includes('requested === "all"') && files.page.includes('<option value="all">كل الحسابات'));
 expect("Meta ads support custom date range", files.meta.includes("time_range") && files.handler.includes("since: clean(body.since)"));
 expect("Meta ads totals are per currency", files.meta.includes("byCurrency"));
-expect("Meta ads UI filters", ["statusFilter", "objectiveFilter", "deliveryOnly", "exportCsv"].every((token) => files.page.includes(token)));
+expect("Meta ads UI filters", ["statusFilter", "objectiveFilter", "saveCampaignExclusions", "ExcludedCampaigns", "exportCsv"].every((token) => files.page.includes(token)));
 // Meta stories for Facebook Page + Instagram.
 expect("Meta story format accepted", files.meta.includes('clean(body.format) === "story"'));
 expect("Instagram story container", files.meta.includes('media_type: "STORIES"'));

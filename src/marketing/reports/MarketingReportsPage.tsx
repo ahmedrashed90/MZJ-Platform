@@ -1,3 +1,4 @@
+import type { CampaignExclusion } from '../../../shared/campaign-exclusions';
 import { useEffect, useRef, useState } from 'react';
 import { ChartBar, FilePdf, GitMerge, LinkSimple } from '@phosphor-icons/react';
 import { useAuth } from '../../auth/AuthContext';
@@ -11,7 +12,7 @@ import { ReportContent, printMarketingReport } from './ReportContent';
 import { MarketingReportCampaignPicker } from './MarketingReportCampaignPicker';
 import './marketingReports.css';
 
-type ReportOptions = { selections: ReportSelection[]; plans:ApprovedReportPlan[]; catalog: PublishCatalogCampaign[]; merges: ReportMerge[]; mergeReady: boolean; crmLinksReady: boolean; undatedCount: number; hiddenMerges: ReportMerge[]; websiteMigrationPending: boolean };
+type ReportOptions = { selections: ReportSelection[]; plans:ApprovedReportPlan[]; catalog: PublishCatalogCampaign[]; merges: ReportMerge[]; exclusions?: CampaignExclusion[]; mergeReady: boolean; crmLinksReady: boolean; undatedCount: number; hiddenMerges: ReportMerge[]; websiteMigrationPending: boolean };
 
 export function MarketingReportsPage() {
   const { user } = useAuth();
@@ -98,6 +99,6 @@ export function MarketingReportsPage() {
     {options?.mergeReady && canMerge && options.hiddenMerges.some(m=>!m.planId) && <div className="mr-note mr-legacy-notice"><span>{options.hiddenMerges.filter(m=>!m.planId).length} دمج سابق محفوظ يحتاج اختيار الحملة الأساسية المعتمدة. لا يلزم إعادة ربط العملاء.</span><button type="button" disabled={loading||optionsLoading} onClick={()=>setEditor({merge:null})}>ربط الدمجات السابقة</button></div>}
     {options && (options.undatedCount>0 || !options.crmLinksReady) && <details className="mr-note"><summary>ملاحظات قائمة الحملات</summary>{options.undatedCount>0&&<p>{options.undatedCount} حملة إعلانية بدون تاريخ بداية موثق لم تظهر في اختيار الدمج.</p>}{!options.crmLinksReady&&<p>تهيئة ربط الحملات بـ CRM غير مكتملة؛ نفّذ SQL الخاص بربط التقارير.</p>}</details>}
     {crmEditor && selection && options && <ReportCrmLinksDialog key={selection.id} selection={selection} onClose={()=>setCrmEditor(false)} onSaved={()=>{setCrmEditor(false);void showReport();}}/>}
-    {editor && options && <CampaignMergeDialog catalog={options.catalog} plans={options.plans} merges={options.merges} existing={editor.merge} initialPlanId={selection?.planId&&!selectedMerge?selection.planId:undefined} onClose={() => setEditor(null)} onSaved={id => { setEditor(null); select(''); void refreshOptions(id); }}/>}
+    {editor && options && <CampaignMergeDialog catalog={options.catalog} exclusions={options.exclusions||[]} onExclusionsChanged={()=>refreshOptions()} plans={options.plans} merges={options.merges} existing={editor.merge} initialPlanId={selection?.planId&&!selectedMerge?selection.planId:undefined} onClose={() => setEditor(null)} onSaved={id => { setEditor(null); select(''); void refreshOptions(id); }}/>}
   </main>;
 }

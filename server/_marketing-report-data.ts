@@ -3,6 +3,7 @@ import type {getSql} from './_db.js';
 import {marketingStrategyCampaignCreativeLinksReady,marketingStrategyCampaignAdGroupLinksReady} from './_marketing-workflow-schema.js';
 import {trackingId,trackingProvider,trackingStart} from './_forward-ad-tracking.js';
 import {projectPublishCatalog} from './_publish-campaign-catalog.js';
+import {listCampaignExclusions} from './_marketing-campaign-exclusions.js';
 import {listReportCatalog} from './_marketing-report-catalog.js';
 import {WEBSITE_REPORT_TARGET,isWebsiteGoogleReportName} from '../shared/marketing-report-crm-links.js';
 import {listApprovedReportPlans,listReportMerges,reportMergesReady} from './_marketing-report-merges.js';
@@ -22,7 +23,8 @@ export async function reportOptions(sql:Sql){
     return {id:'plan:'+p.id,name:p.name,kind:'approved',from:p.from,to:p.to,detail:p.from&&p.to?`${p.from} — ${p.to}`:'فترة التمويل غير مكتملة',planId:p.id,mergeId:merge?.id};
   });
   const websiteMigrationPending=crmLinksReady&&(await listReportCrmLinks(sql,WEBSITE_REPORT_TARGET)).length>0;
-  return {ok:true as const,selections,catalog,merges,plans,mergeReady,crmLinksReady,websiteMigrationPending,undatedCount:all.rows.filter(c=>!catalog.some(x=>x.key===c.key)&&!reportStartDay(c.startDate)).length,hiddenMerges:merges.filter(g=>!g.planId||!plans.some(p=>p.id===g.planId))};
+  const exclusions=await listCampaignExclusions(sql);
+  return {ok:true as const,selections,catalog,exclusions,merges,plans,mergeReady,crmLinksReady,websiteMigrationPending,undatedCount:all.rows.filter(c=>!catalog.some(x=>x.key===c.key)&&!reportStartDay(c.startDate)).length,hiddenMerges:merges.filter(g=>!g.planId||!plans.some(p=>p.id===g.planId))};
 }
 export async function reportStructure(sql:Sql,target:string,options?:Awaited<ReturnType<typeof reportOptions>>){
   options=options??await reportOptions(sql);

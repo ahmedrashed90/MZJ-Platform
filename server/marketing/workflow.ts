@@ -3909,9 +3909,20 @@ export async function handleMarketingWorkflow(request: VercelRequest, response: 
       // inside the existing read-only workflow transaction.
       if (!hasPermission(user,'marketing.dashboard.view') && !hasPermission(user,'marketing.publish_prep.view') && !(await canReviewPlan(sql,user))) throw new Error(W.denied);
       const {listPublishCatalog,publishCatalogDetails}=await import('../_publish-campaign-catalog.js');
-      result = text(request.query.campaignId)
-        ? await publishCatalogDetails(sql,request.query.platform,request.query.accountId,request.query.campaignId)
-        : await listPublishCatalog(sql,request.query.platform);
+      if (text(request.query.campaignId)) result = await publishCatalogDetails(sql,request.query.platform,request.query.accountId,request.query.campaignId);
+      else {
+        // Hidden campaigns, and campaigns merged into another approved campaign, are not offered for linking.
+        const {listReportMerges}=await import('../_marketing-report-merges.js');
+        const {listCampaignExclusions}=await import('../_marketing-campaign-exclusions.js');
+        const {isCampaignExcluded}=await import('../../shared/campaign-exclusions.js');
+        const planId=/^[0-9a-f-]{36}$/i.test(text(request.query.planId))?text(request.query.planId):'';
+        const [listed,merges,exclusions]=await Promise.all([listPublishCatalog(sql,request.query.platform),listReportMerges(sql),listCampaignExclusions(sql)]);
+        const taken=new Set(merges.filter(merge=>merge.planId&&merge.planId!==planId).flatMap(merge=>merge.memberKeys));
+        // A campaign these posts are already linked to stays visible so the link can be completed or changed.
+        const own=planId?await sql<{provider:string;account_id:string;campaign_id:string}[]>`select distinct a.platform as provider,a.account_id,a.campaign_id from marketing.strategy_campaign_links a join marketing.work_plan_items l on l.id=a.line_id where l.plan_id=${planId}::uuid and not l.is_deleted`:[];
+        const linked=new Set(own.map(row=>JSON.stringify([row.provider,row.account_id,row.campaign_id])));
+        result = {...listed,rows:listed.rows.filter(row=>linked.has(row.key)||(!taken.has(row.key)&&!isCampaignExcluded(exclusions,row.platform,row.accountId,row.campaignId)))};
+      }
     } else if (resource === 'work_strategy_drafts') {
       if (!hasPermission(user,'marketing.dashboard.view') && !(await canReviewPlan(sql,user))) throw new Error(W.denied);
       result = await strategyDraftsForDashboard(sql, user);

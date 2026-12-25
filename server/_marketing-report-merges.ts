@@ -1,5 +1,7 @@
 import type {getSql} from './_db.js';
 import {listReportCatalog} from './_marketing-report-catalog.js';
+import {listCampaignExclusions} from './_marketing-campaign-exclusions.js';
+import {isCampaignExcluded} from '../shared/campaign-exclusions.js';
 import {reportCrmLinksReady} from './_marketing-report-crm-links.js';
 import {eligibleReportCampaigns,hiddenReportCampaign,reportKey,reportStartDay,REPORT_CAMPAIGN_START,validateReportMerge,type ReportMerge,type ApprovedReportPlan} from '../shared/marketing-unified-report.js';
 type Sql=ReturnType<typeof getSql>;
@@ -30,7 +32,8 @@ export async function saveReportMerge(sql:Sql,input:{id:string;planId:string;mem
     if(!linksReady)throw new Error('تهيئة ربط CRM غير مكتملة؛ لا يمكن نقل الدمج بأمان.');
     await tx`lock table marketing.report_campaign_crm_links in share row exclusive mode`;
     const retained=new Set(groups.flatMap(g=>g.memberKeys));
-    const selectable=rows.filter(r=>retained.has(r.key)||(!hiddenReportCampaign(r)&&eligibleReportCampaigns([r]).length>0));
+    const exclusions=await listCampaignExclusions(tx);
+    const selectable=rows.filter(r=>retained.has(r.key)||(!isCampaignExcluded(exclusions,r.platform,r.accountId,r.campaignId)&&!hiddenReportCampaign(r)&&eligibleReportCampaigns([r]).length>0));
     const verified=validateReportMerge(plans.find(p=>p.id===input.planId),input.memberKeys,selectable,groups,input.id);
     let id=input.id;
     if(!id){const [created]=await tx<{id:string}[]>`insert into marketing.report_campaign_merges(name,plan_id,created_by) values(${verified.name},${verified.planId}::uuid,${userId}::uuid) returning id::text`;id=created.id;}

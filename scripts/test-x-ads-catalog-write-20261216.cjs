@@ -43,7 +43,7 @@ console.log('x ads catalog write + campaigns tab checks passed');
 }
 {
   const d = fs.readFileSync('src/marketing/reports/CampaignMergeDialog.tsx', 'utf8');
-  assert(/const visible=available\.filter\(c=>!legacyTaken\.has\(c\.key\)\|\|members\.includes\(c\.key\)\)/.test(d) && /const choices=visible\.filter/.test(d), 'already merged campaigns are not offered again');
+  assert(/const visible=available\.filter\(c=>members\.includes\(c\.key\)\|\|\(!legacyTaken\.has\(c\.key\)&&!isCampaignExcluded\(exclusions,/.test(d) && /const shown=visible\.filter/.test(d), 'already merged or excluded campaigns are not offered again');
   console.log('merged campaigns hidden from the choices');
 }
 {

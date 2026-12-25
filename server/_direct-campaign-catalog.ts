@@ -85,3 +85,17 @@ export async function includeDirectCatalogDetails(sql:Sql,provider:string,accoun
   try{return mergeDirectCampaignDetails(details,await readDirectCatalogDetails(sql,provider,accountId,campaignId));}
   catch{return {...details,warnings:[...(details.warnings||[]),'تعذر قراءة المعرفات المحفوظة لهذه الحملة.']};}
 }
+/** X / LinkedIn reads are period based; saved campaigns stay listed without figures for the chosen period. */
+export async function includeAdsCatalogCampaigns(sql:Sql,platform:string,payload:Row,requested:string){
+  if(payload.configured===false)return payload;
+  try{
+    const rows=(await listPublishCatalog(sql,platform)).rows;
+    const accounts=new Map<string,Row>((payload.accounts||[]).map((a:Row)=>[String(a.id),a]));
+    for(const c of rows)if(!accounts.has(c.accountId))accounts.set(c.accountId,{id:c.accountId,name:c.accountName||c.accountId,currency:''});
+    const selected=accounts.has(requested)?requested:(payload.selectedAccountId||[...accounts.keys()][0]||'');
+    const campaigns=(payload.campaigns||[]).filter((c:Row)=>String(c.accountId)===selected);
+    const listed=new Set(campaigns.map((c:Row)=>String(c.id)));
+    for(const c of rows)if(c.accountId===selected&&!listed.has(c.campaignId))campaigns.push({id:c.campaignId,name:c.campaignName,accountId:c.accountId,accountName:c.accountName,currency:'',status:'UNKNOWN',objective:c.objective,impressions:null,clicks:null,engagements:null,leads:null,spend:null,spendSar:null,catalogOnly:true});
+    return {...payload,accounts:[...accounts.values()],selectedAccountId:selected,campaigns,note:campaigns.length?'':payload.note};
+  }catch{return payload;}
+}

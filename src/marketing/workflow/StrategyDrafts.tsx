@@ -478,7 +478,7 @@ export function StrategyCampaignLinkModal({ lines, onClose, onChanged, canExcept
     // A multi-platform campaign (one with X or LinkedIn among its platforms) needs the same refresh.
     const prepare=platformCodes.some(code=>code==='x'||code==='linkedin')
       ?refreshAdsCatalog(singlePlatform,false):Promise.resolve('');
-    void prepare.then(note=>{if(!controller.signal.aborted)setDiscoveryNote(note);}).then(()=>workGet<PublishCatalogList>('publish_campaign_catalog',{platform:singlePlatform},controller.signal))
+    void prepare.then(note=>{if(!controller.signal.aborted)setDiscoveryNote(note);}).then(()=>workGet<PublishCatalogList>('publish_campaign_catalog',{platform:singlePlatform,planId:lines[0]?.plan_id||''},controller.signal))
       .then(result=>{if(!controller.signal.aborted)setCatalog(result);})
       .catch(failure=>{if(!controller.signal.aborted){setCatalog(null);setError(failure instanceof Error?failure.message:'تعذر قراءة مرجع النشر المباشر');}})
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});

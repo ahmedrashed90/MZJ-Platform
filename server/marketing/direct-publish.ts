@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { applyCampaignExclusions, listCampaignExclusions, setCampaignExclusions } from "../_marketing-campaign-exclusions.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { completeGoogleAdsCallback, disconnectGoogleAds, googleAdsCampaignDetails, startGoogleAdsOAuth } from "../_direct-google-ads.js";
 import { completeTikTokAdsCallback, disconnectTikTokAds, startTikTokAdsOAuth, tiktokAdsCampaignDetails } from "../_direct-tiktok-ads.js";
@@ -6,7 +7,7 @@ import { getSql } from "../_db.js";
 import { windsorDirectEnabled, windsorDirectCampaignDetails } from "../_direct-windsor-snapchat.js";
 import { windsorAdsConfigured, windsorAdsOverview, windsorAdsCampaignDetails } from "../_direct-windsor-ads.js";
 import { mergeXDetails, mergeXOverview } from "../_x-sources.js";
-import { includeDirectCatalog,includeDirectCatalogDetails,readDirectCatalogDetails } from "../_direct-campaign-catalog.js";
+import { includeDirectCatalog, includeAdsCatalogCampaigns,includeDirectCatalogDetails,readDirectCatalogDetails } from "../_direct-campaign-catalog.js";
 import { refreshSnapchatLinkCatalog } from "./refresh-snapchat-link-catalog.js";
 import { completeXAdsCallback, disconnectXAds, startXAdsOAuth, xAdsCampaignDetails, xAdsConnected, xAdsOverview, xAdsProbe } from "../_direct-x-ads.js";
 import { adCampaignOverview } from "../_ad-tracking-auto-sync.js";
@@ -166,6 +167,7 @@ async function startOAuth(sql: Sql, user: SessionUser, provider: DirectProvider,
 export function requiredDirectPublishPermission(method: string, action: string) {
   if (method === "GET") return "marketing.platforms.view";
   if (action === "tracking_bind") return "marketing.lead_forms.edit";
+  if (action === "set_campaign_exclusions") return "marketing.campaign.edit";
   if (DIRECT_PUBLISH_CONNECT_ACTIONS.has(action)) return "marketing.connections.manage";
   if (DIRECT_PUBLISH_POST_ACTIONS.has(action)) return "marketing.publish.now";
   return "marketing.platforms.view";
@@ -188,6 +190,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const action = clean(body.action);
     const permission = requiredDirectPublishPermission("POST", action);
     if (!hasPermission(user, permission)) return response.status(403).json({ ok: false, error: "لا توجد صلاحية لتنفيذ هذا الإجراء" });
+    if (action === "set_campaign_exclusions") {
+      return response.status(200).json(await setCampaignExclusions(sql, { items: body.items, excluded: body.excluded !== false }, user.id));
+    }
     // X and LinkedIn Ads are read-only reports from Windsor.ai. They have no OAuth,
     // publishing or database state, so they never go through the DirectProvider flow.
     if (action === "windsor_ads" || action === "windsor_ads_details") {
@@ -197,6 +202,17 @@ export default async function handler(request: VercelRequest, response: VercelRe
       };
       // X: read straight from X Ads when it is connected; if that read fails, fall back to Windsor and say why.
       let directFailure = "";
+      const exclusions = action === "windsor_ads" ? await listCampaignExclusions(sql) : [];
+      const listedOverview = async (result: any) => {
+        const platform = String(windsorQuery.platform);
+        const shown: any = applyCampaignExclusions(platform, await includeAdsCatalogCampaigns(sql, platform, result, windsorQuery.accountId), exclusions);
+        // A hidden account must not stay selected.
+        if (shown.accounts?.length && !shown.accounts.some((a: any) => a.id === shown.selectedAccountId)) {
+          const next = shown.accounts[0].id;
+          return { ...applyCampaignExclusions(platform, await includeAdsCatalogCampaigns(sql, platform, result, next), exclusions), selectedAccountId: next };
+        }
+        return shown;
+      };
       if (windsorQuery.platform === "x" && await xAdsConnected(sql)) {
         try {
           const direct: any = action === "windsor_ads" ? await xAdsOverview(sql, windsorQuery) : await xAdsCampaignDetails(sql, windsorQuery);
@@ -205,13 +221,13 @@ export default async function handler(request: VercelRequest, response: VercelRe
           if (windsorAdsConfigured("x")) {
             try { backup = action === "windsor_ads" ? await windsorAdsOverview({ ...windsorQuery, accountId: direct.selectedAccountId || windsorQuery.accountId }) : await windsorAdsCampaignDetails(windsorQuery); } catch { backup = null; }
           }
-          return response.status(200).json(action === "windsor_ads" ? mergeXOverview(direct, backup) : mergeXDetails(direct, backup));
+          return response.status(200).json(action === "windsor_ads" ? await listedOverview(mergeXOverview(direct, backup)) : mergeXDetails(direct, backup));
         }
         catch (error: any) { directFailure = clean(error?.message) || "تعذرت القراءة المباشرة من X"; }
       }
       const windsorResult: any = action === "windsor_ads" ? await windsorAdsOverview(windsorQuery) : await windsorAdsCampaignDetails(windsorQuery);
       if (directFailure) windsorResult.warnings = [...(windsorResult.warnings || []), `تعذرت القراءة المباشرة من X (${directFailure}) فعُرضت بيانات Windsor.ai.`];
-      return response.status(200).json(windsorResult);
+      return response.status(200).json(action === "windsor_ads" ? await listedOverview(windsorResult) : windsorResult);
     }
     const provider = providerFrom(body.provider);
     const postId = clean(body.postId);
@@ -264,7 +280,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       case "overview": return response.status(200).json(await overview(sql, provider));
       case "ads": {
         const payload=await adCampaignOverview(sql,request,provider,body);
-        return response.status(200).json(await includeDirectCatalog(sql,provider,payload,body));
+        return response.status(200).json(applyCampaignExclusions(provider,await includeDirectCatalog(sql,provider,payload,body),await listCampaignExclusions(sql)));
       }
       case "tiktok_ads_connect": return response.status(200).json(await startTikTokAdsOAuth(sql, user, request));
       case "tiktok_ads_disconnect": return response.status(200).json(await disconnectTikTokAds(sql, user));

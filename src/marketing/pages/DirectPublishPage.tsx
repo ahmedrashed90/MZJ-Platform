@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ExcludedCampaigns, saveCampaignExclusions, type ExclusionInput } from "../components/CampaignExclusions";
 import {
   ArrowClockwise,
   ArrowRight,
@@ -1045,7 +1046,7 @@ const META_OBJECTIVE_LABELS: Record<string, string> = {
   SEARCH: "بحث", DISPLAY: "شبكة العرض", SHOPPING: "تسوق", VIDEO: "فيديو (يوتيوب)", PERFORMANCE_MAX: "Performance Max", DEMAND_GEN: "Demand Gen",
   MULTI_CHANNEL: "تطبيق (متعدد القنوات)", LOCAL: "محلية", SMART: "ذكية", TRAVEL: "سفر", HOTEL: "فنادق", LOCAL_SERVICES: "خدمات محلية",
 };
-type MetaSort = "spend" | "results" | "impressions" | "reach" | "ctr" | "costPerResult" | "updated" | "name";
+type MetaSort = "start" | "spend" | "results" | "impressions" | "reach" | "ctr" | "costPerResult" | "updated" | "name";
 
 function metaStatusGroup(status: string) {
   if (status === "ACTIVE" || status === "RUNNING") return "active";
@@ -1409,11 +1410,15 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [objectiveFilter, setObjectiveFilter] = useState("all");
-  const [deliveryOnly, setDeliveryOnly] = useState(false);
   const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<MetaSort>("spend");
+  const [sort, setSort] = useState<MetaSort>("start");
   const [appliedPeriod, setAppliedPeriod] = useState({ period: "last_30d", since: "", until: "" });
   const [expandedCampaign, setExpandedCampaign] = useState<{ accountId: string; id: string } | null>(null);
+
+  const { user } = useAuth();
+  const canExclude = hasPermission(user, "marketing.campaign.edit") || hasPermission(user, "platform.superadmin");
+  const [marked, setMarked] = useState<string[]>([]);
+  const [excluding, setExcluding] = useState(false);
 
   const load = useCallback(async (next: { account: string; period: string; since: string; until: string; forceRefresh?: boolean }) => {
     if (next.period === "custom" && (!next.since || !next.until)) { setError("اختر تاريخ البداية والنهاية ثم اضغط تطبيق"); return; }
@@ -1436,10 +1441,10 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
     const query = search.trim().toLowerCase();
     const list = campaigns.filter((campaign) => (statusFilter === "all" || metaStatusGroup(campaign.status) === statusFilter)
       && (objectiveFilter === "all" || campaign.objective === objectiveFilter)
-      && (!deliveryOnly || campaign.hasDelivery)
       && (!query || campaign.name.toLowerCase().includes(query) || campaign.accountName.toLowerCase().includes(query)));
     const value = (campaign: AdCampaign): number | string => {
       if (sort === "name") return campaign.name;
+      if (sort === "start") return campaign.startTime || "";
       if (sort === "updated") return campaign.updatedTime;
       if (sort === "costPerResult") return campaign.costPerResult ?? Number.POSITIVE_INFINITY;
       return Number(campaign[sort] || 0);
@@ -1449,7 +1454,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
       if (typeof left === "string" || typeof right === "string") return sort === "name" ? String(left).localeCompare(String(right)) : String(right).localeCompare(String(left));
       return sort === "costPerResult" ? left - right : right - left;
     });
-  }, [campaigns, statusFilter, objectiveFilter, deliveryOnly, search, sort]);
+  }, [campaigns, statusFilter, objectiveFilter, search, sort]);
 
   // Summary of what is on screen, grouped by currency because SAR and USD cannot be added.
   const summary = useMemo(() => {
@@ -1520,7 +1525,25 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
   const adsConnection = provider === "tiktok" || provider === "youtube" ? data?.connection : null;
   const adsConnectionKind = provider === "youtube" ? "google_ads" : "tiktok_ads";
   const reloadAll = () => void load({ account: "all", period, since, until });
-  const resetFilters = () => { setStatusFilter("all"); setObjectiveFilter("all"); setDeliveryOnly(false); setSearch(""); setSort("spend"); };
+  const resetFilters = () => { setStatusFilter("all"); setObjectiveFilter("all"); setSearch(""); setSort("start"); };
+  const rowKey = (campaign: AdCampaign) => `${campaign.accountId}:${campaign.id}`;
+  const markedRows = filtered.filter((campaign) => marked.includes(rowKey(campaign)));
+  const exclusionOf = (campaign: AdCampaign) => ({ provider, accountId: campaign.accountId, campaignId: campaign.id, campaignName: campaign.name, accountName: campaign.accountName });
+  async function setExcluded(items: ExclusionInput[], excluded: boolean) {
+    setExcluding(true); setError("");
+    try {
+      await saveCampaignExclusions(items, excluded);
+      setMarked([]);
+      const hidAccount = excluded && items.some((item) => !item.campaignId);
+      if (hidAccount) setAccount("all");
+      await load({ account: hidAccount ? "all" : account, ...appliedPeriod });
+    } catch (failure: any) { setError(failure?.message || "تعذر حفظ الاستبعاد"); } finally { setExcluding(false); }
+  }
+  function excludeAccount() {
+    const item = allAccounts.find((entry) => entry.id === account);
+    if (!item || !window.confirm(`استبعاد الحساب الإعلاني «${item.name}» بكل حملاته، الحالية والجديدة؟ يمكنك استرجاعه لاحقًا.`)) return;
+    void setExcluded([{ provider, accountId: item.id, campaignId: "", campaignName: "", accountName: item.name }], true);
+  }
   return (
     <section className="dp-card dp-campaigns">
       <div className="dp-card-head">
@@ -1568,16 +1591,16 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
         </label>
         <label className="dp-filter"><span>الترتيب</span>
           <select value={sort} onChange={(event) => setSort(event.target.value as MetaSort)}>
-            <option value="spend">الأعلى صرفًا</option><option value="results">الأكثر نتائج</option><option value="costPerResult">الأقل تكلفة للنتيجة</option>
+            <option value="start">الأحدث</option><option value="spend">الأعلى صرفًا</option><option value="results">الأكثر نتائج</option><option value="costPerResult">الأقل تكلفة للنتيجة</option>
             <option value="impressions">الأكثر ظهورًا</option><option value="reach">الأكثر وصولًا</option><option value="ctr">أعلى CTR</option>
             <option value="updated">آخر تعديل</option><option value="name">الاسم</option>
           </select>
         </label>
         <label className="dp-filter dp-filter-wide"><span>بحث</span><input type="search" value={search} placeholder="اسم الحملة أو الحساب" onChange={(event) => setSearch(event.target.value)} /></label>
-        <label className="dp-filter-check"><input type="checkbox" checked={deliveryOnly} onChange={(event) => setDeliveryOnly(event.target.checked)} /> عليها ظهور أو صرف في الفترة فقط</label>
         <button type="button" className="secondary compact-button" onClick={resetFilters}>مسح الفلاتر</button>
       </div>
       )}
+      <ExcludedCampaigns items={data?.excluded || []} busy={excluding || loading} canEdit={canExclude} onRestore={(item) => void setExcluded([item], false)} />
 
       {error ? <MarketingAlert>{error}</MarketingAlert> : null}
       {data?.warnings?.length ? <p className="dp-muted">{[...new Set<string>(data.warnings)].join("؛ ")}</p> : null}
@@ -1616,6 +1639,13 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
       ) : filtered.length ? (
         <>
           <p className="dp-table-caption">يعرض {number(filtered.length)} من {number(campaigns.length)} حملة</p>
+          {canExclude ? (
+            <div className="cx-bar">
+              <button type="button" className="secondary compact-button" onClick={() => setMarked(markedRows.length === filtered.length ? [] : filtered.map(rowKey))}>{markedRows.length === filtered.length ? "إلغاء التحديد" : "تحديد كل المعروض"}</button>
+              <button type="button" className="secondary compact-button" disabled={excluding || loading || !markedRows.length} onClick={() => void setExcluded(markedRows.map(exclusionOf), true)}>استبعاد المحدد{markedRows.length ? ` (${markedRows.length})` : ""}</button>
+              {account !== "all" && account ? <button type="button" className="secondary compact-button" disabled={excluding || loading} onClick={excludeAccount}>استبعاد الحساب الإعلاني</button> : null}
+            </div>
+          ) : null}
           <div className="dp-table-wrap dp-campaign-table-wrap" tabIndex={0} aria-label="جدول الحملات الإعلانية"><table className="dp-table dp-campaign-table">
             <colgroup><col className="dp-col-campaign" /><col className="dp-col-status" /><col className="dp-col-goal" /><col className="dp-col-budget" /><col className="dp-col-duration" /><col span={5} className="dp-col-metric" /><col span={4} className="dp-col-money" /></colgroup>
             <thead><tr>
@@ -1625,6 +1655,7 @@ function CampaignsPanel({ provider }: { provider: "meta" | "tiktok" | "youtube" 
             <tbody>{filtered.map((campaign) => (
               <tr key={`${campaign.accountId}:${campaign.id}`}>
                 <td className="dp-campaign-name-cell">
+                  {canExclude ? <input type="checkbox" className="cx-row-check" aria-label={`تحديد ${campaign.name} للاستبعاد`} checked={marked.includes(rowKey(campaign))} onChange={() => setMarked((old) => old.includes(rowKey(campaign)) ? old.filter((key) => key !== rowKey(campaign)) : [...old, rowKey(campaign)])} /> : null}
                   <button type="button" className="dp-campaign-open"
                     ref={(element) => { const key = `${campaign.accountId}:${campaign.id}`; if (element) campaignButtons.current.set(key, element); else campaignButtons.current.delete(key); }}
                     onClick={() => setExpandedCampaign({ accountId: campaign.accountId, id: campaign.id })}>
@@ -1686,6 +1717,9 @@ function XAdsDirect({ xAds, onChanged }: { xAds: NonNullable<StatusPayload["xAds
 
 function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; configured: boolean }) {
   const meta = WINDSOR_ADS_META[platform];
+  const { user } = useAuth();
+  const canExclude = hasPermission(user, "marketing.campaign.edit") || hasPermission(user, "platform.superadmin");
+  const [excluding, setExcluding] = useState(false);
   const [data, setData] = useState<any>(null);
   const [account, setAccount] = useState("");
   const [preset, setPreset] = useState("last_30d");
@@ -1713,9 +1747,8 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
   const currency = data?.currency || "";
   const [statusFilter, setStatusFilter] = useState("all");
   const [objectiveFilter, setObjectiveFilter] = useState("all");
-  const [deliveryOnly, setDeliveryOnly] = useState(false);
   const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<"spend" | "impressions" | "clicks" | "engagements" | "name">("spend");
+  const [sort, setSort] = useState<"spend" | "impressions" | "clicks" | "engagements" | "name">("name");
   const allCampaigns: any[] = data?.campaigns || [];
   const objectives = useMemo(() => [...new Set(allCampaigns.map((campaign) => String(campaign.objective || "")).filter(Boolean))].sort(), [allCampaigns]);
   const spendOf = (row: any) => (row.spendSar ?? row.spend);
@@ -1723,10 +1756,9 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
     const query = search.trim().toLowerCase();
     const list = allCampaigns.filter((campaign) => (statusFilter === "all" || metaStatusGroup(String(campaign.status || "")) === statusFilter)
       && (objectiveFilter === "all" || campaign.objective === objectiveFilter)
-      && (!deliveryOnly || campaign.hasDelivery !== false && (Number(campaign.impressions || 0) > 0 || Number(spendOf(campaign) || 0) > 0))
       && (!query || String(campaign.name || "").toLowerCase().includes(query)));
     return [...list].sort((a, b) => sort === "name" ? String(a.name || "").localeCompare(String(b.name || "")) : Number(sort === "spend" ? spendOf(b) || 0 : b[sort] || 0) - Number(sort === "spend" ? spendOf(a) || 0 : a[sort] || 0));
-  }, [allCampaigns, statusFilter, objectiveFilter, deliveryOnly, search, sort]);
+  }, [allCampaigns, statusFilter, objectiveFilter, search, sort]);
   const totals = useMemo(() => filtered.reduce((sum, campaign) => ({
     campaigns: sum.campaigns + 1, active: sum.active + (metaStatusGroup(String(campaign.status || "")) === "active" ? 1 : 0), spend: sum.spend + Number(spendOf(campaign) || 0),
     impressions: sum.impressions + Number(campaign.impressions || 0), clicks: sum.clicks + Number(campaign.clicks || 0), engagements: sum.engagements + Number(campaign.engagements || 0),
@@ -1737,7 +1769,12 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
     if (row.spendSar != null) return `${money(row.spendSar, "SAR")}${row.currency && row.currency !== "SAR" ? ` (${money(row.spend, row.currency)})` : ""}`;
     return money(row.spend, row.currency || currency);
   };
-  const resetFilters = () => { setStatusFilter("all"); setObjectiveFilter("all"); setDeliveryOnly(false); setSearch(""); setSort("spend"); };
+  const resetFilters = () => { setStatusFilter("all"); setObjectiveFilter("all"); setSearch(""); setSort("name"); };
+  async function setExcluded(items: ExclusionInput[], excluded: boolean) {
+    setExcluding(true); setError("");
+    try { await saveCampaignExclusions(items, excluded); await load(account, preset); }
+    catch (failure: any) { setError(failure?.message || "تعذر حفظ الاستبعاد"); } finally { setExcluding(false); }
+  }
   const exportCsv = () => {
     const header = ["الحملة", "الحالة", "الهدف", "الظهور", "النقرات", "التفاعل", "الصرف (ريال)", "الصرف الأصلي", "العملة"];
     const rows = filtered.map((campaign) => [campaign.name, META_STATUS_LABELS[campaign.status] || DIRECT_DELIVERY_LABELS[campaign.status] || campaign.status, campaign.objective || "",
@@ -1793,7 +1830,6 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
               </select>
             </label>
             <label className="dp-filter dp-filter-wide"><span>بحث</span><input type="search" value={search} placeholder="اسم الحملة" onChange={(event) => setSearch(event.target.value)} /></label>
-            <label className="dp-filter-check"><input type="checkbox" checked={deliveryOnly} onChange={(event) => setDeliveryOnly(event.target.checked)} /> عليها ظهور أو صرف في الفترة فقط</label>
             <button type="button" className="secondary compact-button" onClick={resetFilters}>مسح الفلاتر</button>
           </div>
           <div className="dp-kpis">
@@ -1807,6 +1843,13 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
           </div>
         </>
       ) : null}
+      {!open && canExclude && account && data?.accounts?.length ? (
+        <div className="cx-bar"><button type="button" className="secondary compact-button" disabled={excluding || loading} onClick={() => {
+          const item = data.accounts.find((entry: any) => entry.id === account);
+          if (item && window.confirm(`استبعاد الحساب الإعلاني «${item.name || item.id}» بكل حملاته؟ يمكنك استرجاعه لاحقًا.`)) void setExcluded([{ provider: platform, accountId: item.id, campaignId: "", campaignName: "", accountName: item.name || item.id }], true);
+        }}>استبعاد الحساب الإعلاني</button></div>
+      ) : null}
+      {!open ? <ExcludedCampaigns items={data?.excluded || []} busy={excluding || loading} canEdit={canExclude} onRestore={(item) => void setExcluded([item], false)} /> : null}
       {open ? (
         <div>
           <button type="button" className="secondary compact-button" onClick={() => { setOpen(null); setDetails(null); }}><ArrowRight size={16} /> رجوع للحملات</button>
@@ -1829,13 +1872,14 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
       ) : filtered.length ? (
         <><p className="dp-table-caption">يعرض {number(filtered.length)} من {number(allCampaigns.length)} حملة</p>
         <div className="dp-table-wrap" tabIndex={0} aria-label={`جدول حملات ${meta.label}`}><table className="dp-table dp-snap-campaign-table">
-          <thead><tr><th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الظهور</th><th>النقرات</th>{meta.engagements ? <th>التفاعل</th> : null}{meta.leads ? <th>الليدز</th> : null}<th>الصرف</th></tr></thead>
+          <thead><tr><th>الحملة</th><th>الحالة</th><th>الهدف</th><th>الظهور</th><th>النقرات</th>{meta.engagements ? <th>التفاعل</th> : null}{meta.leads ? <th>الليدز</th> : null}<th>الصرف</th>{canExclude ? <th>استبعاد</th> : null}</tr></thead>
           <tbody>{filtered.map((campaign: any) => (
             <tr key={`${campaign.accountId}:${campaign.id}`}>
               <td className="dp-text-cell"><button type="button" className="secondary compact-button" dir="auto" onClick={() => void openCampaign(campaign)}>{campaign.name}</button></td>
               <td><DeliveryBadge status={String(campaign.status || "")} />{campaign.source === "windsor" && data?.source === "x_ads" ? <small className="dp-muted" title="لم تظهر هذه الحملة في القراءة المباشرة من X فأُخذت من Windsor.ai"> · Windsor</small> : null}</td><td dir="auto">{campaign.objective || "—"}</td><td>{number(campaign.impressions)}</td><td>{number(campaign.clicks)}</td>
               {meta.engagements ? <td>{number(campaign.engagements)}</td> : null}{meta.leads ? <td>{number(campaign.leads)}</td> : null}
               <td>{showSpend(campaign)}</td>
+              {canExclude ? <td><button type="button" className="secondary compact-button" disabled={excluding || loading} onClick={() => void setExcluded([{ provider: platform, accountId: campaign.accountId, campaignId: campaign.id, campaignName: campaign.name, accountName: campaign.accountName || campaign.accountId }], true)}>استبعاد</button></td> : null}
             </tr>
           ))}</tbody>
         </table></div></>
