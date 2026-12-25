@@ -12,7 +12,6 @@ function check(label, condition) {
 }
 
 const packageJson = JSON.parse(read("package.json"));
-const crmPage = read("src/crm/pages/CrmFinanceHistoryPage.tsx");
 const crmServer = read("server/crm/history.ts");
 const crmLayout = read("src/crm/CrmLayout.tsx");
 const access = read("shared/access-control.ts");
@@ -26,9 +25,6 @@ const marketingCss = read("src/marketing/marketing.css");
 
 check("release keeps the v1.19.14 customer-registry fixes", /^1\.19\.\d+$/.test(packageJson.version) && Number(packageJson.version.split(".")[2]) >= 14);
 
-check("CRM navigation is renamed to customer registry", crmLayout.includes('label: "سجل العملاء"') && access.includes('name: "سجل العملاء"'));
-check("customer registry separates cash, finance, and finance differences", ["عملاء الكاش", "عملاء التمويل", "فروقات حالات العملاء"].every((label) => crmPage.includes(label)));
-check("customer registry sends a first-class customer type", crmPage.includes("customerType: activeTab"));
 check("CRM history classifies cash and finance from the canonical service fields", crmServer.includes('const leadTypeCondition = (type: "cash" | "finance")') && crmServer.includes("l.service_key") && crmServer.includes("l.payment_type"));
 check("legacy call-center customers remain in the finance registry", crmServer.includes("l.department_code in ('finance_sales','call_center')") && crmServer.includes("'call_center','callcenter'"));
 check("cash and finance rows and counts use the same classifier", (crmServer.match(/leadTypeCondition\(customerType\)/g) || []).length >= 2);

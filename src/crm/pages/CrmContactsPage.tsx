@@ -646,7 +646,7 @@ export function CrmContactsPage() {
       </form>
 
       <div className="crm-contact-list-heading">
-        <div className="crm-contact-list-label"><span><UsersThree size={19} weight="duotone" /></span><div><strong>سجل العملاء</strong><small>اختر أي عميل لعرض ملفه الكامل</small></div></div>
+        <div className="crm-contact-list-label"><span><UsersThree size={19} weight="duotone" /></span><div><strong>قائمة العملاء</strong><small>اختر أي عميل لعرض ملفه الكامل</small></div></div>
         <span className="crm-contact-list-range" aria-live="polite">{loading ? "جاري تجهيز العملاء الظاهرين…" : rows.length ? `عرض ${number.format(firstVisible)}–${number.format(lastVisible)}` : "لا توجد نتائج مطابقة"}</span>
       </div>
 

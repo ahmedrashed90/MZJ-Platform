@@ -62,7 +62,6 @@ const mobileSystems = [
       ["/crm", "الداش بورد", "crm.dashboard.view"],
       ["/crm/database", "قاعدة البيانات", "crm.database.view"],
       ["/crm/manual-leads", "إضافة العملاء", "crm.manual_leads.view"],
-      ["/crm/finance-history", "سجل العملاء", "crm.finance_history.view"],
       ["/crm/inbox", "رسائل غير مصنفة", "crm.inbox.view"],
       ["/crm/contacts", "جهات الاتصال", "crm.contacts.view"],
       ["/crm/inbox-agent", "وكيل صندوق الوارد", "crm.inbox_agent.view"],

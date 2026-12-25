@@ -114,11 +114,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
 
   if (request.method === "POST") {
     const body = parseBody(request);
-    const customerName = clean(body.customerName);
+    // Chat customers may have no name or phone yet. A typed phone must still be valid.
+    const customerName = clean(body.customerName) || "عميل";
     const phone = clean(body.phone);
     const phoneNormalized = normalizePhone(phone);
-    if (!customerName) return response.status(400).json({ ok: false, error: "اسم العميل مطلوب" });
-    if (!phoneNormalized) return response.status(400).json({ ok: false, error: "اكتب رقم جوال سعودي صحيح" });
+    if (phone && !phoneNormalized) return response.status(400).json({ ok: false, error: "اكتب رقم جوال سعودي صحيح" });
 
     const owner = await manualLeadOwnerContext(sql, user.id);
     if (!owner) {
@@ -130,7 +130,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const departmentCode = salesDepartmentCode(serviceKey);
     const paymentType = paymentTypeForService(serviceKey);
     const { branchCode } = owner; // Keep the logged-in salesperson's branch and ownership unchanged.
-    const [duplicate] = await sql<any[]>`select id::text,customer_name from crm.leads where phone_normalized=${phoneNormalized} and is_deleted=false limit 1`;
+    const [duplicate] = phoneNormalized ? await sql<any[]>`select id::text,customer_name from crm.leads where phone_normalized=${phoneNormalized} and is_deleted=false limit 1` : [];
     const approvalStatus = duplicate ? "pending" : "approved";
     const sourceCode = MANUAL_LEAD_SOURCE_CODE;
     const sourceName = await resolveSourceName(sourceCode);
@@ -149,7 +149,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       const completionPercent = calculateLeadCompletion({ customerName, phone, sourceCode, statusLabel: "عميل جديد", serviceKey, location: clean(body.location), carName: clean(body.carName), carCategory: clean(body.carCategory), carModel: clean(body.carModel), color: clean(body.color), financeType: clean(body.financeType) }, customerFields);
       [createdLead] = await sql<any[]>`
         insert into crm.leads(customer_name,phone,phone_normalized,source_code,source_name,service_key,department_code,branch_code,status_label,payment_type,car_name,car_category,car_model,color,finance_type,location,notes,assigned_to,call_center_assigned_to,created_by,updated_by,registered_at,completion_percent)
-        values (${customerName},${phone},${phoneNormalized},${sourceCode},${sourceName},${serviceKey},${departmentCode},${branchCode},'عميل جديد',${paymentType},${clean(body.carName) || null},${clean(body.carCategory) || null},${clean(body.carModel) || null},${clean(body.color) || null},${clean(body.financeType) || null},${clean(body.location) || null},${clean(body.notes) || null},${assignedTo}::uuid,${callCenterTo}::uuid,${user.id}::uuid,${user.id}::uuid,now(),${completionPercent}) returning *,id::text,assigned_to::text,call_center_assigned_to::text
+        values (${customerName},${phone || null},${phoneNormalized || null},${sourceCode},${sourceName},${serviceKey},${departmentCode},${branchCode},'عميل جديد',${paymentType},${clean(body.carName) || null},${clean(body.carCategory) || null},${clean(body.carModel) || null},${clean(body.color) || null},${clean(body.financeType) || null},${clean(body.location) || null},${clean(body.notes) || null},${assignedTo}::uuid,${callCenterTo}::uuid,${user.id}::uuid,${user.id}::uuid,now(),${completionPercent}) returning *,id::text,assigned_to::text,call_center_assigned_to::text
       `;
       await sql`update crm.manual_lead_requests set created_lead_id=${createdLead.id}::uuid,reviewed_by=${user.id}::uuid,reviewed_at=now(),updated_at=now() where id=${requestRow.id}::uuid`;
       await attachLeadToContactAndOpenRequest({ leadId: createdLead.id, actor: user, classificationMethod: "manual" });
@@ -180,10 +180,10 @@ export default async function handler(request: VercelRequest, response: VercelRe
         return response.status(409).json({ ok: false, error: "الطلب معتمد بالفعل. لتعديل العميل استخدم قاعدة البيانات بصلاحيات التعديل، دون تغيير اسمه تلقائيًا من طلب التسجيل" });
       }
       if (!isCrmManager(user) && row.requested_by !== user.id) return response.status(403).json({ ok: false, error: "غير مسموح بتعديل هذا العميل" });
-      const customerName = clean(body.customerName);
+      const customerName = clean(body.customerName) || "عميل";
       const phone = clean(body.phone);
       const phoneNormalized = normalizePhone(phone);
-      if (!customerName || !phoneNormalized) return response.status(400).json({ ok: false, error: "اسم العميل ورقم الجوال الصحيح مطلوبان" });
+      if (phone && !phoneNormalized) return response.status(400).json({ ok: false, error: "اكتب رقم جوال سعودي صحيح" });
 
       // Previously registered customer-service requests remain editable without silently changing their section.
       const serviceKey = clean(row.service_key) === "service" && clean(body.serviceKey) === "service"
@@ -197,11 +197,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
       const callCenterTo = null;
       const sourceCode = MANUAL_LEAD_SOURCE_CODE;
       const sourceName = await resolveSourceName(sourceCode);
-      const [duplicate] = await sql<any[]>`
+      const [duplicate] = phoneNormalized ? await sql<any[]>`
         select id::text,customer_name from crm.leads
         where phone_normalized=${phoneNormalized} and is_deleted=false and id<>coalesce(${row.created_lead_id || null}::uuid,'00000000-0000-0000-0000-000000000000'::uuid)
         limit 1
-      `;
+      ` : [];
       if (row.created_lead_id && duplicate) return response.status(409).json({ ok: false, error: "رقم الجوال مرتبط بعميل آخر، لا يمكن دمج العميل من شاشة التعديل" });
 
       // Load old lead data before updating to track field-level changes
@@ -216,7 +216,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
           const customerFields = await getCustomerFieldDefinitions();
           const completionPercent = calculateLeadCompletion({ customerName, phone, sourceCode, statusLabel: "عميل جديد", serviceKey, location: clean(body.location), carName: clean(body.carName), carCategory: clean(body.carCategory), carModel: clean(body.carModel), color: clean(body.color), financeType: clean(body.financeType) }, customerFields);
           await tx`
-            update crm.leads set customer_name=${customerName},phone=${phone},phone_normalized=${phoneNormalized},source_code=${sourceCode},source_name=${sourceName},service_key=${serviceKey},department_code=${departmentCode},payment_type=${paymentType},car_name=${clean(body.carName) || null},car_category=${clean(body.carCategory) || null},car_model=${clean(body.carModel) || null},color=${clean(body.color) || null},finance_type=${clean(body.financeType) || null},location=${clean(body.location) || null},notes=${clean(body.notes) || null},call_center_assigned_to=null,call_center_name_snapshot=null,completion_percent=${completionPercent},updated_by=${user.id}::uuid,updated_at=now()
+            update crm.leads set customer_name=${customerName},phone=${phone || null},phone_normalized=${phoneNormalized || null},source_code=${sourceCode},source_name=${sourceName},service_key=${serviceKey},department_code=${departmentCode},payment_type=${paymentType},car_name=${clean(body.carName) || null},car_category=${clean(body.carCategory) || null},car_model=${clean(body.carModel) || null},color=${clean(body.color) || null},finance_type=${clean(body.financeType) || null},location=${clean(body.location) || null},notes=${clean(body.notes) || null},call_center_assigned_to=null,call_center_name_snapshot=null,completion_percent=${completionPercent},updated_by=${user.id}::uuid,updated_at=now()
             where id=${row.created_lead_id}::uuid
           `;
         }
@@ -251,7 +251,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
         const completionPercent = calculateLeadCompletion({ customerName, phone, sourceCode, statusLabel: "عميل جديد", serviceKey, location: clean(body.location), carName: clean(body.carName), carCategory: clean(body.carCategory), carModel: clean(body.carModel), color: clean(body.color), financeType: clean(body.financeType) }, customerFields);
         [newlyCreatedLead] = await sql<any[]>`
           insert into crm.leads(customer_name,phone,phone_normalized,source_code,source_name,service_key,department_code,branch_code,status_label,payment_type,car_name,car_category,car_model,color,finance_type,location,notes,assigned_to,call_center_assigned_to,created_by,updated_by,registered_at,completion_percent)
-          values (${customerName},${phone},${phoneNormalized},${sourceCode},${sourceName},${serviceKey},${departmentCode},${branchCode || null},'عميل جديد',${paymentType},${clean(body.carName) || null},${clean(body.carCategory) || null},${clean(body.carModel) || null},${clean(body.color) || null},${clean(body.financeType) || null},${clean(body.location) || null},${clean(body.notes) || null},${assignedTo}::uuid,${callCenterTo}::uuid,${user.id}::uuid,${user.id}::uuid,coalesce(${row.registered_at}::timestamptz,now()),${completionPercent}) returning *,id::text,assigned_to::text,call_center_assigned_to::text
+          values (${customerName},${phone || null},${phoneNormalized || null},${sourceCode},${sourceName},${serviceKey},${departmentCode},${branchCode || null},'عميل جديد',${paymentType},${clean(body.carName) || null},${clean(body.carCategory) || null},${clean(body.carModel) || null},${clean(body.color) || null},${clean(body.financeType) || null},${clean(body.location) || null},${clean(body.notes) || null},${assignedTo}::uuid,${callCenterTo}::uuid,${user.id}::uuid,${user.id}::uuid,coalesce(${row.registered_at}::timestamptz,now()),${completionPercent}) returning *,id::text,assigned_to::text,call_center_assigned_to::text
         `;
         await sql`update crm.manual_lead_requests set approval_status='approved',created_lead_id=${newlyCreatedLead.id}::uuid,reviewed_by=${user.id}::uuid,reviewed_at=now(),updated_at=now() where id=${id}::uuid`;
         await attachLeadToContactAndOpenRequest({ leadId: newlyCreatedLead.id, actor: user, classificationMethod: "manual_edit" });

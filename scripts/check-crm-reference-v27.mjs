@@ -13,7 +13,6 @@ const assert = (condition, message) => {
 
 const dashboard = read("src/crm/pages/CrmDashboardPage.tsx");
 const unreadState = read("src/crm/unreadState.ts");
-const historyPage = read("src/crm/pages/CrmFinanceHistoryPage.tsx");
 const historyServer = read("server/crm/history.ts");
 const unreadServer = read("server/_crm-unread-state.ts");
 const unreadEndpoint = read("server/crm/unread.ts");
@@ -34,9 +33,7 @@ assert(dashboard.includes('className="crm-unread-dot"'), "green unread badge is 
 assert(!dashboard.includes("رسالة من العميل"), "unread badge must not contain text");
 assert(styles.includes(".crm-unread-dot") && styles.includes("#16a34a"), "green unread badge style is missing");
 
-assert(["عملاء الكاش", "عملاء التمويل", "فروقات حالات العملاء"].every((label) => historyPage.includes(label)), "customer history tabs are missing");
 assert(historyServer.includes('leadTypeCondition("finance")'), "status differences must be restricted to finance customers");
-assert(historyPage.includes('window.open(url, "_blank", "noopener,noreferrer")'), "customer conversation must open in a new tab");
 assert(historyServer.includes("order by e.created_at desc,e.id desc"), "status-at-cutoff must use the latest event up to the cutoff");
 assert(historyServer.includes("cutoff_at") && historyServer.includes("Asia/Riyadh"), "finance date cutoffs must use end-of-day Riyadh time");
 assert(historyServer.includes("count(*)::int as count"), "finance status differences must count customers, not movements");

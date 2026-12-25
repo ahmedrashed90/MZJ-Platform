@@ -1,12 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowClockwise, Check, MagnifyingGlass, PencilSimple, PlusCircle, Trash, UsersThree, X } from "@phosphor-icons/react";
-import { useAuth } from "../../auth/AuthContext";
+import { ArrowClockwise, CarProfile, Check, MagnifyingGlass, NotePencil, PencilSimple, PlusCircle, Trash, User, UsersThree, X } from "@phosphor-icons/react";
 import { useEscapeToClose } from "../../components/useEscapeToClose";
 import { crmFetch, formatDate, queryString } from "../api";
 import { sourceLabel } from "../sourceCatalog";
-import { downloadXlsx } from "../xlsx";
-import { hasPermission } from "../../systemAccess";
-import { CrmSheetLeadsImport } from "../components/CrmSheetLeadsImport";
 import type { CrmMeta } from "../types";
 
 const initialForm = {
@@ -24,8 +20,7 @@ const initialForm = {
 };
 
 export function CrmManualLeadsPage() {
-  const { user } = useAuth();
-  const [tab, setTab] = useState<"add" | "list" | "lead">("add");
+  const [tab, setTab] = useState<"add" | "list">("add");
   const [meta, setMeta] = useState<CrmMeta | null>(null);
   const [form, setForm] = useState(initialForm);
   const [editingId, setEditingId] = useState("");
@@ -64,7 +59,6 @@ export function CrmManualLeadsPage() {
     }
   }
 
-  const canImportSheetLeads = hasPermission(user, "platform.superadmin");
   const activeServiceKey = form.serviceKey;
   const isDepartmentChosen = form.serviceKey === "cash" || form.serviceKey === "finance" || (Boolean(editingId) && form.serviceKey === "service");
   const approvalAgents = useMemo(() => (meta?.users || []).filter((user) => user.department_codes.some((code) => ["cash_sales", "finance_sales", "customer_service"].includes(code))), [meta]);
@@ -146,26 +140,19 @@ export function CrmManualLeadsPage() {
 
   return (
     <div className="crm-page crm-manual-leads-page">
-      {tab !== "lead" ? <div className="page-top-actions"><button className="crm-secondary-button" type="button" onClick={() => tab === "list" ? void loadRows() : resetForm()}>
-        <ArrowClockwise size={18} />{tab === "add" ? "تفريغ الحقول" : "تحديث"}
-      </button></div> : null}
-
-      <div className="crm-department-tabs crm-inner-page-tabs">
-        <button className={tab === "add" ? "active" : ""} onClick={() => setTab("add")}><PlusCircle size={18} />إضافة عميل</button>
-        {canImportSheetLeads ? <button className={tab === "lead" ? "active" : ""} onClick={() => setTab("lead")}><PlusCircle size={18} />إضافة ليد</button> : null}
-        <button className={tab === "list" ? "active" : ""} onClick={() => { setTab("list"); void loadRows(); }}><UsersThree size={18} />عرض العملاء المسجلة</button>
+      <div className="crm-manual-switch" role="tablist">
+        <button role="tab" aria-selected={tab === "add"} className={tab === "add" ? "active" : ""} onClick={() => setTab("add")}><PlusCircle size={18} />إضافة عميل</button>
+        <button role="tab" aria-selected={tab === "list"} className={tab === "list" ? "active" : ""} onClick={() => { setTab("list"); void loadRows(); }}><UsersThree size={18} />عرض العملاء المسجلة</button>
       </div>
 
-      {canImportSheetLeads && tab === "add" && !editingId ? <div className="crm-form-actions crm-import-export-actions">
-        <button type="button" className="crm-secondary-button" onClick={() => downloadXlsx("MZJ-CRM-Leads-Template.xlsx", [{ "Full Name": "", "Phone Number": "", "Source": "السوق المفتوح" }], "إضافة العملاء", ["Full Name", "Phone Number", "Source"])}>تصدير قالب إضافة العملاء</button>
-        <button type="button" className="crm-secondary-button" onClick={() => setTab("lead")}>استيراد العملاء</button>
-      </div> : null}
       {notice ? <div className="crm-inline-notice">{notice}</div> : null}
 
       {tab === "add" ? (
         <section className="crm-panel crm-form-panel crm-manual-form-panel">
-          <header><h2>{editingId ? "تعديل بيانات العميل" : "بيانات العميل"}</h2></header>
-          <div className="crm-form-grid crm-manual-form-grid">
+          <header><h2>{editingId ? "تعديل بيانات العميل" : "عميل جديد"}</h2></header>
+          <div className="crm-manual-group">
+            <h3><User size={18} weight="duotone" />بيانات العميل</h3>
+            <div className="crm-form-grid crm-manual-form-grid four">
             <label><span>اسم العميل</span><input value={form.customerName} onChange={(event) => set("customerName", event.target.value)} /></label>
             <label><span>رقم الجوال</span><input value={form.phone} onChange={(event) => set("phone", event.target.value)} placeholder="05xxxxxxxx" /></label>
             <label><span>المصدر</span><select value="branch" disabled><option value="branch">{sourceLabel("branch")}</option></select></label>
@@ -175,26 +162,35 @@ export function CrmManualLeadsPage() {
               <option value="cash">مبيعات الكاش</option>
               <option value="finance">مبيعات التمويل</option>
             </select></label>
+            </div>
+          </div>
+          <div className="crm-manual-group">
+            <h3><CarProfile size={18} weight="duotone" />السيارة المطلوبة</h3>
+            <div className="crm-form-grid crm-manual-form-grid">
             <label><span>السيارة</span><input value={form.carName} onChange={(event) => set("carName", event.target.value)} placeholder="اختياري" /></label>
             <label><span>الفئة</span><input value={form.carCategory} onChange={(event) => set("carCategory", event.target.value)} placeholder="اختياري" /></label>
             <label><span>الموديل</span><input value={form.carModel} onChange={(event) => set("carModel", event.target.value)} placeholder="اختياري" /></label>
             <label><span>اللون</span><input value={form.color} onChange={(event) => set("color", event.target.value)} placeholder="اختياري" /></label>
             {activeServiceKey === "finance" ? <label><span>نوع التمويل</span><input value={form.financeType} onChange={(event) => set("financeType", event.target.value)} placeholder="اختياري" /></label> : null}
             <label><span>المكان</span><input value={form.location} onChange={(event) => set("location", event.target.value)} /></label>
-            <label className="crm-field-wide"><span>ملاحظات</span><textarea rows={5} value={form.notes} onChange={(event) => set("notes", event.target.value)} /></label>
+            </div>
           </div>
-          <div className="crm-form-actions">
+          <div className="crm-manual-group">
+            <h3><NotePencil size={18} weight="duotone" />ملاحظات</h3>
+            <div className="crm-form-grid crm-manual-form-grid">
+            <label className="crm-field-wide"><span>ملاحظات</span><textarea rows={5} value={form.notes} onChange={(event) => set("notes", event.target.value)} /></label>
+            </div>
+          </div>
+          <div className="crm-form-actions crm-manual-actions">
             <button className="crm-secondary-button" onClick={resetForm}>جديد</button>
-            <button className="crm-primary-button" disabled={saving || !form.customerName.trim() || !form.phone.trim() || !isDepartmentChosen} onClick={() => void save()}>{saving ? "جاري الحفظ..." : editingId ? "حفظ التعديلات" : "حفظ العميل"}</button>
+            <button className="crm-primary-button" disabled={saving || !isDepartmentChosen} onClick={() => void save()}>{saving ? "جاري الحفظ..." : editingId ? "حفظ التعديلات" : "حفظ العميل"}</button>
           </div>
         </section>
       ) : null}
 
-      {tab === "lead" && canImportSheetLeads ? <CrmSheetLeadsImport sourceNames={(meta?.sources || []).map(source => source.name)} /> : null}
-
       {tab === "list" ? (
         <section className="crm-panel crm-list-panel crm-manual-list-panel">
-          <header><h2>العملاء المسجلة</h2><span>{total.toLocaleString("ar-SA-u-nu-latn")} سجل</span></header>
+          <header><h2>العملاء المسجلة</h2><span>{total.toLocaleString("ar-SA-u-nu-latn")} سجل</span><button className="crm-secondary-button" type="button" onClick={() => void loadRows()}><ArrowClockwise size={16} />تحديث</button></header>
           <div className="crm-toolbar compact">
             <label className="crm-search-box"><MagnifyingGlass size={17} /><input value={q} onChange={(event) => { setQ(event.target.value); setPage(1); }} placeholder="بحث بالاسم أو الرقم" /></label>
             <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}><option value="">كل الحالات</option><option value="pending">بانتظار موافقة الإدارة</option><option value="approved">تمت الموافقة</option><option value="rejected">مرفوض</option></select>

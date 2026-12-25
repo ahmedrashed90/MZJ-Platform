@@ -2,14 +2,13 @@ import { readFile, access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-const [app, layout, api, kpi, reports, reportApi, finance, drawer, styles, pkg] = await Promise.all([
+const [app, layout, api, kpi, reports, reportApi, drawer, styles, pkg] = await Promise.all([
   read('src/App.tsx'),
   read('src/crm/CrmLayout.tsx'),
   read('api/index.ts'),
   read('src/crm/pages/CrmKpiPage.tsx'),
   read('src/crm/pages/CrmReportsPage.tsx'),
   read('server/crm/reports.ts'),
-  read('src/crm/pages/CrmFinanceHistoryPage.tsx'),
   read('src/crm/components/LeadDrawer.tsx'),
   read('src/styles.css'),
   read('package.json'),
@@ -35,7 +34,6 @@ const checks = [
   ['Representative report hides agents without clients or sales while preserving historical sellers', reportApi.includes('.filter((row) => Number(row.total || 0) >= 1 || Number(row.sold || 0) > 0)')],
   ['Attachment action is compact and writing area is larger', styles.includes('width:96px') && styles.includes('min-height:210px') && drawer.includes('accept="image/*,video/*,.pdf,application/pdf"')],
   ['Readable bold typography is integrated in canonical styles', styles.includes('font-size: 15px;') && styles.includes('font-weight: 700;') && styles.includes('.crm-table { width: 100%;')],
-  ['Finance history layout remains unchanged', finance.includes('crm-finance-history-head-clean') && finance.includes('crm-finance-history-filter-row')],
 ];
 
 let ownershipPageExists = true;

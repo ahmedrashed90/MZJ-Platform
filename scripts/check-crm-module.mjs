@@ -16,7 +16,6 @@ const requiredFiles = [
   "src/crm/pages/CrmDashboardPage.tsx",
   "src/crm/pages/CrmDatabasePage.tsx",
   "src/crm/pages/CrmManualLeadsPage.tsx",
-  "src/crm/pages/CrmFinanceHistoryPage.tsx",
   "src/crm/pages/CrmReportsPage.tsx",
   "src/crm/pages/CrmKpiPage.tsx",
   "src/crm/pages/CrmInboxAgentPage.tsx",

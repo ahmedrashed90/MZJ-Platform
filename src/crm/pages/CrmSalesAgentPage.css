@@ -115,39 +115,39 @@
 .sa-score li[data-level="weak"] { background: #fdeceb; }
 .sa-score li[data-level="weak"] b { color: #9a211b; }
 /* مندوب الفرع + الفرع: لوحة أبطال */
-.sa-hall { display: grid; gap: 18px; padding: 24px 20px 22px; border-radius: 24px; color: #f7ecde; background: radial-gradient(ellipse 70% 55% at 50% 0%, rgba(214, 170, 101, .22), transparent 70%), linear-gradient(160deg, #3c1a16, #24100d 75%); }
-.sa-hall h2 { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 0; font-size: 21px; font-weight: 900; color: #ecd09b; }
-.sa-hall h2::before, .sa-hall h2::after { content: ""; width: min(120px, 18%); height: 1px; background: linear-gradient(90deg, transparent, #c9a264); }
+.sa-hall { display: grid; gap: 18px; padding: 24px 20px 22px; border-radius: 24px; color: #4a2c25; background: #fff; border: 1px solid #eee5dd; }
+.sa-hall h2 { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 0; font-size: 21px; font-weight: 900; color: #5a382f; }
+.sa-hall h2::before, .sa-hall h2::after { content: ""; width: min(120px, 18%); height: 1px; background: linear-gradient(90deg, transparent, #ddcbb6); }
 .sa-hall h2::after { transform: scaleX(-1); }
 .sa-champs { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
-.sa-champs > li { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 14px 8px; border: 1px solid rgba(214, 170, 101, .28); border-radius: 22px; background: rgba(255, 244, 228, .045); }
-.sa-champs > li[data-first] { border-color: #d9b472; background: linear-gradient(180deg, rgba(214, 170, 101, .2), rgba(255, 244, 228, .04) 60%); box-shadow: 0 18px 40px -22px rgba(236, 208, 155, .65); }
-.sa-champs h3 { margin: 0 0 4px; font-size: 13px; font-weight: 700; letter-spacing: 0; color: #cdb299; }
-.sa-crown { display: block; font-size: 30px; color: #e7c37f; margin-bottom: -6px; }
+.sa-champs > li { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 14px 8px; border: 1px solid #eee5dd; border-radius: 22px; background: #fcfaf8; }
+.sa-champs > li[data-first] { border-color: #e2d0b8; background: linear-gradient(180deg, #f8f2ea, #fdfcfa 60%); }
+.sa-champs h3 { margin: 0 0 4px; font-size: 13px; font-weight: 700; letter-spacing: 0; color: #8d776d; }
+.sa-crown { display: block; font-size: 30px; color: #c4a676; margin-bottom: -6px; }
 .sa-ring { display: grid; justify-items: center; gap: 6px; margin: 0; }
 .sa-ring > div { position: relative; display: grid; place-items: center; width: 58px; height: 58px; }
 .sa-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
-.sa-ring circle { fill: none; stroke: rgba(236, 208, 155, .16); stroke-width: 7; }
-.sa-ring circle + circle { stroke: #e2bd78; stroke-linecap: round; }
+.sa-ring circle { fill: none; stroke: #efe8e1; stroke-width: 7; }
+.sa-ring circle + circle { stroke: #c2a57c; stroke-linecap: round; }
 .sa-ring strong { font-size: 13px; font-weight: 900; }
-.sa-ring figcaption { font-size: 11.5px; color: #cdb299; }
+.sa-ring figcaption { font-size: 11.5px; color: #8d776d; }
 .sa-champs > li > .sa-ring > div, .sa-top-branch > div:first-child > .sa-ring > div { width: 132px; height: 132px; }
 .sa-champs > li > .sa-ring circle, .sa-top-branch > div:first-child > .sa-ring circle { stroke-width: 5.5; }
-.sa-champs > li > .sa-ring strong, .sa-top-branch > div:first-child > .sa-ring strong { font-size: 34px; color: #fff6e8; }
-.sa-champ-name { font-size: 19px; font-weight: 900; color: #fff6e8; text-align: center; }
-.sa-champ-badge { justify-self: start; padding: 3px 14px; border-radius: 999px; background: linear-gradient(90deg, #f0d9a8, #cda15f); color: #3a1814; font-size: 11px; font-weight: 900; }
+.sa-champs > li > .sa-ring strong, .sa-top-branch > div:first-child > .sa-ring strong { font-size: 34px; color: #4a2c25; }
+.sa-champ-name { font-size: 19px; font-weight: 900; color: #4a2c25; text-align: center; }
+.sa-champ-badge { justify-self: start; padding: 3px 14px; border-radius: 999px; background: #efe4d3; color: #6b4a34; font-size: 11px; font-weight: 900; }
 .sa-rings { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .sa-champs > li > .sa-rings { align-self: stretch; justify-content: space-between; gap: 4px; padding: 14px 2px 10px; }
 .sa-champs ol { list-style: none; align-self: stretch; margin: auto 0 0; padding: 0; }
-.sa-champs ol li, .sa-next-branches li { display: flex; align-items: center; gap: 10px; padding: 11px 6px; border-top: 1px solid rgba(214, 170, 101, .2); font-size: 13px; }
-.sa-champs ol em, .sa-next-branches em { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid #b9935a; border-radius: 50%; color: #e7c98f; font-size: 11px; font-style: normal; font-weight: 800; }
+.sa-champs ol li, .sa-next-branches li { display: flex; align-items: center; gap: 10px; padding: 11px 6px; border-top: 1px solid #eee5dd; font-size: 13px; }
+.sa-champs ol em, .sa-next-branches em { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid #ddcbb0; border-radius: 50%; color: #8a6a47; font-size: 11px; font-style: normal; font-weight: 800; }
 .sa-champs ol span, .sa-next-branches span { flex: 1; min-width: 0; font-weight: 700; }
-.sa-champs ol b, .sa-next-branches b { font-size: 16px; font-weight: 900; color: #ecd09b; }
-.sa-top-branch { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 22px 44px; padding: 22px; border: 1px solid #d9b472; border-radius: 22px; background: linear-gradient(100deg, rgba(214, 170, 101, .2), rgba(255, 244, 228, .04) 55%); }
+.sa-champs ol b, .sa-next-branches b { font-size: 16px; font-weight: 900; color: #6b4a34; }
+.sa-top-branch { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 22px 44px; padding: 22px; border: 1px solid #e2d0b8; border-radius: 22px; background: linear-gradient(100deg, #f8f2ea, #fdfcfa 55%); }
 .sa-top-branch > div:first-child { display: grid; justify-items: center; gap: 8px; }
 .sa-top-branch > div:nth-child(2) { display: grid; justify-items: start; gap: 8px; }
-.sa-top-branch h3 { margin: 0; font-size: 30px; font-weight: 900; color: #fff6e8; }
-.sa-top-branch p { margin: 0; font-size: 14px; color: #cdb299; }
+.sa-top-branch h3 { margin: 0; font-size: 30px; font-weight: 900; color: #4a2c25; }
+.sa-top-branch p { margin: 0; font-size: 14px; color: #8d776d; }
 .sa-top-branch > .sa-rings { gap: 18px; }
 .sa-top-branch > .sa-rings .sa-ring > div { width: 82px; height: 82px; }
 .sa-top-branch > .sa-rings strong { font-size: 18px; }

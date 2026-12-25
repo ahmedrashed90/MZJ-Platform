@@ -487,7 +487,8 @@ async function update(request: VercelRequest, response: VercelResponse, user: an
   if (databaseEdit && isWholesaleDepartmentCode(input.departmentCode) && !input.branchCode) {
     return response.status(400).json({ ok: false, error: "اختر فرع قسم الجملة قبل حفظ بيانات العميل" });
   }
-  if (input.phone && !input.phoneNormalized) {
+  const phoneEdited = hasOwnField(body, ["phone", "mobile", "phone_number", "phoneNumber"]);
+  if (phoneEdited && input.phone && !input.phoneNormalized) {
     return response.status(400).json({ ok: false, error: "اكتب رقم جوال سعودي صحيح بصيغة 05xxxxxxxx" });
   }
   if (input.phoneNormalized) {
@@ -508,7 +509,8 @@ async function update(request: VercelRequest, response: VercelResponse, user: an
     }
   }
 
-  const missingRequired = missingRequiredCustomerFields(input, customerFields);
+  // Chat customers may have no name or phone yet, so neither one blocks an update.
+  const missingRequired = missingRequiredCustomerFields(input, customerFields).filter((field) => field.field_key !== "customer_name" && field.field_key !== "phone");
   if (missingRequired.length) return response.status(400).json({ ok: false, error: `أكمل الحقول المطلوبة: ${missingRequired.map((field) => field.label).join("، ")}` });
 
   let assignedTo = clean(before.assigned_to) || null;
