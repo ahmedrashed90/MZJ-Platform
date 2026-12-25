@@ -362,39 +362,54 @@ function Score({ axes }: { axes: Axis[] }) {
 
 const branchName = (name: string) => `فرع ${name.replace(/^فرع /, "")}`;
 
+const AXIS_WEIGHT: Record<string, number> = { result: 40, follow: 20, closing: 20, skill: 20 };
+const percent = (value: number) => `${Math.round(value)}%`;
+
 function RankingPanel({ ranking }: { ranking: Ranking }) {
   return (
-    <Panel title="مندوب الفرع" sub="الدرجة من 100: النتيجة 40 (نصها المبيعات ونصها التحويل)، والمتابعة والإقفال والمهارة 20 لكل واحد. المتأخر محسوب من دلوقتي من كل العملاء المفتوحين واللي اتقفلوا. مدير الفرع برة الترتيب.">
-      {ranking.top.length ? (
-        <p className="sa-champion">
-          <span>الأول على كل الفروع</span>
-          <b>{ranking.top.map((rep) => `${rep.name} (${branchName(rep.branch)})`).join("، ")}</b>
-          <strong>{ranking.top[0]!.total}</strong>
-          {ranking.topBranch ? <small>أعلى فرع: {ranking.topBranch.names.join("، ")} ({ranking.topBranch.total})</small> : null}
-        </p>
-      ) : null}
-      <ul className="sa-rank">
+    <section className="sa-branch-reps">
+      <h2>مندوب الفرع</h2>
+      <ul>
         {ranking.branches.map((group) => {
           const first = group.reps[0];
           const winners = group.reps.filter((rep) => rep.total === first?.total && rep.sales === first?.sales);
+          const rest = group.reps.slice(winners.length);
           return (
             <li key={group.branch}>
-              <h4>{branchName(group.branch)}</h4>
+              <h3>{branchName(group.branch)}</h3>
               {first ? winners.map((winner) => (
-                <div key={winner.name} className="sa-rank-first">
-                  <header><b>{winner.name}</b><strong>{winner.total}<small> / 100</small></strong></header>
-                  <dl>{winner.parts.map((item) => <div key={item.key}><dt>{item.label}<small>{item.detail}</small></dt><dd>{item.points}</dd></div>)}</dl>
+                <div key={winner.name} className="sa-winner">
+                  <header>
+                    <div>
+                      <b>{winner.name}</b>
+                      {ranking.top.some((rep) => rep.name === winner.name && rep.branch === winner.branch) ? <span>الأول على كل الفروع</span> : null}
+                    </div>
+                    <strong>{percent(winner.total)}</strong>
+                  </header>
+                  <dl>
+                    {winner.parts.map((item) => {
+                      const value = (item.points / AXIS_WEIGHT[item.key]!) * 100;
+                      return (
+                        <div key={item.key}>
+                          <dt>{item.label}</dt>
+                          <dd>{percent(value)}</dd>
+                          <i aria-hidden="true"><u style={{ width: percent(value) }} /></i>
+                        </div>
+                      );
+                    })}
+                  </dl>
                 </div>
-              )) : <p>مفيش مندوب عنده بيانات كفاية</p>}
-              {group.reps.length > winners.length ? (
-                <ol start={winners.length + 1}>{group.reps.slice(winners.length).map((rep) => <li key={rep.name}><span>{rep.name}</span><b>{rep.total}</b></li>)}</ol>
+              )) : <p>—</p>}
+              {rest.length ? (
+                <ol start={winners.length + 1}>
+                  {rest.map((rep, index) => <li key={rep.name}><em>{winners.length + index + 1}</em><span>{rep.name}</span><b>{percent(rep.total)}</b></li>)}
+                </ol>
               ) : null}
-              {group.excluded.length ? <p>برة الترتيب (أقل من 10 عملاء): {group.excluded.join("، ")}</p> : null}
             </li>
           );
         })}
       </ul>
-    </Panel>
+    </section>
   );
 }
 

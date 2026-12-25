@@ -3934,7 +3934,7 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
 .crm-contact-card { border:1px solid var(--line); border-radius:17px; padding:0; background:#fff; box-shadow:0 12px 28px rgba(81,44,34,.05); overflow:hidden; color:inherit; text-align:right; cursor:pointer; transition:.18s ease; }
 .crm-contact-card:hover { transform:translateY(-2px); border-color:#d9b4a5; box-shadow:0 18px 36px rgba(81,44,34,.09); }
 .crm-contact-card>header { min-height:76px; padding:13px; display:grid; grid-template-columns:46px minmax(0,1fr) auto; gap:10px; align-items:center; background:linear-gradient(145deg,#fff,#fff9f6); border-bottom:1px solid #f1e5df; }
-.crm-contact-avatar { width:44px; height:44px; border-radius:14px; display:grid; place-items:center; color:var(--brand); background:#f6e7e0; }
+
 .crm-contact-card header strong,.crm-contact-card header small { display:block; }
 .crm-contact-card header strong { font-size:13px; }
 .crm-contact-card header small { margin-top:4px; color:var(--muted); font-size:9px; display:flex; align-items:center; gap:4px; }
@@ -3949,16 +3949,16 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
 .crm-contact-profile-backdrop { padding:0; place-items:stretch; }
 .crm-contact-profile { width:100vw; height:100vh; background:#f8f4f1; overflow:hidden; display:grid; grid-template-rows:auto minmax(0,1fr); }
 .crm-contact-profile-head { min-height:92px; padding:15px 20px; border-bottom:1px solid var(--line); background:rgba(255,255,255,.98); display:grid; grid-template-columns:minmax(300px,1fr) minmax(380px,1.1fr) auto; gap:18px; align-items:center; box-shadow:0 8px 24px rgba(81,44,34,.05); z-index:2; }
-.crm-contact-profile-identity { display:flex; align-items:center; gap:11px; }
+
 .crm-contact-profile-avatar { width:54px; height:54px; border-radius:17px; display:grid; place-items:center; color:#7b392d; background:linear-gradient(145deg,#f4dfd5,#fff7f2); }
-.crm-contact-profile-identity small { color:var(--brand-2); font-size:9px; font-weight:900; }
-.crm-contact-profile-identity h2 { margin:3px 0; font-size:21px; }
-.crm-contact-profile-identity p { margin:0; display:flex; align-items:center; gap:5px; color:var(--muted); font-size:10px; }
+
+
+
 .crm-contact-profile-status { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
 .crm-contact-profile-status span { padding:9px; border:1px solid var(--line); border-radius:11px; background:#fffaf7; font-size:10px; }
 .crm-contact-profile-status b { display:block; margin-bottom:5px; color:var(--muted); font-size:8px; }
-.crm-contact-profile-actions { display:flex; align-items:center; gap:8px; }
-.crm-contact-profile-body { min-height:0; overflow:auto; padding:16px 20px 28px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
+
+
 .crm-contact-profile-section { border:1px solid var(--line); border-radius:17px; background:#fff; box-shadow:0 12px 28px rgba(81,44,34,.045); padding:15px; min-width:0; }
 .crm-contact-profile-section>header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:12px; }
 .crm-contact-profile-section>header h3 { margin:0 0 4px; font-size:15px; }
@@ -3972,15 +3972,15 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
 .crm-contact-notes article { border:1px solid #eadbd4; border-radius:11px; padding:10px; background:#fffaf6; }
 .crm-contact-notes time { color:var(--muted); font-size:8px; }
 .crm-contact-notes pre { margin:7px 0 0; white-space:pre-wrap; font:inherit; font-size:10px; line-height:1.8; }
-.crm-contact-timeline { display:grid; gap:10px; max-height:440px; overflow:auto; padding-inline-start:8px; }
-.crm-contact-timeline article { position:relative; padding-inline-start:22px; }
-.crm-contact-timeline .point { position:absolute; inset-inline-start:0; top:6px; width:11px; height:11px; border-radius:50%; background:#dd8a52; box-shadow:0 0 0 4px #fff1e6; }
-.crm-contact-timeline article.closed .point { background:#3c8d6b; box-shadow:0 0 0 4px #e8f5ef; }
-.crm-contact-timeline article>div { border:1px solid var(--line); border-radius:11px; padding:10px; background:#fffaf7; }
-.crm-contact-timeline header { display:flex; justify-content:space-between; gap:8px; }
-.crm-contact-timeline header span { color:var(--brand); font-size:9px; font-weight:900; }
-.crm-contact-timeline p { margin:7px 0; font-size:10px; }
-.crm-contact-timeline small,.crm-contact-timeline time { display:block; color:var(--muted); font-size:8px; line-height:1.7; }
+
+
+
+
+
+
+
+
+
 .crm-contact-events { display:grid; gap:8px; max-height:440px; overflow:auto; }
 .crm-contact-events article { display:flex; gap:9px; padding:9px; border:1px solid #efe2dc; border-radius:10px; background:#fffaf7; }
 .crm-contact-events .event-icon { width:31px; height:31px; flex:0 0 31px; border-radius:10px; display:grid; place-items:center; color:#8b4a38; background:#f5e4dc; }
@@ -4011,10 +4011,10 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
 
 @media (max-width:1200px) {
   .crm-contacts-grid { grid-template-columns:repeat(2,minmax(280px,1fr)); }
-  .crm-contact-profile-body { grid-template-columns:1fr; }
+  
   .crm-contact-overview,.crm-contact-profile-section.compact { grid-column:auto; }
   .crm-contact-profile-head { grid-template-columns:minmax(260px,1fr) minmax(340px,1fr); }
-  .crm-contact-profile-actions { grid-column:1/-1; justify-content:flex-end; }
+  
   .crm-contact-detail-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
 @media (max-width:900px) {
@@ -4035,7 +4035,7 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
   .crm-unclassified-card-main>header { grid-template-columns:45px 1fr; }
   .crm-unclassified-state { grid-column:1/-1; width:max-content; }
   .crm-contact-profile-head { padding:12px; }
-  .crm-contact-profile-body { padding:10px; }
+  
   .crm-contact-profile-status,.crm-contact-detail-grid,.crm-contact-identities { grid-template-columns:1fr; }
   .crm-edit-customer-backdrop { padding:0; }
   .crm-edit-customer-workspace { width:100vw; height:100vh; border-radius:0; }
@@ -6343,7 +6343,7 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
 /* CRM contacts: dense table + premium customer file */
 .crm-contacts-page-v2 { display:grid; gap:16px; }
 .crm-contacts-header-v2 { padding:20px 22px; border:1px solid var(--line); border-radius:19px; background:linear-gradient(135deg,#fff 0%,#fff8f4 100%); box-shadow:0 12px 34px rgba(71,38,29,.05); }
-.crm-contact-overview-grid,.crm-contact-sales-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:11px; }
+
 .crm-contact-summary-card { min-height:96px; display:flex; align-items:center; gap:12px; padding:15px; border:1px solid var(--line); border-radius:16px; background:#fff; box-shadow:0 8px 24px rgba(71,38,29,.04); }
 .crm-contact-summary-card>span { width:44px; height:44px; flex:0 0 44px; display:flex; align-items:center; justify-content:center; border-radius:13px; background:#fff2eb; color:var(--brand); }
 .crm-contact-summary-card div { min-width:0; display:grid; gap:3px; }
@@ -6406,7 +6406,7 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
 .crm-contact-skeleton-row:nth-child(2n) .crm-contact-skeleton-bar { max-width:570px; }
 @keyframes crm-contact-shimmer { to { background-position-x:-200%; } }
 .crm-contact-sales-number { display:inline-flex; min-width:34px; height:30px; align-items:center; justify-content:center; border-radius:9px; background:#eef8f2; color:#147343; }
-.crm-contact-money { color:#0c7542; font-weight:950; white-space:nowrap; }
+
 .crm-contact-pagination { display:flex; align-items:center; justify-content:center; gap:12px; padding:14px; border-top:1px solid #e9dfd7; background:#f8f2ec; }
 .crm-contact-pagination button { min-width:95px; min-height:39px; border:1px solid #d9c9bd; border-radius:11px; background:#fdfbf8; color:#4a211c; font-weight:900; cursor:pointer; transition:background .16s; }
 .crm-contact-pagination button:not(:disabled):hover { background:#efe4d9; }
@@ -6423,55 +6423,55 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
 }
 .crm-empty-cell { padding:30px!important; text-align:center!important; color:var(--muted); }
 .crm-contact-profile-backdrop { position:fixed; inset:0; z-index:190; background:#f5f1ee; overflow:auto; }
-.crm-contact-profile-v2 { min-height:100%; }
-.crm-contact-profile-hero { position:sticky; top:0; z-index:8; padding:14px 22px 18px; border-bottom:1px solid #e8d9d2; background:rgba(255,255,255,.96); backdrop-filter:blur(14px); box-shadow:0 8px 25px rgba(60,32,24,.045); }
-.crm-contact-profile-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:13px; }
-.crm-contact-back-button { min-height:39px; display:inline-flex; align-items:center; gap:7px; padding:0 13px; border:1px solid var(--line); border-radius:11px; background:#fff; color:var(--brand); font-weight:950; cursor:pointer; }
+
+
+
+
 .crm-danger-button.ghost { background:#fff5f4; color:#b52a2a; border-color:#f0c3c0; }
-.crm-contact-profile-identity { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:14px; }
-.crm-contact-avatar { width:58px; height:58px; display:flex; align-items:center; justify-content:center; border-radius:18px; background:linear-gradient(145deg,#7a3d2f,#a95d48); color:#fff; box-shadow:0 9px 22px rgba(103,54,42,.2); }
-.crm-contact-profile-identity small { color:#a05e4b; font-size:10px; font-weight:950; }
-.crm-contact-profile-identity h2 { margin:3px 0; font-size:25px; font-weight:950; color:#2e1a15; }
-.crm-contact-profile-identity p { margin:0; display:flex; align-items:center; gap:5px; color:var(--muted); }
-.crm-contact-hero-badges { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:7px; }
-.crm-contact-hero-badges span { padding:7px 11px; border:1px solid #eadbd4; border-radius:999px; background:#fff9f5; color:#70493e; font-size:11px; font-weight:900; }
-.crm-contact-profile-body { display:grid; gap:15px; width:min(1540px,calc(100% - 30px)); margin:0 auto; padding:18px 0 35px; }
-.crm-contact-info-panel,.crm-contact-sales-orders-panel { padding:17px; border:1px solid var(--line); border-radius:18px; background:#fff; box-shadow:0 9px 27px rgba(66,35,27,.04); }
-.crm-contact-section-title { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:12px; margin-bottom:13px; border-bottom:1px solid #efe3de; }
-.crm-contact-section-title h3 { margin:0; color:var(--ink); font-size:18px; font-weight:950; }
-.crm-contact-section-title p { margin:4px 0 0; color:var(--muted); font-size:11px; }
-.crm-contact-section-title>span { padding:7px 11px; border-radius:999px; background:#fff0e8; color:var(--brand); font-weight:950; }
-.crm-contact-section-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
-.crm-contact-section-actions>span { padding:5px 9px; border-radius:999px; background:#fff0e8; color:var(--brand); font-size:10px; font-weight:950; white-space:nowrap; }
-.crm-contact-add-order-button { white-space:nowrap; }
-.crm-contact-info-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
-.crm-contact-info-grid article { min-height:74px; display:grid; align-content:center; gap:6px; padding:12px; border:1px solid #eee2dc; border-radius:12px; background:#fffaf7; }
-.crm-contact-info-grid small { color:var(--muted); font-size:10px; font-weight:800; }
-.crm-contact-info-grid strong { color:var(--ink); font-size:13px; font-weight:950; overflow-wrap:anywhere; }
-.crm-contact-sales-orders-list { display:grid; gap:10px; }
-.crm-sales-order-card { overflow:hidden; border:1px solid #e7d9d3; border-radius:15px; background:#fff; }
-.crm-sales-order-card.cancelled { border-color:#efc8c5; background:#fffafa; }
-.crm-sales-order-head { width:100%; display:grid; grid-template-columns:minmax(180px,1.25fr) repeat(5,minmax(100px,.8fr)) auto auto; align-items:center; gap:10px; padding:13px; border:0; background:transparent; text-align:right; cursor:pointer; }
-.crm-sales-order-head>div { min-width:0; display:grid; gap:4px; }
-.crm-sales-order-head small { color:var(--muted); font-size:9px; font-weight:800; }
-.crm-sales-order-head strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-size:12px; font-weight:950; }
-.crm-sales-order-number { display:flex!important; grid-template-columns:auto 1fr!important; align-items:center; gap:9px!important; }
-.crm-sales-order-number>span { width:39px; height:39px; display:flex; align-items:center; justify-content:center; border-radius:11px; background:#fff0e8; color:var(--brand); }
-.crm-sales-order-state { padding:6px 9px; border-radius:999px; font-size:10px; font-weight:950; white-space:nowrap; }
-.crm-sales-order-state.active { background:#e5f8ec; color:#08743b; }
-.crm-sales-order-state.cancelled { background:#ffe7e7; color:#b42323; }
-.crm-sales-order-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:7px; padding:0 13px 11px; }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 .crm-primary-button.compact,.crm-secondary-button.compact,.crm-danger-button.compact { min-height:32px; padding:0 10px; border-radius:9px; font-size:10px; }
-.crm-sales-order-details { display:grid; gap:12px; padding:14px; border-top:1px solid #eee1db; background:#fffaf7; }
-.crm-sales-order-financials { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
-.crm-sales-order-financials article { display:grid; gap:5px; padding:11px; border:1px solid #eadbd4; border-radius:11px; background:#fff; }
-.crm-sales-order-financials small { color:var(--muted); font-size:10px; }
-.crm-sales-order-financials strong { color:var(--ink); font-size:13px; font-weight:950; }
-.crm-sales-order-meta { display:flex; flex-wrap:wrap; gap:8px; }
-.crm-sales-order-meta span { display:inline-flex; align-items:center; gap:5px; padding:7px 9px; border-radius:9px; background:#fff; border:1px solid #eadbd4; color:#644238; font-size:10px; font-weight:850; }
-.crm-sales-order-cancel-note { display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid #efc8c5; border-radius:11px; background:#fff0f0; color:#a52929; }
-.crm-sales-order-cancel-note span { flex:1; }
-.crm-sales-vehicles-table { border:1px solid #eadbd4; border-radius:12px; background:#fff; }
+
+
+
+
+
+
+
+
+
+
 .crm-sales-order-edit-modal { width:min(920px,96vw); }
 .crm-sales-order-create-modal { width:min(980px,96vw); }
 .crm-sales-order-create-note { display:flex; align-items:flex-start; gap:10px; margin-bottom:13px; padding:11px 12px; border:1px solid #d8eadf; border-radius:12px; background:#f4fbf7; color:#175d3a; }
@@ -6487,30 +6487,30 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
 .crm-sales-order-edit-vehicles>article { display:grid; gap:10px; padding:12px; border:1px solid #eadbd4; border-radius:12px; background:#fffaf7; }
 .crm-sales-order-edit-vehicles>article>strong { color:var(--ink); font-size:12px; overflow-wrap:anywhere; }
 .crm-sales-order-vehicle-edit-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
-.crm-contact-secondary-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-.crm-contact-timeline { display:grid; gap:8px; max-height:420px; overflow:auto; }
-.crm-contact-timeline article { padding:11px 12px; border:1px solid #eee1db; border-radius:11px; background:#fffaf7; }
-.crm-contact-timeline strong { color:var(--ink); font-size:12px; }
-.crm-contact-timeline p { margin:6px 0; color:#65463d; line-height:1.7; white-space:pre-wrap; }
-.crm-contact-timeline small { color:var(--muted); font-size:9px; }
+
+
+
+
+
+
 .crm-contact-other-names { color:#2a6496; font-size:9px; max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; }
-.crm-contact-lead-card { margin-top:10px; padding:12px 14px; border:1px solid #eee1db; border-radius:12px; background:#fffaf7; }
-.crm-contact-lead-card.crm-contact-lead-deleted { opacity:.55; border-style:dashed; }
-.crm-contact-lead-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
-.crm-contact-lead-header>strong { font-size:14px; color:var(--ink); }
-.crm-contact-lead-deleted-badge { font-size:9px; padding:2px 7px; border-radius:6px; background:#f8d7da; color:#842029; font-weight:700; }
-.crm-contact-lead-details article { padding:4px 0; }
-.crm-contact-lead-details article small { font-size:9px; }
-.crm-contact-lead-details article strong { font-size:11px; }
-.crm-contact-event-field-change { border-color:#d4e6f1 !important; background:#f7fbfe !important; }
-.crm-field-changes { margin:6px 0; display:grid; gap:4px; }
-.crm-field-change-row { margin:0 !important; font-size:11px; line-height:1.6; color:#3e4a52; }
-.crm-field-change-label { font-weight:700; color:#2a6496; }
-.crm-field-change-old { text-decoration:line-through; color:#b55a4e; opacity:.8; }
-.crm-field-change-new { color:#2b7a4b; font-weight:600; }
-.crm-contact-empty-section,.crm-contact-profile-loading { padding:22px; text-align:center; color:var(--muted); }
-@media(max-width:1100px){.crm-contact-overview-grid,.crm-contact-sales-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.crm-contact-info-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.crm-sales-order-head{grid-template-columns:minmax(170px,1.2fr) repeat(2,minmax(110px,.8fr)) auto auto}.crm-sales-order-head>div:nth-of-type(4),.crm-sales-order-head>div:nth-of-type(5),.crm-sales-order-head>div:nth-of-type(6){display:none}.crm-sales-order-edit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.crm-sales-order-total-field{grid-column:auto}.crm-sales-order-vehicle-edit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.crm-contact-secondary-grid{grid-template-columns:1fr}}
-@media(max-width:700px){.crm-contact-overview-grid,.crm-contact-sales-summary,.crm-contact-info-grid,.crm-sales-order-financials,.crm-sales-order-edit-grid,.crm-sales-order-vehicle-edit-grid{grid-template-columns:1fr}.crm-contact-search-v2{grid-template-columns:1fr}.crm-contact-search-v2>span{text-align:center}.crm-contact-profile-hero{padding:12px}.crm-contact-profile-identity{grid-template-columns:auto 1fr}.crm-contact-hero-badges{grid-column:1/-1;justify-content:flex-start}.crm-contact-profile-body{width:calc(100% - 18px)}.crm-contact-section-title{align-items:flex-start}.crm-contact-section-actions{justify-content:flex-start}.crm-contact-add-order-button{width:100%;justify-content:center}.crm-sales-order-head{grid-template-columns:1fr auto auto}.crm-sales-order-head>div:not(:first-child){display:none}.crm-sales-order-actions{justify-content:stretch}.crm-sales-order-actions button{flex:1}.crm-contact-profile-identity h2{font-size:20px}}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+@media(max-width:1100px){.crm-sales-order-edit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.crm-sales-order-total-field{grid-column:auto}.crm-sales-order-vehicle-edit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.crm-sales-order-edit-grid,.crm-sales-order-vehicle-edit-grid {grid-template-columns:1fr}.crm-contact-search-v2{grid-template-columns:1fr}.crm-contact-search-v2>span{text-align:center}}
 
 /* Unified dashboard widget canvas: CRM and Operations cards share one sortable grid. */
 .dashboard-unified-widget-grid {
@@ -6576,444 +6576,88 @@ body.operations-column-resizing, body.operations-column-resizing * { cursor: col
 }
 
 /* CRM contacts totals + compact premium customer profile */
-.crm-contact-overview-grid {
-  grid-template-columns:repeat(6,minmax(0,1fr));
-}
-.crm-contact-overview-grid .crm-contact-summary-card {
-  position:relative;
-  overflow:hidden;
-  min-height:96px;
-  border-color:#eaded8;
-  background:linear-gradient(145deg,#fff 0%,#fffaf7 100%);
-  box-shadow:0 9px 25px rgba(71,38,29,.05);
-}
-.crm-contact-overview-grid .crm-contact-summary-card::after {
-  content:"";
-  position:absolute;
-  inset-inline-start:0;
-  top:17px;
-  bottom:17px;
-  width:3px;
-  border-radius:0 4px 4px 0;
-  background:#9c5a47;
-  opacity:.72;
-}
-.crm-contact-overview-grid .crm-contact-summary-card:nth-child(5)>span,
-.crm-contact-overview-grid .crm-contact-summary-card:nth-child(6)>span {
-  background:#eaf7ef;
-  color:#16754a;
-}
-.crm-contact-overview-grid .crm-contact-summary-card:nth-child(5)::after,
-.crm-contact-overview-grid .crm-contact-summary-card:nth-child(6)::after {
-  background:#2f8b63;
-}
+
+
+
+
+
 .crm-contact-profile-backdrop {
   background:
     radial-gradient(circle at 88% 4%,rgba(169,93,72,.075),transparent 29%),
     radial-gradient(circle at 8% 96%,rgba(50,132,91,.045),transparent 25%),
     #f6f2ef;
 }
-.crm-contact-profile-hero {
-  padding:10px 22px 12px;
-  background:rgba(255,255,255,.95);
-  border-bottom-color:#e3d5ce;
-  box-shadow:0 8px 25px rgba(60,32,24,.05);
-}
-.crm-contact-profile-actions,
-.crm-contact-profile-identity {
-  width:min(1540px,calc(100% - 30px));
-  margin-inline:auto;
-}
-.crm-contact-profile-actions {
-  margin-bottom:7px;
-}
-.crm-contact-profile-identity {
-  position:relative;
-  overflow:hidden;
-  min-height:76px;
-  padding:11px 14px;
-  border:1px solid #e7d9d2;
-  border-radius:16px;
-  background:linear-gradient(135deg,#fff 0%,#fffaf7 72%,#f8eee9 100%);
-  box-shadow:0 8px 24px rgba(69,36,28,.045);
-}
-.crm-contact-profile-identity::before {
-  content:"";
-  position:absolute;
-  inset-inline-end:-48px;
-  top:-92px;
-  width:205px;
-  height:205px;
-  border-radius:50%;
-  background:rgba(161,88,69,.065);
-  pointer-events:none;
-}
-.crm-contact-profile-identity>div,
-.crm-contact-profile-identity>span {
-  position:relative;
-  z-index:1;
-}
-.crm-contact-profile-identity .crm-contact-avatar {
-  width:48px;
-  height:48px;
-  flex-basis:48px;
-  border-radius:14px;
-  box-shadow:0 7px 18px rgba(103,54,42,.16);
-}
-.crm-contact-profile-identity h2 {
-  max-width:980px;
-  margin:2px 0;
-  font-size:21px;
-  line-height:1.35;
-}
-.crm-contact-profile-identity p {
-  font-size:10px;
-}
-.crm-contact-hero-badges {
-  gap:6px;
-}
-.crm-contact-hero-badges span {
-  padding:6px 9px;
-  background:rgba(255,255,255,.8);
-  box-shadow:0 2px 8px rgba(78,42,32,.025);
-  font-size:10px;
-}
-.crm-contact-profile-body {
-  grid-template-columns:repeat(12,minmax(0,1fr));
-  gap:11px;
-  align-items:start;
-  width:min(1540px,calc(100% - 30px));
-  padding:13px 0 30px;
-}
-.crm-contact-sales-summary {
-  grid-column:1 / -1;
-  grid-template-columns:repeat(4,minmax(0,1fr));
-  gap:10px;
-}
-.crm-contact-sales-summary .crm-contact-summary-card {
-  min-height:78px;
-  padding:10px 12px;
-  border-color:#e5d7d0;
-  border-radius:14px;
-  background:linear-gradient(145deg,#fff 0%,#fff9f5 100%);
-  box-shadow:0 7px 21px rgba(66,35,27,.045);
-}
-.crm-contact-sales-summary .crm-contact-summary-card>span {
-  width:38px;
-  height:38px;
-  flex-basis:38px;
-  border-radius:11px;
-}
-.crm-contact-sales-summary .crm-contact-summary-card strong {
-  font-size:17px;
-}
-.crm-contact-sales-summary .crm-contact-summary-card small {
-  font-size:10px;
-}
-.crm-contact-sales-summary .crm-contact-summary-card p {
-  font-size:9px;
-}
-.crm-contact-sales-summary .crm-contact-summary-card:nth-child(2)>span,
-.crm-contact-sales-summary .crm-contact-summary-card:nth-child(3)>span {
-  background:#eaf7ef;
-  color:#14764a;
-}
-.crm-contact-primary-info,
-.crm-contact-sales-orders-panel,
-.crm-contact-secondary-grid {
-  grid-column:1 / -1;
-}
-.crm-contact-info-panel,
-.crm-contact-sales-orders-panel {
-  padding:12px 13px;
-  border-color:#e6d9d2;
-  border-radius:16px;
-  background:rgba(255,255,255,.96);
-  box-shadow:0 8px 24px rgba(66,35,27,.042);
-}
-.crm-contact-primary-info {
-  background:linear-gradient(145deg,#fff 0%,#fffaf7 100%);
-}
-.crm-contact-section-title {
-  min-height:38px;
-  padding-bottom:8px;
-  margin-bottom:9px;
-}
-.crm-contact-section-title h3 {
-  font-size:15px;
-}
-.crm-contact-section-title p {
-  margin-top:2px;
-  font-size:9px;
-}
-.crm-contact-section-title>svg {
-  width:34px;
-  height:34px;
-  padding:7px;
-  border-radius:10px;
-  background:#fff0e8;
-  color:var(--brand);
-  box-sizing:border-box;
-}
-.crm-contact-section-title>span {
-  padding:5px 9px;
-  font-size:10px;
-}
-.crm-contact-primary-info .crm-contact-info-grid {
-  grid-template-columns:minmax(230px,1.7fr) repeat(7,minmax(105px,1fr));
-  gap:1px;
-  overflow:hidden;
-  border:1px solid #eaded8;
-  border-radius:12px;
-  background:#eaded8;
-}
-.crm-contact-primary-info .crm-contact-info-grid article {
-  min-height:56px;
-  padding:8px 10px;
-  border:0;
-  border-radius:0;
-  background:linear-gradient(145deg,#fff 0%,#fffaf7 100%);
-  box-shadow:none;
-}
-.crm-contact-primary-info .crm-contact-info-grid article::before {
-  display:none;
-}
-.crm-contact-primary-info .crm-contact-info-grid small {
-  font-size:9px;
-}
-.crm-contact-primary-info .crm-contact-info-grid strong {
-  font-size:11px;
-  line-height:1.45;
-}
-.crm-contact-sales-orders-panel {
-  background:#fff;
-}
-.crm-contact-sales-orders-list {
-  gap:8px;
-}
-.crm-sales-order-card {
-  border-color:#e4d7d0;
-  border-radius:13px;
-  box-shadow:0 5px 17px rgba(68,37,29,.03);
-  transition:border-color .18s ease,box-shadow .18s ease,transform .18s ease;
-}
-.crm-sales-order-card:hover {
-  border-color:#d8b9ad;
-  box-shadow:0 8px 22px rgba(68,37,29,.055);
-}
-.crm-sales-order-head {
-  min-height:58px;
-  grid-template-columns:minmax(220px,1.45fr) minmax(115px,.8fr) minmax(145px,1fr) minmax(115px,.8fr) minmax(66px,.45fr) minmax(140px,.95fr) auto auto;
-  gap:8px;
-  padding:9px 12px;
-  background:linear-gradient(135deg,#fff 0%,#fffaf7 100%);
-}
-.crm-sales-order-head>div {
-  gap:2px;
-}
-.crm-sales-order-head small {
-  font-size:8px;
-}
-.crm-sales-order-head strong {
-  font-size:11px;
-}
-.crm-sales-order-number {
-  gap:8px!important;
-}
-.crm-sales-order-number>span {
-  width:34px;
-  height:34px;
-  border-radius:10px;
-}
-.crm-sales-order-state {
-  padding:5px 8px;
-  font-size:9px;
-}
-.crm-sales-order-actions {
-  gap:6px;
-  padding:6px 12px 8px;
-  border-top:1px dashed #efe2dc;
-  background:#fffdfb;
-}
-.crm-sales-order-actions .compact {
-  min-height:28px;
-  padding:0 9px;
-  border-radius:8px;
-  font-size:9px;
-}
-.crm-sales-order-details {
-  gap:8px;
-  padding:9px 12px 11px;
-  background:linear-gradient(180deg,#fffaf7 0%,#fff 100%);
-}
-.crm-sales-order-financials {
-  grid-template-columns:repeat(4,minmax(0,1fr));
-  gap:1px;
-  overflow:hidden;
-  border:1px solid #eadbd4;
-  border-radius:10px;
-  background:#eadbd4;
-}
-.crm-sales-order-financials article {
-  min-height:42px;
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:8px;
-  padding:7px 9px;
-  border:0;
-  border-radius:0;
-  background:#fff;
-  box-shadow:none;
-}
-.crm-sales-order-financials small {
-  font-size:8px;
-}
-.crm-sales-order-financials strong {
-  font-size:11px;
-  white-space:nowrap;
-}
-.crm-sales-order-meta {
-  gap:6px;
-}
-.crm-sales-order-meta span {
-  padding:5px 7px;
-  border-radius:8px;
-  font-size:9px;
-}
-.crm-sales-order-cancel-note {
-  padding:7px 9px;
-  border-radius:9px;
-  font-size:10px;
-}
-.crm-sales-vehicles-table {
-  border-radius:10px;
-}
-.crm-sales-vehicles-table .crm-table {
-  min-width:940px;
-  font-size:10px;
-}
-.crm-sales-vehicles-table .crm-table th {
-  padding:8px 8px;
-  font-size:10px;
-}
-.crm-sales-vehicles-table .crm-table td {
-  padding:8px 8px;
-  font-size:10px;
-}
-.crm-contact-secondary-grid {
-  grid-template-columns:repeat(4,minmax(0,1fr));
-  gap:10px;
-}
-.crm-contact-secondary-grid .crm-contact-info-panel {
-  min-height:0;
-  padding:11px 12px;
-}
-.crm-contact-secondary-grid .crm-contact-section-title {
-  min-height:35px;
-}
-.crm-contact-timeline {
-  max-height:230px;
-  gap:6px;
-}
-.crm-contact-timeline article {
-  padding:8px 9px;
-  border-color:#eaded8;
-  border-radius:9px;
-  background:linear-gradient(145deg,#fff 0%,#fffaf7 100%);
-  box-shadow:none;
-}
-.crm-contact-timeline strong {
-  font-size:10px;
-}
-.crm-contact-timeline p {
-  margin:4px 0;
-  font-size:9px;
-  line-height:1.55;
-}
-.crm-contact-timeline small {
-  font-size:8px;
-}
-.crm-contact-empty-section {
-  padding:16px;
-  font-size:10px;
-}
-@media(max-width:1450px) {
-  .crm-contact-overview-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
-}
-@media(max-width:1180px) {
-  .crm-contact-primary-info .crm-contact-info-grid {
-    grid-template-columns:minmax(220px,1.7fr) repeat(3,minmax(120px,1fr));
-  }
-  .crm-contact-secondary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
-}
-@media(max-width:1100px) {
-  .crm-contact-sales-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .crm-sales-order-head {
-    grid-template-columns:minmax(200px,1.4fr) repeat(2,minmax(110px,.85fr)) auto auto;
-  }
-  .crm-sales-order-head>div:nth-of-type(4),
-  .crm-sales-order-head>div:nth-of-type(5),
-  .crm-sales-order-head>div:nth-of-type(6) {
-    display:none;
-  }
-}
-@media(max-width:760px) {
-  .crm-contact-profile-hero { padding:9px 10px 11px; }
-  .crm-contact-profile-actions,
-  .crm-contact-profile-identity { width:100%; }
-  .crm-contact-profile-identity {
-    min-height:0;
-    padding:11px;
-    grid-template-columns:auto minmax(0,1fr);
-  }
-  .crm-contact-profile-identity h2 { font-size:18px; }
-  .crm-contact-hero-badges {
-    grid-column:1 / -1;
-    justify-content:flex-start;
-  }
-  .crm-contact-profile-body {
-    width:calc(100% - 16px);
-    padding-top:9px;
-  }
-  .crm-contact-primary-info .crm-contact-info-grid {
-    grid-template-columns:repeat(2,minmax(0,1fr));
-  }
-  .crm-contact-primary-info .crm-contact-info-grid article:first-child {
-    grid-column:1 / -1;
-  }
-  .crm-sales-order-head {
-    grid-template-columns:1fr auto auto;
-  }
-  .crm-sales-order-head>div:not(:first-child) {
-    display:none;
-  }
-  .crm-sales-order-actions {
-    justify-content:stretch;
-  }
-  .crm-sales-order-actions button {
-    flex:1;
-  }
-  .crm-sales-order-financials {
-    grid-template-columns:repeat(2,minmax(0,1fr));
-  }
-  .crm-contact-secondary-grid {
-    grid-template-columns:1fr;
-  }
-}
-@media(max-width:560px) {
-  .crm-contact-overview-grid,
-  .crm-contact-sales-summary {
-    grid-template-columns:1fr;
-  }
-  .crm-contact-primary-info .crm-contact-info-grid,
-  .crm-sales-order-financials {
-    grid-template-columns:1fr;
-  }
-  .crm-contact-primary-info .crm-contact-info-grid article:first-child {
-    grid-column:auto;
-  }
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 /* Operations data workspace: balanced full-width layout for inventory, all cars and archive. */
@@ -9737,7 +9381,7 @@ button.operations-tajyeer-badge.editable:focus-visible { outline: 2px solid #7a3
 
 /* Contact-only chat opening: keep the existing conversation drawer above the contact profile. */
 .crm-contacts-page-v2 > .crm-customer-workspace-backdrop { z-index: 210; }
-.crm-contact-open-conversation-button { margin-inline-start: auto; }
+
 
 /* Attendance permission details: read-only, with original punch times intact. */
 .attendance-early-departure-cell .attendance-permission-view { border:0; background:transparent; color:#2f7540; padding:4px; font-weight:900; text-align:right; cursor:pointer; }

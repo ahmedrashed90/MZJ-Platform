@@ -314,6 +314,49 @@ async function listContacts(request: VercelRequest, response: VercelResponse, us
   const aliasLike = /^9665\d{8}$/.test(normalizedSearch) ? `%${normalizedSearch}%` : like;
   const mode = clean(request.query.mode);
 
+  // Permissions and search, shared by the listing and the count. Every branch builds its set of contact ids ONCE
+  // (a merged contact counts for its canonical contact). Correlating these per contact rescanned all leads for every contact.
+  const visible = sql`
+    not exists(select 1 from crm.contact_merge_links cm where cm.merged_contact_id=c.id) and (
+      ${scope.all}::boolean
+      or c.id in (
+        select coalesce(cm.canonical_contact_id,l.contact_id)
+        from crm.leads l
+        left join crm.contact_merge_links cm on cm.merged_contact_id=l.contact_id
+        where l.is_deleted=false and l.contact_id is not null and (
+          (${scope.callCenterOnly}::boolean and l.call_center_assigned_to=${scope.userId}::uuid)
+          or (${scope.includeAssigned}::boolean and not ${scope.callCenterOnly}::boolean and (l.assigned_to=${scope.userId}::uuid or l.call_center_assigned_to=${scope.userId}::uuid))
+          or (l.department_code=any(${scope.departmentCodes}::text[]) and (not ${scope.branchRestricted}::boolean or ${currentCrmLeadBranchSql(sql)}=any(${scope.branchCodes}::text[])))
+        )
+        union
+        select coalesce(cm.canonical_contact_id,cv.contact_id)
+        from crm.conversations cv
+        left join crm.contact_merge_links cm on cm.merged_contact_id=cv.contact_id
+        where ${scope.includeAssigned}::boolean and cv.contact_id is not null and (cv.assigned_to=${scope.userId}::uuid or cv.call_center_assigned_to=${scope.userId}::uuid)
+      )
+    )
+    and (
+      ${like}::text is null
+      or c.id in (
+        select own.id from crm.contacts own where concat_ws(' ',own.display_name,own.primary_phone,own.primary_phone_normalized) ilike ${like}
+        union
+        select a.contact_id from crm.contact_phone_aliases a where a.phone_normalized ilike ${aliasLike} and a.contact_id is not null
+        union
+        select coalesce(cm.canonical_contact_id,search_lead.contact_id)
+        from crm.leads search_lead
+        left join crm.contact_merge_links cm on cm.merged_contact_id=search_lead.contact_id
+        where search_lead.is_deleted=false and search_lead.contact_id is not null
+          and concat_ws(' ',search_lead.customer_name,search_lead.status_label,search_lead.notes,search_lead.phone,search_lead.phone_normalized) ilike ${like}
+        union
+        select coalesce(cm.canonical_contact_id,search_lead.contact_id)
+        from integrations.erpnext_sales_orders search_order
+        join crm.leads search_lead on search_lead.id=search_order.crm_lead_id
+        left join crm.contact_merge_links cm on cm.merged_contact_id=search_lead.contact_id
+        where search_lead.contact_id is not null and search_order.sales_order_no ilike ${like}
+      )
+    )
+  `;
+
   // The list can render before the global counts finish. Legacy callers without
   // a mode still receive the original combined response and identical query rules.
   const [rows, countResult, summaryResult] = await Promise.all([
@@ -342,37 +385,7 @@ async function listContacts(request: VercelRequest, response: VercelResponse, us
       from crm.contacts c
       left join latest on latest.canon_id=c.id
       left join core.users sales on sales.id=latest.assigned_to
-      where not exists(select 1 from crm.contact_merge_links cm where cm.merged_contact_id=c.id) and (
-        ${scope.all}::boolean
-        or exists (
-          select 1 from crm.leads l
-          where (l.contact_id=c.id or exists(select 1 from crm.contact_merge_links cm where cm.canonical_contact_id=c.id and cm.merged_contact_id=l.contact_id)) and l.is_deleted=false
-            and (
-              (${scope.callCenterOnly}::boolean and l.call_center_assigned_to=${scope.userId}::uuid)
-              or (${scope.includeAssigned}::boolean and not ${scope.callCenterOnly}::boolean and (l.assigned_to=${scope.userId}::uuid or l.call_center_assigned_to=${scope.userId}::uuid))
-              or (l.department_code=any(${scope.departmentCodes}::text[]) and (not ${scope.branchRestricted}::boolean or ${currentCrmLeadBranchSql(sql)}=any(${scope.branchCodes}::text[])))
-            )
-        )
-        or exists (
-          select 1 from crm.conversations cv
-          where (cv.contact_id=c.id or exists(select 1 from crm.contact_merge_links cm where cm.canonical_contact_id=c.id and cm.merged_contact_id=cv.contact_id)) and ${scope.includeAssigned}::boolean and (cv.assigned_to=${scope.userId}::uuid or cv.call_center_assigned_to=${scope.userId}::uuid)
-        )
-      )
-        and (
-          ${like}::text is null
-          or concat_ws(' ',c.display_name,c.primary_phone,c.primary_phone_normalized) ilike ${like}
-          or exists(select 1 from crm.contact_phone_aliases a where a.contact_id=c.id and a.phone_normalized ilike ${aliasLike})
-          or exists (
-            select 1 from crm.leads search_lead
-            where (search_lead.contact_id=c.id or exists(select 1 from crm.contact_merge_links cm where cm.canonical_contact_id=c.id and cm.merged_contact_id=search_lead.contact_id)) and search_lead.is_deleted=false
-              and concat_ws(' ',search_lead.customer_name,search_lead.status_label,search_lead.notes,search_lead.phone,search_lead.phone_normalized) ilike ${like}
-          )
-          or exists (
-            select 1 from integrations.erpnext_sales_orders search_order
-            join crm.leads search_lead on search_lead.id=search_order.crm_lead_id
-            where (search_lead.contact_id=c.id or exists(select 1 from crm.contact_merge_links cm where cm.canonical_contact_id=c.id and cm.merged_contact_id=search_lead.contact_id)) and search_order.sales_order_no ilike ${like}
-          )
-        )
+      where ${visible}
       order by coalesce(latest.updated_at,latest.created_at,c.updated_at) desc
       limit ${limit} offset ${offset}
     `,
@@ -380,37 +393,7 @@ async function listContacts(request: VercelRequest, response: VercelResponse, us
     // Count — identical permissions and search across the entire database
     mode === "rows" ? Promise.resolve([] as Array<{ total: number }>) : sql<{ total: number }[]>`
       select count(*)::int as total from crm.contacts c
-      where not exists(select 1 from crm.contact_merge_links cm where cm.merged_contact_id=c.id) and (
-        ${scope.all}::boolean
-        or exists (
-          select 1 from crm.leads l
-          where (l.contact_id=c.id or exists(select 1 from crm.contact_merge_links cm where cm.canonical_contact_id=c.id and cm.merged_contact_id=l.contact_id)) and l.is_deleted=false
-            and (
-              (${scope.callCenterOnly}::boolean and l.call_center_assigned_to=${scope.userId}::uuid)
-              or (${scope.includeAssigned}::boolean and not ${scope.callCenterOnly}::boolean and (l.assigned_to=${scope.userId}::uuid or l.call_center_assigned_to=${scope.userId}::uuid))
-              or (l.department_code=any(${scope.departmentCodes}::text[]) and (not ${scope.branchRestricted}::boolean or ${currentCrmLeadBranchSql(sql)}=any(${scope.branchCodes}::text[])))
-            )
-        )
-        or exists (
-          select 1 from crm.conversations cv
-          where (cv.contact_id=c.id or exists(select 1 from crm.contact_merge_links cm where cm.canonical_contact_id=c.id and cm.merged_contact_id=cv.contact_id)) and ${scope.includeAssigned}::boolean and (cv.assigned_to=${scope.userId}::uuid or cv.call_center_assigned_to=${scope.userId}::uuid)
-        )
-      )
-        and (
-          ${like}::text is null
-          or concat_ws(' ',c.display_name,c.primary_phone,c.primary_phone_normalized) ilike ${like}
-          or exists(select 1 from crm.contact_phone_aliases a where a.contact_id=c.id and a.phone_normalized ilike ${aliasLike})
-          or exists (
-            select 1 from crm.leads search_lead
-            where (search_lead.contact_id=c.id or exists(select 1 from crm.contact_merge_links cm where cm.canonical_contact_id=c.id and cm.merged_contact_id=search_lead.contact_id)) and search_lead.is_deleted=false
-              and concat_ws(' ',search_lead.customer_name,search_lead.status_label,search_lead.notes,search_lead.phone,search_lead.phone_normalized) ilike ${like}
-          )
-          or exists (
-            select 1 from integrations.erpnext_sales_orders search_order
-            join crm.leads search_lead on search_lead.id=search_order.crm_lead_id
-            where (search_lead.contact_id=c.id or exists(select 1 from crm.contact_merge_links cm where cm.canonical_contact_id=c.id and cm.merged_contact_id=search_lead.contact_id)) and search_order.sales_order_no ilike ${like}
-          )
-        )
+      where ${visible}
     `,
 
     // Global KPI counters do not block the first page of customer rows.

@@ -1,17 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  AddressBook,
   ArrowClockwise,
   ArrowRight,
   Buildings,
-  Car,
   CaretDown,
   CaretUp,
   ChatCircleDots,
   CheckCircle,
   ClockCounterClockwise,
-  CurrencyCircleDollar,
-  IdentificationCard,
   MagnifyingGlass,
   NotePencil,
   Phone,
@@ -30,6 +26,8 @@ import { LeadDrawer } from "../components/LeadDrawer";
 import { crmFetch, departmentLabel, formatDate, queryString } from "../api";
 import { sourceLabel } from "../sourceCatalog";
 import type { CrmLead, CrmMeta, CrmUserOption } from "../types";
+import { LeadCallsPanel } from "../components/LeadCallsPanel";
+import "./CrmContactsPage.css";
 
 type ContactRow = {
   id: string;
@@ -225,8 +223,24 @@ function contactBranchName(value?: string | null) {
 }
 
 
-function SummaryCard({ icon: Icon, label, value, sub }: { icon: typeof AddressBook; label: string; value: string; sub?: string }) {
-  return <article className="crm-contact-summary-card"><span><Icon size={21} weight="duotone" /></span><div><small>{label}</small><strong>{value}</strong>{sub ? <p>{sub}</p> : null}</div></article>;
+const eventTypeLabels: Record<string, string> = {
+  status_change: "تغيير حالة",
+  department_transfer: "نقل قسم",
+  branch_transfer: "نقل فرع",
+  ownership_change: "تغيير مسؤول",
+  field_change: "تعديل بيانات",
+};
+
+function ProfileCard({ title, note, action, children }: { title: string; note: string; action?: ReactNode; children: ReactNode }) {
+  return <section className="cp-card"><header><h3>{title}</h3><div><span>{note}</span>{action}</div></header>{children}</section>;
+}
+
+function ProfileRow({ title, aside, children }: { title: string; aside: string; children: ReactNode }) {
+  return <article className="cp-row"><div><strong>{title}</strong>{children}</div><small>{aside}</small></article>;
+}
+
+function Fact({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return <div className={strong ? "strong" : undefined}><dt>{label}</dt><dd>{value}</dd></div>;
 }
 
 export function CrmContactsPage() {
@@ -265,6 +279,9 @@ export function CrmContactsPage() {
   const [deletingSalesOrder, setDeletingSalesOrder] = useState(false);
   const openedFromList = useRef(false);
   const listScroll = useRef(0);
+  // بحث برقم جوال ونتيجته عميل واحد: ملفه يفتح على طول.
+  const openSingleResult = useRef(false);
+  const [searchRun, setSearchRun] = useState(0);
   const listRequestSequence = useRef(0);
   const listAbort = useRef<AbortController | null>(null);
 
@@ -285,7 +302,11 @@ export function CrmContactsPage() {
     setError("");
     try {
       const result = await crmFetch<{ rows: ContactRow[] }>(`/api/crm/contacts${queryString({ q: appliedQ, limit: pageSize, offset: (page - 1) * pageSize, mode: "rows" })}`, { signal: controller.signal });
-      if (requestId === listRequestSequence.current) setRows(result.rows || []);
+      if (requestId !== listRequestSequence.current) return;
+      setRows(result.rows || []);
+      const open = openSingleResult.current;
+      openSingleResult.current = false;
+      if (open && result.rows?.length === 1) openProfile(result.rows[0]!.id);
     } catch (failure) {
       if (requestId === listRequestSequence.current) {
         setError(failure instanceof Error ? failure.message : "تعذر تحميل جهات الاتصال");
@@ -314,7 +335,7 @@ export function CrmContactsPage() {
     setRows([]);
     void loadList();
     return () => { ++listRequestSequence.current; listAbort.current?.abort(); };
-  }, [appliedQ, page]);
+  }, [appliedQ, page, searchRun]);
   useEffect(() => {
     setConversationLead(null);
     if (contactId) void loadProfile(contactId);
@@ -346,6 +367,8 @@ export function CrmContactsPage() {
     setSearchParams(next, { replace: true });
     setAppliedQ(value);
     setPage(1);
+    openSingleResult.current = /^\+?[\d\s-]{9,}$/.test(value);
+    setSearchRun((run) => run + 1);
   }
 
   function changePage(nextPage: number) {
@@ -362,7 +385,8 @@ export function CrmContactsPage() {
   function openProfile(id: string) {
     listScroll.current = window.scrollY;
     openedFromList.current = true;
-    const next = new URLSearchParams(searchParams);
+    // من العنوان الحالي، علشان البحث اللي لسه متطبق ما يضيعش لما ترجع.
+    const next = new URLSearchParams(window.location.search);
     next.set("contact", id);
     setSearchParams(next, { replace: false });
   }
@@ -650,144 +674,141 @@ export function CrmContactsPage() {
     </section>
 
     {contactId ? <div className="crm-contact-profile-backdrop">
-      <article className="crm-contact-profile-v2">
-        <header className="crm-contact-profile-hero">
-          <div className="crm-contact-profile-actions"><button type="button" className="crm-contact-back-button" onClick={closeProfile}><ArrowRight size={19} />الرجوع إلى العملاء</button>{profile && lead ? <button type="button" className="crm-secondary-button compact crm-contact-open-conversation-button" onClick={() => openContactConversation({ ...lead, phone: lead.phone || profile.contact.primary_phone || "", phone_normalized: lead.phone_normalized || profile.contact.primary_phone_normalized || "" } as CrmLead)}><ChatCircleDots size={18} />فتح محادثة العميل</button> : null}{profile?.canPurge ? <button type="button" className="crm-danger-button ghost" onClick={() => { setConfirmPhone(""); setPurgeError(""); setPurgeOpen(true); }}><Trash size={17} />حذف الملف بالكامل</button> : null}</div>
-          {profileLoading && !profile ? <div className="crm-contact-profile-loading">جاري تحميل ملف العميل...</div> : null}
-          {profile ? <div className="crm-contact-profile-identity">
-            <span className="crm-contact-avatar"><IdentificationCard size={34} weight="duotone" /></span>
-            <div><small>ملف جهة الاتصال</small><h2>{contactName}</h2><p><Phone size={15} /> <bdi>{text(profile.contact.primary_phone || profile.contact.primary_phone_normalized)}</bdi></p>{(profile.aliases?.length || 0)>1&&<p className="crm-contact-linked-phones">الأرقام المرتبطة: {profile.aliases?.map(phone=><bdi dir="ltr" key={phone}>{phone} </bdi>)} · تم دمج السجلات مع الاحتفاظ بالتاريخ</p>}</div>
-            <div className="crm-contact-hero-badges"><span>{text(lead?.status_label)}</span><span>{departmentLabel(lead?.department_code)}</span><span>{text(lead?.branch_name || lead?.branch_code)}</span></div>
-          </div> : null}
-        </header>
-
-        {profile ? <div className="crm-contact-profile-body">
-          <section className="crm-contact-sales-summary">
-            <SummaryCard icon={Receipt} label="طلبات البيع" value={number.format(profile.salesSummary.ordersCount)} sub={`${number.format(profile.salesSummary.cancelledOrdersCount)} ملغي`} />
-            <SummaryCard icon={Car} label="إجمالي السيارات المباعة" value={number.format(profile.salesSummary.soldVehiclesCount)} />
-            <SummaryCard icon={CurrencyCircleDollar} label="إجمالي المبيعات" value={money.format(profile.salesSummary.totalSalesAmount)} sub="بدون الطلبات الملغاة" />
-            <SummaryCard icon={ClockCounterClockwise} label="آخر عملية بيع" value={formatDate(profile.salesSummary.lastSaleAt)} />
-          </section>
-
-          <section className="crm-contact-info-panel crm-contact-primary-info">
-            <div className="crm-contact-section-title"><div><h3>بيانات العميل</h3><p>كل الملفات والبيانات المرتبطة بجهة الاتصال ({profile.leads.length} ملف).</p></div><IdentificationCard size={23} /></div>
-            <div className="crm-contact-info-grid">
-              <article><small>رقم الجوال</small><strong dir="ltr">{text(profile.contact.primary_phone || profile.contact.primary_phone_normalized)}</strong></article>
-              <article><small>تاريخ دخول النظام</small><strong>{formatDate(profile.contact.created_at)}</strong></article>
-            </div>
-            {profile.leads.map((l: any) => (
-              <div key={l.id} className={`crm-contact-lead-card ${l.is_deleted ? "crm-contact-lead-deleted" : ""}`}>
-                <div className="crm-contact-lead-header">
-                  <strong>{text(l.customer_name) || "بدون اسم"}</strong>
-                  <span className="crm-contact-status-pill">{text(l.status_label)}</span>
-                  {l.is_deleted ? <span className="crm-contact-lead-deleted-badge">محذوف</span> : null}
-                </div>
-                <div className="crm-contact-info-grid crm-contact-lead-details">
-                  <article><small>المصدر</small><strong>{sourceLabel(l.source_code, l.catalog_source_name || l.source_name)}</strong></article>
-                  <article><small>المسؤول</small><strong>{text(l.assigned_name)}</strong></article>
-                  <article><small>القسم</small><strong>{departmentLabel(l.department_code)}</strong></article>
-                  <article><small>الفرع</small><strong>{text(l.branch_name || l.branch_code)}</strong></article>
-                  {l.car_name || l.car_type ? <article><small>السيارة</small><strong>{text(l.car_name || l.car_type)}</strong></article> : null}
-                  {l.car_category ? <article><small>الفئة</small><strong>{text(l.car_category)}</strong></article> : null}
-                  {l.car_model ? <article><small>الموديل</small><strong>{text(l.car_model)}</strong></article> : null}
-                  {l.color ? <article><small>اللون</small><strong>{text(l.color)}</strong></article> : null}
-                  {l.location ? <article><small>المكان</small><strong>{text(l.location)}</strong></article> : null}
-                  {l.payment_type ? <article><small>الدفع</small><strong>{text(l.payment_type)}</strong></article> : null}
-                  {l.finance_type ? <article><small>التمويل</small><strong>{text(l.finance_type)}</strong></article> : null}
-                  {financeProfileValue(l.salary,l.extra_data,"salary") ? <article><small>الراتب</small><strong>{text(financeProfileValue(l.salary,l.extra_data,"salary"))}</strong></article> : null}
-                  {l.salary_bank ? <article><small>بنك الراتب</small><strong>{text(l.salary_bank)}</strong></article> : null}
-                  {financeProfileValue(l.obligation,l.extra_data,"obligation") ? <article><small>الالتزام</small><strong>{text(financeProfileValue(l.obligation,l.extra_data,"obligation"))}</strong></article> : null}
-                  {l.sold_at ? <article><small>تاريخ البيع</small><strong>{formatDate(l.sold_at)}</strong></article> : null}
-                  <article><small>آخر تحديث</small><strong>{formatDate(l.updated_at || l.created_at)}</strong></article>
-                </div>
-              </div>
-            ))}
-          </section>
-
-          <section className="crm-contact-sales-orders-panel">
-            <div className="crm-contact-section-title">
-              <div><h3>طلبات البيع</h3><p>كل طلب بيع مستقل بمندوبه وفرعه وسياراته وقيمته، مع بقاء العميل سجلًا واحدًا.</p></div>
-              <div className="crm-contact-section-actions">
-                <span>{number.format(profile.salesOrders.length)} طلب</span>
-                {profile.canManageSalesOrders ? <button type="button" className="crm-primary-button compact crm-contact-add-order-button" onClick={openOrderCreator}><Plus size={16} />إضافة طلب بيع جديد</button> : null}
-              </div>
-            </div>
-            <div className="crm-contact-sales-orders-list">
-              {profile.salesOrders.map((order) => {
-                const open = expandedOrderId === order.id;
-                return <article key={order.id} className={`crm-sales-order-card ${order.is_cancelled ? "cancelled" : ""}`}>
-                  <button type="button" className="crm-sales-order-head" onClick={() => setExpandedOrderId(open ? null : order.id)}>
-                    <div className="crm-sales-order-number"><span><Receipt size={22} weight="duotone" /></span><div><small>طلب البيع</small><strong dir="ltr">{order.sales_order_no}</strong></div></div>
-                    <div><small>التاريخ</small><strong>{formatDate(order.order_date || order.received_at)}</strong></div>
-                    <div><small>المندوب</small><strong>{text(order.platform_user_name || order.erp_sales_person)}</strong></div>
-                    <div><small>الفرع</small><strong>{text(order.platform_branch_name || order.platform_branch_code || order.erp_branch)}</strong></div>
-                    <div><small>السيارات</small><strong>{number.format(Number(order.vehicle_qty || 1))}</strong></div>
-                    <div><small>إجمالي الطلب</small><strong className="crm-contact-money">{money.format(Number(order.total_incl_vat || 0))}</strong></div>
-                    <span className={`crm-sales-order-state ${order.is_cancelled ? "cancelled" : "active"}`}>{order.is_cancelled ? "ملغي" : text(order.erp_status || "نشط")}</span>
-                    {open ? <CaretUp size={19} /> : <CaretDown size={19} />}
-                  </button>
-                  {profile.canManageSalesOrders ? <div className="crm-sales-order-actions">
-                    {!order.is_cancelled ? <button type="button" className="crm-secondary-button compact" onClick={() => openOrderEditor(order)}><NotePencil size={16} />تعديل طلب البيع</button> : null}
-                    <button type="button" className="crm-danger-button ghost compact" onClick={() => openOrderDelete(order)}><Trash size={16} />حذف طلب البيع</button>
-                  </div> : null}
-                  {open ? <div className="crm-sales-order-details">
-                    <div className="crm-sales-order-financials">
-                      <article><small>قبل الضريبة</small><strong>{money.format(Number(order.subtotal_before_tax || 0))}</strong></article>
-                      <article><small>الضريبة</small><strong>{money.format(Number(order.tax_value || 0))}</strong></article>
-                      <article><small>رسوم التسجيل</small><strong>{money.format(Number(order.registration_fee || 0))}</strong></article>
-                      <article><small>الإجمالي شامل الضريبة</small><strong>{money.format(Number(order.total_incl_vat || 0))}</strong></article>
-                    </div>
-                    <div className="crm-sales-order-meta"><span><UsersThree size={16} />{text(order.platform_department_name || order.platform_department_code)}</span><span><Storefront size={16} />{text(order.platform_branch_name || order.platform_branch_code || order.erp_branch)}</span><span><Buildings size={16} />التسليم: {formatDate(order.delivery_date)}</span></div>
-                    {order.is_cancelled ? <div className="crm-sales-order-cancel-note"><strong>تم إلغاء الطلب</strong><span>{text(order.cancellation_reason)}</span><small>{formatDate(order.cancelled_at)}</small></div> : null}
-                    <div className="crm-table-wrap crm-sales-vehicles-table"><table className="crm-table"><thead><tr><th>رقم الهيكل</th><th>السيارة</th><th>الموديل</th><th>الألوان</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th>حالة العمليات</th></tr></thead><tbody>
-                      {(order.vehicles || []).map((vehicle) => <tr key={vehicle.id}><td dir="ltr"><strong>{text(vehicle.vin)}</strong></td><td>{text(vehicle.itemType || vehicle.itemCategory || vehicle.itemNo)}</td><td>{text(vehicle.itemModel)}</td><td>{[vehicle.exteriorColor, vehicle.interiorColor].filter(Boolean).join(" / ") || "—"}</td><td>{number.format(Number(vehicle.qty || 1))}</td><td>{money.format(Number(vehicle.unitPrice || 0))}</td><td>{money.format(Number(vehicle.totalInclVat || vehicle.itemValue || 0))}</td><td>{text(vehicle.operationsStatusCode)}</td></tr>)}
-                      {!order.vehicles?.length ? <tr><td colSpan={8} className="crm-empty-cell">لا توجد تفاصيل سيارات محفوظة لهذا الطلب</td></tr> : null}
-                    </tbody></table></div>
-                  </div> : null}
-                </article>;
-              })}
-              {!profile.salesOrders.length ? <div className="crm-contact-empty-section">لا توجد طلبات بيع مرتبطة بهذا العميل حتى الآن.</div> : null}
-            </div>
-          </section>
-
-          <div className="crm-contact-secondary-grid">
-            <section className="crm-contact-info-panel"><div className="crm-contact-section-title"><div><h3>الملاحظات</h3><p>الملاحظات المحفوظة في كل ملفات العميل.</p></div><NotePencil size={22} /></div><div className="crm-contact-timeline">{profile.notes.map((note, index) => <article key={`${note.leadId}-${index}`}><strong>{text(note.customerName)}</strong><p>{text(note.text)}</p><small>{formatDate(note.updatedAt)}</small></article>)}{!profile.notes.length ? <div className="crm-contact-empty-section">لا توجد ملاحظات.</div> : null}</div></section>
-            <section className="crm-contact-info-panel"><div className="crm-contact-section-title"><div><h3>طلبات الخدمة</h3><p>الطلبات المفتوحة والمنتهية.</p></div><ClockCounterClockwise size={22} /></div><div className="crm-contact-timeline">{profile.requests.slice(0, 20).map((request) => <article key={request.id}><strong>{text(request.status_label)}</strong><p>{departmentLabel(request.department_code)} · {text(request.assigned_name)}</p><small>{formatDate(request.opened_at)}</small></article>)}{!profile.requests.length ? <div className="crm-contact-empty-section">لا توجد طلبات خدمة.</div> : null}</div></section>
-            <section className="crm-contact-info-panel"><div className="crm-contact-section-title"><div><h3>المحادثات</h3><p>آخر المحادثات المسجلة.</p></div><ChatCircleDots size={22} /></div><div className="crm-contact-timeline">{profile.conversations.slice(0, 20).map((conversation) => <article key={conversation.id}><strong>{text(conversation.channel_code || conversation.platform_code)}</strong><p>{text(conversation.preview_text)}</p><small>{formatDate(conversation.last_message_at || conversation.updated_at)}</small></article>)}{!profile.conversations.length ? <div className="crm-contact-empty-section">لا توجد محادثات.</div> : null}</div></section>
-            <section className="crm-contact-info-panel"><div className="crm-contact-section-title"><div><h3>سجل الحركات</h3><p>أحدث تغييرات الحالة والملكية والبيانات.</p></div><ClockCounterClockwise size={22} /></div><div className="crm-contact-timeline">{profile.events.slice(0, 30).map((event) => {
-              const eventTypeLabels: Record<string, string> = {
-                status_change: "تغيير حالة",
-                department_transfer: "نقل قسم",
-                branch_transfer: "نقل فرع",
-                ownership_change: "تغيير مسؤول",
-                field_change: "تعديل بيانات",
-              };
-              const typeLabel = eventTypeLabels[event.event_type] || event.event_type;
-
-              if (event.event_type === "field_change") {
-                let changes: Array<{ label: string; oldValue: string; newValue: string }> = [];
-                try {
-                  const details = typeof event.details === "string" ? JSON.parse(event.details) : event.details;
-                  if (details?.changes) changes = details.changes;
-                } catch { /* use note fallback */ }
-
-                return <article key={event.id} className="crm-contact-event-field-change">
-                  <strong>{typeLabel}</strong>
-                  {changes.length > 0 ? <div className="crm-field-changes">{changes.map((c, i) => (
-                    <p key={i} className="crm-field-change-row"><span className="crm-field-change-label">{c.label}:</span> <span className="crm-field-change-old">{c.oldValue || "—"}</span> ← <span className="crm-field-change-new">{c.newValue || "—"}</span></p>
-                  ))}</div> : <p>{text(event.note || "تعديل بيانات")}</p>}
-                  <small>{text(event.actor_name)} · {formatDate(event.created_at)}</small>
-                </article>;
-              }
-
-              return <article key={event.id}>
-                <strong>{typeLabel}</strong>
-                <p>{text(event.note || `${event.old_status || "—"} ← ${event.new_status || "—"}`)}</p>
-                <small>{text(event.actor_name)} · {formatDate(event.created_at)}</small>
-              </article>;
-            })}{!profile.events.length ? <div className="crm-contact-empty-section">لا توجد حركات.</div> : null}</div></section>
+      <article className="cp">
+        <nav className="cp-actions">
+          <button type="button" className="cp-btn" onClick={closeProfile}><ArrowRight size={18} />الرجوع إلى العملاء</button>
+          <div>
+            {profile && lead ? <button type="button" className="cp-btn" onClick={() => openContactConversation({ ...lead, phone: lead.phone || profile.contact.primary_phone || "", phone_normalized: lead.phone_normalized || profile.contact.primary_phone_normalized || "" } as CrmLead)}><ChatCircleDots size={18} />فتح محادثة العميل</button> : null}
+            {profile?.canPurge ? <button type="button" className="cp-btn danger" onClick={() => { setConfirmPhone(""); setPurgeError(""); setPurgeOpen(true); }}><Trash size={17} />حذف الملف بالكامل</button> : null}
           </div>
-        </div> : null}
+        </nav>
+        {profileLoading && !profile ? <div className="cp-loading">جاري تحميل ملف العميل...</div> : null}
+
+        {profile ? <>
+          <header className="cp-hero">
+            <div>
+              <small>ملف جهة الاتصال</small>
+              <h2>{contactName}</h2>
+              <p><bdi dir="ltr">{text(profile.contact.primary_phone || profile.contact.primary_phone_normalized)}</bdi></p>
+              {(profile.aliases?.length || 0) > 1 ? <p className="cp-linked">الأرقام المرتبطة: {profile.aliases?.map((phone) => <bdi dir="ltr" key={phone}>{phone} </bdi>)} · تم دمج السجلات مع الاحتفاظ بالتاريخ</p> : null}
+            </div>
+            <div className="cp-chips"><span className={contactStatusTone(lead?.status_label) === "sold" ? "won" : ""}>{text(lead?.status_label)}</span><span>{departmentLabel(lead?.department_code)}</span><span>{text(lead?.branch_name || lead?.branch_code)}</span></div>
+          </header>
+
+          <div className="cp-wrap">
+            <aside className="cp-side">
+              <ProfileCard title="بيانات العميل" note={`${number.format(profile.leads.length)} ملف`}>
+                <div className="cp-phone"><small>رقم الجوال</small><strong><bdi dir="ltr">{text(profile.contact.primary_phone || profile.contact.primary_phone_normalized)}</bdi></strong></div>
+                {profile.leads.map((l: any) => (
+                  <div key={l.id} className={`cp-lead ${l.is_deleted ? "deleted" : ""}`}>
+                    <div className="cp-lead-name"><strong>{text(l.customer_name) || "بدون اسم"}</strong><span>{text(l.status_label)}</span>{l.is_deleted ? <em>محذوف</em> : null}</div>
+                    <dl>
+                      <Fact label="المصدر" value={sourceLabel(l.source_code, l.catalog_source_name || l.source_name)} />
+                      <Fact label="المسؤول" value={text(l.assigned_name)} strong />
+                      <Fact label="القسم" value={departmentLabel(l.department_code)} />
+                      <Fact label="الفرع" value={text(l.branch_name || l.branch_code)} />
+                      {l.car_name || l.car_type ? <Fact label="السيارة" value={text(l.car_name || l.car_type)} strong /> : null}
+                      {l.car_category ? <Fact label="الفئة" value={text(l.car_category)} /> : null}
+                      {l.car_model ? <Fact label="الموديل" value={text(l.car_model)} /> : null}
+                      {l.color ? <Fact label="اللون" value={text(l.color)} /> : null}
+                      {l.location ? <Fact label="المكان" value={text(l.location)} /> : null}
+                      {l.payment_type ? <Fact label="الدفع" value={text(l.payment_type)} strong /> : null}
+                      {l.finance_type ? <Fact label="التمويل" value={text(l.finance_type)} /> : null}
+                      {financeProfileValue(l.salary, l.extra_data, "salary") ? <Fact label="الراتب" value={text(financeProfileValue(l.salary, l.extra_data, "salary"))} /> : null}
+                      {l.salary_bank ? <Fact label="بنك الراتب" value={text(l.salary_bank)} /> : null}
+                      {financeProfileValue(l.obligation, l.extra_data, "obligation") ? <Fact label="الالتزام" value={text(financeProfileValue(l.obligation, l.extra_data, "obligation"))} /> : null}
+                      {l.sold_at ? <Fact label="تاريخ البيع" value={formatDate(l.sold_at)} /> : null}
+                      <Fact label="آخر تحديث" value={formatDate(l.updated_at || l.created_at)} />
+                    </dl>
+                  </div>
+                ))}
+                <dl className="cp-entered"><Fact label="تاريخ دخول النظام" value={formatDate(profile.contact.created_at)} /></dl>
+              </ProfileCard>
+
+              <ProfileCard title="الملاحظات" note="الملاحظات المحفوظة في كل ملفات العميل.">
+                {profile.notes.map((note, index) => <ProfileRow key={`${note.leadId}-${index}`} title={text(note.customerName)} aside={formatDate(note.updatedAt)}><p>{text(note.text)}</p></ProfileRow>)}
+                {!profile.notes.length ? <div className="cp-empty">لا توجد ملاحظات.</div> : null}
+              </ProfileCard>
+
+              <ProfileCard title="سجل الحركات" note="أحدث تغييرات الحالة والملكية والبيانات.">
+                {profile.events.slice(0, 30).map((event) => {
+                  const typeLabel = eventTypeLabels[event.event_type] || event.event_type;
+                  let changes: Array<{ label: string; oldValue: string; newValue: string }> = [];
+                  if (event.event_type === "field_change") {
+                    try {
+                      const details = typeof event.details === "string" ? JSON.parse(event.details) : event.details;
+                      if (details?.changes) changes = details.changes;
+                    } catch { /* use note fallback */ }
+                  }
+                  return <ProfileRow key={event.id} title={typeLabel} aside={`${text(event.actor_name)} · ${formatDate(event.created_at)}`}>
+                    {changes.length ? changes.map((c, i) => <p key={i}><b>{c.label}:</b> <del>{c.oldValue || "—"}</del> ← <ins>{c.newValue || "—"}</ins></p>)
+                      : <p>{text(event.note || (event.event_type === "field_change" ? "تعديل بيانات" : `${event.old_status || "—"} ← ${event.new_status || "—"}`))}</p>}
+                  </ProfileRow>;
+                })}
+                {!profile.events.length ? <div className="cp-empty">لا توجد حركات.</div> : null}
+              </ProfileCard>
+            </aside>
+
+            <div className="cp-main">
+              <section className="cp-summary">
+                <div><small>طلبات البيع</small><strong>{number.format(profile.salesSummary.ordersCount)}</strong><small>{number.format(profile.salesSummary.cancelledOrdersCount)} ملغي</small></div>
+                <div><small>إجمالي السيارات المباعة</small><strong>{number.format(profile.salesSummary.soldVehiclesCount)}</strong></div>
+                <div className="money"><small>إجمالي المبيعات</small><strong>{money.format(profile.salesSummary.totalSalesAmount)}</strong><small>بدون الطلبات الملغاة</small></div>
+                <div><small>آخر عملية بيع</small><strong className="date">{formatDate(profile.salesSummary.lastSaleAt)}</strong></div>
+              </section>
+
+              <ProfileCard title="طلبات البيع" note={`${number.format(profile.salesOrders.length)} طلب`} action={profile.canManageSalesOrders ? <button type="button" className="cp-btn solid" onClick={openOrderCreator}><Plus size={16} />إضافة طلب بيع جديد</button> : null}>
+                {profile.salesOrders.map((order) => {
+                  const open = expandedOrderId === order.id;
+                  return <article key={order.id} className={`cp-order ${order.is_cancelled ? "cancelled" : ""}`}>
+                    <button type="button" className="cp-order-head" aria-expanded={open} onClick={() => setExpandedOrderId(open ? null : order.id)}>
+                      <span><small>طلب البيع</small><strong dir="ltr">{order.sales_order_no}</strong></span>
+                      <span><small>التاريخ</small><strong>{formatDate(order.order_date || order.received_at)}</strong></span>
+                      <span><small>المندوب</small><strong>{text(order.platform_user_name || order.erp_sales_person)}</strong></span>
+                      {!open ? <><span><small>الفرع</small><strong>{text(order.platform_branch_name || order.platform_branch_code || order.erp_branch)}</strong></span>
+                      <span><small>السيارات</small><strong>{number.format(Number(order.vehicle_qty || 1))}</strong></span>
+                      <span><small>إجمالي الطلب</small><strong>{money.format(Number(order.total_incl_vat || 0))}</strong></span></> : null}
+                      <em>{order.is_cancelled ? "ملغي" : text(order.erp_status || "نشط")}</em>
+                      {open ? <CaretUp size={18} /> : <CaretDown size={18} />}
+                    </button>
+                    {profile.canManageSalesOrders ? <div className="cp-order-actions">
+                      {!order.is_cancelled ? <button type="button" className="cp-btn" onClick={() => openOrderEditor(order)}><NotePencil size={16} />تعديل طلب البيع</button> : null}
+                      <button type="button" className="cp-btn danger" onClick={() => openOrderDelete(order)}><Trash size={16} />حذف طلب البيع</button>
+                    </div> : null}
+                    {open ? <>
+                      <div className="cp-financials">
+                        <div><small>قبل الضريبة</small><strong>{money.format(Number(order.subtotal_before_tax || 0))}</strong></div>
+                        <div><small>الضريبة</small><strong>{money.format(Number(order.tax_value || 0))}</strong></div>
+                        <div><small>رسوم التسجيل</small><strong>{money.format(Number(order.registration_fee || 0))}</strong></div>
+                        <div className="total"><small>الإجمالي شامل الضريبة</small><strong>{money.format(Number(order.total_incl_vat || 0))}</strong></div>
+                      </div>
+                      <div className="cp-order-meta"><span><UsersThree size={16} />{text(order.platform_department_name || order.platform_department_code)}</span><span><Storefront size={16} />{text(order.platform_branch_name || order.platform_branch_code || order.erp_branch)}</span><span><Buildings size={16} />التسليم: {formatDate(order.delivery_date)}</span></div>
+                      {order.is_cancelled ? <div className="cp-cancel-note"><strong>تم إلغاء الطلب</strong><span>{text(order.cancellation_reason)}</span><small>{formatDate(order.cancelled_at)}</small></div> : null}
+                      <div className="cp-vehicles"><table><thead><tr><th>رقم الهيكل</th><th>السيارة</th><th>الموديل</th><th>الألوان</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th>حالة العمليات</th></tr></thead><tbody>
+                        {(order.vehicles || []).map((vehicle) => <tr key={vehicle.id}><td><bdi dir="ltr" className="cp-vin">{text(vehicle.vin)}</bdi></td><td>{text(vehicle.itemType || vehicle.itemCategory || vehicle.itemNo)}</td><td>{text(vehicle.itemModel)}</td><td>{[vehicle.exteriorColor, vehicle.interiorColor].filter(Boolean).join(" / ") || "—"}</td><td>{number.format(Number(vehicle.qty || 1))}</td><td>{money.format(Number(vehicle.unitPrice || 0))}</td><td>{money.format(Number(vehicle.totalInclVat || vehicle.itemValue || 0))}</td><td>{text(vehicle.operationsStatusCode)}</td></tr>)}
+                        {!order.vehicles?.length ? <tr><td colSpan={8} className="cp-empty">لا توجد تفاصيل سيارات محفوظة لهذا الطلب</td></tr> : null}
+                      </tbody></table></div>
+                    </> : null}
+                  </article>;
+                })}
+                {!profile.salesOrders.length ? <div className="cp-empty">لا توجد طلبات بيع مرتبطة بهذا العميل حتى الآن.</div> : null}
+              </ProfileCard>
+
+              {/* لوحة لكل رقم من أرقام العميل (السجلات المدموجة ممكن يكون لها أكتر من رقم). */}
+              {[...new Map(profile.leads.map((item) => [String(item.phone_normalized || item.phone || "").replace(/\D/g, "").slice(-9), item.id] as const).filter(([phone]) => phone.length === 9)).values()].map((leadId) => <LeadCallsPanel key={leadId} leadId={leadId} />)}
+
+              <ProfileCard title="طلبات الخدمة" note="الطلبات المفتوحة والمنتهية.">
+                {profile.requests.slice(0, 20).map((request) => <ProfileRow key={request.id} title={text(request.status_label)} aside={formatDate(request.opened_at)}><p>{departmentLabel(request.department_code)} · {text(request.assigned_name)}</p></ProfileRow>)}
+                {!profile.requests.length ? <div className="cp-empty">لا توجد طلبات خدمة.</div> : null}
+              </ProfileCard>
+
+              <ProfileCard title="المحادثات" note="آخر المحادثات المسجلة.">
+                {profile.conversations.slice(0, 20).map((conversation) => <ProfileRow key={conversation.id} title={text(conversation.channel_code || conversation.platform_code)} aside={formatDate(conversation.last_message_at || conversation.updated_at)}><p>{text(conversation.preview_text)}</p></ProfileRow>)}
+                {!profile.conversations.length ? <div className="cp-empty">لا توجد محادثات.</div> : null}
+              </ProfileCard>
+            </div>
+          </div>
+        </> : null}
       </article>
     </div> : null}
 
