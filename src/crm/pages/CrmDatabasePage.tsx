@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowClockwise, Car, FilePdf, FileXls, MagnifyingGlass, PencilSimple, Trash, UsersThree, X } from "@phosphor-icons/react";
+import { ArrowClockwise, Car, FilePdf, FileXls, MagnifyingGlass, PencilSimple, Trash, UsersThree, X, Database } from "@phosphor-icons/react";
 import { useEscapeToClose } from "../../components/useEscapeToClose";
 import { useAuth } from "../../auth/AuthContext";
 import { hasPermission } from "../../systemAccess";
 import { crmFetch, departmentLabel, formatDate, queryString } from "../api";
+import { CrmPageHeader } from "../components/CrmPageHeader";
 import { downloadXlsx } from "../xlsx";
 import { LeadDrawer } from "../components/LeadDrawer";
 import { CrmContactMergeDialog } from "../components/CrmContactMergeDialog";
@@ -195,7 +196,7 @@ export function CrmDatabasePage() {
 
   return (
     <div className="crm-page crm-database-page">
-      <div className="crm-head-actions page-top-actions">{canMergeContacts && <button className="crm-secondary-button" onClick={() => setMergeOpen(true)}><UsersThree size={18} />تحديث بيانات العميل / دمج السجلات</button>}<button className="crm-secondary-button" onClick={() => void exportRows()} disabled={exporting}><FileXls size={18} />{exporting ? "جاري التجهيز..." : "تصدير Excel"}</button><button className="crm-secondary-button" onClick={() => void printRows()} disabled={exporting}><FilePdf size={18} />تصدير PDF</button><button className="crm-primary-button" onClick={() => setTransferOpen(true)} disabled={!checked.size}><UsersThree size={18} />نقل العملاء ({checked.size})</button></div>
+      <CrmPageHeader icon={Database} title="قاعدة البيانات" hint="كل العملاء، فلتر وصدّر وانقل.">{canMergeContacts && <button className="crm-secondary-button" onClick={() => setMergeOpen(true)}><UsersThree size={18} />تحديث بيانات العميل / دمج السجلات</button>}<button className="crm-secondary-button" onClick={() => void exportRows()} disabled={exporting}><FileXls size={18} />{exporting ? "جاري التجهيز..." : "تصدير Excel"}</button><button className="crm-secondary-button" onClick={() => void printRows()} disabled={exporting}><FilePdf size={18} />تصدير PDF</button><button className="crm-primary-button" onClick={() => setTransferOpen(true)} disabled={!checked.size}><UsersThree size={18} />نقل العملاء ({checked.size})</button></CrmPageHeader>
 
       {filters.status === "تم البيع" && (filters.from || filters.to) ? <p className="muted-line">مع «تم البيع»: التاريخ هو تاريخ البيع، و«المباع» عدد السيارات في الفترة دي.</p> : null}
       <div className="crm-filter-panel">

@@ -1,0 +1,61 @@
+/* التصميم الموحد الفاتح لصفحات CRM (ماعدا التقارير وتقييم المناديب). */
+.crm-light { --crm-soft: #f6ede4; --crm-soft-2: #f0e0d1; --crm-edge: #dfc7ae; --crm-ink: #6c3329; }
+
+/* هيدر الصفحة */
+.crm-light .crm-hd, .crm-light .sa-head { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 14px 18px; margin-bottom: 14px; border: 1px solid var(--crm-edge); border-radius: 20px; background: linear-gradient(250deg, #f8efe6, #fffdfb 70%); color: var(--crm-ink); box-shadow: none; }
+.crm-light .sa-head { margin-bottom: 0; }
+.crm-light .crm-hd > i, .crm-light .sa-logo { display: grid; place-items: center; flex: 0 0 auto; width: 46px; height: 46px; border: 1px solid var(--crm-edge); border-radius: 50%; background: #fff; color: var(--crm-ink); }
+.crm-light .crm-hd > div:not(.crm-hd-actions) { flex: 1 1 180px; min-width: 0; }
+.crm-light .crm-hd h1 { margin: 0; font-size: 18px; color: var(--crm-ink); }
+.crm-light .crm-hd p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+.crm-light .crm-hd-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.crm-light .sa-head button { border-color: var(--crm-edge); background: #fff; color: var(--crm-ink); }
+
+/* تبويبات على شكل أيقونات */
+.crm-light .crm-rail { display: flex; justify-content: center; gap: 6px; margin-bottom: 14px; padding: 8px; overflow-x: auto; border: 1px solid var(--line); border-radius: 20px; background: #fff; }
+.crm-light .crm-rail button { position: relative; display: grid; justify-items: center; gap: 6px; min-width: 116px; padding: 9px 12px; border: 1px solid transparent; border-radius: 16px; background: transparent; color: #6f564c; font: inherit; cursor: pointer; }
+.crm-light .crm-rail i { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--crm-soft); color: var(--crm-ink); }
+.crm-light .crm-rail b { font-size: 12px; white-space: nowrap; }
+.crm-light .crm-rail button:hover { background: #fbf6f1; }
+.crm-light .crm-rail button.active { border-color: var(--crm-edge); background: var(--crm-soft); color: var(--crm-ink); }
+.crm-light .crm-rail button.active i { background: #fff; }
+.crm-light .crm-rail em { position: absolute; top: 4px; inset-inline-end: 22px; min-width: 18px; padding: 1px 5px; border-radius: 9px; background: var(--brand-2); color: #fff; font-size: 10px; font-style: normal; }
+.crm-light .ia-header:empty { display: none; }
+
+/* شريط الصفحات والأزرار والاختيارات: فاتح بإطار بدل التعبئة الغامقة */
+.crm-module .crm-system-link.active,
+.crm-light .crm-primary-button,
+.crm-light .cp-btn.solid,
+.crm-light .crm-department-tabs button.active { border: 1px solid #c9a283; background: var(--crm-soft-2); color: #5a2a21; box-shadow: none; }
+.crm-light .crm-primary-button:hover:not(:disabled), .crm-light .cp-btn.solid:hover:not(:disabled) { background: #ead4c0; }
+
+/* عدادات أعمدة الداش بورد */
+.crm-light .crm-status-column > header strong { border: 1px solid var(--crm-edge); background: var(--crm-soft-2); color: #5a2a21; }
+
+/* جهات الاتصال */
+.crm-light .cp-lead-name span { background: var(--crm-soft-2); color: #5a2a21; }
+.crm-light .cp-hero { border: 1px solid var(--crm-edge); background: linear-gradient(250deg, #f8efe6, #fffdfb 70%); color: var(--crm-ink); }
+.crm-light .cp-hero :is(small, h2, p, bdi) { color: var(--crm-ink); }
+.crm-light .cp-chips span { border: 1px solid var(--crm-edge); background: #fff; color: var(--crm-ink); }
+.crm-light .cp-chips span.won { border-color: #b9dcc6; background: #e6f3eb; color: #24734a; }
+.crm-light :is(.cp-summary .money, .cp-financials .total) { border: 1px solid var(--crm-edge); background: var(--crm-soft-2); }
+.crm-light :is(.cp-summary .money, .cp-financials .total) * { color: #4f241c; }
+
+/* مدير المبيعات الذكي */
+.crm-light .sa-rail button[aria-current="page"] { border: 1px solid #c9a283; background: var(--crm-soft-2); color: #5a2a21; box-shadow: none; }
+.crm-light .sa-rail button[aria-current="page"] i { background: #fff; color: var(--crm-ink); }
+.crm-light .sa-rail button[aria-current="page"] b { color: #5a2a21; }
+.crm-light .sa-avatar, .crm-light .tp-avatar { background: var(--crm-soft-2); color: #5a2a21; }
+.crm-light .sa-floors h3 { border-bottom: 1px solid var(--crm-edge); background: var(--crm-soft-2); color: #5a2a21; }
+.crm-light :is(.sa-callout button, .sa-actions button, .sa-week button, .sa-run button, .sa-upload > button, .sa-ask form button) { border: 1px solid #c9a283; background: var(--crm-soft-2); color: #5a2a21; }
+.crm-light :is(.sa-choices button[aria-pressed="true"], .sa-seg button[data-on="1"], .sa-idea-topics button[data-on="1"]) { border: 1px solid #c9a283; background: var(--crm-soft-2); color: #5a2a21; }
+.crm-light .sa-ask .q { border: 1px solid var(--crm-edge); background: var(--crm-soft); color: #4f241c; }
+.crm-light .sa-pattern h3 i, .crm-light .tp-number { background: var(--crm-soft-2); color: #5a2a21; }
+.crm-light .sa .tp-bar button[aria-selected="true"] { border-color: #c9a283; background: var(--crm-soft-2); color: #5a2a21; }
+
+@media (max-width: 760px) {
+  .crm-light .crm-hd p { display: none; }
+  .crm-light .crm-rail { justify-content: flex-start; }
+  .crm-light .crm-rail button { min-width: 92px; }
+}
+.crm-light .sa-question { border-inline-start-color: #c9a283; }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ArrowClockwise, CheckCircle, FloppyDisk, Funnel, PlusCircle, Robot, Trash, Warning, XCircle } from "@phosphor-icons/react";
+import { ArrowClockwise, CheckCircle, FloppyDisk, Funnel, PlusCircle, Robot, Trash, Warning, XCircle, GearSix, ClockCounterClockwise, ArrowsClockwise, ListBullets } from "@phosphor-icons/react";
 import { crmFetch, formatDate, queryString } from "../api";
+import { CrmPageHeader, CrmTabRail } from "../components/CrmPageHeader";
 
 const defaults = {
   enabled: false,
@@ -262,7 +263,11 @@ export function CrmInboxAgentPage() {
 
   return (
     <div className="crm-page inbox-agent-page ia-r11">
-      {/* ─── Header ─── */}
+      <CrmPageHeader icon={Robot} title="وكيل صندوق الوارد" hint="بيتابع الرسائل ويصعّد المتأخر.">
+        <button className="crm-secondary-button ia-refresh" onClick={() => void load()}>
+          <ArrowClockwise size={16} /> تحديث
+        </button>
+      </CrmPageHeader>
       <div className="ia-header">
         <div className="ia-header-left">
           <div className={`ia-status-badge ${settings.enabled ? "on" : "off"}`}>
@@ -273,9 +278,6 @@ export function CrmInboxAgentPage() {
           <div className="ia-stat"><span>قواعد الحالة</span><strong>{statusRules.length}</strong></div>
           <div className="ia-stat"><span>النافذة</span><strong>{settings.windowHours}س</strong></div>
         </div>
-        <button className="crm-secondary-button ia-refresh" onClick={() => void load()}>
-          <ArrowClockwise size={16} /> تحديث
-        </button>
       </div>
 
       {notice ? (
@@ -285,15 +287,7 @@ export function CrmInboxAgentPage() {
         </div>
       ) : null}
 
-      {/* ─── Tabs ─── */}
-      <div className="ia-tabs">
-        {tabs.map((t) => (
-          <button key={t.key} className={`ia-tab${tab === t.key ? " active" : ""}`} onClick={() => setTab(t.key)}>
-            {t.label}
-            {t.key === "status_logs" && statusLogs.length > 0 ? <span className="ia-tab-badge">{statusLogs.length}</span> : null}
-          </button>
-        ))}
-      </div>
+      <CrmTabRail label="أقسام الوكيل" active={tab} onSelect={setTab} items={tabs.map((t) => ({ key: t.key, label: t.label, icon: t.key === "general" ? GearSix : t.key === "status_logs" ? ClockCounterClockwise : t.key === "status_rules" ? ArrowsClockwise : ListBullets, badge: t.key === "status_logs" ? statusLogs.length : 0 }))} />
 
       {/* ══════════════════════════════════════
           TAB: الإعدادات العامة

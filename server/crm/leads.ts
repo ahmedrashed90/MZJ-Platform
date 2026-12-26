@@ -382,7 +382,7 @@ async function update(request: VercelRequest, response: VercelResponse, user: an
   input.sourceName = await resolveSourceName(input.sourceCode, input.sourceName);
   const newNote = clean(body.newNote ?? body.new_note);
   if (newNote) {
-    const noteEntry = `[${riyadhNoteTimestamp()}] ${newNote}`;
+    const noteEntry = `[${riyadhNoteTimestamp()}] ${user.fullName}: ${newNote}`;
     input.notes = [clean(before.notes), noteEntry].filter(Boolean).join("\n\n");
   }
 

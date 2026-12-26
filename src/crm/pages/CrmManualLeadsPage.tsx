@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowClockwise, CarProfile, Check, MagnifyingGlass, NotePencil, PencilSimple, PlusCircle, Trash, User, UsersThree, X } from "@phosphor-icons/react";
 import { useEscapeToClose } from "../../components/useEscapeToClose";
 import { crmFetch, formatDate, queryString } from "../api";
+import { CrmPageHeader, CrmTabRail } from "../components/CrmPageHeader";
 import { sourceLabel } from "../sourceCatalog";
 import type { CrmMeta } from "../types";
 
@@ -140,10 +141,8 @@ export function CrmManualLeadsPage() {
 
   return (
     <div className="crm-page crm-manual-leads-page">
-      <div className="crm-manual-switch" role="tablist">
-        <button role="tab" aria-selected={tab === "add"} className={tab === "add" ? "active" : ""} onClick={() => setTab("add")}><PlusCircle size={18} />إضافة عميل</button>
-        <button role="tab" aria-selected={tab === "list"} className={tab === "list" ? "active" : ""} onClick={() => { setTab("list"); void loadRows(); }}><UsersThree size={18} />عرض العملاء المسجلة</button>
-      </div>
+      <CrmPageHeader icon={PlusCircle} title="إضافة العملاء" hint="سجّل عميل جديد أو راجع اللي اتسجلوا." />
+      <CrmTabRail label="إضافة العملاء" active={tab} onSelect={(key) => { setTab(key); if (key === "list") void loadRows(); }} items={[{ key: "add", label: "إضافة عميل", icon: PlusCircle }, { key: "list", label: "العملاء المسجلة", icon: UsersThree }]} />
 
       {notice ? <div className="crm-inline-notice">{notice}</div> : null}
 

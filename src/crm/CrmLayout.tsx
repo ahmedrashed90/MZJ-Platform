@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Brain,
   ChartBar,
@@ -12,6 +12,10 @@ import {
 } from "@phosphor-icons/react";
 import { useAuth } from "../auth/AuthContext";
 import { hasPermission } from "../systemAccess";
+import "./crm-light.css";
+
+// التقارير وتقييم المناديب بيفضلوا بشكلهم الحالي.
+const KEEP_AS_IS = ["/crm/reports", "/crm/kpi"];
 
 const items = [
   { href: "/crm", label: "الداش بورد", icon: Gauge, end: true, permission: "crm.dashboard.view" },
@@ -27,9 +31,11 @@ const items = [
 
 export function CrmLayout() {
   const { user } = useAuth();
+  const { pathname } = useLocation();
+  const light = !KEEP_AS_IS.some((path) => pathname.startsWith(path));
   const visibleItems = items.filter((item) => hasPermission(user, item.permission));
   return (
-    <section className="crm-module">
+    <section className={light ? "crm-module crm-light" : "crm-module"}>
       <nav className="crm-system-nav" aria-label="صفحات CRM">
         {visibleItems.map(({ href, label, icon: Icon, end }) => (
           <NavLink key={href} to={href} end={end} className={({ isActive }) => `crm-system-link ${isActive ? "active" : ""}`}>

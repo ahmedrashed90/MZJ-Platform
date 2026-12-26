@@ -1,16 +1,7 @@
 import { useEffect, useState } from "react";
-import {
-  ArrowClockwise,
-  ChatCircleDots,
-  CheckCircle,
-  ClockCountdown,
-  MagnifyingGlass,
-  Phone,
-  Sparkle,
-  Trash,
-  WhatsappLogo,
-} from "@phosphor-icons/react";
+import { ArrowClockwise, ChatCircleDots, CheckCircle, ClockCountdown, MagnifyingGlass, Phone, Sparkle, Trash, WhatsappLogo, ChatsCircle } from "@phosphor-icons/react";
 import { crmFetch, formatDate } from "../api";
+import { CrmPageHeader } from "../components/CrmPageHeader";
 import { sourceLabel } from "../sourceCatalog";
 import { MessagingWindowBadge } from "../components/MessagingWindowBadge";
 
@@ -138,7 +129,7 @@ export function CrmInboxPage() {
 
   return (
     <div className="crm-page crm-unclassified-page">
-      <div className="page-top-actions"><button className="crm-secondary-button" type="button" onClick={() => void load()} disabled={loading}><ArrowClockwise size={18} />{loading ? "جاري التحديث" : "تحديث"}</button></div>
+      <CrmPageHeader icon={ChatsCircle} title="رسائل غير مصنفة" hint="مين لسه محتاج يتوجّه للخدمة الصح؟"><button className="crm-secondary-button" type="button" onClick={() => void load()} disabled={loading}><ArrowClockwise size={18} />{loading ? "جاري التحديث" : "تحديث"}</button></CrmPageHeader>
 
       <section className="crm-unclassified-summary">
         <article><span className="icon"><ChatCircleDots size={23} /></span><div><small>إجمالي غير المصنف</small><strong>{Number(summary.total || 0).toLocaleString("ar-SA-u-nu-latn")}</strong></div></article>

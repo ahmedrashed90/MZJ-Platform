@@ -1,18 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import {
-  ArrowClockwise,
-  CaretDown,
-  ChatCircleDots,
-  CheckCircle,
-  MagnifyingGlass,
-  PhoneCall,
-  UserPlus,
-  UsersThree,
-  X,
-} from "@phosphor-icons/react";
+import { ArrowClockwise, CaretDown, ChatCircleDots, CheckCircle, MagnifyingGlass, PhoneCall, UserPlus, UsersThree, X, Gauge, Money, Bank, Headset } from "@phosphor-icons/react";
 import { useEscapeToClose } from "../../components/useEscapeToClose";
 import { crmFetch, formatDate, queryString } from "../api";
+import { CrmPageHeader, CrmTabRail } from "../components/CrmPageHeader";
 import { LeadDrawer } from "../components/LeadDrawer";
 import { leadHasUnreadMessage } from "../unreadState";
 import { sourceLabel } from "../sourceCatalog";
@@ -373,22 +364,13 @@ export function CrmDashboardPage() {
 
   return (
     <div className="crm-page crm-dashboard-page">
-      <div className="page-top-actions"><button className="crm-secondary-button" type="button" onClick={() => { void loadDashboard(); void loadReportSummary(); }}>
-        <ArrowClockwise size={18} />تحديث البيانات
-      </button></div>
+      <CrmPageHeader icon={Gauge} title="الداش بورد" hint="العملاء ماشيين إزاي الشهر ده؟">
+        <button className="crm-secondary-button" type="button" onClick={() => { void loadDashboard(); void loadReportSummary(); }}>
+          <ArrowClockwise size={18} />تحديث البيانات
+        </button>
+      </CrmPageHeader>
 
-      <div className="crm-department-tabs crm-main-department-tabs">
-        {departments.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            className={department === item.key ? "active" : ""}
-            onClick={() => selectDepartment(item.key)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <CrmTabRail label="قسم المبيعات" active={department} onSelect={selectDepartment} items={departments.map((item) => ({ ...item, icon: item.key === "cash" ? Money : item.key === "finance" ? Bank : Headset }))} />
 
       {department !== "service" && <div className="crm-toolbar crm-dashboard-date-toolbar" role="group" aria-label="فلتر تاريخ مبيعات CRM">
         <label><span>نوع الفترة</span><select aria-label="نوع الفترة" value={dateMode} onChange={event => setDateMode(event.target.value as "month" | "range")}><option value="month">حسب الشهر</option><option value="range">من تاريخ إلى تاريخ</option></select></label>

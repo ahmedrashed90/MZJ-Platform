@@ -1,28 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  ArrowClockwise,
-  ArrowRight,
-  CaretDown,
-  CaretUp,
-  ChatCircleDots,
-  CheckCircle,
-  ClockCounterClockwise,
-  MagnifyingGlass,
-  NotePencil,
-  Phone,
-  Plus,
-  Receipt,
-  Storefront,
-  Trash,
-  UserCircle,
-  UsersThree,
-  X,
-} from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowRight, CaretDown, CaretUp, ChatCircleDots, CheckCircle, ClockCounterClockwise, MagnifyingGlass, NotePencil, Phone, Plus, Receipt, Storefront, Trash, UserCircle, UsersThree, X, AddressBook } from "@phosphor-icons/react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useEscapeToClose } from "../../components/useEscapeToClose";
 import { financeProfileValue } from "../../../shared/lead-form-crm-fields";
 import { LeadDrawer } from "../components/LeadDrawer";
 import { crmFetch, departmentLabel, formatDate, queryString } from "../api";
+import { CrmPageHeader } from "../components/CrmPageHeader";
 import { sourceLabel } from "../sourceCatalog";
 import type { CrmLead, CrmMeta, CrmUserOption } from "../types";
 import { LeadCallsPanel } from "../components/LeadCallsPanel";
@@ -637,6 +620,7 @@ export function CrmContactsPage() {
   const contactName = profile ? text(profile.contact.display_name || lead?.customer_name) : "";
 
   return <div className="crm-page crm-contacts-page-v2">
+    <CrmPageHeader icon={AddressBook} title="جهات الاتصال" hint="ملف كل عميل وسجل حركاته." />
     {error ? <div className="crm-error-banner">{error}</div> : null}
     <section className="crm-contact-list-shell">
       <form className="crm-contact-search-v2" onSubmit={(event) => { event.preventDefault(); applySearch(); }}>
