@@ -13,7 +13,6 @@
 .crm-light .ia-header:empty { display: none; }
 
 /* شريط الصفحات والأزرار والاختيارات: فاتح بإطار بدل التعبئة الغامقة */
-.crm-module .crm-system-link.active,
 .crm-light .crm-primary-button,
 .crm-light .cp-btn.solid,
 .crm-light .crm-department-tabs button.active { border: 1px solid #c9a283; background: var(--crm-soft-2); color: #5a2a21; box-shadow: none; }
