@@ -158,8 +158,14 @@ requireTokens("database conversation serialization", db, [
   'reserved`select pg_advisory_unlock(${lockNamespace}::integer,${lockValue}::integer)`',
   'return await work()',
 ]);
-forbidTokens("database conversation serialization", db, [
+// AsyncLocalStorage is allowed only to let NESTED advisory locks reuse the connection the outer lock reserved
+// (see withReservedLockConnection). Routing ordinary SQL through the reserved connection stays forbidden.
+requireTokens("nested advisory locks share one lock connection", db, [
   'AsyncLocalStorage',
+  'withReservedLockConnection',
+  'usableHeldLockConnection',
+]);
+forbidTokens("database conversation serialization", db, [
   'sqlContext',
   'reservedSqlFacade',
   'hashtext(',

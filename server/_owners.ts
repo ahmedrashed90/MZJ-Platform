@@ -758,9 +758,9 @@ export async function reverseOwnerCommerceForCancelledOrder(input: {
         metadata=coalesce(ledger.metadata,'{}'::jsonb)||jsonb_build_object(
           'saleAwardPoints',scoped.original_points,
           'saleCancelled',true,
-          'cancelledSalesOrder',${nextErpSalesOrder},
-          'cancellationReason',${reason},
-          'cancellationSource',${source}
+          'cancelledSalesOrder',${nextErpSalesOrder}::text,
+          'cancellationReason',${reason}::text,
+          'cancellationSource',${source}::text
         )
       from scoped
       where ledger.id=scoped.id

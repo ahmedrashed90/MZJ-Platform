@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import postgres from "postgres";
 
@@ -69,21 +70,50 @@ export function databaseAdvisoryLockPair(lockKey: string): readonly [number, num
   return [digest.readInt32BE(0), digest.readInt32BE(4)] as const;
 }
 
+/**
+ * Advisory locks are session locks, so each one needs a dedicated connection from the small lock pool.
+ * A request that takes one lock and, inside it, another (lead import → service classification) used to reserve a
+ * SECOND connection while still holding the first. With only four connections, four concurrent requests could each
+ * hold one and wait for another forever (HTTP 504). Locks taken inside a lock now run on the connection the outer
+ * lock already reserved: a request holds exactly one lock connection however deeply locks are nested, and
+ * Postgres session locks are re-entrant on the same connection.
+ */
+type HeldLockConnection = { reserved: any; active: boolean };
+const heldLockConnection = new AsyncLocalStorage<HeldLockConnection>();
+
+function usableHeldLockConnection() {
+  const held = heldLockConnection.getStore();
+  return held?.active ? held : null;
+}
+
+async function withReservedLockConnection<T>(work: (reserved: any) => Promise<T>): Promise<T> {
+  const held = usableHeldLockConnection();
+  if (held) return work(held.reserved);
+  const locks = getLockSql();
+  await ensureLockClientReady(locks);
+  const reserved = await locks.reserve();
+  const holder: HeldLockConnection = { reserved, active: true };
+  try {
+    return await heldLockConnection.run(holder, () => work(reserved));
+  } finally {
+    holder.active = false;
+    await reserved.release();
+  }
+}
+
 export async function withDatabaseAdvisoryLock<T>(lockKey: string, work: () => Promise<T>): Promise<T> {
   const normalizedKey = String(lockKey || "").trim();
   if (!normalizedKey) return work();
 
   const [lockNamespace, lockValue] = databaseAdvisoryLockPair(`session:${normalizedKey}`);
-  const locks = getLockSql();
-  await ensureLockClientReady(locks);
-  const reserved = await locks.reserve();
-  try {
+  return withReservedLockConnection(async (reserved) => {
     await reserved`select pg_advisory_lock(${lockNamespace}::integer,${lockValue}::integer)`;
-    return await work();
-  } finally {
-    await reserved`select pg_advisory_unlock(${lockNamespace}::integer,${lockValue}::integer)`.catch(() => undefined);
-    await reserved.release();
-  }
+    try {
+      return await work();
+    } finally {
+      await reserved`select pg_advisory_unlock(${lockNamespace}::integer,${lockValue}::integer)`.catch(() => undefined);
+    }
+  });
 }
 
 /**
@@ -98,23 +128,21 @@ export async function tryWithDatabaseAdvisoryLock<T>(
   const normalizedKey = String(lockKey || "").trim();
   if (!normalizedKey) return { acquired: true, result: await work() };
   const [lockNamespace, lockValue] = databaseAdvisoryLockPair(`session:${normalizedKey}`);
-  const locks = getLockSql();
-  await ensureLockClientReady(locks);
-  const reserved = await locks.reserve();
-  let acquired = false;
-  try {
-    const [row] = await reserved<{ acquired: boolean }[]>`
-      select pg_try_advisory_lock(${lockNamespace}::integer,${lockValue}::integer) as acquired
-    `;
-    acquired = Boolean(row?.acquired);
-    if (!acquired) return { acquired: false };
-    return { acquired: true, result: await work() };
-  } finally {
-    if (acquired) {
-      await reserved`select pg_advisory_unlock(${lockNamespace}::integer,${lockValue}::integer)`.catch(() => undefined);
+  return withReservedLockConnection(async (reserved) => {
+    let acquired = false;
+    try {
+      const [row] = await reserved<{ acquired: boolean }[]>`
+        select pg_try_advisory_lock(${lockNamespace}::integer,${lockValue}::integer) as acquired
+      `;
+      acquired = Boolean(row?.acquired);
+      if (!acquired) return { acquired: false };
+      return { acquired: true, result: await work() };
+    } finally {
+      if (acquired) {
+        await reserved`select pg_advisory_unlock(${lockNamespace}::integer,${lockValue}::integer)`.catch(() => undefined);
+      }
     }
-    await reserved.release();
-  }
+  });
 }
 
 function splitSqlStatements(sqlText: string) {
