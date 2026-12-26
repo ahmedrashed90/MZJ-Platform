@@ -16,7 +16,7 @@ const number = (value: number | null) => value === null ? '—' : value.toLocale
 const growth = (value: number | null) => value === null ? '—' : `${value > 0 ? '+' : ''}${value.toLocaleString('ar-SA-u-nu-latn')}`;
 const platforms = [{ code: 'tiktok', name: 'TikTok' }, { code: 'snapchat', name: 'Snapchat' }] as const;
 
-export function ConnectedAccountsOverview({ dateFrom, dateTo, refreshSignal = 0 }: { dateFrom: string; dateTo: string; refreshSignal?: number }) {
+export function ConnectedAccountsOverview({ dateFrom, dateTo, refreshSignal = 0, only }: { dateFrom: string; dateTo: string; refreshSignal?: number; only?: 'tiktok' | 'snapchat' }) {
   const [value, setValue] = useState<Response | null>(null);
   const [loadedRange, setLoadedRange] = useState('');
   const [loading, setLoading] = useState(false);
@@ -36,7 +36,7 @@ export function ConnectedAccountsOverview({ dateFrom, dateTo, refreshSignal = 0 
   }, [dateFrom, dateTo, request, refreshSignal]);
   const displayed = loadedRange === `${dateFrom}/${dateTo}` ? value : null;
   return <>
-    {platforms.map(({code, name}) => {
+    {platforms.filter(({code}) => !only || code === only).map(({code, name}) => {
       const result = displayed?.[code];
       const accounts = result?.accounts || [];
       const logo = code === 'tiktok' ? <TiktokLogo size={20} weight="fill"/> : <Ghost size={20} weight="fill"/>;

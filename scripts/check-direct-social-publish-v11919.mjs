@@ -16,6 +16,7 @@ const files = {
   api: await read("api/index.ts"),
   permissions: await read("server/_api-permissions.ts"),
   page: await read("src/marketing/pages/DirectPublishPage.tsx"),
+  publisher: (await read("src/publisher/PublisherPage.tsx")) + (await read("src/publisher/publisherApi.ts")),
   app: await read("src/App.tsx"),
   layout: await read("src/marketing/MarketingLayout.tsx"),
   sidebar: await read("src/components/Sidebar.tsx"),
@@ -40,15 +41,17 @@ expect("connect requires connections.manage", files.permissions.includes('"marke
 expect("page route", files.app.includes('path="direct-publish"') && files.app.includes('"/data-deletion"'));
 expect("nav links", files.layout.includes("/marketing/direct-publish") && files.sidebar.includes("/marketing/direct-publish"));
 
-// TikTok Direct Post UX requirements.
-expect("TikTok creator info fetched", files.page.includes("tiktok_creator_info"));
-expect("TikTok privacy has no default", files.page.includes('useState("")') && files.page.includes('<option value="" disabled>'));
-expect("TikTok interactions unchecked by default", files.page.includes("const [allowComment, setAllowComment] = useState(false)"));
-expect("TikTok disclosure texts", files.page.includes("You need to indicate if your content promotes yourself, a third party, or both.")
-  && files.page.includes("Branded content visibility cannot be set to private.")
-  && files.page.includes("Music Usage Confirmation") && files.page.includes("Branded Content Policy")
-  && files.page.includes("Paid partnership") && files.page.includes("Promotional content"));
-expect("TikTok processing notice", files.page.includes("It may take a few minutes for the content to process and be visible on your profile"));
+// TikTok Direct Post UX requirements (the composer lives in the public MZJ Publisher).
+expect("TikTok creator info fetched", files.publisher.includes(`action: "creator_info"`));
+expect("TikTok privacy has no default", files.publisher.includes('useState("")') && files.publisher.includes('<option value="" disabled>'));
+expect("TikTok interactions unchecked by default", files.publisher.includes("const [allowComment, setAllowComment] = useState(false)"));
+expect("TikTok disclosure texts", files.publisher.includes("You need to indicate if your content promotes yourself, a third party, or both.")
+  && files.publisher.includes("Branded content visibility cannot be set to private.")
+  && files.publisher.includes("Music Usage Confirmation") && files.publisher.includes("Branded Content Policy")
+  && files.publisher.includes("Paid partnership") && files.publisher.includes("Promotional content"));
+expect("TikTok processing notice", files.publisher.includes("It may take a few minutes for the content to process and be visible on your profile"));
+// The TikTok tab in the internal page only shows results + campaigns, without the organic TikTok connection.
+expect("TikTok tab is results + campaigns only", files.page.includes("resultsAndCampaignsOnly") && files.page.includes("<TikTokResults />") && !files.page.includes("<TikTokComposer") && !files.page.includes("<TikTokInsights"));
 expect("TikTok server requires consent", files.tiktok.includes("input.consent") && files.tiktok.includes('privacyLevel === "SELF_ONLY"'));
 expect("TikTok chunk plan", files.tiktok.includes("SINGLE_CHUNK_MAX = 64 * MB") && files.tiktok.includes("Math.floor(size / CHUNK_SIZE)"));
 

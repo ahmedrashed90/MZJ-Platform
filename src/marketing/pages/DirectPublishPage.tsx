@@ -28,6 +28,7 @@ import {
 import { useAuth } from "../../auth/AuthContext";
 import { hasPermission } from "../../systemAccess";
 import { marketingDate, marketingFetch } from "../api";
+import { ConnectedAccountsOverview } from "../components/ConnectedAccountsOverview";
 import { MarketingAlert, MarketingPage } from "../components/MarketingPage";
 import { creativeCountsByGroup } from "./direct-campaign-display";
 import "./direct-publish.css";
@@ -80,17 +81,6 @@ type ProviderState = {
 type WindsorAdsTab = "x" | "linkedin";
 type StatusPayload = { ok: true; storageConfigured: boolean; providers: Record<Provider, ProviderState>; xAds?: { configured: boolean; missing: string[]; redirectUri: string; connection: any }; windsorAds?: Record<WindsorAdsTab, { configured: boolean }> };
 
-type CreatorInfo = {
-  avatarUrl: string;
-  username: string;
-  nickname: string;
-  privacyLevelOptions: string[];
-  commentDisabled: boolean;
-  duetDisabled: boolean;
-  stitchDisabled: boolean;
-  maxVideoPostDurationSec: number | null;
-};
-
 type SelectedMedia = { file: File; url: string; durationSec: number | null; width: number | null; height: number | null; isVideo: boolean };
 
 const API = "/api/marketing/direct-publish";
@@ -99,12 +89,6 @@ const PROVIDER_META: Record<Provider, { label: string; icon: ReactNode }> = {
   snapchat: { label: "Snapchat", icon: <SnapchatLogo size={20} weight="fill" /> },
   meta: { label: "Facebook + Instagram", icon: <FacebookLogo size={20} weight="fill" /> },
   youtube: { label: "YouTube", icon: <YoutubeLogo size={20} weight="fill" /> },
-};
-const PRIVACY_LABELS: Record<string, string> = {
-  PUBLIC_TO_EVERYONE: "Everyone · الجميع",
-  MUTUAL_FOLLOW_FRIENDS: "Friends · الأصدقاء",
-  FOLLOWER_OF_CREATOR: "Followers · المتابعون",
-  SELF_ONLY: "Only me · أنا فقط",
 };
 const STATUS_LABELS: Record<DirectPost["status"], string> = {
   draft: "مسودة",
@@ -336,204 +320,47 @@ function ProgressLine({ stage }: { stage: { text: string; percent: number } | nu
 }
 
 /* ---------------------------------------------------------------- TikTok */
+// The TikTok tab only shows results and campaigns. Publishing to TikTok lives in the
+// public MZJ Publisher app (/publisher), which uses the TIKTOK_DIRECT_* credentials.
+// Organic results come from the existing BulkPublish analytics (no TikTok login needed here)
+// and campaigns come from the separate TikTok for Business connection.
 
-function TikTokComposer({ onPublished, canPublish }: { onPublished: () => void; canPublish: boolean }) {
-  const picker = useMediaPicker();
-  const [creator, setCreator] = useState<CreatorInfo | null>(null);
-  const [creatorError, setCreatorError] = useState("");
-  const [loadingCreator, setLoadingCreator] = useState(false);
-  const [title, setTitle] = useState("");
-  const [privacy, setPrivacy] = useState("");
-  const [allowComment, setAllowComment] = useState(false);
-  const [allowDuet, setAllowDuet] = useState(false);
-  const [allowStitch, setAllowStitch] = useState(false);
-  const [disclosure, setDisclosure] = useState(false);
-  const [yourBrand, setYourBrand] = useState(false);
-  const [brandedContent, setBrandedContent] = useState(false);
-  const [isAigc, setIsAigc] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [stage, setStage] = useState<{ text: string; percent: number } | null>(null);
-  const [message, setMessage] = useState<{ type: "error" | "success" | "info"; text: string } | null>(null);
+function tiktokDefaultRange() {
+  const fields = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const field = (name: string) => fields.find((part) => part.type === name)?.value || "01";
+  const dateTo = `${field("year")}-${field("month")}-${field("day")}`;
+  const from = new Date(`${dateTo}T12:00:00Z`);
+  from.setUTCDate(from.getUTCDate() - 29);
+  return { dateFrom: from.toISOString().slice(0, 10), dateTo };
+}
 
-  const loadCreator = useCallback(async () => {
-    setLoadingCreator(true);
-    setCreatorError("");
-    try {
-      const result = await api<{ creator: CreatorInfo }>({ action: "tiktok_creator_info", provider: "tiktok" });
-      setCreator(result.creator);
-      setPrivacy((current) => (result.creator.privacyLevelOptions.includes(current) ? current : ""));
-    } catch (error: any) {
-      setCreator(null);
-      setCreatorError(error?.message || "تعذر قراءة بيانات حساب TikTok");
-    } finally {
-      setLoadingCreator(false);
-    }
-  }, []);
-  useEffect(() => { if (canPublish) void loadCreator(); }, [canPublish, loadCreator]);
-  useEffect(() => { if (brandedContent && privacy === "SELF_ONLY") setPrivacy(""); }, [brandedContent, privacy]);
-  useEffect(() => { if (!disclosure) { setYourBrand(false); setBrandedContent(false); } }, [disclosure]);
-
-  const media = picker.media;
-  const tooLong = Boolean(media?.durationSec && creator?.maxVideoPostDurationSec && media.durationSec > creator.maxVideoPostDurationSec);
-  const disclosureIncomplete = disclosure && !yourBrand && !brandedContent;
-  const blockedReason = !creator ? "لا يمكن النشر قبل قراءة بيانات حساب TikTok"
-    : !media ? "اختر الفيديو"
-      : tooLong ? `مدة الفيديو أطول من المسموح لهذا الحساب (${creator.maxVideoPostDurationSec} ثانية)`
-        : !privacy ? "اختر من يمكنه مشاهدة الفيديو"
-          : disclosureIncomplete ? "You need to indicate if your content promotes yourself, a third party, or both."
-            : "";
-  const label = brandedContent ? "Paid partnership" : yourBrand ? "Promotional content" : "";
-
-  async function submit() {
-    if (!media || blockedReason) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const posts = await runPublish("tiktok", media, {
-        title, privacyLevel: privacy, allowComment, allowDuet, allowStitch, commercialDisclosure: disclosure, yourBrand, brandedContent, isAigc, consent: true,
-      }, (text, percent) => setStage({ text, percent }));
-      const post = posts[0];
-      if (post?.status === "failed") throw new Error(post.error || "فشل النشر على TikTok");
-      setMessage({ type: "success", text: "Your video was sent to TikTok. It may take a few minutes for the content to process and be visible on your profile. · تم إرسال الفيديو إلى TikTok، وقد يستغرق ظهوره على الحساب بضع دقائق." });
-      picker.clear();
-      setTitle("");
-      setPrivacy("");
-      setAllowComment(false); setAllowDuet(false); setAllowStitch(false);
-      setDisclosure(false); setIsAigc(false);
-      onPublished();
-      if (post?.id) {
-        for (let attempt = 0; attempt < 24; attempt += 1) {
-          await wait(5000);
-          const refreshed = await api<{ post: DirectPost }>({ action: "refresh_status", provider: "tiktok", postId: post.id }).catch(() => null);
-          if (!refreshed || refreshed.post.status !== "processing") { onPublished(); break; }
-        }
-      }
-    } catch (error: any) {
-      setMessage({ type: "error", text: error?.message || "تعذر النشر على TikTok" });
-      onPublished();
-    } finally {
-      setBusy(false);
-      setStage(null);
-      void loadCreator();
-    }
-  }
-
-  if (!canPublish) return <section className="dp-card"><p className="dp-muted">لا توجد صلاحية «النشر الآن» لهذا المستخدم.</p></section>;
+function TikTokResults() {
+  const [range, setRange] = useState(tiktokDefaultRange);
+  const [refresh, setRefresh] = useState(0);
   return (
-    <section className="dp-card dp-composer">
+    <section className="dp-card">
       <div className="dp-card-head">
-        <h3><TiktokLogo size={18} /> Post to TikTok · نشر فيديو على تيك توك</h3>
-        <button type="button" className="secondary compact-button" onClick={() => void loadCreator()} disabled={loadingCreator || busy}>
-          {loadingCreator ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث الحساب
-        </button>
+        <h3><ChartBar size={18} /> نتائج حساب TikTok</h3>
+        <div className="dp-inline-controls">
+          <label className="dp-filter"><span>من</span><input type="date" max={range.dateTo} value={range.dateFrom} onChange={(event) => setRange((current) => ({ ...current, dateFrom: event.target.value }))} /></label>
+          <label className="dp-filter"><span>إلى</span><input type="date" min={range.dateFrom} value={range.dateTo} onChange={(event) => setRange((current) => ({ ...current, dateTo: event.target.value }))} /></label>
+          <button type="button" className="secondary compact-button" onClick={() => setRefresh((value) => value + 1)}><ArrowClockwise size={16} /> تحديث</button>
+        </div>
       </div>
-      {creatorError ? <MarketingAlert>{creatorError}</MarketingAlert> : null}
-      {creator ? (
-        <div className="dp-creator">
-          {creator.avatarUrl ? <img src={creator.avatarUrl} alt="" className="dp-avatar" /> : null}
-          <div><small>Posting to · النشر على حساب</small><b>{creator.nickname}</b>{creator.username ? <span>@{creator.username}</span> : null}</div>
-          {creator.maxVideoPostDurationSec ? <span className="dp-chip">Max {creator.maxVideoPostDurationSec}s</span> : null}
-        </div>
-      ) : null}
-      <div className="dp-grid">
-        <div>
-          <MediaField provider="tiktok" picker={picker} disabled={busy || !creator} />
-          {tooLong ? <p className="dp-error-text">مدة الفيديو أطول من الحد المسموح لهذا الحساب.</p> : null}
-        </div>
-        <div className="dp-fields">
-          <label className="dp-field">
-            <span>Title · العنوان والوصف</span>
-            <textarea value={title} maxLength={2200} rows={4} onChange={(event) => setTitle(event.target.value)} disabled={busy} placeholder="اكتب الوصف والهاشتاجات" />
-            <small>{title.length}/2200</small>
-          </label>
-          <label className="dp-field">
-            <span>Who can view this video · من يمكنه المشاهدة</span>
-            <select value={privacy} onChange={(event) => setPrivacy(event.target.value)} disabled={busy || !creator}>
-              <option value="" disabled>اختر · Select</option>
-              {(creator?.privacyLevelOptions || []).map((option) => (
-                <option key={option} value={option} disabled={brandedContent && option === "SELF_ONLY"} title={brandedContent && option === "SELF_ONLY" ? "Branded content visibility cannot be set to private." : undefined}>
-                  {PRIVACY_LABELS[option] || option}
-                </option>
-              ))}
-            </select>
-            {brandedContent ? <small className="dp-muted">Branded content visibility cannot be set to private.</small> : null}
-          </label>
-          <fieldset className="dp-field dp-checks">
-            <legend>Allow users to · السماح للمستخدمين بـ</legend>
-            <label className={creator?.commentDisabled ? "dp-disabled" : ""}><input type="checkbox" checked={allowComment} disabled={busy || !creator || creator.commentDisabled} onChange={(event) => setAllowComment(event.target.checked)} /> Comment · التعليق</label>
-            <label className={creator?.duetDisabled ? "dp-disabled" : ""}><input type="checkbox" checked={allowDuet} disabled={busy || !creator || creator.duetDisabled} onChange={(event) => setAllowDuet(event.target.checked)} /> Duet</label>
-            <label className={creator?.stitchDisabled ? "dp-disabled" : ""}><input type="checkbox" checked={allowStitch} disabled={busy || !creator || creator.stitchDisabled} onChange={(event) => setAllowStitch(event.target.checked)} /> Stitch</label>
-          </fieldset>
-          <div className="dp-field dp-disclosure">
-            <label className="dp-switch">
-              <input type="checkbox" checked={disclosure} disabled={busy} onChange={(event) => setDisclosure(event.target.checked)} />
-              <span><b>Disclose video content · الإفصاح عن محتوى ترويجي</b><small>Turn on to disclose that this video promotes goods or services in exchange for something of value.</small></span>
-            </label>
-            {disclosure ? (
-              <div className="dp-disclosure-options">
-                <label><input type="checkbox" checked={yourBrand} disabled={busy} onChange={(event) => setYourBrand(event.target.checked)} /> <span><b>Your brand · علامتك التجارية</b><small>You are promoting yourself or your own business.</small></span></label>
-                <label><input type="checkbox" checked={brandedContent} disabled={busy} onChange={(event) => setBrandedContent(event.target.checked)} /> <span><b>Branded content · محتوى مدفوع لطرف ثالث</b><small>You are promoting another brand or a third party.</small></span></label>
-                {label ? <p className="dp-label-note">Your video will be labeled as "{label}".</p> : null}
-                {disclosureIncomplete ? <p className="dp-error-text">You need to indicate if your content promotes yourself, a third party, or both.</p> : null}
-              </div>
-            ) : null}
-          </div>
-          <label className="dp-check-inline"><input type="checkbox" checked={isAigc} disabled={busy} onChange={(event) => setIsAigc(event.target.checked)} /> AI-generated content · محتوى مولد بالذكاء الاصطناعي</label>
-          <p className="dp-consent">
-            {brandedContent ? (
-              <>By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noreferrer">Branded Content Policy</a> and <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noreferrer">Music Usage Confirmation</a>.</>
-            ) : (
-              <>By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noreferrer">Music Usage Confirmation</a>.</>
-            )}
-          </p>
-          <ProgressLine stage={stage} />
-          {message ? <MarketingAlert type={message.type}>{message.text}</MarketingAlert> : null}
-          <button type="button" className="primary dp-publish" disabled={busy || Boolean(blockedReason)} title={blockedReason || undefined} onClick={() => void submit()}>
-            {busy ? <SpinnerGap className="marketing-spin" size={18} /> : <PaperPlaneTilt size={18} />} Post · نشر
-          </button>
-          {blockedReason && !busy ? <small className="dp-muted">{blockedReason}</small> : null}
-        </div>
+      <p className="dp-muted">النتائج تُقرأ من BulkPublish المربوط بالسيستم. تفاصيل كل منشور في صفحة «تفاعل النشر».</p>
+      <div className="marketing-meta-accounts-grid marketing-social-accounts-grid">
+        <ConnectedAccountsOverview only="tiktok" dateFrom={range.dateFrom} dateTo={range.dateTo} refreshSignal={refresh} />
       </div>
     </section>
   );
 }
 
-function TikTokInsights() {
-  const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const load = useCallback(async () => {
-    setLoading(true); setError("");
-    try { setData(await api({ action: "overview", provider: "tiktok" })); } catch (failure: any) { setError(failure?.message || "تعذر تحميل الإحصائيات"); } finally { setLoading(false); }
-  }, []);
-  useEffect(() => { void load(); }, [load]);
-  const profile = data?.profile;
+function TikTokPublisherNote() {
   return (
     <section className="dp-card">
-      <div className="dp-card-head"><h3><ChartBar size={18} /> نتائج الحساب والفيديوهات</h3><button type="button" className="secondary compact-button" onClick={() => void load()} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button></div>
-      {error ? <MarketingAlert>{error}</MarketingAlert> : null}
-      {profile ? (
-        <div className="dp-kpis">
-          <div><small>المتابعون</small><b>{number(profile.followers)}</b></div>
-          <div><small>يتابع</small><b>{number(profile.following)}</b></div>
-          <div><small>الإعجابات</small><b>{number(profile.likes)}</b></div>
-          <div><small>الفيديوهات</small><b>{number(profile.videos)}</b></div>
-        </div>
-      ) : null}
-      {data?.videosError ? <p className="dp-muted">{data.videosError}</p> : null}
-      {data?.videos?.length ? (
-        <div className="dp-table-wrap" tabIndex={0}>
-          <table className="dp-table">
-            <thead><tr><th>الفيديو</th><th>التاريخ</th><th>المشاهدات</th><th>الإعجابات</th><th>التعليقات</th><th>المشاركات</th></tr></thead>
-            <tbody>{data.videos.map((video: any) => (
-              <tr key={video.id}>
-                <td className="dp-media-cell">{video.coverUrl ? <img src={video.coverUrl} alt="" /> : null}<a href={video.shareUrl} target="_blank" rel="noreferrer">{video.title || video.id}</a></td>
-                <td>{marketingDate(video.createdAtIso)}</td><td>{number(video.views)}</td><td>{number(video.likes)}</td><td>{number(video.comments)}</td><td>{number(video.shares)}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      ) : null}
+      <p className="dp-muted">
+        النشر على TikTok تم نقله إلى صفحة <a href="/publisher" target="_blank" rel="noreferrer">MZJ Publisher</a>. هذا التبويب لعرض النتائج والحملات فقط.
+      </p>
     </section>
   );
 }
@@ -1876,6 +1703,10 @@ function WindsorAdsPanel({ platform, configured }: { platform: WindsorAdsTab; co
 
 /* ---------------------------------------------------------------- Page */
 
+function defaultSection(tab: Provider): "publish" | "results" | "ads" {
+  return tab === "tiktok" ? "results" : "publish";
+}
+
 export function DirectPublishPage() {
   const { user } = useAuth();
   const canManage = hasPermission(user, "marketing.connections.manage");
@@ -1888,7 +1719,7 @@ export function DirectPublishPage() {
     const value = new URLSearchParams(window.location.search).get("tab");
     return value === "x" || value === "linkedin" ? value : null;
   });
-  const [section, setSection] = useState<"publish" | "results" | "ads">("publish");
+  const [section, setSection] = useState<"publish" | "results" | "ads">(() => defaultSection(tab));
   const [status, setStatus] = useState<StatusPayload | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -1911,11 +1742,12 @@ export function DirectPublishPage() {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [load]);
-  useEffect(() => { setSection("publish"); }, [tab]);
+  useEffect(() => { setSection(defaultSection(tab)); }, [tab]);
 
   const state = status?.providers?.[tab];
   const connected = Boolean(state?.connection.connected);
   const windsorAds = tab === "snapchat" && Boolean(state?.windsorAdsConfigured);
+  const resultsAndCampaignsOnly = tab === "tiktok";
   const visibleSection = !connected && windsorAds ? "ads" : section;
 
   async function connect() {
@@ -1944,7 +1776,8 @@ export function DirectPublishPage() {
   }
 
   const sections = useMemo(() => {
-    const list: Array<{ key: "publish" | "results" | "ads"; label: string }> = [{ key: "publish", label: "النشر" }, { key: "results", label: "النتائج" }];
+    const list: Array<{ key: "publish" | "results" | "ads"; label: string }> = tab === "tiktok" ? [] : [{ key: "publish", label: "النشر" }];
+    list.push({ key: "results", label: "النتائج" });
     list.push({ key: "ads", label: tab === "youtube" ? "حملات Google Ads" : "الحملات" });
     return list;
   }, [tab]);
@@ -1963,7 +1796,7 @@ export function DirectPublishPage() {
           {(Object.keys(PROVIDER_META) as Provider[]).map((provider) => (
             <button key={provider} type="button" className={!adsTab && tab === provider ? "active" : ""} aria-pressed={!adsTab && tab === provider} onClick={() => { setAdsTab(null); setTab(provider); }}>
               {PROVIDER_META[provider].icon}<span>{PROVIDER_META[provider].label}</span>
-              {status?.providers?.[provider]?.connection.connected ? <CheckCircle size={14} weight="fill" className="dp-ok" /> : provider === "snapchat" && status?.providers?.[provider]?.windsorAdsConfigured ? <LinkSimple size={14} className="dp-muted" aria-label="Windsor.ai configured" /> : <XCircle size={14} className="dp-muted" />}
+              {provider === "tiktok" ? null : status?.providers?.[provider]?.connection.connected ? <CheckCircle size={14} weight="fill" className="dp-ok" /> : provider === "snapchat" && status?.providers?.[provider]?.windsorAdsConfigured ? <LinkSimple size={14} className="dp-muted" aria-label="Windsor.ai configured" /> : <XCircle size={14} className="dp-muted" />}
             </button>
           ))}
           {(Object.keys(WINDSOR_ADS_META) as WindsorAdsTab[]).map((key) => (
@@ -1979,7 +1812,16 @@ export function DirectPublishPage() {
         {!status && !error ? <div className="dp-card dp-loading"><SpinnerGap className="marketing-spin" size={20} /> جاري التحميل</div> : null}
         {adsTab === "x" && status?.xAds ? <XAdsDirect xAds={status.xAds} onChanged={() => void load()} /> : null}
         {adsTab ? <WindsorAdsPanel key={adsTab} platform={adsTab} configured={Boolean(status?.windsorAds?.[adsTab]?.configured)} /> : null}
-        {state && !adsTab ? (
+        {state && !adsTab && resultsAndCampaignsOnly ? (
+          <>
+            <TikTokPublisherNote />
+            <div className="dp-sections">
+              {sections.map((item) => <button key={item.key} type="button" className={visibleSection === item.key ? "active" : ""} aria-pressed={visibleSection === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}
+            </div>
+            {visibleSection === "ads" ? <CampaignsPanel key={tab} provider={tab} /> : <TikTokResults />}
+          </>
+        ) : null}
+        {state && !adsTab && !resultsAndCampaignsOnly ? (
           <>
             <ConnectionCard provider={tab} state={state} canManage={canManage} onConnect={() => void connect()} onDisconnect={() => void disconnect()} busy={busy}>
               {tab === "meta" ? <MetaPageSelector state={state} canManage={canManage} onChanged={() => void load()} /> : null}
@@ -1991,7 +1833,6 @@ export function DirectPublishPage() {
                 </div>
                 {visibleSection === "publish" && connected ? (
                   <>
-                    {tab === "tiktok" ? <TikTokComposer canPublish={canPublish} onPublished={() => void load()} /> : null}
                     {tab === "snapchat" ? <SnapchatComposer canPublish={canPublish} onPublished={() => void load()} /> : null}
                     {tab === "meta" ? <MetaComposer key={state.meta?.pageId || "meta"} state={state} canPublish={canPublish} onPublished={() => void load()} /> : null}
                     {tab === "youtube" ? <YouTubeComposer canPublish={canPublish} onPublished={() => void load()} /> : null}
@@ -1999,7 +1840,7 @@ export function DirectPublishPage() {
                   </>
                 ) : null}
                 {visibleSection === "results" && connected ? (
-                  tab === "tiktok" ? <TikTokInsights /> : tab === "snapchat" ? <SnapchatInsights posts={state.posts} /> : tab === "youtube" ? <YouTubeInsights posts={state.posts} /> : <MetaInsights />
+                  tab === "snapchat" ? <SnapchatInsights posts={state.posts} /> : tab === "youtube" ? <YouTubeInsights posts={state.posts} /> : <MetaInsights />
                 ) : null}
                 {visibleSection === "ads" ? (tab === "snapchat" && !windsorAds ? <SnapchatAdsPanel /> : <CampaignsPanel key={tab} provider={tab} />) : null}
               </>
