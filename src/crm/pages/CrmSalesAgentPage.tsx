@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowClockwise, Brain, Broadcast, CalendarBlank, CaretDown, ChartLineUp, ChatCircleDots, CheckCircle, ClipboardText,
+  ArrowClockwise, Broadcast, CalendarBlank, CaretDown, ChartLineUp, ChatCircleDots, CheckCircle, ClipboardText,
   ClockCountdown, Crown, Gear, HourglassMedium, Lightbulb, Lightning, Notebook, PaperPlaneRight, PhoneCall, Sparkle, ShoppingBag, UserFocus, UsersThree, WarningCircle, XCircle,
 } from "@phosphor-icons/react";
 import { useSearchParams } from "react-router-dom";
@@ -1150,13 +1150,7 @@ export function CrmSalesAgentPage() {
   const current = data?.tab === tab ? data.value : null;
   return (
     <div className="crm-page sa">
-      <div className="sa-head">
-        <span className="sa-logo"><Brain size={26} weight="duotone" /></span>
-        <div>
-          <h1>مدير المبيعات الذكي</h1>
-        </div>
-        <button type="button" onClick={() => void load()} disabled={loading} aria-label="تحديث"><ArrowClockwise size={17} /> تحديث</button>
-      </div>
+      <div className="page-top-actions"><button className="crm-secondary-button" type="button" onClick={() => void load()} disabled={loading} aria-label="تحديث"><ArrowClockwise size={17} /> تحديث</button></div>
       <SectionDeck items={tabs} active={tab} onSelect={(key) => setTab(key as Tab)} />
       <SwipeStage items={tabs} active={tab} onSelect={(key) => setTab(key as Tab)}>
       {hasPeriod ? (

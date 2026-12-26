@@ -1,16 +1,6 @@
 /* التصميم الموحد الفاتح لصفحات CRM (ماعدا التقارير وتقييم المناديب). */
 .crm-light { --crm-soft: #f6ede4; --crm-soft-2: #f0e0d1; --crm-edge: #dfc7ae; --crm-ink: #6c3329; }
 
-/* هيدر الصفحة */
-.crm-light .crm-hd, .crm-light .sa-head { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 14px 18px; margin-bottom: 14px; border: 1px solid var(--crm-edge); border-radius: 20px; background: linear-gradient(250deg, #f8efe6, #fffdfb 70%); color: var(--crm-ink); box-shadow: none; }
-.crm-light .sa-head { margin-bottom: 0; }
-.crm-light .crm-hd > i, .crm-light .sa-logo { display: grid; place-items: center; flex: 0 0 auto; width: 46px; height: 46px; border: 1px solid var(--crm-edge); border-radius: 50%; background: #fff; color: var(--crm-ink); }
-.crm-light .crm-hd > div:not(.crm-hd-actions) { flex: 1 1 180px; min-width: 0; }
-.crm-light .crm-hd h1 { margin: 0; font-size: 18px; color: var(--crm-ink); }
-.crm-light .crm-hd p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
-.crm-light .crm-hd-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.crm-light .sa-head button { border-color: var(--crm-edge); background: #fff; color: var(--crm-ink); }
-
 /* تبويبات على شكل أيقونات */
 .crm-light .crm-rail { display: flex; justify-content: center; gap: 6px; margin-bottom: 14px; padding: 8px; overflow-x: auto; border: 1px solid var(--line); border-radius: 20px; background: #fff; }
 .crm-light .crm-rail button { position: relative; display: grid; justify-items: center; gap: 6px; min-width: 116px; padding: 9px 12px; border: 1px solid transparent; border-radius: 16px; background: transparent; color: #6f564c; font: inherit; cursor: pointer; }
@@ -54,7 +44,6 @@
 .crm-light .sa .tp-bar button[aria-selected="true"] { border-color: #c9a283; background: var(--crm-soft-2); color: #5a2a21; }
 
 @media (max-width: 760px) {
-  .crm-light .crm-hd p { display: none; }
   .crm-light .crm-rail { justify-content: flex-start; }
   .crm-light .crm-rail button { min-width: 92px; }
 }

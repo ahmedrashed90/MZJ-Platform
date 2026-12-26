@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowClockwise, CarProfile, Check, MagnifyingGlass, NotePencil, PencilSimple, PlusCircle, Trash, User, UsersThree, X } from "@phosphor-icons/react";
 import { useEscapeToClose } from "../../components/useEscapeToClose";
 import { crmFetch, formatDate, queryString } from "../api";
-import { CrmPageHeader, CrmTabRail } from "../components/CrmPageHeader";
+import { CrmTabRail } from "../components/CrmTabRail";
 import { sourceLabel } from "../sourceCatalog";
 import type { CrmMeta } from "../types";
 
@@ -141,7 +141,6 @@ export function CrmManualLeadsPage() {
 
   return (
     <div className="crm-page crm-manual-leads-page">
-      <CrmPageHeader icon={PlusCircle} title="إضافة العملاء" hint="سجّل عميل جديد أو راجع اللي اتسجلوا." />
       <CrmTabRail label="إضافة العملاء" active={tab} onSelect={(key) => { setTab(key); if (key === "list") void loadRows(); }} items={[{ key: "add", label: "إضافة عميل", icon: PlusCircle }, { key: "list", label: "العملاء المسجلة", icon: UsersThree }]} />
 
       {notice ? <div className="crm-inline-notice">{notice}</div> : null}

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ArrowClockwise, CaretDown, ChatCircleDots, CheckCircle, MagnifyingGlass, PhoneCall, UserPlus, UsersThree, X, Gauge, Money, Bank, Headset } from "@phosphor-icons/react";
+import { ArrowClockwise, CaretDown, ChatCircleDots, CheckCircle, MagnifyingGlass, PhoneCall, UserPlus, UsersThree, X, Money, Bank, Headset } from "@phosphor-icons/react";
 import { useEscapeToClose } from "../../components/useEscapeToClose";
 import { crmFetch, formatDate, queryString } from "../api";
-import { CrmPageHeader, CrmTabRail } from "../components/CrmPageHeader";
+import { CrmTabRail } from "../components/CrmTabRail";
 import { LeadDrawer } from "../components/LeadDrawer";
 import { leadHasUnreadMessage } from "../unreadState";
 import { sourceLabel } from "../sourceCatalog";
@@ -364,11 +364,11 @@ export function CrmDashboardPage() {
 
   return (
     <div className="crm-page crm-dashboard-page">
-      <CrmPageHeader icon={Gauge} title="الداش بورد" hint="العملاء ماشيين إزاي الشهر ده؟">
+      <div className="page-top-actions">
         <button className="crm-secondary-button" type="button" onClick={() => { void loadDashboard(); void loadReportSummary(); }}>
           <ArrowClockwise size={18} />تحديث البيانات
         </button>
-      </CrmPageHeader>
+      </div>
 
       <CrmTabRail label="قسم المبيعات" active={department} onSelect={selectDepartment} items={departments.map((item) => ({ ...item, icon: item.key === "cash" ? Money : item.key === "finance" ? Bank : Headset }))} />
 

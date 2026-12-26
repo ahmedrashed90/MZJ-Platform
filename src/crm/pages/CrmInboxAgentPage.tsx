@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowClockwise, CheckCircle, FloppyDisk, Funnel, PlusCircle, Robot, Trash, Warning, XCircle, GearSix, ClockCounterClockwise, ArrowsClockwise, ListBullets } from "@phosphor-icons/react";
 import { crmFetch, formatDate, queryString } from "../api";
-import { CrmPageHeader, CrmTabRail } from "../components/CrmPageHeader";
+import { CrmTabRail } from "../components/CrmTabRail";
 
 const defaults = {
   enabled: false,
@@ -263,11 +263,11 @@ export function CrmInboxAgentPage() {
 
   return (
     <div className="crm-page inbox-agent-page ia-r11">
-      <CrmPageHeader icon={Robot} title="وكيل صندوق الوارد" hint="بيتابع الرسائل ويصعّد المتأخر.">
+      <div className="page-top-actions">
         <button className="crm-secondary-button ia-refresh" onClick={() => void load()}>
           <ArrowClockwise size={16} /> تحديث
         </button>
-      </CrmPageHeader>
+      </div>
       <div className="ia-header">
         <div className="ia-header-left">
           <div className={`ia-status-badge ${settings.enabled ? "on" : "off"}`}>
