@@ -336,39 +336,54 @@ export async function marketingTikTokPosts(sql: Sql, query: Record<string, unkno
     for (const key of keys) { const value = metric(source[key]); if (value !== null) return value; }
     return null;
   };
+  // BulkPublish's engagement endpoint returns only a limited ranked list per request, so a long range
+  // is read in short windows (cached for 12h each) and merged; this is what keeps every post visible.
+  const windows: Array<{ from: string; to: string }> = [];
+  for (let end = dateTo; end >= dateFrom && windows.length < 12; end = daysBefore(end, 5)) {
+    const start = daysBefore(end, 4);
+    windows.push({ from: start < dateFrom ? dateFrom : start, to: end });
+  }
+  const seen = new Set<string>();
   for (const channel of channels) {
-    try {
-      const params = new URLSearchParams({ channelIds: String(channel.id), platforms: 'tiktok', from: dateFrom, to: dateTo });
-      const response = await cachedBulkPublishRead(sql, apiKey, `/api/analytics/engagement?${params}`);
-      stale ||= response.stale;
-      if (response.warning) note = [note, response.warning].filter(Boolean).join(' ');
-      const data = obj(response.payload.data);
-      const items = arr(response.payload.posts || response.payload.rankedPosts || response.payload.topPosts || data.posts || data.rankedPosts || data.topPosts);
-      for (const raw of items) {
-        const p = obj(raw), post = obj(p.post);
-        if (p.channelId != null && Number(p.channelId) !== channel.id) continue;
-        if (platformOf(p.platform) && platformOf(p.platform) !== 'tiktok') continue;
-        const m = { ...p, ...obj(p.metrics), ...obj(p.latest), ...obj(obj(arr(p.platforms)[0]).latest) };
-        const publishedAt = clean(p.publishedAt || post.publishedAt || p.date || p.createdAt || post.createdAt);
-        const day = dateValue(publishedAt);
-        if (day && (day < dateFrom || day > dateTo)) continue;
-        posts.push({
-          id: clean(p.postId || p.id || post.id || p.platformPostId),
-          account: channel.name,
-          caption: clean(p.content || p.caption || p.title || post.content || post.title),
-          thumbnail: clean(p.thumbnailUrl || p.coverUrl || p.imageUrl || post.thumbnailUrl || post.coverUrl),
-          permalink: clean(p.permalink || p.url || post.permalink || post.url),
-          publishedAt,
-          views: pick(m, ['views', 'videoViews', 'viewsCount', 'plays', 'playCount', 'impressions']),
-          reach: pick(m, ['reach', 'reachCount', 'uniqueViews', 'uniqueViewers']),
-          likes: pick(m, ['likes', 'likesCount', 'likeCount']),
-          comments: pick(m, ['comments', 'commentsCount', 'commentCount']),
-          saves: pick(m, ['saves', 'savesCount', 'saved', 'favorites', 'favoritesCount', 'bookmarks']),
-          shares: pick(m, ['shares', 'sharesCount', 'shareCount']),
-        });
+    for (const window of windows) {
+      try {
+        const params = new URLSearchParams({ channelIds: String(channel.id), platforms: 'tiktok', from: window.from, to: window.to, limit: '100' });
+        const response = await cachedBulkPublishRead(sql, apiKey, `/api/analytics/engagement?${params}`);
+        stale ||= response.stale;
+        if (response.warning && !note.includes(response.warning)) note = [note, response.warning].filter(Boolean).join(' ');
+        const data = obj(response.payload.data);
+        const items = arr(response.payload.posts || response.payload.rankedPosts || response.payload.topPosts || data.posts || data.rankedPosts || data.topPosts);
+        for (const raw of items) {
+          const p = obj(raw), post = obj(p.post);
+          if (p.channelId != null && Number(p.channelId) !== channel.id) continue;
+          if (platformOf(p.platform) && platformOf(p.platform) !== 'tiktok') continue;
+          const m = { ...p, ...obj(p.metrics), ...obj(p.latest), ...obj(obj(arr(p.platforms)[0]).latest) };
+          const publishedAt = clean(p.publishedAt || post.publishedAt || p.date || p.createdAt || post.createdAt);
+          const day = dateValue(publishedAt);
+          if (day && (day < dateFrom || day > dateTo)) continue;
+          const id = clean(p.postId || p.id || post.id || p.platformPostId);
+          const key = `${channel.id}:${id || publishedAt}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          posts.push({
+            id,
+            account: channel.name,
+            caption: clean(p.content || p.caption || p.title || post.content || post.title),
+            thumbnail: clean(p.thumbnailUrl || p.coverUrl || p.imageUrl || post.thumbnailUrl || post.coverUrl),
+            permalink: clean(p.permalink || p.url || post.permalink || post.url),
+            publishedAt,
+            views: pick(m, ['views', 'videoViews', 'viewsCount', 'plays', 'playCount', 'impressions']),
+            reach: pick(m, ['reach', 'reachCount', 'uniqueViews', 'uniqueViewers']),
+            likes: pick(m, ['likes', 'likesCount', 'likeCount']),
+            comments: pick(m, ['comments', 'commentsCount', 'commentCount']),
+            saves: pick(m, ['saves', 'savesCount', 'saved', 'favorites', 'favoritesCount', 'bookmarks']),
+            shares: pick(m, ['shares', 'sharesCount', 'shareCount']),
+          });
+        }
+      } catch (error) {
+        const text = `تعذر قراءة جزء من منشورات ${channel.name}: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`;
+        if (!note.includes(text)) note = [note, text].filter(Boolean).join(' ');
       }
-    } catch (error) {
-      note = [note, `تعذر قراءة منشورات ${channel.name}: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`].filter(Boolean).join(' ');
     }
   }
   posts.sort((a, b) => String(b.publishedAt).localeCompare(String(a.publishedAt)));

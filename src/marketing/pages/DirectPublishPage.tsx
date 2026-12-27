@@ -28,7 +28,6 @@ import {
 import { useAuth } from "../../auth/AuthContext";
 import { hasPermission } from "../../systemAccess";
 import { marketingDate, marketingFetch, marketingQuery } from "../api";
-import { ConnectedAccountsOverview } from "../components/ConnectedAccountsOverview";
 import { MarketingAlert, MarketingPage } from "../components/MarketingPage";
 import { creativeCountsByGroup } from "./direct-campaign-display";
 import "./direct-publish.css";
@@ -338,39 +337,52 @@ function TikTokResults() {
   const [range, setRange] = useState(tiktokDefaultRange);
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<any>(null);
+  const [account, setAccount] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
     setLoading(true); setError("");
-    marketingFetch<any>(`/api/marketing${marketingQuery({ resource: "tiktok_posts", dateFrom: range.dateFrom, dateTo: range.dateTo })}`)
-      .then((result) => { if (active) setData(result); })
-      .catch((failure: any) => { if (active) setError(failure?.message || "تعذر تحميل منشورات TikTok"); })
+    const query = { dateFrom: range.dateFrom, dateTo: range.dateTo };
+    Promise.all([
+      marketingFetch<any>(`/api/marketing${marketingQuery({ resource: "tiktok_posts", ...query })}`),
+      marketingFetch<any>(`/api/marketing${marketingQuery({ resource: "social_accounts_overview", ...query })}`).catch(() => null),
+    ])
+      .then(([posts, overview]) => { if (!active) return; setData(posts); setAccount(overview?.tiktok?.accounts?.[0] || null); })
+      .catch((failure: any) => { if (active) setError(failure?.message || "تعذر تحميل نتائج TikTok"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [range.dateFrom, range.dateTo, refresh]);
   const posts: any[] = data?.posts || [];
   const cell = (value: unknown) => (value === null || value === undefined ? "—" : number(value));
   return (
-    <>
-      <section className="dp-card">
-        <div className="dp-card-head">
-          <h3><ChartBar size={18} /> نتائج حساب TikTok</h3>
-          <div className="dp-inline-controls">
-            <label className="dp-filter"><span>من</span><input type="date" max={range.dateTo} value={range.dateFrom} onChange={(event) => setRange((current) => ({ ...current, dateFrom: event.target.value }))} /></label>
-            <label className="dp-filter"><span>إلى</span><input type="date" min={range.dateFrom} value={range.dateTo} onChange={(event) => setRange((current) => ({ ...current, dateTo: event.target.value }))} /></label>
-            <button type="button" className="secondary compact-button" onClick={() => setRefresh((value) => value + 1)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button>
+    <section className="dp-card">
+      <div className="dp-card-head">
+        <h3><ChartBar size={18} /> نتائج الحساب والفيديوهات</h3>
+        <div className="dp-inline-controls">
+          <label className="dp-filter"><span>من</span><input type="date" max={range.dateTo} value={range.dateFrom} onChange={(event) => setRange((current) => ({ ...current, dateFrom: event.target.value }))} /></label>
+          <label className="dp-filter"><span>إلى</span><input type="date" min={range.dateFrom} value={range.dateTo} onChange={(event) => setRange((current) => ({ ...current, dateTo: event.target.value }))} /></label>
+          <button type="button" className="secondary compact-button" onClick={() => setRefresh((value) => value + 1)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button>
+        </div>
+      </div>
+      {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+      {account ? (
+        <>
+          <p className="dp-muted"><CheckCircle size={15} weight="fill" className={account.connected ? "dp-ok" : "dp-muted"} /> {account.connected ? "مرتبط" : "غير مرتبط"} · {account.name}</p>
+          <div className="dp-kpis">
+            <div><small>المتابعون</small><b>{cell(account.followers)}</b></div>
+            <div><small>نمو الشهر</small><b>{account.monthlyChange === null || account.monthlyChange === undefined ? "—" : `${account.monthlyChange > 0 ? "+" : ""}${number(account.monthlyChange)}`}</b></div>
+            <div><small>إعجابات الحساب</small><b>{cell(account.likesCount)}</b></div>
+            <div><small>الفيديوهات</small><b>{cell(account.videoCount)}</b></div>
+            <div><small>مرات الظهور</small><b>{cell(account.impressions)}</b></div>
+            <div><small>زيارات الملف الشخصي</small><b>{cell(account.profileViews)}</b></div>
           </div>
-        </div>
-        <div className="marketing-meta-accounts-grid marketing-social-accounts-grid">
-          <ConnectedAccountsOverview only="tiktok" dateFrom={range.dateFrom} dateTo={range.dateTo} refreshSignal={refresh} />
-        </div>
-      </section>
-      <section className="dp-card">
-        <div className="dp-card-head"><h3><TiktokLogo size={18} /> منشورات TikTok</h3></div>
-        {error ? <MarketingAlert>{error}</MarketingAlert> : null}
-        {data?.note ? <p className="dp-muted">{data.note}</p> : null}
-        {posts.length ? (
+        </>
+      ) : null}
+      {data?.note ? <p className="dp-muted">{data.note}</p> : null}
+      {posts.length ? (
+        <>
+          <h4 className="dp-subtitle"><TiktokLogo size={16} /> منشورات TikTok ({number(posts.length)})</h4>
           <div className="dp-table-wrap" tabIndex={0}><table className="dp-table">
             <thead><tr><th>المنشور</th><th>التاريخ</th><th>المشاهدات</th><th>الوصول</th><th>الإعجابات</th><th>التعليقات</th><th>الحفظ</th><th>المشاركات</th></tr></thead>
             <tbody>{posts.map((item: any) => (
@@ -380,9 +392,9 @@ function TikTokResults() {
               </tr>
             ))}</tbody>
           </table></div>
-        ) : data && !loading ? <p className="dp-muted">لا توجد منشورات في هذه الفترة.</p> : null}
-      </section>
-    </>
+        </>
+      ) : data && !loading ? <p className="dp-muted">لا توجد منشورات في هذه الفترة.</p> : null}
+    </section>
   );
 }
 
@@ -1845,11 +1857,11 @@ export function DirectPublishPage() {
         {adsTab ? <WindsorAdsPanel key={adsTab} platform={adsTab} configured={Boolean(status?.windsorAds?.[adsTab]?.configured)} /> : null}
         {state && !adsTab && resultsAndCampaignsOnly ? (
           <>
-            <TikTokPublisherNote />
             <div className="dp-sections">
               {sections.map((item) => <button key={item.key} type="button" className={visibleSection === item.key ? "active" : ""} aria-pressed={visibleSection === item.key} onClick={() => setSection(item.key)}>{item.label}</button>)}
             </div>
             {visibleSection === "ads" ? <CampaignsPanel key={tab} provider={tab} /> : <TikTokResults />}
+            <TikTokPublisherNote />
           </>
         ) : null}
         {state && !adsTab && !resultsAndCampaignsOnly ? (
