@@ -321,3 +321,56 @@ export async function marketingSocialAccountsOverview(sql: Sql, query: Record<st
   const snapchat = await forPlatform('snapchat');
   return { ok: true as const, tiktok, snapchat };
 }
+
+/** Per-post organic TikTok results (views, reach, likes, comments, saves, shares) read from BulkPublish. Read-only. */
+export async function marketingTikTokPosts(sql: Sql, query: Record<string, unknown> = {}) {
+  const { dateFrom, dateTo } = socialAnalyticsRange(query);
+  const apiKey = credential('tiktok');
+  if (!apiKey) return { ok: true as const, connected: false, posts: [] as any[], note: 'أضف BULKPUBLISH_API_KEY في متغيرات Vercel لعرض منشورات TikTok.', stale: false };
+  const fetched = await listChannels(sql, apiKey, 'tiktok', null);
+  const channels = fetched.channels.filter(channel => channel.connected).slice(0, 8);
+  if (!channels.length) return { ok: true as const, connected: false, posts: [] as any[], note: fetched.warning || 'لم يُعثر على حساب TikTok مفعّل.', stale: false };
+  const posts: any[] = [];
+  let note = fetched.warning, stale = false;
+  const pick = (source: Record<string, any>, keys: string[]) => {
+    for (const key of keys) { const value = metric(source[key]); if (value !== null) return value; }
+    return null;
+  };
+  for (const channel of channels) {
+    try {
+      const params = new URLSearchParams({ channelIds: String(channel.id), platforms: 'tiktok', from: dateFrom, to: dateTo });
+      const response = await cachedBulkPublishRead(sql, apiKey, `/api/analytics/engagement?${params}`);
+      stale ||= response.stale;
+      if (response.warning) note = [note, response.warning].filter(Boolean).join(' ');
+      const data = obj(response.payload.data);
+      const items = arr(response.payload.posts || response.payload.rankedPosts || response.payload.topPosts || data.posts || data.rankedPosts || data.topPosts);
+      for (const raw of items) {
+        const p = obj(raw), post = obj(p.post);
+        if (p.channelId != null && Number(p.channelId) !== channel.id) continue;
+        if (platformOf(p.platform) && platformOf(p.platform) !== 'tiktok') continue;
+        const m = { ...p, ...obj(p.metrics), ...obj(p.latest), ...obj(obj(arr(p.platforms)[0]).latest) };
+        const publishedAt = clean(p.publishedAt || post.publishedAt || p.date || p.createdAt || post.createdAt);
+        const day = dateValue(publishedAt);
+        if (day && (day < dateFrom || day > dateTo)) continue;
+        posts.push({
+          id: clean(p.postId || p.id || post.id || p.platformPostId),
+          account: channel.name,
+          caption: clean(p.content || p.caption || p.title || post.content || post.title),
+          thumbnail: clean(p.thumbnailUrl || p.coverUrl || p.imageUrl || post.thumbnailUrl || post.coverUrl),
+          permalink: clean(p.permalink || p.url || post.permalink || post.url),
+          publishedAt,
+          views: pick(m, ['views', 'videoViews', 'viewsCount', 'plays', 'playCount', 'impressions']),
+          reach: pick(m, ['reach', 'reachCount', 'uniqueViews', 'uniqueViewers']),
+          likes: pick(m, ['likes', 'likesCount', 'likeCount']),
+          comments: pick(m, ['comments', 'commentsCount', 'commentCount']),
+          saves: pick(m, ['saves', 'savesCount', 'saved', 'favorites', 'favoritesCount', 'bookmarks']),
+          shares: pick(m, ['shares', 'sharesCount', 'shareCount']),
+        });
+      }
+    } catch (error) {
+      note = [note, `تعذر قراءة منشورات ${channel.name}: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`].filter(Boolean).join(' ');
+    }
+  }
+  posts.sort((a, b) => String(b.publishedAt).localeCompare(String(a.publishedAt)));
+  return { ok: true as const, connected: true, posts, note, stale };
+}

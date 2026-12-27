@@ -27,7 +27,7 @@ import {
 } from "@phosphor-icons/react";
 import { useAuth } from "../../auth/AuthContext";
 import { hasPermission } from "../../systemAccess";
-import { marketingDate, marketingFetch } from "../api";
+import { marketingDate, marketingFetch, marketingQuery } from "../api";
 import { ConnectedAccountsOverview } from "../components/ConnectedAccountsOverview";
 import { MarketingAlert, MarketingPage } from "../components/MarketingPage";
 import { creativeCountsByGroup } from "./direct-campaign-display";
@@ -337,21 +337,52 @@ function tiktokDefaultRange() {
 function TikTokResults() {
   const [range, setRange] = useState(tiktokDefaultRange);
   const [refresh, setRefresh] = useState(0);
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    setLoading(true); setError("");
+    marketingFetch<any>(`/api/marketing${marketingQuery({ resource: "tiktok_posts", dateFrom: range.dateFrom, dateTo: range.dateTo })}`)
+      .then((result) => { if (active) setData(result); })
+      .catch((failure: any) => { if (active) setError(failure?.message || "تعذر تحميل منشورات TikTok"); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [range.dateFrom, range.dateTo, refresh]);
+  const posts: any[] = data?.posts || [];
+  const cell = (value: unknown) => (value === null || value === undefined ? "—" : number(value));
   return (
-    <section className="dp-card">
-      <div className="dp-card-head">
-        <h3><ChartBar size={18} /> نتائج حساب TikTok</h3>
-        <div className="dp-inline-controls">
-          <label className="dp-filter"><span>من</span><input type="date" max={range.dateTo} value={range.dateFrom} onChange={(event) => setRange((current) => ({ ...current, dateFrom: event.target.value }))} /></label>
-          <label className="dp-filter"><span>إلى</span><input type="date" min={range.dateFrom} value={range.dateTo} onChange={(event) => setRange((current) => ({ ...current, dateTo: event.target.value }))} /></label>
-          <button type="button" className="secondary compact-button" onClick={() => setRefresh((value) => value + 1)}><ArrowClockwise size={16} /> تحديث</button>
+    <>
+      <section className="dp-card">
+        <div className="dp-card-head">
+          <h3><ChartBar size={18} /> نتائج حساب TikTok</h3>
+          <div className="dp-inline-controls">
+            <label className="dp-filter"><span>من</span><input type="date" max={range.dateTo} value={range.dateFrom} onChange={(event) => setRange((current) => ({ ...current, dateFrom: event.target.value }))} /></label>
+            <label className="dp-filter"><span>إلى</span><input type="date" min={range.dateFrom} value={range.dateTo} onChange={(event) => setRange((current) => ({ ...current, dateTo: event.target.value }))} /></label>
+            <button type="button" className="secondary compact-button" onClick={() => setRefresh((value) => value + 1)} disabled={loading}>{loading ? <SpinnerGap className="marketing-spin" size={16} /> : <ArrowClockwise size={16} />} تحديث</button>
+          </div>
         </div>
-      </div>
-      <p className="dp-muted">النتائج تُقرأ من BulkPublish المربوط بالسيستم. تفاصيل كل منشور في صفحة «تفاعل النشر».</p>
-      <div className="marketing-meta-accounts-grid marketing-social-accounts-grid">
-        <ConnectedAccountsOverview only="tiktok" dateFrom={range.dateFrom} dateTo={range.dateTo} refreshSignal={refresh} />
-      </div>
-    </section>
+        <div className="marketing-meta-accounts-grid marketing-social-accounts-grid">
+          <ConnectedAccountsOverview only="tiktok" dateFrom={range.dateFrom} dateTo={range.dateTo} refreshSignal={refresh} />
+        </div>
+      </section>
+      <section className="dp-card">
+        <div className="dp-card-head"><h3><TiktokLogo size={18} /> منشورات TikTok</h3></div>
+        {error ? <MarketingAlert>{error}</MarketingAlert> : null}
+        {data?.note ? <p className="dp-muted">{data.note}</p> : null}
+        {posts.length ? (
+          <div className="dp-table-wrap" tabIndex={0}><table className="dp-table">
+            <thead><tr><th>المنشور</th><th>التاريخ</th><th>المشاهدات</th><th>الوصول</th><th>الإعجابات</th><th>التعليقات</th><th>الحفظ</th><th>المشاركات</th></tr></thead>
+            <tbody>{posts.map((item: any) => (
+              <tr key={`${item.account}:${item.id}:${item.publishedAt}`}>
+                <td className="dp-media-cell">{item.thumbnail ? <img src={item.thumbnail} alt="" /> : null}{item.permalink ? <a href={item.permalink} target="_blank" rel="noreferrer" dir="auto">{(item.caption || item.id || "فيديو").slice(0, 70)}</a> : <span dir="auto">{(item.caption || item.id || "فيديو").slice(0, 70)}</span>}</td>
+                <td>{marketingDate(item.publishedAt)}</td><td>{cell(item.views)}</td><td>{cell(item.reach)}</td><td>{cell(item.likes)}</td><td>{cell(item.comments)}</td><td>{cell(item.saves)}</td><td>{cell(item.shares)}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        ) : data && !loading ? <p className="dp-muted">لا توجد منشورات في هذه الفترة.</p> : null}
+      </section>
+    </>
   );
 }
 
